@@ -1,6 +1,7 @@
 package store
 
 import (
+	"database/sql"
 	"errors"
 	"fmt"
 	"sort"
@@ -337,7 +338,12 @@ func (s *Store) bomEdges() ([]bomEdge, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.db.Query(`WITH `+declaredEdges(AnalysisModeRegular)+`, `+collapsedDisplay+`
+	return queryAll(s, "reading dependency edges", func(r *sql.Rows) (bomEdge, error) {
+		var e bomEdge
+		err := r.Scan(&e.source, &e.target, &e.sourceRepository, &e.targetRepository,
+			&e.kind, &e.boundary, &e.refRaw, &e.refValue)
+		return e, err
+	}, `WITH `+declaredEdges(AnalysisModeRegular)+`, `+collapsedDisplay+`
 		SELECT DISTINCT sn.node_key, dn.node_key,
 		       COALESCE(sr.repository_full_name, ''),
 		       COALESCE(NULLIF(dn.owner || '/' || dn.repo, '/'),
@@ -354,21 +360,6 @@ func (s *Store) bomEdges() ([]bomEdge, error) {
 		  ON b.repository_row_id = e.repository_row_id AND b.dst_node_row_id = e.dst_node_row_id
 		WHERE ds.shown <> dd.shown AND `+DependencyEdgeFilter+`
 		ORDER BY 1, 2, 7, 5, 6, 8`, answers)
-	if err != nil {
-		return nil, fmt.Errorf("reading dependency edges: %w", err)
-	}
-	defer rows.Close()
-
-	out := []bomEdge{}
-	for rows.Next() {
-		var e bomEdge
-		if err := rows.Scan(&e.source, &e.target, &e.sourceRepository, &e.targetRepository,
-			&e.kind, &e.boundary, &e.refRaw, &e.refValue); err != nil {
-			return nil, fmt.Errorf("scanning a dependency edge: %w", err)
-		}
-		out = append(out, e)
-	}
-	return out, rows.Err()
 }
 
 // walkOutward finds the fewest hops from any root to each component.

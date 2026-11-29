@@ -9,39 +9,10 @@ import "testing"
 // version identity.
 func TestADependencyUsedAtSeveralRefsIsSeveralNodes(t *testing.T) {
 	s := newTestStore(t)
-	w := NewWriter(s, 0)
-	repoID, err := s.UpsertRepository("octo/app", OriginSeed)
-	if err != nil {
-		t.Fatalf("UpsertRepository: %v", err)
-	}
-	for _, n := range []Node{
-		{Key: "octo/app/.github/workflows/ci.yml", Kind: "workflow", RepositoryID: repoID},
-		{Key: "actions/checkout", Kind: "action", Owner: "actions", Repo: "checkout",
-			IsExternal: true},
-	} {
-		if err := w.AddNode(n); err != nil {
-			t.Fatalf("AddNode(%s): %v", n.Key, err)
-		}
-	}
-	for i, ref := range []string{"v4", "v3"} {
-		if err := w.AddEdge(Edge{
-			Key: "e" + ref, SrcKey: "octo/app/.github/workflows/ci.yml", DstKey: "actions/checkout",
-			Kind: "step-uses-action", RefValue: ref, FilePath: "ci.yml", StartLine: i + 1,
-			RepositoryID: repoID,
-		}); err != nil {
-			t.Fatalf("AddEdge(%s): %v", ref, err)
-		}
-	}
-	if err := w.Flush(); err != nil {
-		t.Fatalf("Flush: %v", err)
-	}
-	if _, err := s.DB().Exec(`
-		INSERT INTO abom_frontier (node_key, ref, owner, repo, depth, status, enqueued_at)
-		VALUES ('actions/checkout', 'v4', 'actions', 'checkout', 1, 'done', '2026-01-01T00:00:00Z'),
-		       ('actions/checkout', 'v3', 'actions', 'checkout', 1, 'pending', '2026-01-01T00:00:00Z')`,
-	); err != nil {
-		t.Fatalf("seeding the queue: %v", err)
-	}
+	seedDependency(t, s, "octo/app", "actions/checkout", "v4", 1)
+	seedDependency(t, s, "octo/app", "actions/checkout", "v3", 2)
+	enqueueRef(t, s, "actions/checkout", "v4", 1, "done")
+	enqueueRef(t, s, "actions/checkout", "v3", 1, "pending")
 
 	graph, err := s.FullGraph(FullGraphOptions{})
 	if err != nil {
@@ -89,29 +60,7 @@ func TestADependencyUsedAtSeveralRefsIsSeveralNodes(t *testing.T) {
 // reference for it would put a version on screen that the workflow never wrote.
 func TestAUseWithNoReferenceKeepsTheBareName(t *testing.T) {
 	s := newTestStore(t)
-	w := NewWriter(s, 0)
-	repoID, err := s.UpsertRepository("octo/app", OriginSeed)
-	if err != nil {
-		t.Fatalf("UpsertRepository: %v", err)
-	}
-	for _, n := range []Node{
-		{Key: "octo/app/.github/workflows/ci.yml", Kind: "workflow", RepositoryID: repoID},
-		{Key: "actions/labeler", Kind: "action", Owner: "actions", Repo: "labeler",
-			IsExternal: true},
-	} {
-		if err := w.AddNode(n); err != nil {
-			t.Fatalf("AddNode: %v", err)
-		}
-	}
-	if err := w.AddEdge(Edge{
-		Key: "e1", SrcKey: "octo/app/.github/workflows/ci.yml", DstKey: "actions/labeler",
-		Kind: "step-uses-action", FilePath: "ci.yml", StartLine: 1, RepositoryID: repoID,
-	}); err != nil {
-		t.Fatalf("AddEdge: %v", err)
-	}
-	if err := w.Flush(); err != nil {
-		t.Fatalf("Flush: %v", err)
-	}
+	seedDependency(t, s, "octo/app", "actions/labeler", "", 1)
 
 	graph, err := s.FullGraph(FullGraphOptions{})
 	if err != nil {

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -125,16 +126,17 @@ func TestTheSeededSessionFinishedWithWhatItWasRefusedAndTheTreeItPrinted(t *test
 	if err != nil {
 		t.Fatal(err)
 	}
-	refused := false
-	for _, e := range events {
-		if e.Decision == "refused" && e.Tool == "bash" && strings.Contains(e.Reason, "not part of the authoring loop") {
-			refused = true
-		}
-	}
-	if !refused || sessions[0].Refused != 1 {
+	if !slices.ContainsFunc(events, func(e store.AuthoringEvent) bool {
+		return e.Decision == "refused" && e.Tool == "bash" && strings.Contains(e.Reason, "not part of the authoring loop")
+	}) || sessions[0].Refused != 1 {
 		t.Errorf("the timeline %+v does not keep the refused shell call with the gate's reason", events)
 	}
+	checkPrintedTree(t, s, root, sessions[0].RowID)
+	checkSeededReview(t, s)
+}
 
+func checkPrintedTree(t *testing.T, s *store.Store, root string, session int64) {
+	t.Helper()
 	trees, err := s.AuthoringASTs(1)
 	if err != nil {
 		t.Fatal(err)
@@ -147,11 +149,14 @@ func TestTheSeededSessionFinishedWithWhatItWasRefusedAndTheTreeItPrinted(t *test
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(trees) != 1 || trees[0].SessionID != sessions[0].RowID || trees[0].TestDigest != fixtures ||
+	if len(trees) != 1 || trees[0].SessionID != session || trees[0].TestDigest != fixtures ||
 		trees[0].CLIVersion != readRecording(t).CLIVersion || trees[0].Size == 0 {
 		t.Errorf("request 1 kept trees %+v, want the one its session printed from these fixtures", trees)
 	}
+}
 
+func checkSeededReview(t *testing.T, s *store.Store) {
+	t.Helper()
 	reviews, err := s.AuthoringReviews(1)
 	if err != nil {
 		t.Fatal(err)
@@ -159,7 +164,6 @@ func TestTheSeededSessionFinishedWithWhatItWasRefusedAndTheTreeItPrinted(t *test
 	if len(reviews) != 1 || reviews[0].Verdict != store.ReviewApproved || reviews[0].ReviewedBy != seededBy {
 		t.Errorf("request 1 has reviews %+v, want the operator's acceptance", reviews)
 	}
-
 	requests, err := s.QueryRequests()
 	if err != nil {
 		t.Fatal(err)

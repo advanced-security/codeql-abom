@@ -1,8 +1,5 @@
 #!/usr/bin/env bash
-# Regenerates the BQRS edge fixtures from the checked-in CodeQL test source tree.
-#
-# Three packages hold byte-identical copies of this fixture. Regenerating one by hand drifts the
-# other two, and the tests that read them start disagreeing for no visible reason.
+# Regenerates the shared BQRS edge fixture from the checked-in CodeQL test source tree.
 set -euo pipefail
 
 cd "$(git rev-parse --show-toplevel)"
@@ -16,7 +13,6 @@ mkdir -p "$SCRATCH"
 DB=${DB:-$SCRATCH/edges-db}
 SRC=ql/actions/graph-extraction/test/AbomEdges
 QUERY=ql/actions/graph-extraction/src/AbomEdges.ql
-TARGETS=(internal/bqrs internal/expand internal/ingest)
 
 # Every codeql invocation shares one local compilation cache, so a crawl in flight contends for
 # it and for every core. Refuse rather than produce a fixture nobody should trust.
@@ -32,11 +28,9 @@ codeql database create --language=actions --source-root="$SRC" "$DB"
 codeql query run --database="$DB" --output="$SCRATCH/abom-edges.bqrs" "$QUERY"
 codeql bqrs decode --format=json --output="$SCRATCH/abom-edges.json" "$SCRATCH/abom-edges.bqrs"
 
-for target in "${TARGETS[@]}"; do
-    cp "$SCRATCH/abom-edges.json" "$target/testdata/abom-edges.json"
-    echo "wrote $target/testdata/abom-edges.json"
-done
+cp "$SCRATCH/abom-edges.json" testdata/abom-edges.json
+echo "wrote testdata/abom-edges.json"
 
 echo
 echo "Now read the diff before committing: a fixture change is a change to what the tests mean."
-git --no-pager diff --stat -- '*/testdata/abom-edges.json'
+git --no-pager diff --stat -- testdata/abom-edges.json

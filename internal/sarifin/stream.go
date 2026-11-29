@@ -13,6 +13,8 @@ import (
 	"io"
 	"os"
 	"strings"
+
+	"github.com/advanced-security/codeql-abom/internal/bqrs"
 )
 
 // Rule is the subset of a SARIF reportingDescriptor that ABOM stores.
@@ -78,23 +80,23 @@ var ErrNoRuns = errors.New("sarif contains no runs")
 // largest single result rather than the file size.
 func Stream(r io.Reader, h Handler) error {
 	dec := json.NewDecoder(r)
-	if err := expectDelim(dec, '{'); err != nil {
+	if err := bqrs.ExpectDelim(dec, '{'); err != nil {
 		return err
 	}
 
 	runs := 0
 	for dec.More() {
-		key, err := readKey(dec)
+		key, err := bqrs.ReadKey(dec)
 		if err != nil {
 			return err
 		}
 		if key != "runs" {
-			if err := skipValue(dec); err != nil {
+			if err := bqrs.SkipValue(dec); err != nil {
 				return err
 			}
 			continue
 		}
-		if err := expectDelim(dec, '['); err != nil {
+		if err := bqrs.ExpectDelim(dec, '['); err != nil {
 			return err
 		}
 		for dec.More() {
@@ -103,7 +105,7 @@ func Stream(r io.Reader, h Handler) error {
 			}
 			runs++
 		}
-		if err := expectDelim(dec, ']'); err != nil {
+		if err := bqrs.ExpectDelim(dec, ']'); err != nil {
 			return err
 		}
 	}
@@ -114,7 +116,7 @@ func Stream(r io.Reader, h Handler) error {
 }
 
 func streamRun(dec *json.Decoder, h Handler) (err error) {
-	if err := expectDelim(dec, '{'); err != nil {
+	if err := bqrs.ExpectDelim(dec, '{'); err != nil {
 		return err
 	}
 	toolRead := false
@@ -125,51 +127,41 @@ func streamRun(dec *json.Decoder, h Handler) (err error) {
 		}
 	}()
 	for dec.More() {
-		key, err := readKey(dec)
+		key, err := bqrs.ReadKey(dec)
 		if err != nil {
 			return err
 		}
 		switch key {
 		case "tool":
 			// Rule metadata is bounded by the query pack size, so buffering it is safe.
-			if err := streamTool(dec, h); err != nil {
-				return err
-			}
-			toolRead = true
+			err = streamTool(dec, h)
+			toolRead = err == nil
 		case "results":
 			handler := h
 			if !toolRead {
-				var err error
-				deferred, err = os.CreateTemp("", "abom-sarif-results-*")
-				if err != nil {
+				if deferred, err = os.CreateTemp("", "abom-sarif-results-*"); err != nil {
 					return err
 				}
 				encoder := json.NewEncoder(deferred)
 				handler = Handler{OnResult: func(result Result) error { return encoder.Encode(result.Evidence) }}
 			}
-			if err := streamResults(dec, handler); err != nil {
-				return err
-			}
+			err = streamResults(dec, handler)
 		default:
-			if err := skipValue(dec); err != nil {
-				return err
-			}
+			err = bqrs.SkipValue(dec)
 		}
-	}
-	if err := expectDelim(dec, '}'); err != nil {
-		return err
-	}
-	if deferred != nil {
-		if _, err := deferred.Seek(0, io.SeekStart); err != nil {
+		if err != nil {
 			return err
 		}
-		reader := json.NewDecoder(deferred)
-		for {
-			if err := streamResult(reader, h); errors.Is(err, io.EOF) {
-				break
-			} else if err != nil {
-				return err
-			}
+	}
+	if err := bqrs.ExpectDelim(dec, '}'); err != nil || deferred == nil {
+		return err
+	}
+	if _, err := deferred.Seek(0, io.SeekStart); err != nil {
+		return err
+	}
+	for replay := json.NewDecoder(deferred); replay.More(); {
+		if err := streamResult(replay, h); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -216,7 +208,7 @@ func streamTool(dec *json.Decoder, h Handler) error {
 }
 
 func streamResults(dec *json.Decoder, h Handler) error {
-	if err := expectDelim(dec, '['); err != nil {
+	if err := bqrs.ExpectDelim(dec, '['); err != nil {
 		return err
 	}
 	for dec.More() {
@@ -224,7 +216,7 @@ func streamResults(dec *json.Decoder, h Handler) error {
 			return err
 		}
 	}
-	return expectDelim(dec, ']')
+	return bqrs.ExpectDelim(dec, ']')
 }
 
 func streamResult(dec *json.Decoder, handler Handler) error {
@@ -369,33 +361,4 @@ func (r rawResult) toResult() Result {
 		}
 	}
 	return out
-}
-
-func readKey(dec *json.Decoder) (string, error) {
-	tok, err := dec.Token()
-	if err != nil {
-		return "", err
-	}
-	key, ok := tok.(string)
-	if !ok {
-		return "", fmt.Errorf("expected an object key, got %v", tok)
-	}
-	return key, nil
-}
-
-func expectDelim(dec *json.Decoder, want rune) error {
-	tok, err := dec.Token()
-	if err != nil {
-		return err
-	}
-	got, ok := tok.(json.Delim)
-	if !ok || rune(got) != want {
-		return fmt.Errorf("expected %q, got %v", want, tok)
-	}
-	return nil
-}
-
-func skipValue(dec *json.Decoder) error {
-	var discard json.RawMessage
-	return dec.Decode(&discard)
 }

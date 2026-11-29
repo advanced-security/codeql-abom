@@ -2,7 +2,9 @@ package store
 
 import (
 	"bytes"
+	"maps"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -170,18 +172,10 @@ func TestTheEventLogCountsEachOutcomeWithItsReason(t *testing.T) {
 		t.Errorf("Last = %+v, want e", log.Last)
 	}
 	want := map[string]int{EventPending: 1, EventDone: 1, EventIgnored: 2, EventFailed: 1}
-	for status, n := range want {
-		if log.Statuses[status] != n {
-			t.Errorf("Statuses[%s] = %d, want %d", status, log.Statuses[status], n)
-		}
+	if !maps.Equal(log.Statuses, want) {
+		t.Errorf("Statuses = %v, want %v", log.Statuses, want)
 	}
-	found := false
-	for _, o := range log.Outcomes {
-		if o.Status == EventIgnored && o.Reason == "not owned" {
-			found = o.Count == 2
-		}
-	}
-	if !found {
+	if !slices.Contains(log.Outcomes, EventOutcome{Status: EventIgnored, Reason: "not owned", Count: 2}) {
 		t.Errorf("Outcomes = %+v, want ignored/not owned counted twice", log.Outcomes)
 	}
 	if len(log.Failures) != 1 || log.Failures[0].DeliveryID != "c" ||

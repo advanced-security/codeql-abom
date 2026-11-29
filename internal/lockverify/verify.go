@@ -1,10 +1,5 @@
-// Package lockverify runs GitHub's own lock verification on request, and says what it found
-// without turning any of it into a verdict.
-//
-// The pinned `gh actions-lock` owns verification. This runs it only no-fix, only on a copy of the
-// tree, and only when somebody asks: never in a getter, never on a render. What the tool reports
-// is kept as the tool reported it. A category this build does not know, a check the tool could
-// not decide and a tool that failed are each their own outcome, and none of them is a pass.
+// Package lockverify runs the pinned `gh actions-lock` no-fix on a copy of a tree when you ask, and
+// keeps what it reports as it reported it: nothing it cannot interpret is ever a pass.
 package lockverify
 
 import (
@@ -49,17 +44,20 @@ const (
 	OutcomeError = "error"
 )
 
-// knownCategories are the categories the pinned CLI (v0.1.6) reports. One outside this set is
-// kept verbatim and makes the outcome inconclusive, because nobody here knows what it claims.
+// knownCategories are those the CLI at ACTIONS_LOCK_COMMIT reports; any other is kept and inconclusive.
 var knownCategories = map[string]bool{
-	"not-pinned": true, "sha-as-ref": true, "ref-changed": true, "ref-moved": true, "stale": true,
-	"misleading-sha": true, "unreachable-pin": true, "valid": true, "run-only": true,
-	"ancestry-unknown": true, "reachability-unknown": true, "onboarding-required": true,
-	"version-ref": true, "local-action": true, "stale-workflow": true,
-	"self-repository-action": true, "invalid-self-repository-ref": true,
+	"not-pinned": true, "ref-missing": true, "invalid-workflow": true, "sha-as-ref": true,
+	"ref-changed": true, "ref-moved": true, "tag-commit-mismatch": true, "stale": true,
+	"misleading-sha": true, "unreachable-pin": true, "repo-renamed": true, "repo-replaced": true,
+	"repo-unavailable": true, "valid": true, "run-only": true, "ancestry-unknown": true,
+	"reachability-unknown": true, "onboarding-required": true, "version-ref": true,
+	"local-action": true, "stale-workflow": true, "self-repository-action": true,
+	"invalid-self-repository-ref": true, "fresh-tag": true, "cooldown-config-ignored": true,
+	"incomplete-lockfile": true, "container-image": true,
 }
 
-// undecidedCategories are the tool saying it could not tell, which is not a pass.
+// undecidedCategories are the tool saying it could not tell, which is not a pass. A finding of any
+// other category says the same by being retryable: GitHub did not answer the check.
 var undecidedCategories = map[string]bool{"ancestry-unknown": true, "reachability-unknown": true}
 
 // Finding is one diagnostic, as the tool wrote it.
@@ -73,13 +71,17 @@ type Finding struct {
 	Detail     string `json:"detail"`
 	// Known is false for a category this build does not recognize.
 	Known bool `json:"known"`
+	// Retryable is the tool saying GitHub did not answer the check, so it reached no verdict.
+	Retryable bool `json:"retryable,omitempty"`
 }
 
 // Result is one run of the tool.
 type Result struct {
-	Mode            string    `json:"mode"`
-	Outcome         string    `json:"outcome"`
-	ToolVersion     string    `json:"toolVersion"`
+	Mode        string `json:"mode"`
+	Outcome     string `json:"outcome"`
+	ToolVersion string `json:"toolVersion"`
+	// LockfileVersion is the schema the tool read the lock in, which is the one it would write,
+	// whatever the file declares.
 	LockfileVersion string    `json:"lockfileVersion"`
 	Valid           *bool     `json:"valid"`
 	Findings        []Finding `json:"findings"`
@@ -112,14 +114,12 @@ type report struct {
 		Dependency string `json:"dependency"`
 		RequiredBy string `json:"required_by"`
 		Detail     string `json:"detail"`
+		Retryable  bool   `json:"retryable"`
 	} `json:"findings"`
 }
 
-// Verify runs the tool against a copy of owner's tree in mode.
-//
-// A copy, because the trees handed here are cached checkouts other work reads, and a tool that
-// wrote to one would change what a later analysis sees. A repository of its own at one commit,
-// because the tool reads `$/` actions through git and reports every one as unreadable otherwise.
+// Verify runs the tool in mode on a copy of owner's tree, since others read the cached checkout, made
+// a repository of its own because the tool reads `$/` actions through git.
 func (r Runner) Verify(ctx context.Context, owner, tree, mode string) Result {
 	out := Result{Mode: mode, Findings: []Finding{}}
 	flag := map[string]string{ModeLocal: "--verify-local", ModeNetwork: "--verify"}[mode]
@@ -237,11 +237,11 @@ func (out *Result) applyReport(rep report) {
 	for _, f := range rep.Findings {
 		known := knownCategories[f.Category]
 		unknown = unknown || !known
-		undecided = undecided || undecidedCategories[f.Category]
+		undecided = undecided || undecidedCategories[f.Category] || f.Retryable
 		out.Findings = append(out.Findings, Finding{
 			Workflow: f.Workflow, Category: f.Category, Severity: f.Severity,
 			Confidence: f.Confidence, Dependency: f.Dependency, RequiredBy: f.RequiredBy,
-			Detail: f.Detail, Known: known,
+			Detail: f.Detail, Known: known, Retryable: f.Retryable,
 		})
 	}
 	switch {
@@ -298,9 +298,7 @@ func (r Runner) commit(ctx context.Context, dir string) error {
 	return nil
 }
 
-// copyTree copies the regular files of src into dst, leaving out `.git` and anything that is not
-// a regular file: a symlink in a tree downloaded from a stranger is an instruction to read
-// somewhere else.
+// copyTree copies src's regular files into dst but `.git`: a link in a stranger's tree reads elsewhere.
 func copyTree(src, dst string) error {
 	return filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {

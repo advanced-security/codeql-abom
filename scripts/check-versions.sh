@@ -5,7 +5,7 @@
 # Exact pins appear in suites, manifests and lock files; all three must agree.
 set -uo pipefail
 
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/.." || exit 1
 
 fail=0
 note() {
@@ -80,18 +80,18 @@ done < <(find ql -name '*.qls')
 
 # ql-mcp releases alongside the CodeQL CLI, and ABOM names that release, never a pre-release of
 # it. Read whole, so a suffix is compared rather than cut off.
-tools=$(sed -n 's/.*toolsPackName + "@\([^"]*\)".*/\1/p' internal/runner/printast.go | head -1)
+tools=$(sed -n 's/.*toolsPackName + "@\([^"]*\)".*/\1/p' internal/runner/printast.go | sed -n 1p)
 if [ "$tools" != "$cli" ]; then
 	note "internal/runner/printast.go pins ql-mcp's tool pack at ${tools:-nothing}, but .codeql-version is $cli"
 fi
-qlmcp=$(sed -n 's/.*codeql-development-mcp-server@\([^" ]*\).*/\1/p' internal/harness/copilot.go | head -1)
+qlmcp=$(sed -n 's/.*codeql-development-mcp-server@\([^" ]*\).*/\1/p' internal/harness/copilot.go | sed -n 1p)
 if [ "$qlmcp" != "$cli" ]; then
 	note "internal/harness/copilot.go starts ql-mcp ${qlmcp:-nothing}, but .codeql-version is $cli"
 fi
 
 # The operator's pack is scaffolded against ABOM's actions library.
 lib=$(awk '$1 == "codeql/actions-all:" {print $2; exit}' ql/actions/lib/codeql-pack.yml)
-scaffold=$(sed -n 's/.*ActionsAll = "\([^"]*\)".*/\1/p' internal/customql/customql.go | head -1)
+scaffold=$(sed -n 's/.*ActionsAll = "\([^"]*\)".*/\1/p' internal/customql/customql.go | sed -n 1p)
 if [ "$scaffold" != "$lib" ]; then
 	note "internal/customql/customql.go scaffolds codeql/actions-all ${scaffold:-nothing}, but ql/actions/lib pins $lib"
 fi

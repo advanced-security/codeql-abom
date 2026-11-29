@@ -1,0 +1,43 @@
+name: 'Setup verify tools'
+description: 'Install the actionlint, golangci-lint and shellcheck make verify checks with, at the versions beside this action.'
+
+inputs:
+  tools:
+    description: 'Which to install, separated by spaces: actionlint, golangci-lint, shellcheck'
+    required: false
+    default: 'actionlint golangci-lint shellcheck'
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Setup verify tools - Install
+      shell: bash
+      env:
+        TOOLS: ${{ inputs.tools }}
+      # shellcheck is the release's own build, checked against its digest, rather than whatever
+      # version the runner image's packages carry.
+      run: |
+        # shellcheck source=/dev/null
+        . "$GITHUB_ACTION_PATH/versions"
+        for tool in $TOOLS; do
+          case "$tool" in
+            actionlint) go install "github.com/rhysd/actionlint/cmd/actionlint@$ACTIONLINT_VERSION" ;;
+            golangci-lint) go install "github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$GOLANGCI_LINT_VERSION" ;;
+            shellcheck)
+              case "$(uname -m)" in
+                x86_64) arch=x86_64 sum=$SHELLCHECK_SHA256_X86_64 ;;
+                aarch64 | arm64) arch=aarch64 sum=$SHELLCHECK_SHA256_AARCH64 ;;
+                *) echo "::error::no shellcheck release for $(uname -m)"; exit 1 ;;
+              esac
+              archive="$RUNNER_TEMP/shellcheck.tar.xz"
+              curl -fsSL -o "$archive" \
+                "https://github.com/koalaman/shellcheck/releases/download/$SHELLCHECK_VERSION/shellcheck-$SHELLCHECK_VERSION.linux.$arch.tar.xz"
+              echo "$sum  $archive" | sha256sum -c -
+              tar -xJf "$archive" -C "$RUNNER_TEMP"
+              mkdir -p "$HOME/.local/bin"
+              install "$RUNNER_TEMP/shellcheck-$SHELLCHECK_VERSION/shellcheck" "$HOME/.local/bin/shellcheck"
+              echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+              ;;
+            *) echo "::error::no verify tool is named $tool"; exit 1 ;;
+          esac
+        done

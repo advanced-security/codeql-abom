@@ -18,12 +18,12 @@ import (
 type fakeSource struct {
 	commit    string
 	notFound  bool
-	downloads int32
-	lookups   int32
+	downloads atomic.Int32
+	lookups   atomic.Int32
 }
 
 func (f *fakeSource) FindDatabase(_ context.Context, repo, lang string) (catalog.Database, error) {
-	atomic.AddInt32(&f.lookups, 1)
+	f.lookups.Add(1)
 	if f.notFound {
 		return catalog.Database{}, fmt.Errorf("%s: %w", repo, catalog.ErrNoDatabase)
 	}
@@ -31,11 +31,11 @@ func (f *fakeSource) FindDatabase(_ context.Context, repo, lang string) (catalog
 }
 
 func (f *fakeSource) DownloadDatabase(_ context.Context, _, _, destPath string) error {
-	atomic.AddInt32(&f.downloads, 1)
+	f.downloads.Add(1)
 	return writeDatabaseZip(destPath)
 }
 
-type fakeRunner struct{ runs int32 }
+type fakeRunner struct{}
 
 // writeDatabaseZip produces the minimum archive runner.Extract accepts: a database marker.
 func writeDatabaseZip(destPath string) error {
@@ -60,15 +60,13 @@ func writeDatabaseZip(destPath string) error {
 }
 
 func (f *fakeRunner) RunQuery(_ context.Context, _, _, outputPath string) error {
-	atomic.AddInt32(&f.runs, 1)
 	return os.WriteFile(outputPath, []byte("bqrs"), 0o644)
 }
 
-// fixtureDecoder substitutes the real query output, so the pipeline can be exercised without
-// the CodeQL CLI.
+// fixtureDecoder substitutes the real query output, so no CodeQL CLI is needed.
 func fixtureDecoder(t *testing.T) Decoder {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join("..", "bqrs", "testdata", "abom-edges.json"))
+	data, err := os.ReadFile(filepath.Join("..", "..", "testdata", "abom-edges.json"))
 	if err != nil {
 		t.Fatalf("reading fixture: %v", err)
 	}
@@ -107,21 +105,29 @@ func newPipeline(t *testing.T, src DatabaseSource, r QueryRunner) (*Pipeline, *s
 	}, s
 }
 
-func TestPipelineIngestsRepositories(t *testing.T) {
-	src := &fakeSource{commit: "abc123"}
-	p, s := newPipeline(t, src, &fakeRunner{})
-
-	stats, err := p.Run(context.Background(), []string{"octo-org/a", "octo-org/b"})
+func run(t *testing.T, p *Pipeline, repos ...string) work.Stats {
+	t.Helper()
+	stats, err := p.Run(context.Background(), repos)
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
-	if stats.Processed != 2 {
-		t.Errorf("Processed = %d, want 2", stats.Processed)
-	}
-	if stats.Rows != 26 {
-		t.Errorf("Rows = %d, want 26 (13 edges x 2 repositories)", stats.Rows)
+	return stats
+}
+
+func TestPipelineIngestsRepositories(t *testing.T) {
+	p, s := newPipeline(t, &fakeSource{commit: "abc123"}, &fakeRunner{})
+	var done atomic.Int32
+	p.OnEvent = func(e work.Event) {
+		if e.Kind == work.EventDone {
+			done.Add(1)
+		}
 	}
 
+	stats := run(t, p, "octo-org/a", "octo-org/b")
+
+	if stats.Processed != 2 || stats.Rows != 26 || done.Load() != 2 {
+		t.Errorf("stats %+v with %d done events, want 2 processed, 26 rows (13 edges x 2 repositories), 2 events", stats, done.Load())
+	}
 	var repos int
 	s.DB().QueryRow(`SELECT COUNT(*) FROM repository`).Scan(&repos)
 	if repos != 2 {
@@ -129,53 +135,24 @@ func TestPipelineIngestsRepositories(t *testing.T) {
 	}
 }
 
-// The whole point of reading commit metadata first: an unchanged repository must cost a
-// metadata lookup and nothing more.
-func TestUnchangedRepositoryIsNotDownloadedAgain(t *testing.T) {
-	src := &fakeSource{commit: "abc123"}
-	p, _ := newPipeline(t, src, &fakeRunner{})
-
-	if _, err := p.Run(context.Background(), []string{"octo-org/a"}); err != nil {
-		t.Fatalf("first Run: %v", err)
-	}
-	if got := atomic.LoadInt32(&src.downloads); got != 1 {
-		t.Fatalf("first run made %d downloads, want 1", got)
-	}
-
-	stats, err := p.Run(context.Background(), []string{"octo-org/a"})
-	if err != nil {
-		t.Fatalf("second Run: %v", err)
-	}
-	if stats.Skipped != 1 {
-		t.Errorf("Skipped = %d, want 1", stats.Skipped)
-	}
-	if got := atomic.LoadInt32(&src.downloads); got != 1 {
-		t.Errorf("second run downloaded again (%d total)", got)
-	}
-	if got := atomic.LoadInt32(&src.lookups); got != 2 {
-		t.Errorf("lookups = %d, want 2", got)
-	}
-}
-
-// A new commit invalidates the ledger entry and the work runs again.
-func TestNewCommitIsReprocessed(t *testing.T) {
+// An unchanged repository must cost a metadata lookup and nothing more; a new commit invalidates
+// the ledger entry and the work runs again.
+func TestUnchangedRepositoryIsNotDownloadedAgainButANewCommitIs(t *testing.T) {
 	src := &fakeSource{commit: "commit1"}
 	p, _ := newPipeline(t, src, &fakeRunner{})
 
-	if _, err := p.Run(context.Background(), []string{"octo-org/a"}); err != nil {
-		t.Fatalf("first Run: %v", err)
+	run(t, p, "octo-org/a")
+	if got := src.downloads.Load(); got != 1 {
+		t.Fatalf("first run made %d downloads, want 1", got)
+	}
+	if stats := run(t, p, "octo-org/a"); stats.Skipped != 1 || src.downloads.Load() != 1 || src.lookups.Load() != 2 {
+		t.Errorf("an unchanged repository is skipped after a lookup alone; got %+v, %d downloads, %d lookups",
+			stats, src.downloads.Load(), src.lookups.Load())
 	}
 
 	src.commit = "commit2"
-	stats, err := p.Run(context.Background(), []string{"octo-org/a"})
-	if err != nil {
-		t.Fatalf("second Run: %v", err)
-	}
-	if stats.Processed != 1 {
-		t.Errorf("Processed = %d, want 1", stats.Processed)
-	}
-	if got := atomic.LoadInt32(&src.downloads); got != 2 {
-		t.Errorf("downloads = %d, want 2", got)
+	if stats := run(t, p, "octo-org/a"); stats.Processed != 1 || src.downloads.Load() != 2 {
+		t.Errorf("a new commit is reprocessed; got %+v, %d downloads", stats, src.downloads.Load())
 	}
 }
 
@@ -184,58 +161,33 @@ func TestRepositoriesWithoutDatabaseAreSkipped(t *testing.T) {
 	src := &fakeSource{notFound: true}
 	p, _ := newPipeline(t, src, &fakeRunner{})
 
-	stats, err := p.Run(context.Background(), []string{"octo-org/a", "octo-org/b"})
-	if err != nil {
-		t.Fatalf("Run: %v", err)
-	}
-	if stats.Skipped != 2 || stats.Failed != 0 {
-		t.Errorf("Skipped = %d Failed = %d, want 2 and 0", stats.Skipped, stats.Failed)
-	}
-	if got := atomic.LoadInt32(&src.downloads); got != 0 {
-		t.Errorf("downloaded %d databases for repositories with none", got)
+	stats := run(t, p, "octo-org/a", "octo-org/b")
+
+	if stats.Skipped != 2 || stats.Failed != 0 || src.downloads.Load() != 0 {
+		t.Errorf("want 2 skipped, 0 failed, no downloads; got %+v and %d downloads", stats, src.downloads.Load())
 	}
 }
 
-// Artifacts must not accumulate across an organization.
-func TestArtifactsAreRemovedAfterIngestion(t *testing.T) {
-	src := &fakeSource{commit: "abc123"}
-	p, _ := newPipeline(t, src, &fakeRunner{})
+func TestArtifactsAreRemovedAfterIngestionUnlessKept(t *testing.T) {
+	for _, keep := range []bool{false, true} {
+		p, _ := newPipeline(t, &fakeSource{commit: "abc123"}, &fakeRunner{})
+		p.Config.KeepArtifacts = keep
 
-	if _, err := p.Run(context.Background(), []string{"octo-org/a"}); err != nil {
-		t.Fatalf("Run: %v", err)
-	}
+		run(t, p, "octo-org/a")
 
-	entries, err := os.ReadDir(p.Config.WorkDir)
-	if err != nil {
-		t.Fatalf("reading work dir: %v", err)
-	}
-	if len(entries) != 0 {
-		t.Errorf("work directory still holds %d entries", len(entries))
-	}
-}
-
-func TestKeepArtifactsRetainsWorkDirectory(t *testing.T) {
-	src := &fakeSource{commit: "abc123"}
-	p, _ := newPipeline(t, src, &fakeRunner{})
-	p.Config.KeepArtifacts = true
-
-	if _, err := p.Run(context.Background(), []string{"octo-org/a"}); err != nil {
-		t.Fatalf("Run: %v", err)
-	}
-	entries, err := os.ReadDir(p.Config.WorkDir)
-	if err != nil {
-		t.Fatalf("reading work dir: %v", err)
-	}
-	if len(entries) == 0 {
-		t.Error("KeepArtifacts did not retain the work directory")
+		entries, err := os.ReadDir(p.Config.WorkDir)
+		if err != nil {
+			t.Fatalf("reading work dir: %v", err)
+		}
+		if kept := len(entries) > 0; kept != keep {
+			t.Errorf("KeepArtifacts=%v but the work directory holds %d entries", keep, len(entries))
+		}
 	}
 }
 
 // A failed unit must be recorded as failed so the next run retries it.
 func TestFailedUnitIsRetriedOnNextRun(t *testing.T) {
-	src := &fakeSource{commit: "abc123"}
-	p, s := newPipeline(t, src, &fakeRunner{})
-
+	p, s := newPipeline(t, &fakeSource{commit: "abc123"}, &fakeRunner{})
 	var failing atomic.Bool
 	failing.Store(true)
 	good := p.Decode
@@ -246,20 +198,11 @@ func TestFailedUnitIsRetriedOnNextRun(t *testing.T) {
 		return good(ctx, b, j)
 	}
 
-	stats, err := p.Run(context.Background(), []string{"octo-org/a"})
-	if err != nil {
-		t.Fatalf("Run: %v", err)
-	}
-	if stats.Failed != 1 {
+	if stats := run(t, p, "octo-org/a"); stats.Failed != 1 {
 		t.Fatalf("Failed = %d, want 1", stats.Failed)
 	}
-
 	failing.Store(false)
-	stats, err = p.Run(context.Background(), []string{"octo-org/a"})
-	if err != nil {
-		t.Fatalf("second Run: %v", err)
-	}
-	if stats.Processed != 1 {
+	if stats := run(t, p, "octo-org/a"); stats.Processed != 1 {
 		t.Errorf("Processed = %d, want 1 after retry", stats.Processed)
 	}
 
@@ -273,27 +216,14 @@ func TestFailedUnitIsRetriedOnNextRun(t *testing.T) {
 }
 
 func TestMissingConfigIsRejected(t *testing.T) {
-	p, _ := newPipeline(t, &fakeSource{}, &fakeRunner{})
-	p.Config.WorkDir = ""
-	if _, err := p.Run(context.Background(), []string{"o/r"}); err == nil {
-		t.Error("expected an error when WorkDir is empty")
-	}
-}
-
-func TestEventsAreReported(t *testing.T) {
-	src := &fakeSource{commit: "abc123"}
-	p, _ := newPipeline(t, src, &fakeRunner{})
-
-	var done int32
-	p.OnEvent = func(e work.Event) {
-		if e.Kind == work.EventDone {
-			atomic.AddInt32(&done, 1)
+	for name, clear := range map[string]func(*Config){
+		"WorkDir":   func(c *Config) { c.WorkDir = "" },
+		"QueryPath": func(c *Config) { c.QueryPath = "" },
+	} {
+		p, _ := newPipeline(t, &fakeSource{}, &fakeRunner{})
+		clear(&p.Config)
+		if _, err := p.Run(context.Background(), []string{"o/r"}); err == nil {
+			t.Errorf("expected an error when %s is empty", name)
 		}
-	}
-	if _, err := p.Run(context.Background(), []string{"octo-org/a", "octo-org/b"}); err != nil {
-		t.Fatalf("Run: %v", err)
-	}
-	if got := atomic.LoadInt32(&done); got != 2 {
-		t.Errorf("done events = %d, want 2", got)
 	}
 }

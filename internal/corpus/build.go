@@ -43,34 +43,6 @@ func Build(o Options) error {
 	if o.Out == nil {
 		o.Out = io.Discard
 	}
-	return buildWith(o)
-}
-
-// RecordQueries runs the corpus query pack's tests with the CodeQL CLI and writes the recording.
-func RecordQueries(path string) error { return recordQueries(path) }
-
-// Omitted reads a --without list into a set.
-func Omitted(list string) map[string]bool { return omitted(list) }
-
-// Repositories lists the repositories the fixtures hold, as `owner/name`.
-func Repositories(fixtures string) ([]string, error) { return recorded(fixtures) }
-
-// omitted reads the --without list into a set.
-func omitted(list string) map[string]bool {
-	out := map[string]bool{}
-	for _, name := range strings.Split(list, ",") {
-		if name = strings.TrimSpace(name); name != "" {
-			out[name] = true
-		}
-	}
-	return out
-}
-
-func build(dbPath, fixtures, queries string, without map[string]bool) error {
-	return buildWith(Options{Database: dbPath, Fixtures: fixtures, Queries: queries, Without: without, Out: os.Stdout})
-}
-
-func buildWith(o Options) error {
 	dbPath, fixtures, queries, without := o.Database, o.Fixtures, o.Queries, o.Without
 	if err := resetCorpusDatabase(dbPath); err != nil {
 		return err
@@ -86,23 +58,13 @@ func buildWith(o Options) error {
 			return err
 		}
 	}
-
 	if store.IsPostgresTarget(dbPath) {
-		summary, err := s.Summary()
-		if err != nil {
+		if err := refuseWhenPopulated(s); err != nil {
 			return err
-		}
-		owned, err := s.OwnedScope()
-		if err != nil {
-			return err
-		}
-		if summary.Nodes != 0 || summary.Edges != 0 || summary.Findings != 0 ||
-			summary.SeedRepos != 0 || summary.UpstreamRepos != 0 || len(owned) != 0 {
-			return fmt.Errorf("refusing to replay fixtures into a populated PostgreSQL database")
 		}
 	}
 
-	repos, err := recorded(fixtures)
+	repos, err := Repositories(fixtures)
 	if err != nil {
 		return err
 	}
@@ -132,6 +94,34 @@ func buildWith(o Options) error {
 	}
 
 	return report(o.Out, s, dbPath)
+}
+
+// Omitted reads a --without list into a set.
+func Omitted(list string) map[string]bool {
+	out := map[string]bool{}
+	for _, name := range strings.Split(list, ",") {
+		if name = strings.TrimSpace(name); name != "" {
+			out[name] = true
+		}
+	}
+	return out
+}
+
+// refuseWhenPopulated stops a replay into a PostgreSQL database that already holds anything.
+func refuseWhenPopulated(s store.Backend) error {
+	summary, err := s.Summary()
+	if err != nil {
+		return err
+	}
+	owned, err := s.OwnedScope()
+	if err != nil {
+		return err
+	}
+	if summary.Nodes != 0 || summary.Edges != 0 || summary.Findings != 0 ||
+		summary.SeedRepos != 0 || summary.UpstreamRepos != 0 || len(owned) != 0 {
+		return fmt.Errorf("refusing to replay fixtures into a populated PostgreSQL database")
+	}
+	return nil
 }
 
 func resetCorpusDatabase(dbPath string) error {
@@ -374,8 +364,8 @@ func recordAdvisories(s store.Backend, path string) error {
 	return nil
 }
 
-// recorded lists the repositories the fixture directory holds, as `owner/name`.
-func recorded(fixtures string) ([]string, error) {
+// Repositories lists the repositories the fixture directory holds, as `owner/name`.
+func Repositories(fixtures string) ([]string, error) {
 	entries, err := os.ReadDir(fixtures)
 	if err != nil {
 		return nil, fmt.Errorf("reading %q: %w", fixtures, err)

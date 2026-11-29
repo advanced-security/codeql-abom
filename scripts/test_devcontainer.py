@@ -78,8 +78,7 @@ class ConfigurationTests(unittest.TestCase):
     def config(self):
         return json.loads(CONFIG.read_text())
 
-    # "Create codespace" builds only from the default location; a configuration anywhere else is
-    # reachable only through "New with options", and the button gives everyone GitHub's generic image.
+    # "Create codespace" builds only from the default location; any other gives everyone GitHub's generic image.
     def test_the_demo_is_the_repository_default_and_only_configuration(self):
         self.assertTrue(CONFIG.is_file(), "no .devcontainer/devcontainer.json; Codespaces would use its generic image")
         others = sorted(str(path.relative_to(ROOT)) for path in ROOT.glob(".devcontainer/*/devcontainer.json"))
@@ -102,8 +101,7 @@ class ConfigurationTests(unittest.TestCase):
         features = self.config().get("features", {})
         self.assertTrue(any(name.startswith("ghcr.io/devcontainers/features/github-cli:") for name in features))
 
-    # The base image lets vscode run commands as root only, and a lifecycle command cannot type a
-    # password: without its own rule, every `sudo -u abom-demo` stopped the Codespace's setup.
+    # The base image lets vscode run commands as root only, and a lifecycle command cannot type a password.
     def test_the_image_lets_the_editor_run_commands_as_the_demo_user(self):
         users = {user for path in devcontainer_files() for user in re.findall(r"sudo -u ([\w-]+)", path.read_text())}
         self.assertEqual(users, {"abom-demo"})
@@ -116,8 +114,7 @@ class ConfigurationTests(unittest.TestCase):
         self.assertEqual(config["otherPortsAttributes"]["onAutoForward"], "ignore")
         self.assertIs(config["customizations"]["vscode"]["settings"]["remote.autoForwardPorts"], False)
 
-    # A version written twice drifts: the image pinned CodeQL 2.27.1 after .codeql-version moved to
-    # 2.27.2, and every Codespace creation stopped in onCreateCommand.
+    # A version written twice drifts, and a drifted pin stops every Codespace's onCreateCommand.
     def test_codeql_and_ql_mcp_versions_are_read_from_codeql_version(self):
         for path in devcontainer_files() + INSTALLERS:
             text = path.read_text()
@@ -132,8 +129,8 @@ class ConfigurationTests(unittest.TestCase):
             pins.update(re.findall(r"@github/copilot@([\w.-]+)", path.read_text()))
         self.assertEqual(len(pins), 1, f"the Copilot CLI is pinned at {sorted(pins)}")
 
-    # Every run resolves ABOM's default findings suite, which imports codeql/actions-queries. The Demo's
-    # user cannot download once its network is confined, so with nothing installed every run was refused.
+    # Every run resolves the default findings suite, which imports codeql/actions-queries; the Demo's
+    # user cannot download it once its network is confined.
     def test_the_demo_user_has_the_packs_of_the_default_findings_suite(self):
         pack = re.search(r'const DefaultSuite = "([^":]+):', (ROOT / "internal/runner/analyze.go").read_text()).group(1)
         home = next(path.parent.relative_to(ROOT) for path in ROOT.glob("ql/**/codeql-pack.yml")
@@ -144,15 +141,14 @@ class ConfigurationTests(unittest.TestCase):
         # From the lock: the Demo's user cannot write the checkout, and install rewrites its locks.
         self.assertRegex(script, r'as_demo codeql pack ci "\$')
 
-    # A Codespace's container shares the VM's network, so the firewall's owner rule confines that
-    # user ID across the whole VM, and a system ID could belong to one of the VM's own services.
+    # The firewall's owner rule confines this user ID across the VM's shared network, so a system ID
+    # could belong to one of the VM's own services.
     def test_the_demo_user_id_is_outside_the_range_system_services_use(self):
         match = re.search(r"useradd\b[^\n]*--uid (\d+)[^\n]*\babom-demo\b", (DEVCONTAINER / "Dockerfile").read_text())
         self.assertIsNotNone(match, "abom-demo is created without a chosen user ID")
         self.assertTrue(1000 < int(match.group(1)) < 60000, f"user ID {match.group(1)}")
 
-    # The same shared network puts the VM's DNS resolver on loopback. Admitting loopback alone let
-    # the Demo's user look up any name, and the lookup leaves the VM.
+    # The VM's DNS resolver sits on loopback, so admitting loopback alone would let the Demo's user look up any name.
     def test_the_demo_user_can_look_up_no_name(self):
         confine = shell_function(DEVCONTAINER / "start-demo.sh", "confine")
         lines = confine.splitlines()
@@ -165,10 +161,8 @@ class ConfigurationTests(unittest.TestCase):
         self.assertRegex(confine, r"\btcp\b")
         self.assertIn("getent hosts", confine, "the proof never tries a lookup")
 
-    # Otherwise the Go feature builds ten tools at their latest versions and pipes golangci-lint's
-    # installer into a root shell, and the Node feature installs pnpm at its latest version with its
-    # install scripts refused: minutes of each Codespace's creation, unpinned, for tools the Demo never
-    # runs, and failures that leave a recovery container.
+    # Otherwise the Go and Node features install unpinned tools the Demo never runs, slowing creation and
+    # risking a recovery container.
     def test_the_image_installs_no_extra_tools_at_their_latest_versions(self):
         features = self.config()["features"]
         self.assertIs(features["ghcr.io/devcontainers/features/go:1"].get("installGoTools"), False)
@@ -188,8 +182,7 @@ class ConfigurationTests(unittest.TestCase):
         self.assertEqual(stage.group(1), toolchain.group(1))
         self.assertIn(f"COPY --from={stage.group(2)} /usr/local/go /usr/local/go", commands(DEVCONTAINER / "Dockerfile"))
 
-    # In a Codespace a lifecycle command that fails leaves a recovery container holding none of the
-    # tools, so one dropped connection during creation cost the whole Codespace.
+    # A failed lifecycle command leaves a recovery container holding none of the tools.
     def test_every_network_step_of_creation_is_retried(self):
         network = re.compile(r"\b(npm install|setup-packs|codeql pack|go mod download|make download|dotnet restore)\b")
         for name in ["on-create.sh", "update-content.sh"]:
@@ -203,8 +196,8 @@ class ConfigurationTests(unittest.TestCase):
                 for step in [line for line in commands(script) if re.search(r"\bcurl\b", line)]:
                     self.assertIn("--retry", step)
 
-    # make builds with the toolchain the Makefile pins, which go downloads the first time it runs. A
-    # download outside make fetched only the modules, so the build still reached the network unretried.
+    # make builds with the Makefile's pinned toolchain; a download outside make leaves the build reaching the
+    # network unretried.
     def test_the_build_downloads_nothing_that_was_not_retried(self):
         lines = commands(DEVCONTAINER / "update-content.sh")
         downloads = [i for i, line in enumerate(lines) if line == "retry make download"]
@@ -214,17 +207,14 @@ class ConfigurationTests(unittest.TestCase):
         self.assertLess(downloads[0], builds[0])
         self.assertRegex((ROOT / "Makefile").read_text(), r"(?m)^download:\n\t@?go mod download\b")
 
-    # A Codespace runs lifecycle commands in a terminal, so tools draw progress and terminal control
-    # codes into the creation log: .NET's redrew itself into 3,500 lines there, the log a recovery
-    # container leaves to read.
+    # Lifecycle commands run in a terminal, so tools write progress and control codes into the creation log.
     def test_creation_writes_no_terminal_noise_into_its_log(self):
         update = (DEVCONTAINER / "update-content.sh").read_text()
         self.assertRegex(update, r"(?m)^export MSBUILDTERMINALLOGGER=off\b")
         self.assertRegex(update, r"(?m)^export DOTNET_NOLOGO=1\b")
         # The first use of an SDK checks workloads ABOM does not use, and says so when it cannot.
         self.assertRegex(update, r"(?m)^export DOTNET_SKIP_WORKLOAD_INTEGRITY_CHECK=true\b")
-        # Each .NET process puts a terminal that has a keypad mode into it, writing ESC[?1h ESC= to its
-        # output whatever its input is; a dumb terminal has no such mode.
+        # .NET writes keypad-mode escape codes to its output on any terminal that has that mode; a dumb one has none.
         dumb = re.search(r"(?m)^export TERM=dumb$", update)
         self.assertIsNotNone(dumb, "update-content.sh does not run with a dumb terminal")
         first_dotnet = re.search(r"(?m)^[^#\n]*(\bdotnet\b|\bmake publish\b)", update)
@@ -233,8 +223,8 @@ class ConfigurationTests(unittest.TestCase):
         for step in [line for line in commands(DEVCONTAINER / "on-create.sh") if "npm install" in line]:
             self.assertIn("--no-progress", step)
 
-    # A prebuild runs these before any user or Codespace exists: whatever they read from one would be
-    # absent there, or worse, the prebuild's own, baked into every Codespace made from it.
+    # A prebuild runs before any user or Codespace exists, so a step reading one would bake the prebuild's own
+    # into every Codespace made from it.
     def test_prebuild_steps_need_nothing_only_a_codespace_has(self):
         codespace_only = re.compile(r"CODESPACE_NAME|GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN|GITHUB_TOKEN|GH_TOKEN|"
                                     r"GITHUB_USER|copilot-login|gh auth")
@@ -246,23 +236,21 @@ class ConfigurationTests(unittest.TestCase):
     def test_each_start_gives_the_demo_an_existing_sign_in(self):
         self.assertIn("copilot-login.sh\" --if-signed-in", (DEVCONTAINER / "start-demo.sh").read_text())
 
-    # A session spends its user's AI credits, and one nobody limited spends them until its time limit
-    # runs out. Whoever opens a Codespace may never have read about either.
+    # A session nobody limited spends its user's AI credits until its time limit runs out.
     def test_a_codespace_demo_limits_what_one_session_may_spend(self):
         default = re.search(r"(?m)^credits=\$\{ABOM_DEMO_CREDITS:-(\d+)\}$", (DEVCONTAINER / "start-demo.sh").read_text())
         self.assertIsNotNone(default, "the start no longer reads ABOM_DEMO_CREDITS with a default")
         # Copilot refuses a limit below 30 AI credits, so a lower default would refuse every session.
         self.assertGreaterEqual(int(default.group(1)), 30)
 
-    # ABOM's default model is offered on some Copilot plans only, and on any other every session fails
-    # as it starts, in a Codespace whose user may be on any plan.
+    # ABOM's default model is offered on some Copilot plans only; on any other every session fails as it starts.
     def test_a_codespace_demo_runs_the_model_it_is_told_to(self):
         script = (DEVCONTAINER / "start-demo.sh").read_text()
         self.assertRegex(script, r"(?m)^model=\$\{ABOM_DEMO_MODEL:-\}$")
         self.assertRegex(script, r'--authoring-model "\$model"')
 
-    # The Demo's user reads what the start writes, such as the egress proxy's certificate. In a
-    # Codespace it could not, so whoever starts the script must not decide that through their umask.
+    # The Demo's user reads what the start writes, such as the egress proxy's certificate, so the umask of
+    # whoever starts the script must not decide that.
     def test_what_the_start_writes_is_readable_by_the_demo_user_whoever_starts_it(self):
         lines = (DEVCONTAINER / "start-demo.sh").read_text().splitlines()
         umask = [i for i, line in enumerate(lines) if line.strip() == "umask 022"]
@@ -274,8 +262,7 @@ class ConfigurationTests(unittest.TestCase):
         # A default ACL on the directory decides a new file's mode instead of the umask.
         self.assertRegex("\n".join(lines), r'chmod 0644 "\$ca"', "the certificate's mode is left to inheritance")
 
-    # demo serve refuses to start over a certificate its user cannot read, so a fault on the authoring
-    # path took the whole Demo down rather than leaving authoring off.
+    # demo serve refuses to start over a certificate its user cannot read, which would take the whole Demo down.
     def test_authoring_is_offered_only_once_the_demo_user_reads_the_certificate(self):
         script = (DEVCONTAINER / "start-demo.sh").read_text()
         self.assertRegex(script, r"readable_by_demo\(\) \{[^}]*\bas_demo\b[^}]*CERTIFICATE[^}]*\}")
@@ -287,8 +274,7 @@ class ConfigurationTests(unittest.TestCase):
         self.assertTrue(offers)
         self.assertLess(checks[0], offers[0])
 
-    # demo serve that refuses its arguments exits at once, and the start still waited out its 30
-    # seconds before saying so.
+    # A demo serve that refuses its arguments exits at once; the start must say so, not wait out its 30 seconds.
     def test_a_demo_that_exits_is_reported_as_soon_as_it_exits(self):
         script = (DEVCONTAINER / "start-demo.sh").read_text()
         wait = re.search(r"(?ms)^for _ in \$\(seq 1 30\); do\n(.*?)^done$", script)
@@ -320,9 +306,8 @@ class CopilotLoginTests(unittest.TestCase):
         self.tmp_at_save = base / "tmp-at-save.txt"
         tools = base / "bin"
         tools.mkdir()
-        # gh as it behaves: an exported token answers before a stored login, and login refuses
-        # while GITHUB_TOKEN is exported, which is how a Codespace starts. Its device flow says what
-        # gh 2.102.0 says on Linux, where it tries a clipboard unless told not to, then waits.
+        # gh as it behaves: an exported token answers before a stored login, and login refuses while
+        # GITHUB_TOKEN is exported, which is how a Codespace starts.
         self.tool(tools / "gh", f"""#!/bin/sh
 printf '%s|GITHUB_TOKEN=%s|GH_TOKEN=%s|PROMPTS=%s\\n' "$*" "${{GITHUB_TOKEN-unset}}" \\
     "${{GH_TOKEN-unset}}" "${{GH_PROMPT_DISABLED-unset}}" >> '{self.calls}'
@@ -350,8 +335,7 @@ case "$1 $2" in
 esac
 exit 2
 """)
-        # The browser a VS Code terminal names in $BROWSER: in a Codespace it opens the page in the
-        # browser running the Codespace.
+        # The browser a VS Code terminal names in $BROWSER.
         self.browser = tools / "browser"
         self.tool(self.browser, f"""#!/bin/sh
 printf '%s\\n' "$*" >> '{self.opened}'
@@ -395,8 +379,7 @@ exec "$@"
     def pages_opened(self):
         return self.opened.read_text().splitlines() if self.opened.exists() else []
 
-    # Copying a page address and a code out of a terminal was the whole sign-in, and the address was
-    # the half a terminal can open itself.
+    # The terminal opens the sign-in page itself; only the code is shown to copy.
     def test_without_a_sign_in_it_shows_the_code_then_opens_the_sign_in_page_in_the_terminals_browser(self):
         self.environment["BROWSER"] = str(self.browser)
         result = self.login(stdin="\n")
@@ -413,8 +396,7 @@ exec "$@"
         self.assertIn("C649-B33F", result.stdout)
         self.assertEqual(self.pages_opened(), [])
 
-    # gh 2.102.0 copies the code to a clipboard by default, and a Codespace has none that reaches the
-    # browser, so every sign-in began with a failure and advice to install one.
+    # gh copies the code to a clipboard by default, and a Codespace has none that reaches the browser.
     def test_a_sign_in_mentions_no_clipboard(self):
         self.environment["BROWSER"] = str(self.browser)
         result = self.login(stdin="\n")
@@ -436,9 +418,7 @@ exec "$@"
         self.assertEqual(self.saved(), "gho_signedin")
         self.assertEqual(self.tmp_at_save.read_text().split(), [])
 
-    # Ctrl-C and a closed terminal reach every process in the terminal's group, but a script's
-    # background command ignores Ctrl-C, so only the sign-in can stop gh, which would otherwise wait
-    # until its code expires.
+    # A script's background command ignores Ctrl-C, so only the sign-in can stop gh before its code expires.
     def test_an_interrupted_sign_in_stops_gh_and_leaves_nothing_behind(self):
         self.hold.touch()
         for interruption in (signal.SIGINT, signal.SIGHUP, signal.SIGTERM):
@@ -585,8 +565,8 @@ esac
                               env=dict(self.environment, FORWARDED_ANSWER=forwarded_answer, **environment),
                               capture_output=True, text=True, timeout=30, check=False)
 
-    # The Ports panel is one more thing to find; the terminal can print the address itself. Codespaces
-    # masks the Codespace's name in some output, so the line names the port's panel entry as well.
+    # The terminal prints the address itself; Codespaces masks the name in some output, so the line names the
+    # Ports panel entry too.
     def test_in_a_codespace_it_names_the_address_to_open(self):
         result = self.status("200")
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -595,7 +575,7 @@ esac
         self.assertIn("https://fluffy-space-8099.app.github.dev/", address[0])
         self.assertIn("Ports panel", address[0])
 
-    # "See serve.log" sent people to read a file for one line: the reason the Demo stopped.
+    # The status shows the reason the Demo stopped, not a pointer to the log.
     def test_a_demo_that_is_not_answering_shows_why_from_its_log(self):
         (self.logs / "serve.log").write_text("serve: listening\ndemo serve: egress-ca.pem holds no certificate\n")
         result = self.status("200", DEMO_DOWN="1")
@@ -604,8 +584,8 @@ esac
         self.assertIn("demo serve: egress-ca.pem holds no certificate", result.stdout)
         self.assertNotIn("serve: listening", result.stdout)
 
-    # The Demo admits loopback and the one forwarded address it was started with. Started where the
-    # environment named none, it refuses every request the browser makes.
+    # The Demo admits loopback and the one forwarded address it was started with; started without one, it
+    # refuses every request the browser makes.
     def test_a_demo_that_refuses_its_forwarded_address_says_how_to_restart_it(self):
         result = self.status("403")
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -629,8 +609,7 @@ esac
 class PostStartTests(unittest.TestCase):
     """post-start.sh, which each start of a Codespace runs."""
 
-    # A postStartCommand that fails makes Codespaces skip postAttachCommand, so the status that says
-    # what went wrong and what to run never reached whoever was waiting for the Demo.
+    # A failing postStartCommand makes Codespaces skip postAttachCommand, which carries the status saying what to run.
     def test_a_demo_that_fails_to_start_does_not_fail_the_codespace_start(self):
         scratch = tempfile.TemporaryDirectory()
         self.addCleanup(scratch.cleanup)

@@ -23,8 +23,8 @@ flowchart LR
 | CodeQL | The version in [.codeql-version](../../.codeql-version), on `PATH`. See [install CodeQL](#install-codeql). |
 | Graphviz | [Graphviz](https://graphviz.org/download/), with `dot` on `PATH`: `brew install graphviz` or `apt-get install graphviz`. Every details page draws its figure with it, and the Explorer's stable layout uses it. `serve` refuses to start without it and names the version it found. On Ubuntu 26.04 and later, `make test` also needs the separately packaged neato layout plugin; run [setup-graphviz.sh](../../scripts/setup-graphviz.sh) as CI does, or install the available `libgvplugin-neato-layout*` package for your release. |
 
-These are the only requirements for serving and analyzing. Node, Playwright and golangci-lint are
-development tools. AI authoring and explicit lock verification have
+These are the only requirements for serving and analyzing. Node, Playwright, golangci-lint,
+actionlint and shellcheck are development tools. AI authoring and explicit lock verification have
 [optional dependencies](configuration.md#optional-features). Native platform qualification is still
 pending, so this is not a promise that every Linux distribution or macOS version works.
 
@@ -101,9 +101,8 @@ Run these under the same operating-system account that will run ABOM, **before**
 server reads its GitHub token once, at startup. Organization SSO and repository access still have
 to authorize the reads your deployment needs.
 
-Then confirm Git can read a private repository in your organization without asking for anything.
-ABOM's clones never prompt, and a repository it cannot fetch is recorded as unavailable and waits
-there until you retry it:
+Then confirm Git can read a private repository in your organization without asking for anything;
+a repository ABOM's clones cannot fetch is recorded as unavailable and waits there until you retry it:
 
 ```bash
 GIT_TERMINAL_PROMPT=0 GIT_ASKPASS= git ls-remote https://github.com/YOUR_ORG/PRIVATE_REPOSITORY.git HEAD

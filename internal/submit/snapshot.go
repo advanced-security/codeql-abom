@@ -5,6 +5,8 @@
 package submit
 
 import (
+	"cmp"
+
 	"github.com/advanced-security/codeql-abom/internal/normalize"
 	"github.com/advanced-security/codeql-abom/internal/store"
 )
@@ -69,27 +71,14 @@ type Resolved struct {
 }
 
 // Build projects a closure into a snapshot carrying only the dependencies GitHub cannot derive.
-//
-// A closure with nothing transitive yields no manifests, which is not a no-op: an empty manifests
-// object releases a path ABOM previously claimed back to GitHub's static analysis. That is the
-// only mechanism that does so — an empty `resolved` inside a manifest removes the packages but
-// keeps the path owned, leaving it permanently blank.
+// Nothing transitive yields no manifests, which releases the path back to GitHub; an empty
+// `resolved` would keep it owned and blank.
 func Build(m Metadata, closure []store.ClosureEntry) Snapshot {
-	version := m.DetectorVersion
-	if version == "" {
-		version = "0.0.0"
-	}
-	jobID := m.JobID
-	if jobID == "" {
-		jobID = m.SHA
-	}
-
 	snap := Snapshot{
-		Version:   0,
-		Job:       Job{Correlator: Correlator, ID: jobID},
+		Job:       Job{Correlator: Correlator, ID: cmp.Or(m.JobID, m.SHA)},
 		SHA:       m.SHA,
 		Ref:       m.Ref,
-		Detector:  Detector{Name: DetectorName, Version: version, URL: DetectorURL},
+		Detector:  Detector{Name: DetectorName, Version: cmp.Or(m.DetectorVersion, "0.0.0"), URL: DetectorURL},
 		Scanned:   m.ScannedAt,
 		Manifests: map[string]Manifest{},
 	}
@@ -99,9 +88,8 @@ func Build(m Metadata, closure []store.ClosureEntry) Snapshot {
 		if e.Relationship != "indirect" {
 			continue
 		}
-		// What runs: the commit a lock selects over the tag the workflow wrote, and the verified
-		// version of either when there is one. GitHub matches advisories on semantic versions and
-		// never on commits, so a pinned reference is unalertable until it can be named.
+		// Submit what runs, named by a verified version when there is one: GitHub matches
+		// advisories on semantic versions, never commits.
 		ref := e.Ref
 		if e.LockedCommit != "" {
 			ref = e.LockedCommit

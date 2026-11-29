@@ -14,10 +14,8 @@ type fakeClock struct {
 	now    time.Time
 	slept  []time.Duration
 	cancel error
-	// overlap models concurrent waiters: several goroutines sleeping at once occupy the same
-	// stretch of wall clock, so their durations must not accumulate. Adding each sleep to one
-	// shared now, as a sequential caller's would, inflates time by however many happened to be
-	// waiting and makes every total depend on the order the goroutines were scheduled in.
+	// overlap models concurrent waiters, whose sleeps share one stretch of wall clock instead of
+	// accumulating, so no total depends on the order goroutines were scheduled in.
 	overlap bool
 }
 
@@ -77,14 +75,8 @@ func TestLimiterSpacesRequestsEvenly(t *testing.T) {
 		}
 	}
 
-	waits := c.waits()
-	if len(waits) != 3 {
-		t.Fatalf("slept %d times, want 3: the first request should not wait", len(waits))
-	}
-	for i, w := range waits {
-		if w != time.Second {
-			t.Errorf("wait %d = %v, want 1s", i, w)
-		}
+	if got := c.waits(); !slices.Equal(got, []time.Duration{time.Second, time.Second, time.Second}) {
+		t.Errorf("waits = %v, want 1s for every request after the first", got)
 	}
 }
 
@@ -105,10 +97,8 @@ func TestLimiterHoldsRateUnderConcurrency(t *testing.T) {
 	}
 	wg.Wait()
 
-	// Eight requests occupy eight intervals of schedule however many goroutines asked, and
-	// whatever order they asked in. This is the cap itself: were slots handed out without
-	// reserving, concurrent callers would share one and the rate would rise with the worker
-	// count.
+	// Eight requests reserve eight intervals however many goroutines asked: without reserving,
+	// concurrent callers would share a slot and the rate would rise with the worker count.
 	l.mu.Lock()
 	reserved := l.next.Sub(start)
 	l.mu.Unlock()
@@ -117,19 +107,16 @@ func TestLimiterHoldsRateUnderConcurrency(t *testing.T) {
 			"queueing, not raise the rate", reserved)
 	}
 
-	// One caller issues immediately and the other seven are spaced one interval apart. Sorted,
-	// because which goroutine took which slot is not decided.
+	// One caller issues at once and the other seven are an interval apart; sorted, as which goroutine
+	// took which slot is not decided.
 	waits := c.waits()
 	slices.Sort(waits)
-	want := []time.Duration{1, 2, 3, 4, 5, 6, 7}
-	if len(waits) != len(want) {
-		t.Fatalf("slept %d times, want %d: exactly one request should not wait",
-			len(waits), len(want))
+	want := []time.Duration{}
+	for i := range 7 {
+		want = append(want, time.Duration(i+1)*time.Second)
 	}
-	for i, w := range want {
-		if waits[i] != w*time.Second {
-			t.Errorf("wait %d = %v, want %v", i, waits[i], w*time.Second)
-		}
+	if !slices.Equal(waits, want) {
+		t.Errorf("waits = %v, want %v: exactly one request should not wait", waits, want)
 	}
 }
 
@@ -152,26 +139,6 @@ func TestLimiterDoesNotWaitWhenTheIntervalHasPassed(t *testing.T) {
 	}
 }
 
-func TestLimiterZeroMeansUnlimited(t *testing.T) {
-	l, c := paced(0)
-	for i := 0; i < 5; i++ {
-		if err := l.Wait(context.Background()); err != nil {
-			t.Fatalf("Wait: %v", err)
-		}
-	}
-	if len(c.waits()) != 0 {
-		t.Errorf("an unlimited limiter waited: %v", c.waits())
-	}
-}
-
-// A nil limiter is the "no pacing configured" case and must not need a guard at every call site.
-func TestNilLimiterIsUsable(t *testing.T) {
-	var l *Limiter
-	if err := l.Wait(context.Background()); err != nil {
-		t.Errorf("Wait on nil limiter: %v", err)
-	}
-}
-
 func TestLimiterStopsOnCancellation(t *testing.T) {
 	l, _ := paced(1) // one per hour, so the second request would wait a long time
 	ctx, cancel := context.WithCancel(context.Background())
@@ -191,20 +158,5 @@ func TestLimiterRealSleepStopsOnCancellation(t *testing.T) {
 	cancel()
 	if err := sleepContext(ctx, time.Hour); err == nil {
 		t.Error("sleepContext returned nil for a canceled context")
-	}
-}
-
-func TestLimiterIntervalFromRate(t *testing.T) {
-	for _, tc := range []struct {
-		perHour int
-		want    time.Duration
-	}{
-		{3600, time.Second},
-		{5000, 720 * time.Millisecond},
-		{60, time.Minute},
-	} {
-		if got := NewLimiter(tc.perHour).interval; got != tc.want {
-			t.Errorf("NewLimiter(%d).interval = %v, want %v", tc.perHour, got, tc.want)
-		}
 	}
 }

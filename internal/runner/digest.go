@@ -23,15 +23,10 @@ var digestedExtensions = map[string]bool{
 	".ql": true, ".qll": true, ".qls": true, ".yml": true, ".yaml": true,
 }
 
-// PackDigest is the content identity of a CodeQL pack.
-//
-// A pack version cannot serve as one here: ours track the CodeQL CLI, so editing a query leaves
-// the version alone, and upstream versions are only immutable by convention that nothing in the
-// lock file lets us verify. Hashing the directory settles both with one rule.
-//
-// Whole-pack rather than per-query: resolving transitive imports to hash only what a query
-// actually reaches would be more precise and much more code. This over-invalidates — editing one
-// library re-runs every query in the pack — which is sound and cheap.
+// PackDigest is the content identity of a CodeQL pack. A pack version cannot serve: ours track the
+// CLI, and upstream immutability is a convention the lock file cannot verify. It hashes the whole
+// pack rather than what a query reaches, which over-invalidates (one library edit re-runs every
+// query in the pack) but is sound and cheap.
 func PackDigest(dir string) (string, error) {
 	info, err := os.Stat(dir)
 	if err != nil {

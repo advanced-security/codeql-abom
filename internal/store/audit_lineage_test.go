@@ -1,22 +1,33 @@
 package store
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
 
-func TestRunAuditUsesRecordedVersionsAndDeduplicatesOverlappingRelations(t *testing.T) {
-	s := newTestStore(t)
-	run := startedRun(t, s)
+// unversionedEventOnTheRunsQuery files a request for the query a run ran, a session on it, and one
+// pre-tool-use event that names the query but no version of it.
+func unversionedEventOnTheRunsQuery(t *testing.T, s *Store) (request, session int64, event AuthoringEvent) {
+	t.Helper()
 	request, err := s.SaveQueryRequest(QueryRequest{Description: "d", Compliant: "c", NonCompliant: "n", RequestedBy: "operator", QueryID: "actions/unpinned-tag", TargetSource: TargetOperator})
 	if err != nil {
 		t.Fatal(err)
 	}
-	session, err := s.StartAuthoringSession(request, "operator", "test")
+	session, err = s.StartAuthoringSession(request, "operator", "test")
 	if err != nil {
 		t.Fatal(err)
 	}
-	event := AuthoringEvent{SessionID: session, At: "2026-10-01T00:00:00Z", Hook: "pre-tool-use", Tool: "view", Decision: "allowed", QueryID: "actions/unpinned-tag"}
+	event = AuthoringEvent{SessionID: session, At: "2026-10-01T00:00:00Z", Hook: "pre-tool-use", Tool: "view", Decision: "allowed", QueryID: "actions/unpinned-tag"}
 	if _, err := s.RecordAuthoringEvent(event); err != nil {
 		t.Fatal(err)
 	}
+	return request, session, event
+}
+
+func TestRunAuditUsesRecordedVersions(t *testing.T) {
+	s := newTestStore(t)
+	run := startedRun(t, s)
+	_, _, event := unversionedEventOnTheRunsQuery(t, s)
 	page, err := s.AuditEvents(AuditFilter{Run: run})
 	if err != nil || page.Total != 0 {
 		t.Fatalf("same query inferred provenance: %+v %v", page, err)
@@ -28,6 +39,16 @@ func TestRunAuditUsesRecordedVersionsAndDeduplicatesOverlappingRelations(t *test
 	page, err = s.AuditEvents(AuditFilter{Run: run})
 	if err != nil || page.Total != 2 {
 		t.Fatalf("explicit version lost: %+v %v", page, err)
+	}
+}
+
+func TestRunAuditDeduplicatesOverlappingRelations(t *testing.T) {
+	s := newTestStore(t)
+	run := startedRun(t, s)
+	request, session, event := unversionedEventOnTheRunsQuery(t, s)
+	event.QueryVersion = "u1"
+	if _, err := s.RecordAuthoringEvent(event); err != nil {
+		t.Fatal(err)
 	}
 	draftSession, err := s.StartDraftSession(run, "actions/unpinned-tag", "operator", "test")
 	if err != nil {
@@ -50,7 +71,7 @@ func TestRunAuditUsesRecordedVersionsAndDeduplicatesOverlappingRelations(t *test
 	if _, err := s.RecordAuthoringEvent(event); err != nil {
 		t.Fatal(err)
 	}
-	page, err = s.AuditEvents(AuditFilter{Run: run})
+	page, err := s.AuditEvents(AuditFilter{Run: run})
 	if err != nil || page.Total != 3 {
 		t.Fatalf("overlap duplicated events: %+v %v", page, err)
 	}
@@ -58,13 +79,9 @@ func TestRunAuditUsesRecordedVersionsAndDeduplicatesOverlappingRelations(t *test
 	if err != nil {
 		t.Fatal(err)
 	}
-	found := false
-	for _, r := range meta.Relations {
-		if r.Kind == "request filed using draft" && r.RequestID == filed && r.DraftID == draft {
-			found = true
-		}
-	}
-	if !found {
+	if !slices.ContainsFunc(meta.Relations, func(r AuditRelation) bool {
+		return r.Kind == "request filed using draft" && r.RequestID == filed && r.DraftID == draft
+	}) {
 		t.Fatalf("draft relation missing: %+v", meta.Relations)
 	}
 	scoped, err := s.AuditSessions(request, run)

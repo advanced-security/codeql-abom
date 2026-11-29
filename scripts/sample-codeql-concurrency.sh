@@ -10,6 +10,7 @@ pattern='database create|database analyze|query run'
 max=0
 peak=""
 for ((i = 0; i < seconds; i++)); do
+	# shellcheck disable=SC2009 # pgrep names no parent, and the parent is how a chain is counted once
 	all=$(ps -eo pid,ppid,args= |
 		grep -E "codeql.*($pattern)" |
 		grep -v -e 'grep -E' -e 'codeql-abom')

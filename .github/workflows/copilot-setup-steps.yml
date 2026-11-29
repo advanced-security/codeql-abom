@@ -17,6 +17,7 @@ on:
     paths:
       - '.codeql-version'
       - '.github/actions/setup-codeql/action.yml'
+      - '.github/actions/install-gh-actions-lock/action.yml'
       - '.github/workflows/copilot-setup-steps.yml'
       - '.golangci.yml'
       - '.node-version'
@@ -37,6 +38,7 @@ on:
     paths:
       - '.codeql-version'
       - '.github/actions/setup-codeql/action.yml'
+      - '.github/actions/install-gh-actions-lock/action.yml'
       - '.github/workflows/copilot-setup-steps.yml'
       - '.golangci.yml'
       - '.node-version'
@@ -95,27 +97,15 @@ jobs:
       - name: Copilot Setup - Setup CodeQL
         uses: $/.github/actions/setup-codeql
 
-      # `make lint` is part of `make verify`, and reports a missing linter as a failure rather
-      # than skipping it, so the agent needs it present.
-      - name: Copilot Setup - Install golangci-lint
-        run: go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.11.4
+      # `make lint`, `make workflows` and `make shellcheck` are part of `make verify`, and report a
+      # missing linter as a failure rather than skipping it, so the agent needs each present.
+      - name: Copilot Setup - Install the linters
+        uses: $/.github/actions/setup-verify-tools
 
-      # `make pins` reports what `.github/workflows/actions.lock` accounts for. Not part of
-      # `make verify`, so this is here for an agent that runs it deliberately. Built from the same
-      # commit the self audit builds, so the agent and CI read the lockfile with the same tool --
-      # a commit and not a tag, because `--pin` takes only a tag for a binary extension and a tag
-      # can be moved under a step that holds a token.
+      # `make pins` reports what `.github/workflows/actions.lock` accounts for, and `make verify`
+      # runs it, so an agent needs the tool before it can verify anything.
       - name: Copilot Setup - Install gh actions-lock
-        env:
-          GH_TOKEN: ${{ github.token }}
-          # v0.1.6
-          ACTIONS_LOCK_COMMIT: 047fddf38163b304f1e6ef5649f5ac1646edc6a3
-        run: |
-          git clone --no-checkout https://github.com/github/gh-actions-lock \
-            "$RUNNER_TEMP/gh-actions-lock"
-          git -C "$RUNNER_TEMP/gh-actions-lock" checkout --detach "$ACTIONS_LOCK_COMMIT"
-          go build -C "$RUNNER_TEMP/gh-actions-lock" -o gh-actions-lock ./cmd/gh-actions-lock
-          cd "$RUNNER_TEMP/gh-actions-lock" && gh extension install .
+        uses: $/.github/actions/install-gh-actions-lock
 
       - name: Copilot Setup - Warm the Go build and module cache
         run: |
@@ -156,6 +146,8 @@ jobs:
           echo "dotnet:        $(dotnet --version)"
           echo "codeql:        $(codeql version --format=terse)"
           echo "golangci-lint: $(golangci-lint --version)"
+          echo "actionlint:    $(actionlint -version | sed -n 1p)"
+          echo "shellcheck:    $(shellcheck --version | sed -n 2p)"
           echo "graphviz:      $(dot -V 2>&1)"
           echo "docker:        $(docker version --format '{{.Server.Version}}')"
           echo "actions-lock:  $(gh extension list | awk '/actions-lock/ {print $4}')"
@@ -175,4 +167,4 @@ jobs:
 
           test -d ~/.cache/ms-playwright \
             || { echo "no browser; make e2e would download one"; exit 1; }
-          echo "browsers:      $(ls ~/.cache/ms-playwright | tr '\n' ' ')"
+          echo "browsers:      $(find ~/.cache/ms-playwright -mindepth 1 -maxdepth 1 -exec basename {} \; | sort | tr '\n' ' ')"

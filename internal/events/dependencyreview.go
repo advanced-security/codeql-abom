@@ -26,11 +26,8 @@ type review struct {
 }
 
 // reviewDependencies compares the commit a row was analyzed at with the one the probe found, once
-// per pair in a delivery.
-//
-// Only a move it names counts. Dependency review reads workflows and not a composite action's
-// action.yml, so a comparison that names nothing is no evidence that nothing moved, and a push it
-// says nothing about waits with the others rather than behind them.
+// per pair in a delivery. Only a move it names counts: dependency review does not read a composite
+// action's action.yml, so a comparison that names nothing is no evidence that nothing moved.
 func (p *Processor) reviewDependencies(
 	ctx context.Context, repository, base, head string, reviewed map[string]review,
 ) (review, error) {

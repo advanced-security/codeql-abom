@@ -86,6 +86,15 @@ func ownedStore(t *testing.T, repositories ...string) *store.Store {
 	return s
 }
 
+// crawled records that the crawl analyzed the repository, so it has Actions code to enable.
+func crawled(t *testing.T, s *store.Store, repository string) {
+	t.Helper()
+	if _, err := s.DB().Exec(`INSERT INTO abom_frontier (node_key, ref, depth, status, enqueued_at)
+	                           VALUES (?, '', 0, 'done', '2026-10-05T00:00:00Z')`, repository); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func classOf(t *testing.T, s *store.Store, repository string) store.SetupClass {
 	t.Helper()
 	classes, err := s.SetupClasses(repository)
@@ -96,6 +105,17 @@ func classOf(t *testing.T, s *store.Store, repository string) store.SetupClass {
 }
 
 var readAt = time.Date(2026, 10, 5, 12, 0, 0, 0, time.UTC)
+
+func newReader(s *store.Store, f Catalog) Reader {
+	return Reader{Store: s, Catalog: f, Now: func() time.Time { return readAt }}
+}
+
+func read(t *testing.T, r Reader, repository string) {
+	t.Helper()
+	if err := r.Read(context.Background(), repository); err != nil {
+		t.Fatalf("Read(%s): %v", repository, err)
+	}
+}
 
 func TestAReadingRecordsSetupDatabaseAndWhoRunsTheAnalyses(t *testing.T) {
 	s := ownedStore(t, "octo/app")

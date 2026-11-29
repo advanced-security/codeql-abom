@@ -67,6 +67,12 @@ func TestAKeyFileOthersCanReadIsRefusedAtLoad(t *testing.T) {
 	}
 
 	_ = os.Chmod(KeyFile(dir), 0o600)
+	aGroupReadableWebhookSecretIsRefused(t, dir)
+}
+
+// aGroupReadableWebhookSecretIsRefused chmods the secret open, expects the refusal, then restores it and expects the secret.
+func aGroupReadableWebhookSecretIsRefused(t *testing.T, dir string) {
+	t.Helper()
 	if err := os.Chmod(WebhookSecretFile(dir), 0o640); err != nil {
 		t.Fatal(err)
 	}

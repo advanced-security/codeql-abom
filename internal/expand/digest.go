@@ -46,14 +46,10 @@ type contentEntry struct {
 }
 
 // CheckoutDigest is the content identity of a checkout, which is what a CodeQL database is built
-// from. Two checkouts sharing a digest cannot produce different results, because the extractor
-// reads nothing else and the evaluator is deterministic.
-//
-// Each file is named by the id git gives its bytes, so ListingDigest can compute the same value
-// from a commit's tree listing without fetching it. Both go through pathFilter and contentDigest:
-// a second statement of which paths count would let the readers drift, with the drift visible
-// only as a skipped analysis. `.git` is excluded with every other dot-directory but `.github`,
-// because it differs between two clones of one commit and would make every digest unique.
+// from. Each file is named by the id git gives its bytes, so ListingDigest computes the same value
+// from a tree listing without fetching it; both share pathFilter and contentDigest so the readers
+// cannot drift. `.git` is excluded with every dot-directory but `.github`: it differs between two
+// clones of one commit and would make every digest unique.
 func CheckoutDigest(dir string, patterns []string) (string, error) {
 	entries, outside, err := checkoutEntries(dir, parseFilter(patterns))
 	if err != nil {

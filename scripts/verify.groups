@@ -1,0 +1,7 @@
+# What `make verify` runs: groups side by side, each a name and the make targets it runs in turn, the
+# longest first. scripts/check-changed.py chooses among these targets for `make check`.
+interface:ui,ui-test,e2e
+go:test-sqlite
+postgres:test-postgres
+ql:ql
+checks:check-corrupt,check-versions,check-release-version,pins,workflows,shellcheck,fmt,vet,lint,script-test,js,style

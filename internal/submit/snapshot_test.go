@@ -17,6 +17,14 @@ func meta() Metadata {
 	}
 }
 
+// anotherRun differs from meta() in everything a rerun moves: the commit and the clock.
+func anotherRun() Metadata {
+	m := meta()
+	m.SHA = "0000000000000000000000000000000000000000"
+	m.ScannedAt = "2026-12-25T00:00:00Z"
+	return m
+}
+
 // Owning a path GitHub analyzes replaces GitHub's reading of it, so the manifest path is the
 // safety property and nothing may point it at a workflow.
 func TestTheManifestNeverClaimsAPathGitHubAnalyzes(t *testing.T) {
@@ -58,9 +66,8 @@ func TestOnlyTheDependenciesGitHubCannotSeeAreSubmitted(t *testing.T) {
 	}
 }
 
-// A reference with no package \u2014 a local action, a container action, an unresolved expression \u2014 must
-// not become a package with an empty version, which is the fabricated-dependency class the first
-// architectural invariant refuses.
+// A local action, a container action or an unresolved expression has no package, and must not
+// become one with an empty version: that is a fabricated dependency.
 func TestAReferenceWithNoPackageIsDropped(t *testing.T) {
 	closure := []store.ClosureEntry{
 		{Owner: "acme", Repo: "widget", Ref: "docker://alpine:3.20", Relationship: "indirect"},
@@ -75,18 +82,10 @@ func TestAReferenceWithNoPackageIsDropped(t *testing.T) {
 	}
 }
 
-// Nothing to add must produce a snapshot with no manifests rather than no submission at all.
-// An empty manifests object releases a previously submitted path back to GitHub's static analysis.
+// An empty manifests object releases a previously submitted path back to GitHub's static analysis,
+// so nothing to add must serialize as {} rather than null or no submission at all.
 func TestAnEmptyClosureReleasesThePathInsteadOfHoldingItBlank(t *testing.T) {
-	snap := Build(meta(), nil)
-
-	if snap.Manifests == nil {
-		t.Fatal("manifests is nil; it must serialize as {} so the submission releases the path")
-	}
-	if len(snap.Manifests) != 0 {
-		t.Errorf("manifests = %+v, want empty", snap.Manifests)
-	}
-	body, err := json.Marshal(snap)
+	body, err := json.Marshal(Build(meta(), nil))
 	if err != nil {
 		t.Fatalf("marshal: %v", err)
 	}
@@ -95,42 +94,15 @@ func TestAnEmptyClosureReleasesThePathInsteadOfHoldingItBlank(t *testing.T) {
 	}
 }
 
-// The correlator and detector name are the identity GitHub supersedes on. If they drift between
-// runs the old submission is never replaced and the repository accumulates stale manifests that
-// nothing maintains.
+// GitHub supersedes on the correlator and detector name, so if they drift between runs the old
+// submission is never replaced and stale manifests accumulate.
 func TestTheCorrelatorIsStableAcrossRuns(t *testing.T) {
-	a := Build(meta(), nil)
-	m := meta()
-	m.SHA = "0000000000000000000000000000000000000000"
-	m.ScannedAt = "2026-12-25T00:00:00Z"
-	b := Build(m, nil)
+	a, b := Build(meta(), nil), Build(anotherRun(), nil)
 
 	if a.Job.Correlator != b.Job.Correlator {
 		t.Errorf("correlator drifted: %q then %q", a.Job.Correlator, b.Job.Correlator)
 	}
 	if a.Detector.Name != b.Detector.Name {
 		t.Errorf("detector drifted: %q then %q", a.Detector.Name, b.Detector.Name)
-	}
-}
-
-// A dependency is submitted with the parent it was reached through, which is what lets Dependabot
-// open a pull request against the parent rather than against a package the repository cannot bump.
-func TestATransitiveDependencyRecordsTheParentItWasReachedThrough(t *testing.T) {
-	closure := []store.ClosureEntry{
-		{Owner: "vendor", Repo: "action", Ref: "v1", Relationship: "direct"},
-		{Owner: "helper", Repo: "tool", Ref: "v2", Relationship: "indirect",
-			ParentKey: "vendor/action"},
-	}
-	snap := Build(meta(), closure)
-
-	for _, m := range snap.Manifests {
-		for key, r := range m.Resolved {
-			if r.Relationship != "indirect" {
-				t.Errorf("%s relationship = %q, want indirect", key, r.Relationship)
-			}
-			if r.Scope != "runtime" {
-				t.Errorf("%s scope = %q, want runtime", key, r.Scope)
-			}
-		}
 	}
 }

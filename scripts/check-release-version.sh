@@ -17,10 +17,10 @@ tree="$scratch/tree"
 
 # The working tree, not HEAD, and whatever check-versions reads beyond scripts/ and ql/, found
 # rather than listed so the copy keeps up with it.
-{
-	git ls-files --cached --others --exclude-standard -- scripts ql .codeql-version
-	grep -o 'internal/[A-Za-z0-9_/]*\.go' scripts/check-versions.sh | sort -u
-} | sort -u | while IFS= read -r file; do
+read_by_check=$(grep -oE '(\.github|docs|infra|internal)/[A-Za-z0-9_./*-]*[A-Za-z0-9_*]|go\.mod' scripts/check-versions.sh | sort -u)
+# shellcheck disable=SC2086 # each path is a pathspec, globs included
+git ls-files --cached --others --exclude-standard -- scripts ql .codeql-version $read_by_check |
+	sort -u | while IFS= read -r file; do
 	[ -f "$file" ] || continue
 	mkdir -p "$tree/$(dirname "$file")"
 	cp -p "$file" "$tree/$file"
@@ -33,6 +33,12 @@ bad() {
 	fail=1
 }
 
+# A copy check-versions already refuses would make every planted leak below pass for nothing.
+if ! ./scripts/check-versions.sh >"$scratch/.err" 2>&1; then
+	echo "check-release-version: check-versions refuses the unaltered copy: $(cat "$scratch/.err")" >&2
+	exit 1
+fi
+
 manifests() {
 	for manifest in ql/*/lib/codeql-pack.yml ql/*/*/src/codeql-pack.yml ql/*/*/test/codeql-pack.yml; do
 		[ -e "$manifest" ] && echo "$manifest"
@@ -40,15 +46,12 @@ manifests() {
 }
 
 # Every file's content with ABOM's own pack versions blanked, so any other difference is a leak.
+# Hashed in one pass, since a pipeline per file costs a process for each of them.
 snapshot() {
-	find . -type f | sort | while IFS= read -r file; do
-		case "$file" in
-		./ql/*/lib/codeql-pack.yml | ./ql/*/*/src/codeql-pack.yml | ./ql/*/*/test/codeql-pack.yml)
-			sed 's/^version:.*/version: <abom>/' "$file"
-			;;
-		*) cat "$file" ;;
-		esac | shasum -a 256 | sed "s|-\$|$file|"
-	done
+	find . -type f | grep -vxF -f <(manifests | sed 's|^|./|') | sort | tr '\n' '\0' | xargs -0 shasum -a 256
+	while IFS= read -r manifest; do
+		sed 's/^version:.*/version: <abom>/' "$manifest" | shasum -a 256 | sed "s|-\$|./$manifest|"
+	done < <(manifests)
 }
 
 cli=$(tr -d '[:space:]' <.codeql-version)
@@ -101,7 +104,9 @@ planted() {
 	cp "$scratch/.saved" "$file"
 }
 
-first=$(manifests | head -1)
+# Read to the end: head would close the pipe on a writer still echoing, and pipefail turns that
+# SIGPIPE into a failure whenever load slows the reader.
+first=$(manifests | sed -n 1p)
 planted "packs at two different versions" "$first" sed "s/^version:.*/version: $cli-rc1/"
 planted "a pre-release pinned as the CLI" .codeql-version sed "s/\$/-rc1/"
 planted "a pre-release of ql-mcp's tool pack" internal/runner/printast.go \
@@ -110,6 +115,7 @@ planted "a pre-release of the ql-mcp server" internal/harness/copilot.go \
 	sed "s/\(codeql-development-mcp-server@[0-9.]*\)/\1-next.1/"
 while IFS= read -r manifest; do
 	if grep -qE '^  codeql/[a-z-]+: [0-9]' "$manifest"; then
+		# shellcheck disable=SC2016 # awk's own $0, which the shell must leave alone
 		planted "a pre-release upstream pin in $manifest that its lock file never resolved" \
 			"$manifest" awk '!done && /^  codeql\/[a-z-]+: [0-9.]+$/ { $0 = $0 "-rc1"; done = 1 } { print }'
 	fi

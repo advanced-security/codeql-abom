@@ -24,7 +24,7 @@ func newTestStore(t *testing.T) *store.Store {
 
 func fixture(t *testing.T) *os.File {
 	t.Helper()
-	f, err := os.Open(filepath.Join("testdata", "abom-edges.json"))
+	f, err := os.Open("../../testdata/abom-edges.json")
 	if err != nil {
 		t.Fatalf("opening fixture: %v", err)
 	}

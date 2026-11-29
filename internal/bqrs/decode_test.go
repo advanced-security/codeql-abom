@@ -2,17 +2,21 @@ package bqrs
 
 import (
 	"os"
-	"path/filepath"
 	"testing"
 )
 
-func loadFixture(t *testing.T) ResultSet {
+func readFixture(t *testing.T) []byte {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join("testdata", "abom-edges.json"))
+	data, err := os.ReadFile("../../testdata/abom-edges.json")
 	if err != nil {
 		t.Fatalf("reading fixture: %v", err)
 	}
-	decoded, err := Parse(data)
+	return data
+}
+
+func loadFixture(t *testing.T) ResultSet {
+	t.Helper()
+	decoded, err := Parse(readFixture(t))
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
 	}

@@ -15,12 +15,9 @@ import (
 const cannotRead = "Declared metadata cannot be read: "
 
 // ReadDeclarations records what each listed version declares, read from the file on disk whose
-// content is that version, and says why for every one it could not read.
-//
-// Content is the only match. A version is the hash of a query and the libraries it imports, so a
-// file hashing to it is it; the same id at another version, even in the same pack version, may
-// declare another severity, and reading that instead reports a score under a version that never
-// declared it.
+// content is that version, and says why for every one it could not read. Content is the only match:
+// the same id at another version may declare another severity, and reading that would report a
+// score under a version that never declared it.
 func ReadDeclarations(
 	ctx context.Context, st store.Backend, cli Resolver, unread []store.CatalogQuery,
 ) (map[string]string, error) {

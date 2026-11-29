@@ -24,8 +24,7 @@ it is not exercising the identity logic at all.
 
 Under the repository-root `testdata/`, once, read from a package as `../../testdata/...` the way
 `cmd/abom-corpus` reads `testdata/corpus`. Never a new `internal/*/testdata/` directory, and never
-a copy per package that reads it: copies are a second thing to keep identical, and the operator
-asked for one place. The package-local copies described below predate that.
+a copy per package that reads it: copies are a second thing to keep identical.
 
 ## Regenerate
 
@@ -40,10 +39,9 @@ compilation cache. Pause with `make stop` first.
 | --- | --- |
 | Fixture source tree | `ql/actions/graph-extraction/test/AbomEdges` |
 | Query | `ql/actions/graph-extraction/src/AbomEdges.ql` |
-| Written to | `internal/bqrs`, `internal/expand`, `internal/ingest` (`testdata/abom-edges.json`) |
+| Written to | `testdata/abom-edges.json`, shared by `internal/bqrs`, `internal/expand`, `internal/ingest` and `internal/pipeline` |
 
-Those three copies are byte-identical and must stay so. Regenerating one by hand drifts the
-others, and the tests that read them start disagreeing for no visible reason.
+Every consumer reads this one fixture, so regeneration cannot leave a package with stale output.
 
 ### The closure fixtures
 
