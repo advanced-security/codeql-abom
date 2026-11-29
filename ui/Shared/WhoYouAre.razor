@@ -2,9 +2,8 @@
 @using Abom.WebAssembly.Services
 @inject RoleService Roles
 
-@* Who you are to ABOM, in one place: the account and who vouched for it, the role and what granted
-   it, what the role lets you do, and the identity ABOM reads GitHub with, which is not yours. *@
-<section id="you" class="mb-6" aria-labelledby="you-heading">
+@* Who you are to ABOM, your role and what it allows, and the identity ABOM reads GitHub with, which is not yours. *@
+<section class="mb-6" aria-labelledby="you-heading">
     <MudText Typo="Typo.subtitle2" Class="mb-1" id="you-heading">Who you are to ABOM</MudText>
     @if (!_read)
     {
@@ -49,7 +48,7 @@
                     else
                     {
                         <ul class="abom-you-list">
-                            @foreach (var g in user.Grants.OrderByDescending(g => Rank(g.Role)).ThenBy(g => g.By, StringComparer.Ordinal))
+                            @foreach (var g in user.Grants.OrderByDescending(g => _me.RankOf(g.Role)).ThenBy(g => g.By, StringComparer.Ordinal))
                             {
                                 <li data-abom-you-grant>@(GitHub(user) ? Membership(g.By) : g.By): @g.Role</li>
                             }
@@ -62,23 +61,7 @@
                 </dd>
                 <dt>Your role lets you</dt>
                 <dd data-abom-you-may>
-                    @if (user.Role == "admin")
-                    {
-                        <span>Do every operation ABOM has.</span>
-                    }
-                    else if (_me.May.Count == 0)
-                    {
-                        <span>Nothing yet.</span>
-                    }
-                    else
-                    {
-                        <ul class="abom-you-list abom-you-may">
-                            @foreach (var op in _me.May)
-                            {
-                                <li>@RoleService.Words(op)</li>
-                            }
-                        </ul>
-                    }
+                    <RoleAllows Role="@user.Role" Me="@_me" />
                 </dd>
                 @if (user.Role != "admin" && Higher(_me) is { Count: > 0 } higher)
                 {
@@ -87,7 +70,7 @@
                         <ul class="abom-you-list abom-you-may">
                             @foreach (var (op, role) in higher)
                             {
-                                <li>@RoleService.Words(op) (@role)</li>
+                                <li>@_me.WordsFor(op) (@role)</li>
                             }
                         </ul>
                     </dd>
@@ -95,7 +78,7 @@
                 @if (user.Expires is { } ends)
                 {
                     <dt>Session</dt>
-                    <dd data-abom-you-expires>Ends @Ends(ends); then you sign in again.</dd>
+                    <dd data-abom-you-expires>Ends @TimeText.DayAndTime(ends.UtcDateTime); then you sign in again.</dd>
                 }
             </dl>
             <MudText Typo="Typo.body2" Class="mt-2 mud-text-secondary">
@@ -107,9 +90,10 @@
     else
     {
         <MudAlert Severity="Severity.Info" Dense="true" data-abom-you="local">
-            Sign-in is off, so ABOM listens only on this machine's loopback address and cannot tell who you are: every
-            change is recorded as made at this machine. Start the server with <code>--auth github</code> or
-            <code>--auth oidc</code> to sign in, and to have each change say who made it.
+            Sign-in is off, so ABOM listens only on this machine's loopback address and cannot tell who you are: each
+            change is recorded under the GitHub account ABOM verified here, and one that needs it is refused until ABOM
+            has verified one. Start the server with <code>--auth github</code> or <code>--auth oidc</code> so each
+            change names the person who made it.
         </MudAlert>
     }
 </section>
@@ -138,19 +122,10 @@
 
     private static bool GitHub(SignedInUser u) => u.Provider.StartsWith("GitHub", StringComparison.Ordinal);
 
-    private static int Rank(string role) => role switch
-    {
-        "admin" => 4,
-        "operator" => 3,
-        "analyst" => 2,
-        "viewer" => 1,
-        _ => 0,
-    };
-
     // What the role does not allow, each with the role it needs, the nearest first.
     private static List<(string Operation, string Role)> Higher(Me me) =>
         [.. me.Needs.Where(n => !me.May.Contains(n.Key))
-            .OrderBy(n => Rank(n.Value)).ThenBy(n => RoleService.Words(n.Key), StringComparer.Ordinal)
+            .OrderBy(n => me.RankOf(n.Value)).ThenBy(n => me.WordsFor(n.Key), StringComparer.Ordinal)
             .Select(n => (n.Key, n.Value))];
 
     // Role map entries, as the memberships GitHub confirmed: org:owners, org/team or org.
@@ -158,10 +133,4 @@
         entry.EndsWith(":owners", StringComparison.Ordinal) ? $"owner of {entry[..^":owners".Length]}"
         : entry.Contains('/') ? $"member of team {entry}"
         : $"member of {entry}";
-
-    private static string Ends(DateTimeOffset at)
-    {
-        var local = at.ToLocalTime();
-        return local.Date == DateTimeOffset.Now.Date ? $"today at {local:HH:mm}" : $"{local:d MMM} at {local:HH:mm}";
-    }
 }

@@ -17,7 +17,6 @@ const (
 	problemNoRole               problemCode = "no-role"
 	problemRoleTooLow           problemCode = "role-too-low"
 	problemHostNotAllowed       problemCode = "host-not-allowed"
-	problemReadOnlyInstance     problemCode = "read-only-instance"
 	problemCrossSite            problemCode = "cross-site"
 	problemControlHeaderMissing problemCode = "control-header-missing"
 	problemUnregistered         problemCode = "unregistered-operation"
@@ -36,6 +35,7 @@ const (
 	problemRoleCannotDeclare    problemCode = "declaration-refused-by-role"
 	problemAccountNotListable   problemCode = "account-not-listable"
 	problemReviewStale          problemCode = "review-stale"
+	problemIdentityRequired     problemCode = "identity-required"
 )
 
 // Codes for everything else, by status alone.
@@ -66,7 +66,6 @@ var problems = map[problemCode]problemSpec{
 	problemNoRole:               {status: http.StatusForbidden, title: "No ABOM role"},
 	problemRoleTooLow:           {status: http.StatusForbidden, title: "Your role does not allow this"},
 	problemHostNotAllowed:       {status: http.StatusForbidden, title: "Not reachable at this address"},
-	problemReadOnlyInstance:     {status: http.StatusForbidden, title: "This instance only reads"},
 	problemCrossSite:            {status: http.StatusForbidden, title: "Refused from another site"},
 	problemControlHeaderMissing: {status: http.StatusForbidden, title: "Not sent as a control"},
 	problemUnregistered:         {status: http.StatusForbidden, title: "Nothing can decide this"},
@@ -85,6 +84,7 @@ var problems = map[problemCode]problemSpec{
 	problemRoleCannotDeclare:    {status: http.StatusForbidden, title: "Your role cannot declare this"},
 	problemAccountNotListable:   {status: http.StatusBadRequest, title: "Not an account discovery lists"},
 	problemReviewStale:          {status: http.StatusConflict, title: "What you reviewed no longer holds"},
+	problemIdentityRequired:     {status: http.StatusForbidden, title: "Nobody to record this as"},
 
 	problemBadRequest:      {status: http.StatusBadRequest, title: "Bad request", generic: true},
 	problemUnauthorized:    {status: http.StatusUnauthorized, title: "Not signed in", generic: true},

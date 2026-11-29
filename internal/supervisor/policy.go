@@ -19,6 +19,9 @@ const (
 	DefaultMaxAge = 24 * time.Hour
 	// DefaultMinInterval stops a burst of productive cycles becoming back-to-back rebuilds.
 	DefaultMinInterval = 5 * time.Minute
+	// rebuildShare is the most of the store's time rebuilds may take, since one costs the whole graph:
+	// the next waits until the last's duration is this share of the time since it began.
+	rebuildShare = 0.1
 )
 
 // AggregatePolicy decides when reach is worth rebuilding wholesale.
@@ -49,6 +52,11 @@ func (p AggregatePolicy) minInterval() time.Duration {
 	return p.MinInterval
 }
 
+// spacing is how long after a rebuild that took `took` the next may begin.
+func spacing(took time.Duration) time.Duration {
+	return time.Duration(float64(took) * (1/rebuildShare - 1))
+}
+
 // due reports whether reach should be recomputed now, and why.
 //
 // The reason is returned rather than logged because it is shown to the operator, and different
@@ -62,7 +70,7 @@ func (p AggregatePolicy) due(st store.ReachStaleness, drained bool, now time.Tim
 	}
 
 	age := now.Sub(st.At)
-	if age < p.minInterval() {
+	if age < p.minInterval() || age < spacing(st.RebuildTook) {
 		return false, ""
 	}
 	// A drain is when the numbers are read, but an idle crawl drains every cycle: only a drain after

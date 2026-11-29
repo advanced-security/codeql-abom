@@ -48,9 +48,6 @@ type AccountProperties struct {
 // A control for the same reasons as the repository listing: it spends the operator's token, and
 // what it names is what that token may see. Nothing is written.
 func (s *Server) accountProperties(w http.ResponseWriter, r *http.Request) {
-	if !s.allowControl(w, r) {
-		return
-	}
 	owner := r.PathValue("owner")
 	if !ghauth.IsAccountName(owner) {
 		writeError(w, http.StatusBadRequest, owner+" is not a GitHub account name")
@@ -63,14 +60,9 @@ func (s *Server) accountProperties(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "the body must be {\"clauses\": [[{\"name\", \"value\"}]]}")
 		return
 	}
-	read := s.ReadProperties
-	if read == nil {
-		read = readPropertiesWithGh
-	}
-
 	out := AccountProperties{Owner: owner, Definitions: []PropertyChoice{},
 		ClauseCounts: make([]int, len(body.Clauses))}
-	defs, repositories, err := read(r.Context(), owner)
+	defs, repositories, err := s.ReadProperties(r.Context(), owner)
 	var problem *ghauth.Problem
 	switch {
 	case errors.As(err, &problem):
@@ -138,8 +130,6 @@ func offeredValues(d ghauth.PropertyDefinition, carried map[string]int) []Proper
 	})
 	return out
 }
-
-var readPropertiesWithGh = ReadPropertiesWith(ghauth.Exec)
 
 // ReadPropertiesWith reads an organization's schema and what its repositories carry, leaving out
 // the archived ones: no listing records them, so no scope can own them.

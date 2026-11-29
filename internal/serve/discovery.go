@@ -2,15 +2,14 @@ package serve
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"net"
 	"net/http"
 	"slices"
 	"sort"
 	"strings"
 
 	"github.com/advanced-security/codeql-abom/internal/expand"
+	"github.com/advanced-security/codeql-abom/internal/loopback"
 	"github.com/advanced-security/codeql-abom/internal/runner"
 	"github.com/advanced-security/codeql-abom/internal/store"
 	"github.com/advanced-security/codeql-abom/internal/supervisor"
@@ -135,14 +134,10 @@ func (s *Server) discoveryState() (DiscoveryState, error) {
 // Guarded like the other controls: it decides whether a future start spends rate limit, disk and
 // every core on the machine without anybody present to have asked.
 func (s *Server) discoveryResumeOnStart(w http.ResponseWriter, r *http.Request) {
-	if !s.allowControl(w, r) {
-		return
-	}
 	var body struct {
 		Resume bool `json:"resume"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeError(w, http.StatusBadRequest, "a resume-on-start request says whether to resume")
+	if !decodeBody(w, r, &body, "a resume-on-start request says whether to resume") {
 		return
 	}
 	if err := s.Store.SetDiscoveryResumeOnStart(body.Resume); err != nil {
@@ -153,9 +148,6 @@ func (s *Server) discoveryResumeOnStart(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Server) discoveryStart(w http.ResponseWriter, r *http.Request) {
-	if !s.allowControl(w, r) {
-		return
-	}
 	if s.Discovery == nil {
 		writeError(w, http.StatusServiceUnavailable, "discovery is not available on this server")
 		return
@@ -168,9 +160,6 @@ func (s *Server) discoveryStart(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) discoveryPause(w http.ResponseWriter, r *http.Request) {
-	if !s.allowControl(w, r) {
-		return
-	}
 	if s.Discovery == nil {
 		writeError(w, http.StatusServiceUnavailable, "discovery is not available on this server")
 		return
@@ -291,12 +280,8 @@ func (s *Server) tierSuites(w http.ResponseWriter, _ *http.Request) {
 // Guarded like the other controls that spend the machine's time: what a tier binds to decides
 // how much CodeQL every future round of that tier pays for.
 func (s *Server) setTierSuites(w http.ResponseWriter, r *http.Request) {
-	if !s.allowControl(w, r) {
-		return
-	}
 	var suites []string
-	if err := json.NewDecoder(r.Body).Decode(&suites); err != nil {
-		writeError(w, http.StatusBadRequest, "expected a JSON array of suite paths")
+	if !decodeBody(w, r, &suites, "expected a JSON array of suite paths") {
 		return
 	}
 	if err := s.Store.SetTierSuites(r.PathValue("tier"), suites); err != nil {
@@ -312,8 +297,18 @@ func (s *Server) setTierSuites(w http.ResponseWriter, r *http.Request) {
 // database builds. It is also the one control that can undo nothing — what is already known
 // stays until a re-run replaces it.
 func (s *Server) discoveryRequeue(w http.ResponseWriter, r *http.Request) {
-	if !s.allowControl(w, r) {
-		return
+	if r.PathValue("tier") == store.TierOwned {
+		// What you own is read from the declaration, so re-analyzing it acts on one nobody confirmed.
+		verdict, err := s.Store.ScopeVerdict()
+		if err != nil {
+			writeJSON(w, nil, err)
+			return
+		}
+		if verdict.Undecided() {
+			writeProblem(w, problemScopeUndecided, "the declared scope is not confirmed, so what you own is not "+
+				"analyzed again until it is: "+verdict.Reason)
+			return
+		}
 	}
 	n, err := s.Store.RequeueTier(r.PathValue("tier"))
 	if err != nil {
@@ -333,9 +328,6 @@ func (s *Server) discoveryRequeue(w http.ResponseWriter, r *http.Request) {
 // The tier buttons beside it re-clone everything in the tier; this re-clones what actually
 // moved. Both spend the machine's time, so both are guarded the same way.
 func (s *Server) discoveryRequeueStale(w http.ResponseWriter, r *http.Request) {
-	if !s.allowControl(w, r) {
-		return
-	}
 	if s.Discovery == nil {
 		writeError(w, http.StatusServiceUnavailable, "discovery is not available on this server")
 		return
@@ -353,9 +345,6 @@ func (s *Server) discoveryRequeueStale(w http.ResponseWriter, r *http.Request) {
 // The name is in the body rather than the path: an owner and a name are two segments, and a
 // two-segment route would be indistinguishable from the tier route beside it.
 func (s *Server) discoveryRequeueRepository(w http.ResponseWriter, r *http.Request) {
-	if !s.allowControl(w, r) {
-		return
-	}
 	if s.Discovery == nil {
 		writeError(w, http.StatusServiceUnavailable, "discovery is not available on this server")
 		return
@@ -363,8 +352,7 @@ func (s *Server) discoveryRequeueRepository(w http.ResponseWriter, r *http.Reque
 	var body struct {
 		Repository string `json:"repository"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeError(w, http.StatusBadRequest, "expected a JSON object naming a repository")
+	if !decodeBody(w, r, &body, "expected a JSON object naming a repository") {
 		return
 	}
 	// An empty name matches nothing, and reporting success for it leaves an operator watching a
@@ -396,9 +384,6 @@ const resyncLimit = 500
 // Guarded like every requeue, because it spends clones and API calls. Everything is checked before
 // anything is asked, so a refusal names what was wrong and nothing was half done.
 func (s *Server) discoveryResync(w http.ResponseWriter, r *http.Request) {
-	if !s.allowControl(w, r) {
-		return
-	}
 	if s.Discovery == nil {
 		writeError(w, http.StatusServiceUnavailable, "discovery is not available on this server")
 		return
@@ -410,8 +395,7 @@ func (s *Server) discoveryResync(w http.ResponseWriter, r *http.Request) {
 		} `json:"rows"`
 		Accounts []string `json:"accounts"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeError(w, http.StatusBadRequest, "expected a JSON object naming the rows and accounts to resync")
+	if !decodeBody(w, r, &body, "expected a JSON object naming the rows and accounts to resync") {
 		return
 	}
 	switch {
@@ -444,7 +428,7 @@ func (s *Server) discoveryResync(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if refused, err := s.unlistable(body.Accounts); err != nil {
+	if refused, err := s.notListable(body.Accounts); err != nil {
 		writeJSON(w, nil, err)
 		return
 	} else if refused != "" {
@@ -461,10 +445,10 @@ func (s *Server) discoveryResync(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, ResyncResult{Resynced: got, State: state}, err)
 }
 
-// unlistable says why an account cannot be listed again, or "" when every one can: enumeration
+// notListable says why an account cannot be listed again, or "" when every one can: enumeration
 // lists only enabled declarations, so asking for any other account would promise a read that never
 // happens.
-func (s *Server) unlistable(accounts []string) (string, error) {
+func (s *Server) notListable(accounts []string) (string, error) {
 	if len(accounts) == 0 {
 		return "", nil
 	}
@@ -489,9 +473,6 @@ func (s *Server) unlistable(accounts []string) (string, error) {
 // Only on request: Git answers a missing credential and a missing repository alike, so retrying
 // on a schedule would re-clone what is gone every cycle. The operator knows when access changed.
 func (s *Server) discoveryRetryUnavailable(w http.ResponseWriter, r *http.Request) {
-	if !s.allowControl(w, r) {
-		return
-	}
 	if s.InvalidateSources != nil {
 		s.InvalidateSources()
 	}
@@ -537,44 +518,12 @@ func (s *Server) writeRequeued(w http.ResponseWriter, got expand.Selection) {
 const controlHeader = "X-Abom-Control"
 
 func (s *Server) allowHost(w http.ResponseWriter, r *http.Request) bool {
-	if !s.AllowRemoteControl && !isLoopback(r.Host) && !s.allowedHost(r.Host) {
+	// The Host header, not the socket: a rebound name reaches loopback without naming it.
+	if !s.AllowRemoteControl && !loopback.Is(r.Host) && !s.allowedHost(r.Host) {
 		writeProblem(w, problemHostNotAllowed,
-			"ABOM is accessible only over a loopback address; "+
-				"restart with --allow-remote-control to change that")
+			"ABOM answers only at a loopback address and at the hosts it was started with --allow-host for; "+
+				"open it at one of those")
 		return false
 	}
 	return true
-}
-
-// allowControl protects state changes and operations using the operator's credentials.
-func (s *Server) allowControl(w http.ResponseWriter, r *http.Request) bool {
-	if !s.allowHost(w, r) {
-		return false
-	}
-	if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" && site != "none" {
-		writeProblem(w, problemCrossSite, "cross-site requests cannot control ABOM")
-		return false
-	}
-	if r.Header.Get(controlHeader) == "" {
-		writeProblem(w, problemControlHeaderMissing, "missing "+controlHeader)
-		return false
-	}
-	return true
-}
-
-// isLoopback reports whether a request arrived addressed to this machine.
-//
-// The Host header is what a rebinding attack controls, so it is checked rather than the socket:
-// a name that resolves elsewhere must not be treated as local just because the connection is.
-func isLoopback(host string) bool {
-	name := host
-	if h, _, err := net.SplitHostPort(host); err == nil {
-		name = h
-	}
-	name = strings.Trim(name, "[]")
-	if strings.EqualFold(name, "localhost") {
-		return true
-	}
-	ip := net.ParseIP(name)
-	return ip != nil && ip.IsLoopback()
 }

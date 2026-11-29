@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/advanced-security/codeql-abom/internal/ghapp"
 	"github.com/advanced-security/codeql-abom/internal/work"
 )
 
@@ -232,7 +233,7 @@ func (c *Client) postRefs(ctx context.Context, query string, vars map[string]any
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return nil, nil, fmt.Errorf("requesting %s: %w", redact(endpoint), err)
+		return nil, nil, fmt.Errorf("requesting %s: %w", ghapp.Redact(endpoint), err)
 	}
 	defer resp.Body.Close()
 	c.requests.Add(1)
@@ -240,16 +241,15 @@ func (c *Client) postRefs(ctx context.Context, query string, vars map[string]any
 	batch.Reading = graphQLHeaderReading(resp)
 
 	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return nil, nil, fmt.Errorf("%s returned %d: %s",
-			redact(endpoint), resp.StatusCode, strings.TrimSpace(string(body)))
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, maxRefusalBody))
+		return nil, nil, ghapp.Refusal(req, resp.StatusCode, body)
 	}
 	var envelope struct {
 		Data   map[string]json.RawMessage `json:"data"`
 		Errors []refError                 `json:"errors"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, maxGraphQLBody)).Decode(&envelope); err != nil {
-		return nil, nil, fmt.Errorf("decoding the answer from %s: %w", redact(endpoint), err)
+		return nil, nil, fmt.Errorf("decoding the answer from %s: %w", ghapp.Redact(endpoint), err)
 	}
 	var rl struct {
 		Cost      int    `json:"cost"`
@@ -272,10 +272,10 @@ func (c *Client) postRefs(ctx context.Context, query string, vars map[string]any
 	}
 	if len(whole) > 0 {
 		return nil, nil, fmt.Errorf("%s refused the query: %s%s",
-			redact(endpoint), whole[0], moreErrors(len(whole)))
+			ghapp.Redact(endpoint), whole[0], moreErrors(len(whole)))
 	}
 	if envelope.Data == nil {
-		return nil, nil, fmt.Errorf("%s answered no data", redact(endpoint))
+		return nil, nil, fmt.Errorf("%s answered no data", ghapp.Redact(endpoint))
 	}
 	return envelope.Data, envelope.Errors, nil
 }

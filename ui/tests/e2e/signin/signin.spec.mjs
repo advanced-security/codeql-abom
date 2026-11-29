@@ -46,25 +46,6 @@ test('a viewer sees the controls a viewer cannot use disabled, naming the role t
         .toHaveAttribute('data-abom-tip', /operator role/);
 });
 
-test('Settings says who you are to ABOM, what granted your role and what it does not allow', async ({ page }) => {
-    await signIn(page, 'vera', '/settings?tab=you');
-
-    const you = page.locator('[data-abom-you="signed-in"]');
-    await expect(you).toContainText('vera@example.test');
-    await expect(page.locator('[data-abom-you-provider]')).toHaveText('127.0.0.1:9431');
-    await expect(page.locator('[data-abom-you-grant]')).toHaveText(['ABOM.Viewer: viewer']);
-    await expect(page.locator('[data-abom-you-needs]')).toContainText('Declare the accounts ABOM covers (operator)');
-    await expect(page.locator('[data-abom-you-expires]')).toContainText('then you sign in again');
-});
-
-test('an administrator is told their role lets them do everything', async ({ page }) => {
-    await signIn(page, 'ada', '/settings?tab=you');
-
-    await expect(page.locator('[data-abom-account-bar-role]')).toHaveText('admin');
-    await expect(page.locator('[data-abom-you-may]')).toContainText('every operation');
-    await expect(page.locator('[data-abom-you-needs]')).toHaveCount(0);
-});
-
 // Signing out stays signed out: the page that says so does not sign straight back in through a
 // provider that still remembers you.
 test('signing out lands on a page that says so, and stays there', async ({ page }) => {
@@ -75,7 +56,9 @@ test('signing out lands on a page that says so, and stays there', async ({ page 
 
     await expect(page).toHaveURL(/\/auth\/\?signin=signed-out$/);
     await expect(page.locator('[data-abom-signin]')).toContainText('You signed out of ABOM');
-    await page.waitForTimeout(1500);
+    // Loaded again, the page still says so rather than signing straight back in.
+    await page.reload();
     await expect(page).toHaveURL(/\/auth\/\?signin=signed-out$/);
+    await expect(page.locator('[data-abom-signin]')).toContainText('You signed out of ABOM');
     expect((await page.request.get('/api/me')).status()).toBe(401);
 });

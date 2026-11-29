@@ -152,10 +152,9 @@ else
                 <span data-abom-tag-change-hint>Choose one reference in Versions in use to see who moves if it changes.</span>
             }
         </MudText>
-        @if (_usesRefusal is { Length: > 0 })
+        @if (_usesRefusal is not null)
         {
-            <MudAlert Dense="true" Severity="MudBlazor.Severity.Info" Variant="Variant.Outlined"
-                      data-abom-uses-refusal>@_usesRefusal</MudAlert>
+            <AbomAlert Problem="@_usesRefusal" OnRetry="@(() => _usesRefusal = null)" data-abom-uses-refusal />
         }
         else
         {
@@ -486,7 +485,7 @@ else
     private IReadOnlyList<FilterTerm> _terms = [];
     private MudDataGrid<NodeUse>? _usesGrid;
     private NodeUsesPage? _uses;
-    private string? _usesRefusal;
+    private ApiProblem? _usesRefusal;
     private string? _loadedKey;
     private string? _loadedAt;
 
@@ -533,7 +532,7 @@ else
         Scope.ReadFrom(Nav.Uri);
         if (_terms.Count == 0)
         {
-            _terms = await Api.GetFilterTermsAsync();
+            _terms = await Api.GetFilterTermsAsync() ?? [];
         }
         if (Key == _loadedKey && At == _loadedAt) return;
         _loading = true;

@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"path"
@@ -14,6 +13,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/advanced-security/codeql-abom/internal/regular"
 	"github.com/advanced-security/codeql-abom/internal/runner"
 )
 
@@ -79,35 +79,56 @@ func copyRegular(workspace, dir string) error {
 		return err
 	}
 	defer func() { _ = out.Close() }()
-	var size int64
-	return fs.WalkDir(pack.FS(), ".", func(p string, d fs.DirEntry, err error) error {
-		switch {
-		case err != nil:
-			return err
-		case p == ".":
-			return nil
-		case leaving(d) && d.IsDir():
-			return fs.SkipDir
-		case d.IsDir():
-			return out.Mkdir(filepath.FromSlash(p), 0o755)
-		case leaving(d):
-			return nil
-		case !d.Type().IsRegular():
-			return fmt.Errorf("%s is not a regular file, and a test run reads nothing else", p)
+	return copyFiles(pack, out, ".", true, packLimit, false)
+}
+
+// copyFiles copies the directories and regular files under name in src to the same names in dst,
+// within limit, creating each anew so nothing planted where it lands is followed; dated is whether each
+// file keeps the time it has in src, which is what says whether a database is older than its test.
+func copyFiles(src, dst *os.Root, name string, strict bool, limit int64, dated bool) error {
+	dirs, files, err := packFiles(src, name, strict)
+	if err != nil {
+		return err
+	}
+	for _, d := range dirs {
+		if d != "." {
+			if err := dst.Mkdir(filepath.FromSlash(d), 0o755); err != nil {
+				return err
+			}
 		}
-		body, err := readIn(pack, p, packLimit-size)
+	}
+	var size int64
+	for _, f := range files {
+		body, err := regular.ReadIn(src, f, limit-size)
 		if err != nil {
 			return err
 		}
 		size += int64(len(body))
-		return out.WriteFile(filepath.FromSlash(p), body, 0o644)
-	})
+		out, err := dst.OpenFile(filepath.FromSlash(f), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+		if err != nil {
+			return err
+		}
+		_, err = out.Write(body)
+		if err := errors.Join(err, out.Close()); err != nil {
+			return err
+		}
+		if !dated {
+			continue
+		}
+		info, err := src.Stat(filepath.FromSlash(f))
+		if err != nil {
+			return err
+		}
+		if err := dst.Chtimes(filepath.FromSlash(f), info.ModTime(), info.ModTime()); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // putBack puts what a run in the copy at from left in each of dirs, slash paths, back in the same
 // directory of the pack at to: each .actual and each database, in place of what an earlier run left
-// there, dated as the run dated it, which is what says whether a database is older than its test.
-// Each is created anew, so nothing the agent plants in its place is followed or written through.
+// there, dated as the run dated it.
 func putBack(from, to string, dirs []string) error {
 	src, err := os.OpenRoot(from)
 	if err != nil {
@@ -125,8 +146,8 @@ func putBack(from, to string, dirs []string) error {
 			return err
 		}
 		for _, e := range earlier {
-			if strings.HasSuffix(e.Name(), ".actual") || strings.HasSuffix(e.Name(), ".testproj") {
-				if err := dst.RemoveAll(filepath.FromSlash(path.Join(d, e.Name()))); err != nil {
+			if rel := path.Join(d, e.Name()); leftBeside(KindActual, rel, d) || leftBeside(KindTestDatabase, rel, d) {
+				if err := dst.RemoveAll(filepath.FromSlash(rel)); err != nil {
 					return err
 				}
 			}
@@ -136,12 +157,12 @@ func putBack(from, to string, dirs []string) error {
 			return err
 		}
 		for _, e := range left {
-			name := path.Join(d, e.Name())
+			rel := path.Join(d, e.Name())
 			switch {
-			case e.Type().IsRegular() && strings.HasSuffix(e.Name(), ".actual"):
-				err = putOne(src, dst, name, e)
-			case e.IsDir() && strings.HasSuffix(e.Name(), ".testproj"):
-				err = putDatabase(src, dst, name)
+			case e.Type().IsRegular() && leftBeside(KindActual, rel, d):
+				err = copyFiles(src, dst, rel, false, maxObject, true)
+			case e.IsDir() && leftBeside(KindTestDatabase, rel, d):
+				err = copyFiles(src, dst, rel, false, databaseLimit, true)
 			}
 			if err != nil {
 				return err
@@ -149,52 +170,6 @@ func putBack(from, to string, dirs []string) error {
 		}
 	}
 	return nil
-}
-
-// putDatabase puts the database at name in src back at name in dst, within what a test database may
-// hold.
-func putDatabase(src, dst *os.Root, name string) error {
-	var size int64
-	return fs.WalkDir(src.FS(), name, func(p string, d fs.DirEntry, err error) error {
-		switch {
-		case err != nil:
-			return err
-		case d.IsDir():
-			return dst.Mkdir(filepath.FromSlash(p), 0o755)
-		case !d.Type().IsRegular():
-			return nil
-		}
-		info, err := d.Info()
-		if err != nil {
-			return err
-		}
-		if size += info.Size(); size > databaseLimit {
-			return fmt.Errorf("%s holds more than %d MB", name, databaseLimit>>20)
-		}
-		return putOne(src, dst, p, d)
-	})
-}
-
-// putOne writes the regular file at name in src as a new file at name in dst, dated as it is in src.
-func putOne(src, dst *os.Root, name string, d fs.DirEntry) error {
-	info, err := d.Info()
-	if err != nil {
-		return err
-	}
-	in, err := src.Open(filepath.FromSlash(name))
-	if err != nil {
-		return err
-	}
-	defer func() { _ = in.Close() }()
-	out, err := dst.OpenFile(filepath.FromSlash(name), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
-	if err != nil {
-		return err
-	}
-	_, err = io.Copy(out, in)
-	if err := errors.Join(err, out.Close()); err != nil {
-		return err
-	}
-	return dst.Chtimes(filepath.FromSlash(name), info.ModTime(), info.ModTime())
 }
 
 // naming names the pack at pack wherever s names the copy at copied, as given or with its links

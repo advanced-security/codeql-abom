@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -105,7 +106,7 @@ func TestARepeatedKeyMatchesOnlyAMultiSelectCarryingEachValue(t *testing.T) {
 		t.Errorf("owned %q, want acme/delta", got)
 	}
 
-	err := s.SetOwnedScope([]DeclaredAccount{restricted(nil,
+	err := s.DeclareOwnedScope(context.Background(), []DeclaredAccount{restricted(nil,
 		[]PropertyTerm{{"team", "a"}, {"team", "b"}})}, DeclaredByCLI)
 	if err == nil || !strings.Contains(err.Error(), "team") {
 		t.Errorf("a single-select key repeated was accepted: %v", err)
@@ -116,7 +117,7 @@ func TestARepeatedKeyMatchesOnlyAMultiSelectCarryingEachValue(t *testing.T) {
 // operator's responsibility, so the store refuses it outright when the schema says so.
 func TestAPropertyRepositoryAdministratorsCanEditIsRefused(t *testing.T) {
 	s := propertyStore(t)
-	err := s.SetOwnedScope([]DeclaredAccount{restricted(nil, []PropertyTerm{{"business_id", "7"}})},
+	err := s.DeclareOwnedScope(context.Background(), []DeclaredAccount{restricted(nil, []PropertyTerm{{"business_id", "7"}})},
 		DeclaredByCLI)
 	if err == nil || !strings.Contains(err.Error(), "repository administrators") {
 		t.Errorf("a repository-editable property was accepted: %v", err)
@@ -177,7 +178,7 @@ func TestAPropertyScopeIsRefusedWhereItCannotMeanAnything(t *testing.T) {
 		"with no name":  restricted(nil, []PropertyTerm{{"", "a"}}),
 	}
 	for name, a := range cases {
-		if err := s.SetOwnedScope([]DeclaredAccount{a}, DeclaredByCLI); err == nil {
+		if err := s.DeclareOwnedScope(context.Background(), []DeclaredAccount{a}, DeclaredByCLI); err == nil {
 			t.Errorf("a property scope %s was accepted", name)
 		}
 	}
@@ -357,24 +358,8 @@ func TestSQLitePropertyTestSearchesByKeyRatherThanScanning(t *testing.T) {
 	s := propertyStore(t)
 	declare(t, s, restricted(nil, []PropertyTerm{{"team", "a"}, {"region", "emea"}}))
 
-	rows, err := s.db.Query(`EXPLAIN QUERY PLAN SELECT r.repository_full_name FROM repository r WHERE ` +
+	plan := sqlitePlan(t, s, `SELECT r.repository_full_name FROM repository r WHERE `+
 		ownedFullName("r.repository_full_name"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer rows.Close()
-	var plan []string
-	for rows.Next() {
-		var id, parent, notUsed int
-		var detail string
-		if err := rows.Scan(&id, &parent, &notUsed, &detail); err != nil {
-			t.Fatal(err)
-		}
-		plan = append(plan, detail)
-	}
-	if err := rows.Err(); err != nil {
-		t.Fatal(err)
-	}
 	// SQLite flattens the held-scope view, so its clause table is planned under the view's alias c.
 	for _, step := range plan {
 		for _, table := range []string{"scope_value", "scope_term", "c"} {
@@ -424,7 +409,7 @@ func TestAScopeNamingTheDefaultSaysSo(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetOwnedScope([]DeclaredAccount{restricted(nil,
+	if err := s.DeclareOwnedScope(context.Background(), []DeclaredAccount{restricted(nil,
 		[]PropertyTerm{{"region", "emea"}, {"team", "a"}},
 		[]PropertyTerm{{"region", "amer"}},
 		[]PropertyTerm{{"tags", "x"}, {"tags", "y"}},
@@ -452,7 +437,7 @@ func TestASchemaRecordedWithoutAReadTimeHoldsAsUnread(t *testing.T) {
 		VALUES ('acme', 'team', NULL)`); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetOwnedScope([]DeclaredAccount{restricted(nil, []PropertyTerm{{"team", "a"}})},
+	if err := s.DeclareOwnedScope(context.Background(), []DeclaredAccount{restricted(nil, []PropertyTerm{{"team", "a"}})},
 		DeclaredByCLI); err != nil {
 		t.Fatal(err)
 	}
@@ -474,7 +459,7 @@ func TestAHeldScopeIsKeptWhenItsDeclarationIsSavedAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := s.SetOwnedScope([]DeclaredAccount{restricted([]string{"acme/zeta"},
+	if err := s.DeclareOwnedScope(context.Background(), []DeclaredAccount{restricted([]string{"acme/zeta"},
 		[]PropertyTerm{{"team", "a"}})}, DeclaredByInterface); err != nil {
 		t.Fatalf("saving again with the held scope unchanged: %v", err)
 	}
@@ -482,7 +467,7 @@ func TestAHeldScopeIsKeptWhenItsDeclarationIsSavedAgain(t *testing.T) {
 		t.Errorf("clauses %+v, want the one scope kept and held", clauses)
 	}
 
-	err := s.SetOwnedScope([]DeclaredAccount{restricted(nil, []PropertyTerm{{"team", "a"}},
+	err := s.DeclareOwnedScope(context.Background(), []DeclaredAccount{restricted(nil, []PropertyTerm{{"team", "a"}},
 		[]PropertyTerm{{"team", "b"}})}, DeclaredByInterface)
 	var refused *DeclarationRefused
 	if !errors.As(err, &refused) || strings.HasPrefix(refused.Reason, "store") ||

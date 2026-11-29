@@ -30,7 +30,7 @@ func fixture(t *testing.T) *store.Store {
 	if err := s.Migrate(); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetOwnedScope([]store.DeclaredAccount{
+	if err := s.DeclareOwnedScope(context.Background(), []store.DeclaredAccount{
 		{Owner: "octo", Kind: store.AccountOrganization, Enabled: true},
 	}, store.DeclaredByCLI); err != nil {
 		t.Fatal(err)
@@ -257,7 +257,7 @@ func TestChecks8And9AreSkippedWhenTheRecomputeTheyReadFailed(t *testing.T) {
 func TestCheck9CatchesEachPlantedViolation(t *testing.T) {
 	fixture := derivedFixture(t)
 	// A signed declaration, so 9h has one to compare.
-	if err := fixture.SetOwnedScope([]store.DeclaredAccount{{Owner: "octo", Kind: store.AccountOrganization,
+	if err := fixture.DeclareOwnedScope(context.Background(), []store.DeclaredAccount{{Owner: "octo", Kind: store.AccountOrganization,
 		Enabled: true}}, store.DeclaredByCLI); err != nil {
 		t.Fatal(err)
 	}
@@ -265,8 +265,12 @@ func TestCheck9CatchesEachPlantedViolation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(clean) != 8 {
-		t.Fatalf("check 9 made %d comparisons, want one per invariant a to h", len(clean))
+	var parts []string
+	for _, p := range clean {
+		parts = append(parts, strings.Fields(p.Part)[0])
+	}
+	if want := []string{"9a", "9b", "9c", "9d", "9e", "9f", "9g", "9h"}; !slices.Equal(parts, want) {
+		t.Fatalf("check 9 compared %v, want one part per invariant %v", parts, want)
 	}
 	for _, p := range clean {
 		if p.Compared == 0 {
@@ -347,7 +351,7 @@ func TestCheck9CatchesEachPlantedViolation(t *testing.T) {
 		}},
 		{"9h", "the declared scope", func(t *testing.T, s *store.Store) {
 			// Widened after it was decided, as a direct database write would.
-			if err := s.SetOwnedScope([]store.DeclaredAccount{{Owner: "octo", Kind: store.AccountOrganization,
+			if err := s.DeclareOwnedScope(context.Background(), []store.DeclaredAccount{{Owner: "octo", Kind: store.AccountOrganization,
 				Enabled: true, IncludesOnly: true, Includes: []string{"app"}}}, store.DeclaredByCLI); err != nil {
 				t.Fatal(err)
 			}

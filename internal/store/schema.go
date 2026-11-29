@@ -219,7 +219,7 @@ CREATE TABLE IF NOT EXISTS abom_edge (
   -- Which boundary the reference crosses: same repository, same account, or another account.
   -- NULL while nothing could name both ends, which is not the same as crossing an account.
   boundary            TEXT,
-  -- Facts about the relationship itself, filled by DeriveEdgeFacts from rows already stored.
+  -- Facts about the relationship itself, filled by deriveEdgeFacts from rows already stored.
   -- NULL throughout means nobody has computed it yet, never a measured absence.
   ref_style           TEXT,
   advisory_route      INTEGER,
@@ -836,6 +836,10 @@ var addedColumns = []struct{ table, column, decl string }{
 	// When a retry last failed. NULL on a row that has not failed since this was recorded, which
 	// shows no failure time rather than one worked back from a schedule.
 	{"abom_frontier", "failed_at", "TEXT"},
+	// NULL on a row whose spell of pending work began before spells were recorded: its start is not
+	// known, which is not the same as having just begun.
+	{"abom_frontier", "pending_since", "TEXT"},
+	{"abom_frontier", "pending_via", "TEXT"},
 	{"repository", "origin", "TEXT NOT NULL DEFAULT 'seed'"},
 	// Nullable on purpose. NULL is "nobody enumerated this repository", which a gate has to be
 	// able to tell apart from a branch it knows the name of.
@@ -919,7 +923,7 @@ var addedColumns = []struct{ table, column, decl string }{
 	// Derivable from rows already stored, so existing edges are filled by
 	// ClassifyEdgeBoundaries rather than by re-analysis.
 	{"abom_edge", "boundary", "TEXT"},
-	// Facts about the relationship rather than either endpoint, filled by DeriveEdgeFacts. All
+	// Facts about the relationship rather than either endpoint, filled by deriveEdgeFacts. All
 	// four are nullable because NULL is "nothing computed this": an edge ingested since the last
 	// aggregate pass has no facts, which must not read as a reference in no style, on no route,
 	// at no depth.
@@ -1000,6 +1004,9 @@ var addedColumns = []struct{ table, column, decl string }{
 // indexDDL is applied only after bulk loading. Maintaining these indexes during a multi-million
 // row insert costs far more than building them once at the end.
 const indexDDL = `
+-- GitHub's names are case-insensitive, so a repository is looked up by its name lowered.
+CREATE INDEX IF NOT EXISTS idx_repository_name_lower ON repository(LOWER(repository_full_name));
+CREATE INDEX IF NOT EXISTS idx_frontier_node_key_lower ON abom_frontier(LOWER(node_key));
 CREATE INDEX IF NOT EXISTS idx_authoring_event_source ON abom_authoring_event(session_id,source_id);
 CREATE INDEX IF NOT EXISTS idx_authoring_event_version ON abom_authoring_event(query_id,query_version,session_id,row_id);
 CREATE INDEX IF NOT EXISTS idx_authoring_session_run ON abom_authoring_session(run_id,row_id);
@@ -1029,6 +1036,8 @@ CREATE INDEX IF NOT EXISTS idx_node_repo       ON abom_node(repository_row_id);
 CREATE INDEX IF NOT EXISTS idx_node_container  ON abom_node(container_node_row_id);
 -- A unit is how edgeUnits names a node's container; the edge-fact closures step through one by it.
 CREATE INDEX IF NOT EXISTS idx_node_unit       ON abom_node(COALESCE(container_node_row_id, row_id));
+-- The removed nodes alone, which every settle looks among for what its edges name again.
+CREATE INDEX IF NOT EXISTS idx_node_removed    ON abom_node(row_id) WHERE removed_at IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_ledger_status   ON abom_ingest_ledger(status);
 ` + queryRunIndexDDL + `
 ` + observationIndexDDL + `

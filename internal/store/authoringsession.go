@@ -3,6 +3,7 @@ package store
 import (
 	"crypto/sha256"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -54,11 +55,8 @@ const sessionCopyColumns = `row_id, request_id, run_id, query_id, state, started
 const authoringSessionDDL = `
 CREATE TABLE IF NOT EXISTS abom_authoring_session ` + authoringSessionTable + `;
 
--- Two agents writing one query's files would each read the other's work as its own.
-CREATE UNIQUE INDEX IF NOT EXISTS idx_authoring_session_running
-  ON abom_authoring_session(request_id) WHERE state = 'running';
-
--- Nor may one wait to write them while another works or waits on the same request.
+-- Two agents writing one query's files would each read the other's work as its own, and one waiting
+-- to write them would follow another's work on the same request.
 CREATE UNIQUE INDEX IF NOT EXISTS idx_authoring_session_waiting
   ON abom_authoring_session(request_id) WHERE state IN ('queued', 'running');
 
@@ -168,7 +166,29 @@ type AuthoringEvent struct {
 
 // StartAuthoringSession records a session beginning on a request.
 func (s *Store) StartAuthoringSession(request int64, startedBy, model string) (int64, error) {
-	if strings.TrimSpace(startedBy) == "" || strings.TrimSpace(model) == "" {
+	return s.insertSession(newSession{request: request, startedBy: startedBy, model: model})
+}
+
+// newSession is a session on a request, or drafting about a query from a run, begun now or queued.
+type newSession struct {
+	request, run                        int64
+	queryID, startedBy, model, decision string
+	picks                               []DraftPick
+	queued                              bool
+}
+
+// insertSession records n where its request or run exists and has no session under way.
+func (s *Store) insertSession(n newSession) (int64, error) {
+	what, of, subject := "a session on request", n.request, "request"
+	if n.run != 0 {
+		what, of, subject = "a draft from run", n.run, "run"
+		if strings.TrimSpace(n.queryID) == "" || strings.TrimSpace(n.startedBy) == "" || strings.TrimSpace(n.model) == "" {
+			return 0, errors.New("a drafting session records the query, who started it and the model it runs")
+		}
+		if n.queued && len(n.picks) == 0 {
+			return 0, errors.New("a draft is written from picked results; pick one")
+		}
+	} else if strings.TrimSpace(n.startedBy) == "" || strings.TrimSpace(n.model) == "" {
 		return 0, errors.New("a session records who started it and the model it runs")
 	}
 	tx, err := s.db.Begin()
@@ -176,26 +196,55 @@ func (s *Store) StartAuthoringSession(request int64, startedBy, model string) (i
 		return 0, fmt.Errorf("beginning transaction: %w", err)
 	}
 	defer tx.Rollback()
-
-	var running, exists int
-	if err := tx.QueryRow(`
+	var exists, under int
+	err = tx.QueryRow(`
 		SELECT (SELECT COUNT(*) FROM abom_query_request WHERE row_id = ?),
 		       (SELECT COUNT(*) FROM abom_authoring_session WHERE request_id = ? AND state IN (?, ?))`,
-		request, request, SessionRunning, SessionQueued).Scan(&exists, &running); err != nil {
-		return 0, fmt.Errorf("reading request %d: %w", request, err)
+		n.request, n.request, SessionRunning, SessionQueued).Scan(&exists, &under)
+	if n.run != 0 {
+		err = tx.QueryRow(`
+			SELECT (SELECT COUNT(*) FROM abom_analysis_run WHERE row_id = ?),
+			       (SELECT COUNT(*) FROM abom_authoring_session
+			        WHERE run_id = ? AND request_id IS NULL AND state IN (?, ?))`,
+			n.run, n.run, SessionRunning, SessionQueued).Scan(&exists, &under)
+	}
+	if err != nil {
+		return 0, fmt.Errorf("reading %s %d: %w", subject, of, err)
+	}
+	asking := "starting"
+	if n.queued {
+		asking = "asking for"
 	}
 	switch {
+	case exists == 0 && n.run != 0:
+		return 0, fmt.Errorf("drafting from run %d: there is no such run", n.run)
 	case exists == 0:
-		return 0, fmt.Errorf("starting a session on request %d: %w", request, ErrNoQueryRequest)
-	case running > 0:
-		return 0, fmt.Errorf("request %d: %w", request, ErrSessionUnderWay)
+		return 0, fmt.Errorf("%s %s %d: %w", asking, what, of, ErrNoQueryRequest)
+	case under > 0 && n.run != 0:
+		return 0, fmt.Errorf("drafting from run %d: %w", n.run, ErrSessionUnderWay)
+	case under > 0:
+		return 0, fmt.Errorf("request %d: %w", n.request, ErrSessionUnderWay)
+	}
+	state, started, queuedAt, picks := SessionRunning, time.Now().UTC().Format(time.RFC3339), "", ""
+	if n.queued {
+		// At a fixed width, so the text order sessions wait in is the order they were asked for.
+		state, started, queuedAt = SessionQueued, "", sessionTime(time.Now())
+	}
+	if len(n.picks) > 0 {
+		body, err := json.Marshal(n.picks)
+		if err != nil {
+			return 0, err
+		}
+		picks = string(body)
 	}
 	res, err := tx.Exec(`
-		INSERT INTO abom_authoring_session (request_id, state, started_by, model, started_at)
-		VALUES (?, ?, ?, ?, ?)`,
-		request, SessionRunning, startedBy, model, time.Now().UTC().Format(time.RFC3339))
+		INSERT INTO abom_authoring_session (request_id, run_id, query_id, state, started_by, model, started_at,
+		  queued_at, decision, draft_picks)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		nullableID(n.request), nullableID(n.run), n.queryID, state, n.startedBy, n.model, started,
+		nullable(queuedAt), n.decision, picks)
 	if err != nil {
-		return 0, fmt.Errorf("starting a session on request %d: %w", request, err)
+		return 0, fmt.Errorf("%s %s %d: %w", asking, what, of, err)
 	}
 	// A plain INSERT, so LastInsertId is the row it just wrote.
 	id, err := res.LastInsertId()
@@ -331,7 +380,7 @@ func (s *Store) SetAuthoringSessionModel(session int64, model string) error {
 	return setAuthoringSessionModel(s.db, session, model)
 }
 
-func setAuthoringSessionModel(w authoringWriter, session int64, model string) error {
+func setAuthoringSessionModel(w execer, session int64, model string) error {
 	res, err := w.Exec(`UPDATE abom_authoring_session SET model = ? WHERE row_id = ?`, model, session)
 	if err != nil {
 		return fmt.Errorf("recording session %d's model: %w", session, err)
@@ -348,7 +397,7 @@ func (s *Store) AddAuthoringSpend(session int64, spent AuthoringSpend) error {
 	return addAuthoringSpend(s.db, session, spent)
 }
 
-func addAuthoringSpend(w authoringWriter, session int64, spent AuthoringSpend) error {
+func addAuthoringSpend(w execer, session int64, spent AuthoringSpend) error {
 	for _, n := range []*int64{spent.InputTokens, spent.OutputTokens, spent.NanoAIU} {
 		if n != nil && *n < 0 {
 			return fmt.Errorf("session %d cannot have spent less than nothing", session)
@@ -402,7 +451,7 @@ func isDigest(s string) bool {
 	return true
 }
 
-func recordAuthoringEvent(w authoringWriter, e AuthoringEvent) (int64, error) {
+func recordAuthoringEvent(w execer, e AuthoringEvent) (int64, error) {
 	if err := CheckAuthoringEvent(e); err != nil {
 		return 0, err
 	}
@@ -496,7 +545,7 @@ func CheckTargetDecision(queryID, rationale string) error {
 	return nil
 }
 
-func decideTarget(w authoringWriter, request int64, queryID, rationale string) error {
+func decideTarget(w execer, request int64, queryID, rationale string) error {
 	if err := CheckTargetDecision(queryID, rationale); err != nil {
 		return err
 	}

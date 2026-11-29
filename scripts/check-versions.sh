@@ -5,7 +5,7 @@
 # Exact pins appear in suites, manifests and lock files; all three must agree.
 set -uo pipefail
 
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/.." || exit 1
 
 fail=0
 note() {
@@ -113,6 +113,20 @@ while read -r base; do
 done < <(awk '$1 == "FROM" {for (i = 2; i <= NF; i++) if ($i !~ /^--/) {if (!($i in stage)) print $i; break}}
               $1 == "FROM" && toupper($(NF-1)) == "AS" {stage[$NF] = 1}' infra/docker/Dockerfile 2>/dev/null)
 
+# What the kind cluster runs beside ABOM is pinned by digest, and its PostgreSQL is the one the store's
+# PostgreSQL tests run against. abom-sim is built where it runs, and stress.sh names that build.
+while read -r file image; do
+	case "$image" in
+	*@sha256:* | abom-sim) ;;
+	*) note "$file runs $image, which is not pinned by digest" ;;
+	esac
+done < <(grep -Ho 'image: *[^ ,}]*' infra/tests/kind/*.yaml infra/tests/kind/*/*.yaml 2>/dev/null | sed 's/:image: */ /')
+tested=$(sed -n 's/^IMAGE = "postgres@\(sha256:[0-9a-f]*\)".*/\1/p' scripts/with-postgres.py)
+kind_pg=$(sed -n 's/.*image: postgres:[^@]*@\(sha256:[0-9a-f]*\).*/\1/p' infra/tests/kind/deps.yaml)
+if [ -z "$tested" ] || [ "$kind_pg" != "$tested" ]; then
+	note "infra/tests/kind/deps.yaml runs PostgreSQL ${kind_pg:-unpinned}, but scripts/with-postgres.py tests against ${tested:-nothing}"
+fi
+
 # An authoring session's agent runs the Copilot CLI the docs install and the ql-mcp sessions start,
 # and the image installs both from its lock, as resolved.
 agent=infra/docker/authoring
@@ -123,17 +137,15 @@ for want in "@github/copilot $copilot" "codeql-development-mcp-server $cli"; do
 	if [ "$declared" != "$version" ]; then
 		note "$agent/package.json installs $name ${declared:-nothing}, but ABOM runs $version"
 	fi
-	if [ -f "$agent/package-lock.json" ]; then
-		locked=$(awk -v key="\"node_modules/$name\": {" '$0 ~ key {found=1; next} found && /"version":/ {gsub(/[",]/, "", $2); print $2; exit}' "$agent/package-lock.json")
-		if [ "$locked" != "$version" ]; then
-			note "$agent/package-lock.json resolved $name ${locked:-nothing}, but ABOM runs $version"
-		fi
+	locked=$(awk -v key="\"node_modules/$name\": {" '$0 ~ key {found=1; next} found && /"version":/ {gsub(/[",]/, "", $2); print $2; exit}' "$agent/package-lock.json")
+	if [ "$locked" != "$version" ]; then
+		note "$agent/package-lock.json resolved $name ${locked:-nothing}, but ABOM runs $version"
 	fi
 done
 
 # The query repository's workflows are copied out and locked there, so nothing here verifies them;
 # each action they use is the one this repository's lock holds, so a copy starts from audited tags.
-templates=(infra/qlaas-repo-template/workflows/*.yml)
+templates=(infra/qlaas-repo-template/workflows/*.yml infra/qlaas-repo-template/actions/*/action.yml)
 [ -f "${templates[0]}" ] || note "infra/qlaas-repo-template/workflows holds no workflow to check"
 while read -r file ref; do
 	grep -qF "'$ref'" .github/workflows/actions.lock || note "$file uses $ref, which .github/workflows/actions.lock does not hold"

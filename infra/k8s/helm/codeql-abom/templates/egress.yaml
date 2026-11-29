@@ -17,6 +17,14 @@ spec:
         app.kubernetes.io/component: egress-proxy
     spec:
       automountServiceAccountToken: false
+      enableServiceLinks: false
+      {{- if .Values.priority.create }}
+      # Every worker reaches out through this alone, so it ranks with the coordinator above them.
+      priorityClassName: {{ include "abom.name" . }}-control
+      {{- end }}
+      {{- with include "abom.placement" .Values.placement.control }}
+      {{- . | trim | nindent 6 }}
+      {{- end }}
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001
@@ -32,7 +40,21 @@ spec:
             - egress-proxy
             - --addr=0.0.0.0:{{ $pool.port }}
             - --allow={{ . }}
-          ports: [{name: {{ $pool.name }}, containerPort: {{ $pool.port }}}]
+            {{- /* A simulated GitHub stands in for github.com, so only a listener admitting it reaches one. */ -}}
+            {{- if has "github.com" (index $.Values.egressProxy.allow $pool.key | default list) }}
+            {{- with include "abom.simulated" $ }}
+            - --private={{ . }}
+            {{- end }}
+            {{- end }}
+            {{- if $.Values.metrics.enabled }}
+            # What the listener did, on a port of its own: a scraper is not a client it tunnels for.
+            - --metrics-addr=0.0.0.0:{{ $pool.metricsPort }}
+            {{- end }}
+          ports:
+            - {name: {{ $pool.name }}, containerPort: {{ $pool.port }}}
+            {{- if $.Values.metrics.enabled }}
+            - {name: {{ $pool.name }}-m, containerPort: {{ $pool.metricsPort }}}
+            {{- end }}
           readinessProbe: {tcpSocket: {port: {{ $pool.port }}}, periodSeconds: 5}
           resources: {{- toYaml $.Values.egressProxy.resources | nindent 12 }}
           securityContext:
@@ -53,5 +75,8 @@ spec:
     {{- range $pool := fromYamlArray (include "abom.pools" .) }}
     {{- if include "abom.egressAllow" (dict "pool" $pool "root" $) }}
     - {name: {{ $pool.name }}, port: {{ $pool.port }}, targetPort: {{ $pool.port }}}
+    {{- if $.Values.metrics.enabled }}
+    - {name: {{ $pool.name }}-m, port: {{ $pool.metricsPort }}, targetPort: {{ $pool.metricsPort }}}
+    {{- end }}
     {{- end }}
     {{- end }}

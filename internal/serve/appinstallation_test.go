@@ -1,6 +1,7 @@
 package serve
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -12,11 +13,11 @@ import (
 // The owned-scope API shows installation evidence beside each declaration without changing the declaration.
 func TestTheOwnedScopeReportsInstallationEvidenceBesideEachDeclaration(t *testing.T) {
 	srv, s := newServer(t)
-	if err := s.SetOwnedScope([]store.DeclaredAccount{
+	if err := s.DeclareOwnedScope(context.Background(), []store.DeclaredAccount{
 		{Owner: "has-ghas", Kind: "organization", Enabled: true},
 		{Owner: "octo-org", Kind: "organization", Enabled: true},
 	}, store.DeclaredByCLI); err != nil {
-		t.Fatalf("SetOwnedScope: %v", err)
+		t.Fatalf("DeclareOwnedScope: %v", err)
 	}
 
 	type view struct {

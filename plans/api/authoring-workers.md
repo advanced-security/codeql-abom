@@ -3,8 +3,8 @@
 **Status:** Built, not yet run on a cluster. A worker runs a session or a draft in the single
 binary's own code and reports what it does as it does it; the coordinator keeps each report as it
 verifies, stops a session when asked, lands what it changed, and keeps what was reported across its
-own restart. The chart runs the pool and the egress proxy. No image carries the agent yet, so a
-cluster cannot run a session.
+own restart. The chart runs the pool and the egress proxy, and the authoring image installs the agent
+from its lock. No session has run on a cluster yet.
 
 ## Why this exists
 
@@ -99,25 +99,24 @@ coordinator into pools of Jobs; authoring is the last work still in it.
 
 ## Pending
 
-1. **The authoring image's lock.** `infra/docker/authoring/package-lock.json`, made in that directory
-   with `npm install --package-lock-only --ignore-scripts --omit-lockfile-registry-resolved` once npm
-   serves ql-mcp at the CLI's version: the workstation's `min-release-age` holds a release for a week.
-   Without `resolved` the lock names no registry, so it installs from whichever the build reaches.
-   `make check-versions` checks what it resolved; until it exists `make kind-up` builds no
-   authoring image, and the default build is unaffected.
-2. **A drill on kind**, light on the laptop: the image run with `docker run --read-only` and a
-   tmpfs `/tmp`, to see that the CLI and ql-mcp write nothing else; then one real session on
-   `has-ghas` and one draft, a second session waiting its turn, a stop, a deleted pod and a
-   coordinator restart midway, and from the agent container the proxy refusing an unlisted host,
-   NetworkPolicy refusing a direct connection, and no SVID or object-store variable. `audit verify`
-   passes after. It measures which hosts an App's token reaches, and whether a sealed draft's CLI
-   runs in a working directory it cannot write. Depends on 1.
-3. **What an authoring pod reaches besides the proxy.** A NetworkPolicy admits the pod, not one of
+1. **A drill on kind**: one real session on `has-ghas` and one draft, a second session waiting its
+   turn, a stop, a deleted pod and a coordinator restart midway, and from the agent container the
+   proxy refusing an unlisted host, NetworkPolicy refusing a direct connection, and no SVID or
+   object-store variable. `audit verify` passes after. It measures which hosts an App's token
+   reaches, and whether a sealed draft's CLI runs in a working directory it cannot write. ql-mcp
+   2.27.6 requires zod 3, and the advisory GHSA-mrhx-c7xc-m3w5 (memory exhausted validating an
+   oversized collection) is fixed only in zod 4.6.6, so the agent can make ql-mcp exhaust its
+   memory: the drill shows the pod's memory limit ends that session and nothing else.
+2. **What an authoring pod reaches besides the proxy.** A NetworkPolicy admits the pod, not one of
    its containers, so the agent reaches DNS and whatever `workerEgress` adds for the worker, such as
-   an object store in the cluster. The cluster's resolver answers any name, a channel out the proxy
-   never sees. Alternatives: the proxy by its address and no DNS, or a resolver that answers only
-   the proxy's name; and the worker's object store reached through the proxy too, so the pod needs
-   no rule of its own.
+   an object store in the cluster, and the cluster's resolver answers any name: a channel out the
+   proxy never sees. Decided: an authoring pod gets no DNS. The coordinator resolves the proxy's
+   Service to its cluster IP and hands that to the pod as `HTTPS_PROXY`; the agent sends `CONNECT
+   host:443` and the proxy resolves, and the CLI, ql-mcp and CodeQL need no name of their own. The
+   worker's object store is reached through the proxy too, so the pod needs no egress rule but the
+   proxy's. The rejected alternative, a resolver that answers only the proxy's name, keeps a
+   resolver the agent can query and one more component to run. The drill confirms the CLI starts and
+   reaches Copilot with no resolver at all, before the NetworkPolicy drops DNS.
 
 ## The constraints that must not be broken
 
@@ -142,6 +141,11 @@ run over the shared pack copied a file a fixture linked to into the database the
 quoted a linked `qlpack.yml` whole in its error. So the CLI never runs over the shared pack, a file
 there is read only as a regular file and, where its content is kept or shown, never through a link,
 and no pack is ever on `--search-path`, where a directory can supply an extractor the CLI runs.
+
+**The agent's `/tmp` is writable and executable, and nothing else is.** The Copilot CLI unpacks its
+native runtime into `XDG_CACHE_HOME` and loads it from there, so a `noexec` mount ends every session
+before it starts. With the root read-only and only `/tmp` writable, the CLI and ql-mcp start and
+write nothing outside it.
 
 ## Verification
 

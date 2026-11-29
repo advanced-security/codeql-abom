@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -71,7 +72,26 @@ func (p PermissionSet) missingFrom(granted map[string]string) []string {
 
 // Unapproved is what the App asks for and an installation has not granted, as "name: access", sorted.
 func Unapproved(granted map[string]string) []string {
-	return permissionSetOf(Permissions).missingFrom(granted)
+	return readerPermissions.missingFrom(granted)
+}
+
+// Diff names each permission granted holds short of p, beyond it or at another access, sorted.
+func (p PermissionSet) Diff(granted map[string]string) []string {
+	var diff []string
+	for _, name := range slices.Sorted(maps.Keys(p)) {
+		switch got, ok := granted[name]; {
+		case !ok:
+			diff = append(diff, fmt.Sprintf("%s is not granted, requested %q", name, p[name]))
+		case got != p[name]:
+			diff = append(diff, fmt.Sprintf("%s is %q, requested %q", name, got, p[name]))
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(granted)) {
+		if _, ok := p[name]; !ok {
+			diff = append(diff, fmt.Sprintf("%s is %q, never requested", name, granted[name]))
+		}
+	}
+	return diff
 }
 
 // within is the part of p that granted covers, at p's access.
@@ -85,26 +105,18 @@ func (p PermissionSet) within(granted map[string]string) PermissionSet {
 	return out
 }
 
-// TokenWith is owner's own installation token carrying exactly perms, never lent from another
-// installation, as a Copilot session's is; fresh mints a new one even where one is cached. A permission the installation has
-// not approved refuses the call before GitHub is asked.
+// TokenWith is owner's own installation token carrying exactly perms, never lent, minted anew when
+// fresh; a permission the installation has not approved refuses the call before GitHub is asked.
 func (a *App) TokenWith(ctx context.Context, owner string, perms PermissionSet, fresh bool) (string, time.Time, error) {
 	return a.tokenWith(ctx, owner, "", perms, fresh)
 }
 
-// Revoke ends token, an installation token this App minted, before it expires, as a session's is once
-// the session ends, and forgets it so it is never handed out again. A token GitHub no longer accepts
-// has already ended.
+// Revoke ends token, one this App minted, before it expires and never hands it out again; one GitHub
+// no longer accepts has already ended.
 func (a *App) Revoke(ctx context.Context, token string) error {
-	a.mu.Lock()
-	for key, t := range a.tokens {
-		if t.token == token {
-			delete(a.tokens, key)
-		}
-	}
-	a.mu.Unlock()
-	err := a.send(ctx, http.MethodDelete, "/installation/token", token, nil, nil)
-	if refused := new(statusError); errors.As(err, &refused) && refused.Status == http.StatusUnauthorized {
+	a.evict(token)
+	err := a.call(ctx, http.MethodDelete, "/installation/token", token, nil)
+	if refused := new(StatusError); errors.As(err, &refused) && refused.Code == http.StatusUnauthorized {
 		return nil
 	}
 	if err != nil {
@@ -171,9 +183,8 @@ func (a *App) granted(id int64) map[string]string {
 // every token carries.
 var workerPermissions = PermissionSet{"contents": "read", "metadata": "read"}
 
-// RepositoryToken lends a worker a read of one repository, and nothing else. An owner the App is not
-// installed on lends nothing: a public repository needs no token, and the installation that reads
-// public repositories would also read every private one it covers.
+// RepositoryToken lends a worker a read of one repository and nothing else, and nothing for an owner
+// without an installation: a public repository needs no token, and a lent one reads private ones too.
 func (a *App) RepositoryToken(ctx context.Context, owner, repo string) (string, error) {
 	token, _, err := a.tokenWith(ctx, owner, repo, workerPermissions, false)
 	if errors.Is(err, ErrNotInstalled) || errors.Is(err, errNotSelected) {

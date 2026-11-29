@@ -9,11 +9,6 @@ import (
 	"time"
 )
 
-// requeueUnavailable puts an unavailable row back as work nothing has touched, forgetting why it was
-// settled.
-const requeueUnavailable = `status = 'pending', attempts = 0, next_attempt_at = NULL, claimed_at = NULL,
-	completed_at = NULL, reason = NULL`
-
 // EnumerationFailure is the last read of an account, or of one repository in it, that did not
 // answer. It lasts until a read of the same subject does.
 type EnumerationFailure struct {
@@ -112,10 +107,7 @@ func (s *Store) ResyncRows(refs []NodeRef) (Resync, error) {
 		attempts                      int
 		held, owned                   bool
 	}
-	args := make([]any, 0, len(chosen)*2)
-	for _, r := range chosen {
-		args = append(args, r.NodeKey, r.Ref)
-	}
+	list, args := inValues(chosen)
 	// Read in full before any write: the store has one connection.
 	rows, err := queryAll(s, "reading the rows to resync", func(r *sql.Rows) (row, error) {
 		var it row
@@ -124,19 +116,17 @@ func (s *Store) ResyncRows(refs []NodeRef) (Resync, error) {
 	           CASE WHEN awaiting_code_scanning IS NOT NULL THEN 1 ELSE 0 END,
 	           CASE WHEN `+isOwned+` THEN 1 ELSE 0 END
 	      FROM abom_frontier
-	     WHERE (node_key, ref) IN (VALUES `+strings.TrimSuffix(strings.Repeat("(?,?),", len(chosen)), ",")+`)`,
-		args...)
+	     WHERE (node_key, ref) IN `+list, args...)
 	if err != nil {
 		return out, err
 	}
 	out.NotFound = len(chosen) - len(rows)
 
-	tx, err := s.db.Begin()
-	if err != nil {
-		return out, fmt.Errorf("resyncing chosen rows: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
 	repositories, owned := map[string]bool{}, map[string]bool{}
+	// By the status each was read in, which the write checks again: a row a worker settled since is
+	// left as it is.
+	back := map[string][]NodeRef{}
+	var retrying []NodeRef
 	for _, it := range rows {
 		named := NamesARepository(it.owner, it.repo)
 		if named {
@@ -145,37 +135,55 @@ func (s *Store) ResyncRows(refs []NodeRef) (Resync, error) {
 				owned[it.owner+"/"+it.repo] = true
 			}
 		}
-		var reset string
+		ref := NodeRef{NodeKey: it.key, Ref: it.ref}
 		switch {
 		case it.status == StatusDone || it.status == StatusNothing:
-			reset = `status = 'pending', attempts = 0, next_attempt_at = NULL, claimed_at = NULL`
+			back[it.status] = append(back[it.status], ref)
 		case it.status == StatusUnavailable && !named:
 			out.NamesNoRepository++
 		case it.status == StatusUnavailable:
-			reset = requeueUnavailable
+			back[it.status] = append(back[it.status], ref)
 		case it.status == StatusPending && it.held:
 			out.Waiting++
 		case it.status == StatusPending && it.attempts > 0:
-			reset = `attempts = 0, next_attempt_at = NULL, reason = NULL`
+			retrying = append(retrying, ref)
 		case it.status == StatusPending:
 			out.Queued++
 		case it.status == StatusRunning:
 			out.Running++
 		}
-		if reset == "" {
+	}
+
+	tx, err := s.db.Begin()
+	if err != nil {
+		return out, fmt.Errorf("resyncing chosen rows: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	for _, status := range []string{StatusDone, StatusNothing} {
+		if len(back[status]) == 0 {
 			continue
 		}
-		// The status read above is checked again: a row a worker settled since is left as it is.
-		res, err := tx.Exec(`UPDATE abom_frontier SET `+reset+`
-			WHERE node_key = ? AND ref = ? AND status = ?`, it.key, it.ref, it.status)
+		list, args := inValues(back[status])
+		n, err := putBack(tx, Cause{Via: ViaResync}, "", `status = ? AND (node_key, ref) IN `+list,
+			append([]any{status}, args...)...)
 		if err != nil {
-			return out, fmt.Errorf("resyncing %s: %w", it.key, err)
+			return out, fmt.Errorf("resyncing chosen rows: %w", err)
 		}
-		n, err := res.RowsAffected()
+		out.Requeued += n
+	}
+	n, err := putBackUnavailable(tx, ViaResync, back[StatusUnavailable])
+	if err != nil {
+		return out, fmt.Errorf("resyncing chosen rows: %w", err)
+	}
+	out.Requeued += n
+	if len(retrying) > 0 {
+		list, args := inValues(retrying)
+		res, err := tx.Exec(`UPDATE abom_frontier SET attempts = 0, next_attempt_at = NULL, reason = NULL
+			WHERE status = 'pending' AND (node_key, ref) IN `+list, args...)
 		if err != nil {
-			return out, err
+			return out, fmt.Errorf("resyncing chosen rows: %w", err)
 		}
-		out.Requeued += int(n)
+		out.Requeued += affectedRows(res)
 	}
 	if err := tx.Commit(); err != nil {
 		return out, fmt.Errorf("resyncing chosen rows: %w", err)
@@ -221,14 +229,7 @@ func (s *Store) FrontierTallies(stuckAfter int) ([]FrontierTally, error) {
 	rows, err := queryAll(s, "tallying the queue", func(r *sql.Rows) (FrontierTally, error) {
 		var it FrontierTally
 		return it, r.Scan(&it.Tier, &it.State, &it.Rows)
-	}, `SELECT `+tierOfRow+`,
-	           CASE WHEN status = 'pending' AND awaiting_code_scanning IS NOT NULL THEN 'waiting'
-	                WHEN status = 'pending' AND attempts >= ? THEN 'stuck'
-	                WHEN status = 'pending' AND attempts > 0 THEN 'retrying'
-	                WHEN status = 'pending' THEN 'queued'
-	                ELSE status END,
-	           COUNT(*)
-	      FROM abom_frontier GROUP BY 1, 2`, stuckAfter)
+	}, `SELECT `+tierOfRow+`, `+queueStateSQL+`, COUNT(*) FROM abom_frontier GROUP BY 1, 2`, stuckAfter)
 	if err != nil {
 		return nil, err
 	}
@@ -247,32 +248,21 @@ func (s *Store) FrontierTallies(stuckAfter int) ([]FrontierTally, error) {
 
 // ReconsiderUnavailable puts back each unavailable row that back names, with a fresh budget and no
 // reason: a row settled before a classification existed can hold an answer that is no longer
-// terminal. The rows are read in full before any is written, because the store has one connection.
+// terminal. back is asked before anything is written, so no caller's code runs inside a write.
 func (s *Store) ReconsiderUnavailable(back func(UnavailableRow) bool) (int, error) {
 	rows, err := s.UnavailableRows()
 	if err != nil {
 		return 0, err
 	}
-	tx, err := s.db.Begin()
+	var chosen []NodeRef
+	for _, it := range rows {
+		if back(it) {
+			chosen = append(chosen, NodeRef{NodeKey: it.NodeKey, Ref: it.Ref})
+		}
+	}
+	n, err := putBackUnavailable(s.db, ViaReconsider, chosen)
 	if err != nil {
 		return 0, fmt.Errorf("reconsidering unavailable work: %w", err)
 	}
-	defer func() { _ = tx.Rollback() }()
-	n := 0
-	for _, it := range rows {
-		if !back(it) {
-			continue
-		}
-		res, err := tx.Exec(`UPDATE abom_frontier SET `+requeueUnavailable+`
-			WHERE node_key = ? AND ref = ? AND status = 'unavailable'`, it.NodeKey, it.Ref)
-		if err != nil {
-			return 0, fmt.Errorf("putting back %s: %w", it.NodeKey, err)
-		}
-		changed, err := res.RowsAffected()
-		if err != nil {
-			return 0, err
-		}
-		n += int(changed)
-	}
-	return n, tx.Commit()
+	return n, nil
 }

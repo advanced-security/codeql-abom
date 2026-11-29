@@ -1,6 +1,8 @@
 package graph
 
 import (
+	"slices"
+
 	"github.com/advanced-security/codeql-abom/internal/store"
 )
 
@@ -49,36 +51,69 @@ func (b *Builder) ClassifyDependencies() (*SupplyChain, error) {
 	if err != nil {
 		return nil, err
 	}
-	calledBy := map[int64][]int64{}
-	seeded := map[int64]bool{}
-	for _, c := range calls {
-		calledBy[c.Container] = append(calledBy[c.Container], c.Target)
-		if c.Origin == store.OriginSeed {
-			seeded[c.Container] = true
+	chain := newChain()
+	chain.add(calls)
+	return &SupplyChain{byKey: chain.byKey}, nil
+}
+
+// call is one dependency a container calls.
+type call struct {
+	target int64
+	key    string
+}
+
+// chain walks calls outward from every container a seed repository holds, and can be added to.
+type chain struct {
+	calledBy map[int64][]call
+	reached  map[int64]bool
+	byKey    map[string]bool
+}
+
+func newChain() *chain {
+	return &chain{calledBy: map[int64][]call{}, reached: map[int64]bool{}, byKey: map[string]bool{}}
+}
+
+// add records calls and reaches what they newly make reachable.
+func (c *chain) add(calls []store.DependencyCall) {
+	var seeded []int64
+	for _, dc := range calls {
+		next := call{target: dc.Target, key: dc.Key}
+		if !slices.Contains(c.calledBy[dc.Container], next) {
+			c.calledBy[dc.Container] = append(c.calledBy[dc.Container], next)
+		}
+		if _, known := c.byKey[dc.Key]; !known {
+			c.byKey[dc.Key] = false
+		}
+		if dc.Origin == store.OriginSeed {
+			seeded = append(seeded, dc.Container)
 		}
 	}
+	// A container reached before this call was added reaches it now.
+	for _, dc := range calls {
+		if c.reached[dc.Container] {
+			seeded = append(seeded, dc.Container)
+		}
+	}
+	c.reach(seeded...)
+}
 
-	reached := make(map[int64]bool, len(seeded))
-	queue := make([]int64, 0, len(seeded))
-	for id := range seeded {
-		reached[id] = true
+// reach marks containers reached, and everything they call, and records each call's key as run.
+func (c *chain) reach(containers ...int64) {
+	queue := make([]int64, 0, len(containers))
+	for _, id := range containers {
+		c.reached[id] = true
 		queue = append(queue, id)
 	}
 	for len(queue) > 0 {
 		container := queue[0]
 		queue = queue[1:]
-		for _, callee := range calledBy[container] {
-			if reached[callee] {
+		for _, callee := range c.calledBy[container] {
+			c.byKey[callee.key] = true
+			if c.reached[callee.target] {
 				continue
 			}
-			reached[callee] = true
-			queue = append(queue, callee)
+			c.reached[callee.target] = true
+			queue = append(queue, callee.target)
 		}
 	}
-
-	byKey := make(map[string]bool, len(calls))
-	for _, c := range calls {
-		byKey[c.Key] = byKey[c.Key] || reached[c.Container]
-	}
-	return &SupplyChain{byKey: byKey}, nil
 }

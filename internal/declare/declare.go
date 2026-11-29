@@ -8,6 +8,7 @@ package declare
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -142,7 +143,7 @@ func Accounts(orgs, users, includes []string, properties []PropertyScope) ([]sto
 // of writing a declaration.
 type Scope interface {
 	OwnedScope() ([]store.DeclaredAccount, error)
-	SetOwnedScope([]store.DeclaredAccount, string) error
+	DeclareOwnedScope(context.Context, []store.DeclaredAccount, string) error
 }
 
 // Seed declares accounts only when nothing is declared, and reports whether it did.
@@ -160,7 +161,7 @@ func Seed(s Scope, accounts []store.DeclaredAccount) (bool, error) {
 	if len(existing) > 0 {
 		return false, nil
 	}
-	if err := s.SetOwnedScope(accounts, store.DeclaredByConfig); err != nil {
+	if err := s.DeclareOwnedScope(context.Background(), accounts, store.DeclaredByConfig); err != nil {
 		return false, fmt.Errorf("declare: %w", err)
 	}
 	return true, nil

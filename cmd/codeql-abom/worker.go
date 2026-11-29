@@ -12,7 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/advanced-security/codeql-abom/internal/authz"
 	"github.com/advanced-security/codeql-abom/internal/execution"
 	"github.com/advanced-security/codeql-abom/internal/expand"
 	"github.com/advanced-security/codeql-abom/internal/ghapp"
@@ -21,13 +20,16 @@ import (
 	"github.com/advanced-security/codeql-abom/internal/store"
 )
 
-// lentToken is the one read token a coordinator lent this attempt, for whichever owner it names. It
-// is never borrowed from another installation: one is lent only for the task's own repository, and
-// the coordinator explains a read it lent nothing for.
-type lentToken string
-
-func (t lentToken) Token(context.Context, string) (string, bool, error)  { return string(t), false, nil }
-func (t lentToken) AccountToken(context.Context, string) (string, error) { return string(t), nil }
+// takeLentToken reads the token a coordinator lent this attempt, if any, and leaves it gone from what git
+// and CodeQL, which read the repository, would inherit. One is lent only for the task's own repository.
+func takeLentToken() ghapp.TokenSource {
+	t := os.Getenv(execution.TokenSecret)
+	_ = os.Unsetenv(execution.TokenSecret)
+	if t == "" {
+		return nil
+	}
+	return ghapp.Static(t)
+}
 
 type workerConfig struct {
 	attestor, workDir, codeql, qlmcp string
@@ -45,7 +47,25 @@ func parseWorkerArgs(args []string, stderr io.Writer) (workerConfig, error) {
 	fs.IntVar(&c.threads, "threads", 0, "CodeQL threads; 0 uses every core the pod has")
 	fs.IntVar(&c.ram, "ram", 0, "CodeQL RAM budget in MB; 0 lets CodeQL decide")
 	fs.StringVar(&c.qlmcp, "ql-mcp", harness.DefaultQLMCP, "command line that starts ql-mcp beside a session")
-	return c, fs.Parse(args)
+	if err := fs.Parse(args); err != nil {
+		return c, err
+	}
+	if err := enoughForCodeQL(int64(c.ram)); err != nil {
+		return c, fmt.Errorf("worker: --ram: %w", err)
+	}
+	return c, nil
+}
+
+// workerJVM keeps a worker's JVMs from compiling themselves past their quick first tier: its CodeQL
+// processes are short and held to the Job's CPU limit, where the optimizing compiler costs more than it
+// saves.
+var workerJVM = []string{"-XX:TieredStopAtLevel=1"}
+
+// workerRunner is how a worker runs CodeQL.
+func workerRunner(c workerConfig) *runner.Runner {
+	r := runner.New(runner.Settings{CodeQLPath: c.codeql, Threads: c.threads, RAMMB: c.ram, JVM: workerJVM})
+	r.Lock = runner.SharedLock()
+	return r
 }
 
 // runWorker does one granted attempt: fetch, build, query, and hand what it made to its attestor,
@@ -59,14 +79,8 @@ func runWorker(ctx context.Context, args []string, stdout, stderr io.Writer) err
 		return errors.New("worker: name the attestor's socket with --attestor")
 	}
 	attestor := execution.DialAttestor(c.attestor)
-	r := &runner.Runner{CodeQLPath: c.codeql, Threads: c.threads, RAMMB: c.ram, Lock: runner.SharedLock(),
-		Server:    &runner.CLIServer{CodeQLPath: c.codeql},
-		Evaluator: &runner.QueryServer{CodeQLPath: c.codeql, Threads: c.threads, RAMMB: c.ram}}
-	var tokens ghapp.TokenSource
-	if t := os.Getenv(execution.TokenSecret); t != "" {
-		tokens = lentToken(t)
-	}
-	e := &expand.Expander{Fetcher: &expand.Checkout{Tokens: tokens}, Builder: r, CodeQL: r, Analyzer: r,
+	r := workerRunner(c)
+	e := &expand.Expander{Fetcher: &expand.Checkout{Tokens: takeLentToken()}, Builder: r, CodeQL: r, Analyzer: r,
 		Decode: expand.Decoder(r.Decode)}
 	w := &execution.Worker{Attestor: attestor, Analyze: e.AnalyzeTask, Dir: c.workDir,
 		// The pack the grant bound is the only operator pack this process ever sees.
@@ -81,7 +95,7 @@ func runWorker(ctx context.Context, args []string, stdout, stderr io.Writer) err
 			report func([]byte) error) (execution.SessionOutcome, error) {
 			return runGrantedSession(ctx, c, r, t, in, report)
 		}}
-	if err := w.Run(ctx, authz.Envelope{}); err != nil {
+	if err := w.Run(ctx); err != nil {
 		return err
 	}
 	fmt.Fprintln(stdout, "worker: finished its attempt, and its attestor signed the result")
@@ -114,6 +128,7 @@ func runGrantedSession(ctx context.Context, c workerConfig, r *runner.Runner, t 
 	// Where only this container writes: the agent beside it shares the pack the tests are of.
 	tested := filepath.Join(tmp, "abom-tests")
 	sessions := &harness.Sessions{
+		Store:     harness.NewJournal(snap),
 		Workspace: t.Workspace,
 		Databases: in.Databases,
 		Libraries: codeqlLibraries(),
@@ -128,7 +143,7 @@ func runGrantedSession(ctx context.Context, c workerConfig, r *runner.Runner, t 
 			QLMCP: strings.Fields(c.qlmcp), Serial: relay(), CodeQL: c.codeql, Packs: runner.PackSearchPath(),
 			Credits: t.Credits},
 	}
-	tests, err := sessions.Granted(ctx, snap, t.By, func(entries []store.AuthoringEntry, inflight []harness.Flight) error {
+	tests, err := sessions.Granted(ctx, t.By, func(entries []store.AuthoringEntry, inflight []harness.Flight) error {
 		body, err := json.Marshal(harness.Reported{Entries: entries, InFlight: inflight})
 		if err != nil {
 			return err

@@ -1,0 +1,27 @@
+@using Abom.WebAssembly.Models
+
+@* What a role lets you do, in the same words on the account menu and in Settings. *@
+@if (Role == "admin")
+{
+    <span @attributes="Attributes">Do every operation ABOM has.</span>
+}
+else if (Me.May.Count == 0)
+{
+    <span @attributes="Attributes">Nothing yet.</span>
+}
+else
+{
+    <ul class="@ListClass" @attributes="Attributes">
+        @foreach (var op in Me.May)
+        {
+            <li>@Me.WordsFor(op)</li>
+        }
+    </ul>
+}
+
+@code {
+    [Parameter, EditorRequired] public string Role { get; set; } = string.Empty;
+    [Parameter, EditorRequired] public Me Me { get; set; } = new();
+    [Parameter] public string ListClass { get; set; } = "abom-you-list abom-you-may";
+    [Parameter(CaptureUnmatchedValues = true)] public Dictionary<string, object>? Attributes { get; set; }
+}

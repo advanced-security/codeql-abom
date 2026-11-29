@@ -16,6 +16,8 @@ import (
 
 	copilot "github.com/github/copilot-sdk/go"
 	"github.com/github/copilot-sdk/go/rpc"
+
+	"github.com/advanced-security/codeql-abom/internal/childenv"
 )
 
 // Setup is everything one session starts with.
@@ -83,9 +85,8 @@ type Copilot struct {
 	Packs []string
 	// Credits bounds what one session may spend, in AI credits; zero sets no bound.
 	Credits float64
-	// Remote is a CLI already serving beside the session, in a cluster the session pod's agent
-	// container, which alone holds the session's token. The session connects to it, and starts and
-	// authenticates nothing itself.
+	// Remote is a CLI serving beside the session, which alone holds its token; the session connects
+	// to it and authenticates nothing itself.
 	Remote *RemoteCLI
 }
 
@@ -203,9 +204,9 @@ func (c *Copilot) Run(ctx context.Context, s Setup) (string, error) {
 	return last, nil
 }
 
-// clientOptions starts the CLI with the operator's token, or, with Mint, with the installation token
-// minted for the session, no logged-in user and an environment holding no GitHub credential, so the
-// minted token is the only one the child can find.
+// clientOptions starts the CLI with the operator's token or, with Mint, the installation token minted
+// for the session and no logged-in user, in an environment holding no credential, so the token it is
+// handed is the only one the child can find.
 func (c *Copilot) clientOptions(s Setup, token string) *copilot.ClientOptions {
 	if c.Remote != nil {
 		return &copilot.ClientOptions{
@@ -215,7 +216,7 @@ func (c *Copilot) clientOptions(s Setup, token string) *copilot.ClientOptions {
 		}
 	}
 	opts := &copilot.ClientOptions{
-		Connection:       copilot.StdioConnection{Path: c.CLI, Env: withoutServerSecrets(os.Environ())},
+		Connection:       copilot.StdioConnection{Path: c.CLI, Env: childenv.Without(os.Environ())},
 		Mode:             copilot.ModeEmpty,
 		BaseDirectory:    s.Home,
 		WorkingDirectory: s.Workspace,
@@ -225,14 +226,12 @@ func (c *Copilot) clientOptions(s Setup, token string) *copilot.ClientOptions {
 	}
 	if c.Mint != nil {
 		opts.UseLoggedInUser = copilot.Bool(false)
-		opts.Connection = copilot.StdioConnection{Path: c.CLI, Env: withoutGitHubTokens(withoutServerSecrets(os.Environ()))}
 	}
 	return opts
 }
 
-// TokenMargin is how long before an installation token ends that a session working on it stops. The
-// CLI takes no refresh for a client token, and its token provider refuses an installation token for
-// naming no account, so a session lives inside the one hour the token minted for it is good.
+// TokenMargin is how long before its installation token ends that a session stops, since the CLI
+// cannot refresh the token it was started with.
 const TokenMargin = 5 * time.Minute
 
 // untilExpiry ends ctx a margin before the token the session started on expires.
@@ -274,41 +273,6 @@ func chooseModel(want string, listed []string) (model, why string) {
 	return model, want + " is not offered to this credential, so " + model + " ran; offered: " + strings.Join(listed, ", ")
 }
 
-// gitHubTokenVariables are where the Copilot CLI, or gh beneath it, would find a credential to use.
-var gitHubTokenVariables = []string{
-	"COPILOT_GITHUB_TOKEN", "COPILOT_SDK_AUTH_TOKEN", "GH_TOKEN", "GITHUB_TOKEN",
-	"GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN",
-}
-
-func withoutGitHubTokens(env []string) []string {
-	return without(env, func(name string) bool {
-		return slices.ContainsFunc(gitHubTokenVariables, func(v string) bool { return strings.EqualFold(v, name) })
-	})
-}
-
-// serverSecrets are what the server itself signs in with whose names do not say so: its database
-// and the decision key. The agent reads what a repository and a prompt put in front of it, so none of
-// them reaches it, nor any variable named a secret, nor the cloud account the object store lives in.
-var serverSecrets = []string{"DATABASE_URL", "ABOM_DB", "ABOM_READ_REPLICA", "ABOM_AUTHZ_KMS_KEY"}
-
-func withoutServerSecrets(env []string) []string {
-	return without(env, func(name string) bool {
-		upper := strings.ToUpper(name)
-		return strings.HasPrefix(upper, "AWS_") || strings.Contains(upper, "SECRET") ||
-			slices.ContainsFunc(serverSecrets, func(v string) bool { return strings.EqualFold(v, name) })
-	})
-}
-
-func without(env []string, drop func(name string) bool) []string {
-	out := make([]string, 0, len(env))
-	for _, kv := range env {
-		if name, _, _ := strings.Cut(kv, "="); !drop(name) {
-			out = append(out, kv)
-		}
-	}
-	return out
-}
-
 // config is the session: the gate on every call, the loop's tools and nothing else, and none of
 // what the CLI would otherwise read from the machine or keep between sessions.
 func (c *Copilot) config(s Setup) *copilot.SessionConfig {
@@ -338,7 +302,7 @@ func (c *Copilot) config(s Setup) *copilot.SessionConfig {
 	}
 	// The CLI hands every MCP server its own environment, the session's token among it, and a name
 	// given here wins, so each credential is given blank.
-	for _, name := range gitHubTokenVariables {
+	for _, name := range childenv.GitHubTokens {
 		env[name] = ""
 	}
 	var command string
@@ -405,10 +369,8 @@ func credits(v float64) string {
 	return strconv.FormatFloat(math.Round(v*10)/10, 'f', -1, 64)
 }
 
-// creditLimit is what a session learns when its runtime stops it at its credit limit. Copilot CLI
-// 1.0.88 blocks the model call and reports it in a limits status; the documented flow instead holds
-// the call until it is answered, and the answer is always to spend nothing more: the limit is the
-// operator's to raise, never the session's.
+// creditLimit answers a session its runtime stopped at its credit limit, always by spending nothing
+// more: raising the limit is yours, never the session's.
 type creditLimit struct {
 	answer func(rpc.UIHandlePendingSessionLimitsExhaustedRequest)
 	mu     sync.Mutex

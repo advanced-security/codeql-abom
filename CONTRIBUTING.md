@@ -19,11 +19,12 @@ make verify
 ```
 
 That is the same command CI runs, so if it passes locally it should pass on the pull request. It
-runs its checks as five groups side by side: the interface, Go on SQLite, Go on PostgreSQL, the
-query tests, and everything static. Each group writes its own log under `.abom/verify`, and each is
-reported as it finishes; `ABOM_VERIFY_JOBS=1` runs them one at a time on a smaller machine. It
-needs everything the [README's requirements](README.md#requirements) list, plus Python 3, Node,
-Playwright's Chromium, `golangci-lint`, the `gh actions-lock` extension, Helm (`scripts/setup-helm.sh`
+runs its checks as five groups side by side, listed in `scripts/verify.groups`: the interface, Go on
+SQLite, Go on PostgreSQL, the query tests, and everything static, shellcheck included. Each group
+writes its own log under `.abom/verify`, and each is reported as it finishes; `ABOM_VERIFY_JOBS=1`
+runs them one at a time on a smaller machine. It needs everything the
+[README's requirements](README.md#requirements) list, plus Python 3, Node, Playwright's Chromium,
+`golangci-lint`, `shellcheck`, the `gh actions-lock` extension, Helm (`scripts/setup-helm.sh`
 installs the pinned one) and a running Docker daemon.
 
 Between changes, `make check` runs what your diff against `main` touched: the Go packages you

@@ -10,9 +10,20 @@ import (
 	"time"
 
 	"github.com/advanced-security/codeql-abom/internal/catalog"
+	"github.com/advanced-security/codeql-abom/internal/ghapp"
 )
 
 const RefusalPrefix = "source policy: "
+
+// maxAge is how long a declared repository's eligibility read is used, since a repository or
+// security_and_analysis delivery has it read again at once; only a change whose delivery was lost
+// waits this long.
+const maxAge = 24 * time.Hour
+
+// readSoon is how long a reading nothing else would correct is used: one that failed, kept for the
+// day, would refuse a repository on one transient error, and a public repository nobody declared
+// sends no delivery when it goes private.
+const readSoon = 5 * time.Minute
 
 type Reader interface {
 	SourceAccess(context.Context, string) (catalog.SourceAccess, error)
@@ -25,6 +36,7 @@ type Policy struct {
 	Read     Reader
 	Owned    func(string) (bool, error)
 	Evidence func(string) (string, error)
+	Now      func() time.Time
 	entries  sync.Map
 }
 
@@ -35,6 +47,8 @@ type entry struct {
 	err      error
 	probed   bool
 	probeErr error
+	// declared is whether a public repository was declared owned when it was read.
+	declared bool
 }
 
 // Denied is a source left remote, not a failed CodeQL analysis.
@@ -60,7 +74,11 @@ func (p *Policy) Invalidate(repository string) {
 	if p == nil {
 		return
 	}
-	e := p.item(repository)
+	held, ok := p.entries.Load(strings.ToLower(repository))
+	if !ok {
+		return
+	}
+	e := held.(*entry)
 	e.mu.Lock()
 	e.at = time.Time{}
 	e.mu.Unlock()
@@ -89,17 +107,21 @@ func (p *Policy) Admission(ctx context.Context, repository string) (string, erro
 	e := p.item(repository)
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if time.Since(e.at) >= 5*time.Minute {
+	if p.now().Sub(e.at) >= p.window(e) {
 		e.meta, e.err = p.Read.SourceAccess(ctx, repository)
 		if err := ctx.Err(); err != nil {
 			return "", err
 		}
-		e.at, e.probed, e.probeErr = time.Now(), false, nil
+		e.at, e.probed, e.probeErr, e.declared = p.now(), false, nil, false
+		if e.err == nil && e.meta.Visibility == "public" {
+			owned, err := p.Owned(nameOf(e, repository))
+			if err != nil {
+				return "", fmt.Errorf("checking source ownership of %s: %w", nameOf(e, repository), err)
+			}
+			e.declared = owned
+		}
 	}
-	name := e.meta.Repository
-	if name == "" {
-		name = repository
-	}
+	name := nameOf(e, repository)
 	if e.err == nil && e.meta.Visibility == "public" {
 		return "public", nil
 	}
@@ -123,6 +145,30 @@ func (p *Policy) Admission(ctx context.Context, repository string) (string, erro
 	return p.checkPrivate(ctx, e, name)
 }
 
+func (p *Policy) now() time.Time {
+	if p.Now != nil {
+		return p.Now()
+	}
+	return time.Now()
+}
+
+// nameOf is what GitHub calls the repository e read, which a transfer or rename moves.
+func nameOf(e *entry, asked string) string {
+	if e.meta.Repository == "" {
+		return asked
+	}
+	return e.meta.Repository
+}
+
+// window is how long e's read is used: a failed one, or a public one nobody declared, only until it is
+// worth asking again.
+func (p *Policy) window(e *entry) time.Duration {
+	if e.err != nil || (e.meta.Visibility == "public" && !e.declared) {
+		return readSoon
+	}
+	return maxAge
+}
+
 // notConfirmed opens every refusal of eligibility nobody could establish, so it reads as not known
 // rather than as ineligible.
 const notConfirmed = "code-scanning eligibility not confirmed: "
@@ -130,7 +176,7 @@ const notConfirmed = "code-scanning eligibility not confirmed: "
 // unconfirmed is what a failed read of eligibility means: GitHub declining to say is a refusal, and
 // anything else is asked again.
 func unconfirmed(repository string, err error) error {
-	var status *catalog.StatusError
+	var status *ghapp.StatusError
 	if errors.As(err, &status) && (status.Code == 401 || status.Code == 403 || status.Code == 404) {
 		return &Denied{repository, notConfirmed + err.Error() + "; grant the App access to read it, then resync"}
 	}
@@ -181,7 +227,7 @@ func (p *Policy) checkPrivate(ctx context.Context, e *entry, repository string) 
 }
 
 func scanningDisabled(err error) bool {
-	var status *catalog.StatusError
+	var status *ghapp.StatusError
 	if !errors.As(err, &status) || (status.Code != 403 && status.Code != 404) {
 		return false
 	}

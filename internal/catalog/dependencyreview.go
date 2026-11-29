@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+
+	"github.com/advanced-security/codeql-abom/internal/ghapp"
 )
 
 // DependencyChange is one dependency a comparison found added or removed, as GitHub's dependency
@@ -64,7 +66,7 @@ func (c *Client) CompareDependencies(ctx context.Context, repository, base, head
 		var page []DependencyChange
 		err = json.NewDecoder(resp.Body).Decode(&page)
 		warned := resp.Header.Get(snapshotWarnings)
-		link := resp.Header.Get("Link")
+		link := resp.Header
 		resp.Body.Close()
 		if err != nil {
 			return out, fmt.Errorf("decoding the dependency comparison of %s: %w", repository, err)
@@ -73,7 +75,9 @@ func (c *Client) CompareDependencies(ctx context.Context, repository, base, head
 		if w := decodeWarnings(warned); w != "" {
 			out.Warnings = w
 		}
-		next = nextLink(link)
+		if next, err = ghapp.Next(link, c.baseURL); err != nil {
+			return out, err
+		}
 	}
 	return out, nil
 }

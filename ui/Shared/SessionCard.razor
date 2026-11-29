@@ -46,7 +46,7 @@
         @if (Waiting)
         {
             <div class="abom-session-who" data-abom-session-waiting>
-                Waiting its turn since @TimeText.DayAndTime(Summary?.QueuedAt ?? ""): @WaitingText.
+                Waiting its turn since @TimeText.DayAndTime(Summary?.QueuedAt ?? "")@(Summary is { } queued ? $": {queued.WaitingText}" : "").
                 Asked for by @StartedBy@(Model.Length > 0 ? $" · {Model}" : "")
             </div>
         }
@@ -185,10 +185,6 @@
     // Past the limit of sessions at once, a session waits its turn and has not begun.
     private bool Waiting => State == "queued";
 
-    private string WaitingText => Summary is { Ahead: > 0 } s
-        ? CountText.Of(s.Ahead, "session ahead", "sessions ahead")
-        : "next to begin";
-
     private SessionPolicyRecord? Policy => _meta?.Policies
         .OrderByDescending(e => e.RowId).Select(e => e.Capture.Policy).FirstOrDefault(p => p is not null);
 
@@ -226,21 +222,15 @@
         else if (_loaded != SessionId)
         {
             _loaded = SessionId;
-            try
+            (_meta, var problem) = await Api.GetAuditSessionAsync(SessionId);
+            _error = problem switch
             {
-                _meta = await Api.GetAuditSessionAsync(SessionId);
-                _error = null;
-            }
-            catch (HttpRequestException ex) when (ex.StatusCode == System.Net.HttpStatusCode.NotFound)
-            {
-                _error = $"No session #{SessionId} is recorded.";
-            }
-            catch (Exception ex) when (ex is HttpRequestException or System.Text.Json.JsonException or OperationCanceledException)
-            {
-                _error = "Cannot load this session's limits. This is not evidence that the session had none.";
-            }
+                null => null,
+                { Status: 404 } => $"No session #{SessionId} is recorded.",
+                _ => "Cannot load this session's limits. This is not evidence that the session had none.",
+            };
         }
-        // A session being worked is followed as it happens, until somebody chooses otherwise.
+        // A session being worked is followed as it happens, until the reader chooses otherwise.
         if (!_chosen && Running && ShowEvents && !Compact)
         {
             _tab = "events";
@@ -366,13 +356,13 @@
             _rereading = true;
             try
             {
-                _own = await Api.GetAuditSessionAsync(SessionId);
-                _meta = _own;
-                _error = null;
-            }
-            catch (Exception ex) when (ex is HttpRequestException or System.Text.Json.JsonException or OperationCanceledException)
-            {
-                // The last read stands, and the next tick tries again.
+                // A failed read leaves the last one standing, and the next tick tries again.
+                if ((await Api.GetAuditSessionAsync(SessionId)).Answer is { } own)
+                {
+                    _own = own;
+                    _meta = own;
+                    _error = null;
+                }
             }
             finally
             {

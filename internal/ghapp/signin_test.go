@@ -2,15 +2,8 @@ package ghapp
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/base64"
-	"errors"
-	"net/url"
 	"slices"
-	"strings"
 	"testing"
-
-	"golang.org/x/oauth2"
 )
 
 func signInApp(t *testing.T) (*fakeGitHub, *App) {
@@ -23,83 +16,50 @@ func signInApp(t *testing.T) (*fakeGitHub, *App) {
 	return f, a
 }
 
-// authorize is the person's half: GitHub remembers the challenge and hands back a code.
-func authorize(t *testing.T, f *fakeGitHub, location string) string {
-	t.Helper()
-	u, err := url.Parse(location)
-	if err != nil || !strings.HasPrefix(location, f.srv.URL+"/login/oauth/authorize?") {
-		t.Fatalf("the person was sent to %q, not GitHub's authorization page", location)
-	}
-	q := u.Query()
-	if q.Get("client_id") != testClientID || q.Get("code_challenge_method") != "S256" || q.Get("state") != "state-1" ||
-		q.Get("redirect_uri") != "https://abom.example/auth/callback" {
-		t.Fatalf("the authorization asks %v", q)
-	}
-	f.codes["code-1"] = q.Get("code_challenge")
-	return "code-1"
-}
-
 // Signing in reads who the person is with a user token used once, then revoked: ABOM keeps no token
 // that acts as a person, and its own App reads everything else.
 func TestSigningInReadsWhoThePersonIsAndKeepsNoUserToken(t *testing.T) {
 	f, a := signInApp(t)
-	f.people["ghu_code-1"] = fakePerson{ID: 583231, Login: "octocat", Name: "The Octocat"}
-	verifier := oauth2.GenerateVerifier()
-	sum := sha256.Sum256([]byte(verifier))
+	f.people["ghu_signed-in"] = fakePerson{ID: 583231, Login: "octocat", Name: "The Octocat"}
 
-	code := authorize(t, f, a.AuthorizeURL("state-1", base64.RawURLEncoding.EncodeToString(sum[:]),
-		"https://abom.example/auth/callback"))
-	who, err := a.SignIn(context.Background(), code, verifier, "https://abom.example/auth/callback")
+	who, err := a.WhoIs(context.Background(), "ghu_signed-in")
 
 	if err != nil || who != (SignInUser{ID: 583231, Login: "octocat", Name: "The Octocat"}) {
-		t.Fatalf("SignIn = %+v, %v", who, err)
+		t.Fatalf("WhoIs = %+v, %v", who, err)
 	}
-	if !slices.Contains(f.revoked, "ghu_code-1") {
+	if !slices.Contains(f.revoked, "ghu_signed-in") {
 		t.Errorf("the user token was not revoked after use; revoked %v", f.revoked)
 	}
-}
-
-// A code exchanged with another verifier is refused, as is one already used.
-func TestASignInWithTheWrongVerifierIsRefused(t *testing.T) {
-	f, a := signInApp(t)
-	f.people["ghu_code-1"] = fakePerson{ID: 1, Login: "octocat"}
-	sum := sha256.Sum256([]byte(oauth2.GenerateVerifier()))
-	code := authorize(t, f, a.AuthorizeURL("state-1", base64.RawURLEncoding.EncodeToString(sum[:]),
-		"https://abom.example/auth/callback"))
-
-	if _, err := a.SignIn(context.Background(), code, oauth2.GenerateVerifier(), "https://abom.example/auth/callback"); err == nil {
-		t.Error("a code exchanged with a verifier that does not match its challenge signed someone in")
+	if _, err := a.WhoIs(context.Background(), "ghu_signed-in"); err == nil {
+		t.Error("a revoked user token still said who it was")
 	}
 }
 
-// An App with no client secret configured cannot sign anyone in, and says where the secret goes.
-func TestSigningInWithoutAClientSecretSaysWhatIsMissing(t *testing.T) {
-	_, a := signInApp(t)
-	a.Credentials.ClientSecret = ""
-
-	_, err := a.SignIn(context.Background(), "code-1", oauth2.GenerateVerifier(), "https://abom.example/auth/callback")
-	if !errors.Is(err, ErrNoClientSecret) {
-		t.Errorf("SignIn = %v; want ErrNoClientSecret", err)
-	}
-}
-
-// Who belongs where is read with the installation's token carrying members: read and nothing else:
-// an owner, a member and a team member, and nobody for anyone else.
+// Who belongs where is read for an account, by its ID, with the installation's token carrying
+// members: read and nothing else: an owner, a member and a team member, and nobody for anyone else.
 func TestRolesAreReadWithAMembersOnlyInstallationToken(t *testing.T) {
 	f, a := signInApp(t)
+	f.people["ghu_1"] = fakePerson{ID: 1, Login: "octocat"}
+	f.people["ghu_2"] = fakePerson{ID: 2, Login: "hubot"}
+	f.people["ghu_3"] = fakePerson{ID: 3, Login: "stranger"}
 	f.members["acme"] = map[string]string{"octocat": "admin", "hubot": "member"}
 	f.members["acme/abom-operators"] = map[string]string{"hubot": "member"}
 
-	for _, c := range []struct{ org, team, login, want string }{
-		{"acme", "", "octocat", "admin"},
-		{"acme", "", "hubot", "member"},
-		{"acme", "abom-operators", "hubot", "member"},
-		{"acme", "abom-operators", "octocat", ""},
-		{"acme", "", "stranger", ""},
+	for _, c := range []struct {
+		org, team string
+		account   int64
+		want      string
+	}{
+		{"acme", "", 1, "admin"},
+		{"acme", "", 2, "member"},
+		{"acme", "abom-operators", 2, "member"},
+		{"acme", "abom-operators", 1, ""},
+		{"acme", "", 3, ""},
+		{"acme", "", 4, ""},
 	} {
-		got, err := a.Role(context.Background(), c.org, c.team, c.login)
+		got, err := a.Role(context.Background(), c.org, c.team, c.account)
 		if err != nil || got != c.want {
-			t.Errorf("Role(%s, %q, %s) = %q, %v; want %q", c.org, c.team, c.login, got, err, c.want)
+			t.Errorf("Role(%s, %q, %d) = %q, %v; want %q", c.org, c.team, c.account, got, err, c.want)
 		}
 	}
 	for token, perms := range f.carries {

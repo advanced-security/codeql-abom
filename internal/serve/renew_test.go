@@ -4,30 +4,9 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"net/http/httptest"
 	"sort"
 	"testing"
 )
-
-// Renewal writes to other people's repositories and cannot be undone, so it carries the same
-// control-header requirement as every other mutating endpoint.
-func TestRenewRequiresTheControlHeader(t *testing.T) {
-	var ran bool
-	s := &Server{
-		ApprovedTargets: func() []string { ran = true; return nil },
-	}
-
-	rec := httptest.NewRecorder()
-	req := localRequest(http.MethodPost, "/api/submissions/renew", nil)
-	s.Handler().ServeHTTP(rec, req)
-
-	if rec.Code == http.StatusOK {
-		t.Fatal("renew succeeded without the control header")
-	}
-	if ran {
-		t.Fatal("the handler ran without the control header")
-	}
-}
 
 // A report that says how many were checked but not which were written is not an audit trail. A
 // submission cannot be withdrawn, so the answer has to name every repository it touched.
@@ -86,12 +65,9 @@ func TestOneFailureDoesNotAbandonTheRest(t *testing.T) {
 // A build with no renewal wiring must say so rather than answering an empty report, which reads
 // as "nothing needed renewing" and is a different claim entirely.
 func TestRenewSaysWhenTheBuildCannotDoIt(t *testing.T) {
-	s := &Server{AllowRemoteControl: true}
+	s := &Server{Config: Config{AllowRemoteControl: true}}
 
-	rec := httptest.NewRecorder()
-	req := localRequest(http.MethodPost, "/api/submissions/renew", nil)
-	req.Header.Set(controlHeader, "1")
-	s.Handler().ServeHTTP(rec, req)
+	rec := control(t, s, http.MethodPost, "/api/submissions/renew", "")
 
 	if rec.Code == http.StatusOK {
 		t.Fatalf("an unwired build answered 200: %s", rec.Body)
@@ -107,30 +83,28 @@ func renewServer(t *testing.T, states map[string]SnapshotPreview, fail map[strin
 	sort.Strings(targets)
 
 	return &Server{
-		Store:              decisionStore(t),
-		AllowRemoteControl: true,
-		ApprovedTargets:    func() []string { return targets },
-		SnapshotPreview: func(repo string) (SnapshotPreview, error) {
-			p := states[repo]
-			p.Repository = repo
-			return p, nil
-		},
-		SnapshotSubmit: func(repo string) (SnapshotResult, error) {
-			if fail[repo] {
-				return SnapshotResult{}, errors.New("submission refused")
-			}
-			return SnapshotResult{Repository: repo, Result: "SUCCESS",
-				Submitted: states[repo].Transitive}, nil
+		Store: newStore(t),
+		Config: Config{AllowRemoteControl: true,
+			ApprovedTargets: func() []string { return targets },
+			SnapshotPreview: func(repo string) (SnapshotPreview, error) {
+				p := states[repo]
+				p.Repository = repo
+				return p, nil
+			},
+			SnapshotSubmit: func(repo string) (SnapshotResult, error) {
+				if fail[repo] {
+					return SnapshotResult{}, errors.New("submission refused")
+				}
+				return SnapshotResult{Repository: repo, Result: "SUCCESS",
+					Submitted: states[repo].Transitive}, nil
+			},
 		},
 	}
 }
 
 func renewVia(t *testing.T, s *Server) RenewalReport {
 	t.Helper()
-	rec := httptest.NewRecorder()
-	req := localRequest(http.MethodPost, "/api/submissions/renew", nil)
-	req.Header.Set(controlHeader, "1")
-	s.Handler().ServeHTTP(rec, req)
+	rec := control(t, s, http.MethodPost, "/api/submissions/renew", "")
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d: %s", rec.Code, rec.Body)

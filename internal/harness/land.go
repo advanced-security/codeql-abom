@@ -1,6 +1,7 @@
 package harness
 
 import (
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -15,21 +16,19 @@ import (
 	"github.com/advanced-security/codeql-abom/internal/regular"
 )
 
-// Change is a file a session left different from how it read it, by slash path relative to the
-// pack: the digest of what it read, empty for one it created, and of what it left, empty for one it
-// removed, with what it left.
+// Change is a file a session left different, by slash path in the pack: the digests before and after,
+// empty where it created or removed one, and what it left.
 type Change struct {
 	Path          string
 	Before, After string
 	Body          []byte
 }
 
-// Land writes what a session a worker ran changed into the pack at workspace, all of it or none, and
-// answers the session's test directory, a slash path relative to the pack, beside which what its test
-// runs left belongs. Every change must replace exactly the file the session read, and be one the
-// session's bounds allowed once bound to target, as locate binds a session, in the pack as it would
-// be once landed: a worker's identity can sign any change, so the gate's rule is applied again here.
-func Land(workspace, target string, changes []Change) (string, error) {
+// Land writes a worker's session's changes into the pack at workspace, all or none, and answers the
+// session's test directory. A worker's identity can sign any change, so each must replace exactly the
+// file the session read and be one its bounds, bound to target, allowed in the pack as landed. check,
+// when given, is asked about that test directory before anything is written.
+func Land(workspace, target string, changes []Change, check func(tests string) error) (string, error) {
 	if target == "" {
 		if len(changes) > 0 {
 			return "", fmt.Errorf("the session changed %s without deciding the query its request is about",
@@ -37,8 +36,13 @@ func Land(workspace, target string, changes []Change) (string, error) {
 		}
 		return "", nil
 	}
+	pack, err := os.OpenRoot(workspace)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = pack.Close() }()
 	for _, c := range changes {
-		if err := c.holds(workspace); err != nil {
+		if err := c.holds(pack); err != nil {
 			return "", err
 		}
 	}
@@ -50,16 +54,16 @@ func Land(workspace, target string, changes []Change) (string, error) {
 	if err := stage(workspace, staged); err != nil {
 		return "", fmt.Errorf("staging the pack: %w", err)
 	}
-	// A session is bound when it decides its query, in the pack as it read it, with what deciding laid
-	// out. So it is bound here in the pack as it was, with only the queries the session created and
-	// the test its scaffold lays out, as locate binds it, and each change is checked against that.
-	laid := func(c Change) bool {
-		scaffold := customql.TestScaffold(strings.TrimSuffix(path.Base(c.Path), path.Ext(c.Path)))
-		return c.Before == "" && c.After != "" && scaffold[c.Path] == string(c.Body)
+	staging, err := os.OpenRoot(staged)
+	if err != nil {
+		return "", err
 	}
+	defer func() { _ = staging.Close() }()
+	// Bound as locate binds it: in the pack as read, with only the queries it created and their scaffolds.
 	for _, c := range changes {
-		if c.Before == "" && c.After != "" && (path.Ext(c.Path) == ".ql" || laid(c)) {
-			if err := c.apply(staged); err != nil {
+		created := c.Before == "" && c.After != ""
+		if created && path.Ext(c.Path) == ".ql" || c.laidFor(strings.TrimSuffix(path.Base(c.Path), path.Ext(c.Path))) {
+			if err := c.apply(staging); err != nil {
 				return "", err
 			}
 		}
@@ -73,7 +77,7 @@ func Land(workspace, target string, changes []Change) (string, error) {
 	}
 	// The pack as it will be must bind the session the same way, or what lands is another query.
 	for _, c := range changes {
-		if err := c.apply(staged); err != nil {
+		if err := c.apply(staging); err != nil {
 			return "", err
 		}
 	}
@@ -82,13 +86,21 @@ func Land(workspace, target string, changes []Change) (string, error) {
 		return "", fmt.Errorf("once the session's changes land, %s is no longer %s with its test: %v",
 			filepath.ToSlash(rel), target, err)
 	}
+	rel, err := filepath.Rel(staged, tests)
+	if err != nil {
+		return "", err
+	}
+	if check != nil {
+		if err := check(filepath.ToSlash(rel)); err != nil {
+			return "", err
+		}
+	}
 	for _, c := range changes {
-		if err := c.apply(workspace); err != nil {
+		if err := c.apply(pack); err != nil {
 			return "", fmt.Errorf("landing %s: %w", c.Path, err)
 		}
 	}
-	rel, err := filepath.Rel(staged, tests)
-	return filepath.ToSlash(rel), err
+	return filepath.ToSlash(rel), nil
 }
 
 // writableIn checks that each change is one a session bound to query and tests in the pack at staged
@@ -101,9 +113,9 @@ func writableIn(staged, query, tests string, changes []Change) error {
 	if err != nil {
 		return err
 	}
-	scaffold := customql.TestScaffold(strings.TrimSuffix(filepath.Base(query), ".ql"))
+	name := strings.TrimSuffix(filepath.Base(query), ".ql")
 	for _, c := range changes {
-		if want, ok := scaffold[c.Path]; ok && c.Before == "" && c.After != "" && string(c.Body) == want {
+		if c.laidFor(name) {
 			continue
 		}
 		if _, err := b.writable(filepath.Join(staged, filepath.FromSlash(c.Path))); err != nil {
@@ -113,65 +125,60 @@ func writableIn(staged, query, tests string, changes []Change) error {
 	return nil
 }
 
-// holds checks a change against the pack at workspace: a plain path reached through no link, bytes
-// that are what the session left, over exactly the file the session read.
-func (c Change) holds(workspace string) error {
-	clean := path.Clean(c.Path)
-	if clean != c.Path || clean == "." || clean == ".." || strings.HasPrefix(clean, "../") || path.IsAbs(clean) {
+// laidFor reports whether c creates exactly what the scaffold of a test named name lays out.
+func (c Change) laidFor(name string) bool {
+	want, ok := customql.TestScaffold(name)[c.Path]
+	return ok && c.Before == "" && c.After != "" && string(c.Body) == want
+}
+
+// landLimit bounds a file a landing reads back, as a worker's pack is bounded.
+const landLimit = 64 << 20
+
+// holds checks a change against pack: a plain path reached through no link, bytes that are what the
+// session left, over exactly the file the session read.
+func (c Change) holds(pack *os.Root) error {
+	if !regular.Plain(c.Path) {
 		return fmt.Errorf("%q is not a plain relative path", c.Path)
 	}
 	if c.After != "" && digestOf(c.Body) != c.After {
 		return fmt.Errorf("%s is not what the session left there", c.Path)
 	}
-	parts := strings.Split(c.Path, "/")
-	for i := range parts {
-		info, err := os.Lstat(filepath.Join(workspace, filepath.FromSlash(strings.Join(parts[:i+1], "/"))))
-		switch {
-		case errors.Is(err, fs.ErrNotExist):
-			if c.Before != "" {
-				return fmt.Errorf("%s changed since the session read it, so nothing the session did lands", c.Path)
-			}
-			return nil
-		case err != nil:
-			return err
-		case info.Mode()&fs.ModeSymlink != 0:
-			return fmt.Errorf("%s is reached through a link, and a session writes only the pack's own files", c.Path)
-		case i == len(parts)-1 && !info.Mode().IsRegular():
-			return fmt.Errorf("%s is not a file", c.Path)
-		}
+	body, err := regular.ReadIn(pack, c.Path, landLimit)
+	switch {
+	case errors.Is(err, fs.ErrNotExist) && c.Before == "":
+		return nil
+	case errors.Is(err, fs.ErrNotExist):
+	case err != nil:
+		return fmt.Errorf("a session writes only the pack's own files: %w", err)
+	case digestOf(body) == c.Before:
+		return nil
 	}
-	body, err := regular.ReadFile(filepath.Join(workspace, filepath.FromSlash(c.Path)))
-	if err != nil {
-		return err
-	}
-	if digestOf(body) != c.Before {
-		return fmt.Errorf("%s changed since the session read it, so nothing the session did lands", c.Path)
-	}
-	return nil
+	return fmt.Errorf("%s changed since the session read it, so nothing the session did lands", c.Path)
 }
 
-// apply makes the change under root: the file written whole in place, or removed.
-func (c Change) apply(root string) error {
-	file := filepath.Join(root, filepath.FromSlash(c.Path))
+// apply makes the change in root: the file written whole in place, or removed.
+func (c Change) apply(root *os.Root) error {
+	name := filepath.FromSlash(c.Path)
 	if c.After == "" {
-		if err := os.Remove(file); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if err := root.Remove(name); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
 		return nil
 	}
-	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+	if err := root.MkdirAll(filepath.Dir(name), 0o755); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(file), "."+filepath.Base(file)+".landing-*")
+	tmp := filepath.Join(filepath.Dir(name), "."+filepath.Base(name)+".landing-"+rand.Text())
+	f, err := root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	if err != nil {
 		return err
 	}
-	_, err = tmp.Write(c.Body)
-	if err = errors.Join(err, tmp.Chmod(0o644), tmp.Close()); err != nil {
-		_ = os.Remove(tmp.Name())
+	_, err = f.Write(c.Body)
+	if err = errors.Join(err, f.Chmod(0o644), f.Close()); err != nil {
+		_ = root.Remove(tmp)
 		return err
 	}
-	return os.Rename(tmp.Name(), file)
+	return root.Rename(tmp, name)
 }
 
 // stage copies the pack's own files to dir: not caches, test databases or what a run leaves, which a

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/advanced-security/codeql-abom/internal/catalog"
+	"github.com/advanced-security/codeql-abom/internal/ghapp"
 	"github.com/advanced-security/codeql-abom/internal/store"
 )
 
@@ -73,7 +74,7 @@ func ownedStore(t *testing.T, repositories ...string) *store.Store {
 	if err := s.Migrate(); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetOwnedScope([]store.DeclaredAccount{
+	if err := s.DeclareOwnedScope(context.Background(), []store.DeclaredAccount{
 		{Owner: "octo", Kind: store.AccountOrganization, Enabled: true},
 	}, store.DeclaredByCLI); err != nil {
 		t.Fatal(err)
@@ -135,7 +136,7 @@ func TestAReadingRecordsSetupDatabaseAndWhoRunsTheAnalyses(t *testing.T) {
 // nothing else is asked: every other read would be refused for the same reason.
 func TestARefusedSetupIsRecordedInGitHubsWordsAndAsksNothingElse(t *testing.T) {
 	s := ownedStore(t, "octo/app")
-	f := &fakeCatalog{setupErr: &catalog.StatusError{Code: 403,
+	f := &fakeCatalog{setupErr: &ghapp.StatusError{Code: 403,
 		Message: "Advanced Security must be enabled for this repository to use code scanning."}}
 	r := Reader{Store: s, Catalog: f, Now: func() time.Time { return readAt }}
 	if err := r.Read(context.Background(), "octo/app"); err != nil {
@@ -157,7 +158,7 @@ func TestAReadThatFailsLeavesTheLastReadingStanding(t *testing.T) {
 	if err := r.Read(context.Background(), "octo/app"); err != nil {
 		t.Fatal(err)
 	}
-	f.setupErr = &catalog.StatusError{Code: 502, Body: "Bad Gateway"}
+	f.setupErr = &ghapp.StatusError{Code: 502, Body: "Bad Gateway"}
 	r.Now = func() time.Time { return readAt.Add(time.Hour) }
 	if err := r.Read(context.Background(), "octo/app"); err == nil {
 		t.Fatal("a 502 is not an answer about the repository and must be reported")
@@ -185,7 +186,7 @@ func TestNoAnalysisAtAllIsAnAnswer(t *testing.T) {
 	s := ownedStore(t, "octo/app")
 	f := &fakeCatalog{setup: catalog.DefaultSetup{State: "not-configured", Languages: []string{"actions"}},
 		analysesErr:  &catalog.NoAnalysisError{Repository: "octo/app", Reason: "no analysis found"},
-		databasesErr: &catalog.StatusError{Code: 404}}
+		databasesErr: &ghapp.StatusError{Code: 404, Absent: catalog.ErrNoDatabase}}
 	r := Reader{Store: s, Catalog: f, Now: func() time.Time { return readAt }}
 	if err := r.Read(context.Background(), "octo/app"); err != nil {
 		t.Fatal(err)
@@ -215,7 +216,7 @@ func TestConfigurationsAreRecordedAsTheAccountsWholeAnswer(t *testing.T) {
 		t.Errorf("octo/app configuration %q status %q answered %q", c.ConfigurationName, c.AttachmentStatus, c.ConfigurationsAnswered)
 	}
 
-	f.configsErr = &catalog.StatusError{Code: 403, Message: "Resource not accessible by integration"}
+	f.configsErr = &ghapp.StatusError{Code: 403, Message: "Resource not accessible by integration"}
 	if err := r.ReadConfigurations(context.Background(), "octo"); err == nil {
 		t.Fatal("a refused configuration read must be reported")
 	}
@@ -227,7 +228,7 @@ func TestConfigurationsAreRecordedAsTheAccountsWholeAnswer(t *testing.T) {
 
 func TestAPersonalAccountHoldsNoConfigurations(t *testing.T) {
 	s := ownedStore(t, "octo/app")
-	f := &fakeCatalog{configsErr: &catalog.StatusError{Code: 404}}
+	f := &fakeCatalog{configsErr: &ghapp.StatusError{Code: 404}}
 	r := Reader{Store: s, Catalog: f, Now: func() time.Time { return readAt }}
 	if err := r.ReadConfigurations(context.Background(), "octo"); err != nil {
 		t.Fatalf("a 404 is an account with no configurations to offer: %v", err)

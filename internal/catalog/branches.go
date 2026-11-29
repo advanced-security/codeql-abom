@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+
+	"github.com/advanced-security/codeql-abom/internal/ghapp"
 )
 
 // ProtectedBranches names the branches a repository protects.
@@ -43,7 +45,7 @@ func (c *Client) ProtectedBranches(ctx context.Context, repository string) ([]st
 			resp.Body.Close()
 			return nil, fmt.Errorf("decoding branches for %s: %w", repository, err)
 		}
-		link := resp.Header.Get("Link")
+		link := resp.Header
 		resp.Body.Close()
 
 		for _, b := range page {
@@ -52,7 +54,9 @@ func (c *Client) ProtectedBranches(ctx context.Context, repository string) ([]st
 			}
 			branches = append(branches, b.Name)
 		}
-		next = nextLink(link)
+		if next, err = ghapp.Next(link, c.baseURL); err != nil {
+			return nil, err
+		}
 	}
 	return branches, nil
 }

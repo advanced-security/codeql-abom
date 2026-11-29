@@ -26,10 +26,8 @@ import (
 	"github.com/advanced-security/codeql-abom/internal/work"
 )
 
-// ErrNoDatabase reports that a repository has no CodeQL database for the requested language.
-//
-// In a large organization this is the common case rather than a failure: most repositories
-// either have code scanning disabled or have never completed an analysis for the language.
+// ErrNoDatabase reports that a repository has no CodeQL database for the requested language, which
+// in a large organization is the common case rather than a failure.
 var ErrNoDatabase = errors.New("no codeql database available")
 
 // Database is the metadata GitHub reports for one stored CodeQL database.
@@ -48,7 +46,6 @@ type Database struct {
 // Client talks to the GitHub code scanning CodeQL database endpoints.
 type Client struct {
 	baseURL string
-	token   string
 	http    *http.Client
 
 	// MaxRetries bounds retries after rate limiting.
@@ -65,7 +62,7 @@ type Client struct {
 	// Nil asks without limit and records nothing.
 	REST    *work.TokenPool
 	GraphQL *work.TokenPool
-	// Tokens chooses each request's credential by the account it reads. Nil sends New's token, as before an App.
+	// Tokens chooses each request's credential by the account it reads; New's token is Static.
 	Tokens ghapp.TokenSource
 	// SourcePolicy gates every read of repository content or code-scanning results, alerts included,
 	// and commit comparisons, whose answer carries file patches. Metadata and eligibility probes skip it.
@@ -233,6 +230,9 @@ const jsonAccept = "application/vnd.github+json"
 // maxCachedBody bounds what one entry may cost. A page of repositories is tens of kilobytes.
 const maxCachedBody = 2 << 20
 
+// maxRefusalBody is how much of a refusal is read, enough to scrub a credential GitHub echoes.
+const maxRefusalBody = 64 << 10
+
 // readCloser reattaches a closer to a reader that has been wrapped.
 type readCloser struct {
 	io.Reader
@@ -241,6 +241,7 @@ type readCloser struct {
 
 type answerState struct {
 	url       string
+	req       *http.Request
 	resp      *http.Response
 	held      []byte
 	cacheable bool
@@ -263,7 +264,7 @@ func New(baseURL, token string, hc *http.Client) *Client {
 	}
 	return &Client{
 		baseURL:    strings.TrimSuffix(baseURL, "/"),
-		token:      token,
+		Tokens:     ghapp.Static(token),
 		http:       hc,
 		MaxRetries: DefaultMaxRetries,
 		MaxBackoff: DefaultMaxBackoff,
@@ -281,7 +282,7 @@ func (c *Client) ListDatabases(ctx context.Context, repository string) ([]Databa
 	url := fmt.Sprintf("%s/repos/%s/%s/code-scanning/codeql/databases", c.baseURL, owner, name)
 	resp, err := c.do(ctx, url, "application/vnd.github+json")
 	if err != nil {
-		return nil, err
+		return nil, noDatabase(err)
 	}
 	defer resp.Body.Close()
 
@@ -349,10 +350,18 @@ func (c *Client) DownloadDatabase(ctx context.Context, repository, language, des
 		c.baseURL, owner, name, language)
 	resp, err := c.do(ctx, url, "application/zip")
 	if err != nil {
-		return err
+		return noDatabase(err)
 	}
 	defer resp.Body.Close()
 	return save(resp.Body, destPath, repository+" "+language+" database")
+}
+
+// noDatabase reads a 404 from the database endpoints as what it means there.
+func noDatabase(err error) error {
+	if status := new(ghapp.StatusError); errors.As(err, &status) && status.Code == http.StatusNotFound {
+		status.Absent = ErrNoDatabase
+	}
+	return err
 }
 
 // save writes a download to destPath through a temporary file renamed only once it is complete.
@@ -390,6 +399,7 @@ func (c *Client) doUncached(ctx context.Context, url, accept string) (*http.Resp
 
 func (c *Client) get(ctx context.Context, url, accept string, cacheable bool) (*http.Response, error) {
 	retries := c.retries()
+	rejected := false
 
 	for attempt := 0; ; attempt++ {
 		if err := ctx.Err(); err != nil {
@@ -404,7 +414,7 @@ func (c *Client) get(ctx context.Context, url, accept string, cacheable bool) (*
 		// A client that never retries has a cheaper fallback than waiting for the reset.
 		if retries == 0 {
 			if reset, spent := c.REST.Exhausted(); spent {
-				return nil, fmt.Errorf("rate limited by %s until %s", redact(url), reset.UTC().Format(time.RFC3339))
+				return nil, fmt.Errorf("rate limited by %s until %s", ghapp.Redact(url), reset.UTC().Format(time.RFC3339))
 			}
 		}
 		if err := c.REST.Wait(ctx); err != nil {
@@ -415,14 +425,18 @@ func (c *Client) get(ctx context.Context, url, accept string, cacheable bool) (*
 		}
 		resp, err := c.http.Do(req)
 		if err != nil {
-			return nil, fmt.Errorf("requesting %s: %w", redact(url), err)
+			return nil, fmt.Errorf("requesting %s: %w", ghapp.Redact(url), err)
 		}
 		c.requests.Add(1)
 		c.observeBudget(resp)
 		c.REST.Spend(1, restCharge(resp))
 		answer, retry, err := c.answer(answerState{
-			url: url, resp: resp, held: held, cacheable: cacheable, attempt: attempt, retries: retries, lent: lent,
+			url: url, req: req, resp: resp, held: held, cacheable: cacheable, attempt: attempt, retries: retries, lent: lent,
 		})
+		if !retry && !rejected && c.reject(req, err) {
+			rejected = true
+			continue
+		}
 		if !retry {
 			return answer, err
 		}
@@ -439,12 +453,11 @@ func (c *Client) retries() int {
 func (c *Client) request(
 	ctx context.Context, url, accept string, cacheable bool,
 ) (*http.Request, []byte, string, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	req, err := ghapp.NewRequest(ctx, http.MethodGet, url, "", nil)
 	if err != nil {
-		return nil, nil, "", fmt.Errorf("building request: %w", err)
+		return nil, nil, "", err
 	}
 	req.Header.Set("Accept", accept)
-	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
 	owner, account := ghapp.Subject(url)
 	lent, err := c.authorize(ctx, req, owner, account)
 	if err != nil {
@@ -464,9 +477,6 @@ func (c *Client) request(
 // authorize sets a request's credential, and names the owner a lent token stood in for.
 func (c *Client) authorize(ctx context.Context, req *http.Request, owner string, account bool) (string, error) {
 	if c.Tokens == nil {
-		if c.token != "" {
-			req.Header.Set("Authorization", "Bearer "+c.token)
-		}
 		return "", nil
 	}
 	var token string
@@ -480,11 +490,24 @@ func (c *Client) authorize(ctx context.Context, req *http.Request, owner string,
 	if err != nil {
 		return "", err
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
 	if lent {
 		return owner, nil
 	}
 	return "", nil
+}
+
+// reject tells the token source GitHub refused the credential req carried, and reports whether
+// another can be had in its place. A second refusal is GitHub's answer.
+func (c *Client) reject(req *http.Request, err error) bool {
+	var status *ghapp.StatusError
+	if c.Tokens == nil || !errors.As(err, &status) || status.Code != http.StatusUnauthorized {
+		return false
+	}
+	token, ok := strings.CutPrefix(req.Header.Get("Authorization"), "Bearer ")
+	return ok && token != "" && c.Tokens.Reject(token)
 }
 
 func (c *Client) answer(state answerState) (*http.Response, bool, error) {
@@ -504,17 +527,26 @@ func (c *Client) answer(state answerState) (*http.Response, bool, error) {
 		wait := c.backoff(state.resp)
 		state.resp.Body.Close()
 		if state.attempt >= state.retries {
-			return nil, false, fmt.Errorf("rate limited by %s after %d retries", redact(state.url), state.retries)
+			return nil, false, fmt.Errorf("rate limited by %s after %d retries", ghapp.Redact(state.url), state.retries)
 		}
 		c.sleep(wait)
 		return nil, true, nil
 
 	default:
-		body, _ := io.ReadAll(io.LimitReader(state.resp.Body, 512))
+		body, _ := io.ReadAll(io.LimitReader(state.resp.Body, maxRefusalBody))
 		state.resp.Body.Close()
-		status := &StatusError{
-			URL: redact(state.url), Code: state.resp.StatusCode,
-			Body: strings.TrimSpace(string(body)), Message: githubMessage(body),
+		status := ghapp.Refusal(state.req, state.resp.StatusCode, body)
+		if secondaryLimit(state.resp, status.Message) {
+			if state.attempt >= state.retries {
+				return nil, false, fmt.Errorf("rate limited by %s after %d retries", ghapp.Redact(state.url), state.retries)
+			}
+			wait := c.backoff(state.resp)
+			// Without a Retry-After GitHub asks for at least a minute.
+			if state.resp.Header.Get("Retry-After") == "" {
+				wait = max(wait, time.Minute)
+			}
+			c.sleep(wait)
+			return nil, true, nil
 		}
 		if code := state.resp.StatusCode; code == http.StatusNotFound || code == http.StatusForbidden {
 			status.Uninstalled = state.lent
@@ -528,58 +560,12 @@ func cachedResponse(url string, resp *http.Response, held []byte) (*http.Respons
 	if held == nil {
 		// Answering empty here would report an account as holding nothing.
 		return nil, false, fmt.Errorf("%s answered 304 and nothing was held to answer with",
-			redact(url))
+			ghapp.Redact(url))
 	}
 	// Presented as 200 because it is the same answer, established rather than assumed.
 	resp.StatusCode = http.StatusOK
 	resp.Body = io.NopCloser(bytes.NewReader(held))
 	return resp, false, nil
-}
-
-// StatusError is an answer GitHub gave that was not the one asked for, with its own reason.
-//
-// A 404 still unwraps to ErrNoDatabase.
-type StatusError struct {
-	URL  string
-	Code int
-	Body string
-	// Message is GitHub's `message` field, empty where the body carried none.
-	Message string
-	// Uninstalled names an owner read with a lent token, which cannot see its private repositories.
-	Uninstalled string
-}
-
-func (e *StatusError) Error() string {
-	text := fmt.Sprintf("%s returned %d: %s", e.URL, e.Code, e.Body)
-	if e.Code == http.StatusNotFound {
-		text = fmt.Sprintf("%s: %s", e.URL, ErrNoDatabase)
-	}
-	if e.Uninstalled != "" {
-		text += fmt.Sprintf("; %s: %s, so a private repository there cannot be read", ghapp.ErrNotInstalled, e.Uninstalled)
-	}
-	return text
-}
-
-func (e *StatusError) Unwrap() []error {
-	var causes []error
-	if e.Code == http.StatusNotFound {
-		causes = append(causes, ErrNoDatabase)
-	}
-	if e.Uninstalled != "" {
-		causes = append(causes, ghapp.ErrNotInstalled)
-	}
-	return causes
-}
-
-// githubMessage reads the `message` GitHub puts in an error body, and nothing when there is none.
-func githubMessage(body []byte) string {
-	var payload struct {
-		Message string `json:"message"`
-	}
-	if err := json.Unmarshal(body, &payload); err != nil {
-		return ""
-	}
-	return strings.TrimSpace(payload.Message)
 }
 
 // remember buffers an answer so a later 304 has something to replay.
@@ -597,7 +583,7 @@ func (c *Client) remember(resp *http.Response, url string) (*http.Response, erro
 	head, err := io.ReadAll(io.LimitReader(original, maxCachedBody+1))
 	if err != nil {
 		original.Close()
-		return nil, fmt.Errorf("reading %s: %w", redact(url), err)
+		return nil, fmt.Errorf("reading %s: %w", ghapp.Redact(url), err)
 	}
 	if len(head) > maxCachedBody {
 		resp.Body = readCloser{io.MultiReader(bytes.NewReader(head), original), original}
@@ -610,8 +596,9 @@ func (c *Client) remember(resp *http.Response, url string) (*http.Response, erro
 	return resp, nil
 }
 
-// isRateLimited distinguishes throttling from a genuine authorization failure: GitHub signals
-// primary rate limits with 403 and an exhausted remaining count, and secondary limits with 429.
+// isRateLimited distinguishes throttling from a genuine authorization failure by what the headers
+// say: GitHub signals primary rate limits with 403 and an exhausted remaining count, and secondary
+// limits with 429 or, as secondaryLimit reads from the body, a 403.
 func isRateLimited(resp *http.Response) bool {
 	if resp.StatusCode == http.StatusTooManyRequests {
 		return true
@@ -620,6 +607,16 @@ func isRateLimited(resp *http.Response) bool {
 		return false
 	}
 	return resp.Header.Get("x-ratelimit-remaining") == "0"
+}
+
+// secondaryLimit is a 403 GitHub's secondary limit answered with: budget left, and a Retry-After or a
+// message saying which limit refused it. Read as a refusal, a burst of concurrent reads would record
+// repositories as ones nothing may read.
+func secondaryLimit(resp *http.Response, message string) bool {
+	if resp.StatusCode != http.StatusForbidden {
+		return false
+	}
+	return resp.Header.Get("Retry-After") != "" || strings.Contains(strings.ToLower(message), "secondary rate limit")
 }
 
 func (c *Client) backoff(resp *http.Response) time.Duration {
@@ -663,14 +660,6 @@ func splitRepository(repository string) (owner, name string, err error) {
 		return "", "", fmt.Errorf("repository %q is not in owner/name form", repository)
 	}
 	return owner, name, nil
-}
-
-// redact strips any query string, which is where signed download URLs carry credentials.
-func redact(url string) string {
-	if i := strings.IndexByte(url, '?'); i >= 0 {
-		return url[:i] + "?<redacted>"
-	}
-	return url
 }
 
 func parseTime(s string) time.Time {

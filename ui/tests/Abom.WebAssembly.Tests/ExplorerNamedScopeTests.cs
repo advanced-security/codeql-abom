@@ -133,10 +133,7 @@ public sealed class ExplorerNamedScopeTests : AbomTestContext
             page.Find(Chip("upstream-rules")).ClassName ?? ""));
     }
 
-    /// <summary>
-    /// Keeping here sends the picture beside the question. The Explorer is the only page that
-    /// draws, and the only Keep on offer used to be one that sent none.
-    /// </summary>
+    /// <summary>Keeping in the Explorer, the only page that draws, sends the picture beside the question.</summary>
     [Fact]
     public void KeepingInTheExplorerSendsThePictureBesideTheQuestion()
     {
@@ -222,22 +219,4 @@ public sealed class ExplorerNamedScopeTests : AbomTestContext
         Assert.Equal(7, Filter<string[]>("kinds").Length);
     }
 
-    private void StubGraphModule()
-    {
-        var module = JSInterop.SetupModule("./js/graph.js");
-        module.Setup<bool>("create", _ => true).SetResult(true);
-        module.Setup<Explorer.LoadResult>("loadFull", _ => true)
-              .SetResult(new Explorer.LoadResult(0, 0, [], false, 0));
-        module.Setup<Explorer.Counts>("applyFilters", _ => true)
-              .SetResult(new Explorer.Counts(0, 0, 0, 0));
-        foreach (var name in new[]
-                 {
-                     "setPalette", "setAnimate", "setGroupBy", "setCollapsed", "setView",
-                     "setGeneration", "setSelection", "resize", "rebuildNodes", "setMode",
-                     "setPriorities",
-                 })
-        {
-            module.SetupVoid(name, _ => true).SetVoidResult();
-        }
-    }
 }

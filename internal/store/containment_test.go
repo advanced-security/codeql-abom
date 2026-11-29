@@ -1,7 +1,10 @@
 package store
 
 import (
+	"context"
+	"database/sql"
 	"fmt"
+	"strings"
 	"testing"
 )
 
@@ -305,4 +308,138 @@ func TestAContainmentLineCarriesEmptyListsRatherThanNull(t *testing.T) {
 	if drawn == 0 {
 		t.Fatal("no containment was drawn, so this checks nothing")
 	}
+}
+
+// Every cycle derives containment, so it reads the nodes lean rather than through the canvas's
+// projection of every node's queue, advisories, findings and exposure; it must still name exactly the
+// projection's holdings.
+func TestContainmentReadLeanIsTheProjectionsContainment(t *testing.T) {
+	for name, fixture := range map[string]func(*testing.T) *Store{
+		"edge kinds": edgeKindFixture,
+		"seeded": func(t *testing.T) *Store {
+			s := newTestStore(t)
+			seedGraph(t, s, NewWriter(s, 0))
+			if err := s.DeclareOwnedScope(context.Background(), []DeclaredAccount{
+				{Owner: "octo-org", Kind: AccountOrganization, Enabled: true}}, DeclaredByCLI); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.InsertOwnedRepository("octo-org/unread"); err != nil {
+				t.Fatal(err)
+			}
+			return s
+		},
+		// The projection hides both: what only an extended analysis saw, and an upstream project's
+		// own CI, which nobody else calls.
+		"hidden from the projection": func(t *testing.T) *Store {
+			s := newTestStore(t)
+			app, err := s.UpsertRepository("octo/app", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			observeEdge(t, s, app, AnalysisModeRegular, "e-own")
+			run, err := s.RecordQueryRun(QueryRun{QueryID: "abom/edges", Repository: "octo/app",
+				DBCommit: "cafe1234", AnalysisMode: AnalysisModeExtended})
+			if err != nil {
+				t.Fatal(err)
+			}
+			upstream, err := s.InsertUpstreamRepository("vendor/tool")
+			if err != nil {
+				t.Fatal(err)
+			}
+			w := NewWriter(s, 0)
+			add := adder(t, w)
+			add(Node{Key: "octo/app/.github/workflows/ci.yml", Kind: "workflow", RepositoryID: app,
+				Path: ".github/workflows/ci.yml"})
+			add(Node{Key: "vendor/toolkit", Kind: "action", Owner: "vendor", Repo: "toolkit", IsExternal: true})
+			add(Node{Key: "vendor/tool/.github/workflows/ci.yml", Kind: "workflow", RepositoryID: upstream,
+				Path: ".github/workflows/ci.yml"})
+			add(Node{Key: "job:vendor/tool:.github/workflows/ci.yml:build", Kind: "job", RepositoryID: upstream,
+				ContainerKey: "vendor/tool/.github/workflows/ci.yml"})
+			if err := w.AddEdge(Edge{Key: "e-closure", SrcKey: "octo/app/.github/workflows/ci.yml",
+				DstKey: "vendor/toolkit", Kind: "step-uses-action", RefRaw: "vendor/toolkit@v1", RefValue: "v1",
+				RepositoryID: app, QueryRunID: run, FilePath: "closure/vendor/toolkit/action.yml", StartLine: 4}); err != nil {
+				t.Fatal(err)
+			}
+			if err := w.Flush(); err != nil {
+				t.Fatal(err)
+			}
+			return s
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := fixture(t)
+			lean, err := s.containmentNodes()
+			if err != nil {
+				t.Fatal(err)
+			}
+			full, _, err := s.graphNodes(identityDisplay, 0, FullGraphOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if full, err = s.attachOwnedRepositories(full, FullGraphOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			want, got := containmentOf(full), containmentOf(lean)
+			if len(want) == 0 {
+				t.Fatal("the projection names no holding, so this compares nothing")
+			}
+			if fmt.Sprint(got) != fmt.Sprint(want) {
+				t.Errorf("read lean, containment is\n%v\nwant the projection's\n%v", got, want)
+			}
+		})
+	}
+}
+
+// The lean read touches none of what makes the projection cost the whole graph. Sightings it reads,
+// as the projection does, to tell a node only an extended analysis saw from one a regular one did.
+func TestSQLiteDerivingContainmentReadsNoRollup(t *testing.T) {
+	s := newTestStore(t)
+	read := tablesOpenedSQLite(t, s, containmentNodesQuery)
+	for table := range read {
+		for _, rollup := range []string{"abom_frontier", "abom_exposure", "abom_blast_radius", "abom_advisory"} {
+			if strings.HasPrefix(table, rollup) {
+				t.Errorf("deriving containment reads %s; it reads %v", table, read)
+			}
+		}
+	}
+}
+
+// tablesOpenedSQLite names every table query reads, from the cursors its program opens: a plan names
+// a table by its alias, which says nothing about which table it is.
+func tablesOpenedSQLite(t *testing.T, s *Store, query string) map[string]bool {
+	t.Helper()
+	rows, err := s.db.Query("EXPLAIN " + query)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var roots []int64
+	for rows.Next() {
+		var addr, p1, p2, p3, p5 int64
+		var opcode string
+		var p4, comment sql.NullString
+		if err := rows.Scan(&addr, &opcode, &p1, &p2, &p3, &p4, &p5, &comment); err != nil {
+			t.Fatal(err)
+		}
+		if opcode == "OpenRead" {
+			roots = append(roots, p2)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if err := rows.Close(); err != nil {
+		t.Fatal(err)
+	}
+	read := map[string]bool{}
+	for _, root := range roots {
+		var table string
+		if err := s.db.QueryRow(`SELECT tbl_name FROM sqlite_master WHERE rootpage = ?`, root).Scan(&table); err != nil {
+			t.Fatalf("naming root page %d: %v", root, err)
+		}
+		read[table] = true
+	}
+	if len(read) == 0 {
+		t.Fatal("the program opens no table, so this checks nothing")
+	}
+	return read
 }

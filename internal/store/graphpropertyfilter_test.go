@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"path/filepath"
 	"testing"
 )
@@ -24,10 +25,10 @@ func sharedGroupingFixture(t *testing.T) *Store {
 	if err := s.Migrate(); err != nil {
 		t.Fatalf("Migrate: %v", err)
 	}
-	if err := s.SetOwnedScope([]DeclaredAccount{
+	if err := s.DeclareOwnedScope(context.Background(), []DeclaredAccount{
 		{Owner: "octo-org", Kind: AccountOrganization, Enabled: true},
 	}, DeclaredByCLI); err != nil {
-		t.Fatalf("SetOwnedScope: %v", err)
+		t.Fatalf("DeclareOwnedScope: %v", err)
 	}
 
 	ids := map[string]int64{}

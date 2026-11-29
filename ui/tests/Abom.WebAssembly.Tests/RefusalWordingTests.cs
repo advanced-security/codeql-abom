@@ -43,11 +43,7 @@ public class RefusalWordingTests
 }
 
 /// <summary>
-/// The browser parses the same language the server does, so a value one of them refuses and the
-/// other keeps is a link that means two different things depending on where it is opened.
-///
-/// These are the terms whose values are fixed in code rather than read from the corpus. An
-/// unrecognized one used to be kept and then silently filter nothing.
+/// A value with a fixed vocabulary that the browser kept and the server refused would filter nothing, silently.
 /// </summary>
 public class VocabularyTests
 {

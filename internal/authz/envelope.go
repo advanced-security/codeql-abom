@@ -9,6 +9,7 @@ package authz
 
 import (
 	"context"
+	"crypto/ecdsa"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -62,8 +63,8 @@ type Envelope struct {
 	Signatures  []Signature `json:"signatures"`
 }
 
-// PAE is DSSE's pre-authentication encoding, the bytes a signature is over.
-func PAE(payloadType string, payload []byte) []byte {
+// pae is DSSE's pre-authentication encoding, the bytes a signature is over.
+func pae(payloadType string, payload []byte) []byte {
 	return []byte("DSSEv1 " + strconv.Itoa(len(payloadType)) + " " + payloadType + " " +
 		strconv.Itoa(len(payload)) + " " + string(payload))
 }
@@ -79,11 +80,6 @@ func (e Envelope) Digest() (string, error) {
 	return hex.EncodeToString(sum[:]), nil
 }
 
-// Seal signs a statement into an envelope.
-func Seal(ctx context.Context, s Signer, st Statement) (Envelope, error) {
-	return SealBy(ctx, st, s)
-}
-
 // SealBy signs a statement into an envelope with every one of signers, in order, so it verifies as
 // signed by each.
 func SealBy(ctx context.Context, st Statement, signers ...Signer) (Envelope, error) {
@@ -97,7 +93,7 @@ func SealBy(ctx context.Context, st Statement, signers ...Signer) (Envelope, err
 	}
 	env := Envelope{PayloadType: PayloadType, Payload: base64.StdEncoding.EncodeToString(payload)}
 	for _, s := range signers {
-		sig, err := s.Sign(ctx, PAE(PayloadType, payload))
+		sig, err := s.Sign(ctx, pae(PayloadType, payload))
 		if err != nil {
 			return Envelope{}, fmt.Errorf("authz: signing a statement: %w", err)
 		}
@@ -109,4 +105,47 @@ func SealBy(ctx context.Context, st Statement, signers ...Signer) (Envelope, err
 func sha256Hex(b []byte) string {
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:])
+}
+
+// Unverified is the statement e carries, read without checking a signature: what it claims, to choose
+// the key that verifies it, or for an index that may only narrow what is honored.
+func (e Envelope) Unverified() (Statement, error) {
+	payload, err := base64.StdEncoding.DecodeString(e.Payload)
+	if err != nil {
+		return Statement{}, fmt.Errorf("authz: the payload is not base64: %w", err)
+	}
+	var st Statement
+	if err := json.Unmarshal(payload, &st); err != nil {
+		return Statement{}, fmt.Errorf("authz: the payload is not a statement: %w", err)
+	}
+	return st, nil
+}
+
+// OpenBy verifies an envelope as signed by every one of keys, as SealBy signs one.
+func OpenBy(e Envelope, keys ...*ecdsa.PublicKey) (Statement, error) {
+	if len(keys) == 0 {
+		return Statement{}, errors.New("authz: an envelope is opened by at least one key")
+	}
+	var st Statement
+	for i, key := range keys {
+		var err error
+		st, _, err = open(e, func(string) (*ecdsa.PublicKey, bool) { return key, true },
+			fmt.Sprintf("no signature verifies with key %d of %d", i+1, len(keys)))
+		if err != nil {
+			return Statement{}, err
+		}
+	}
+	return st, nil
+}
+
+// Predicate is a statement's predicate, refused unless the statement is of predicateType.
+func Predicate[T any](st Statement, predicateType string) (T, error) {
+	var p T
+	if st.PredicateType != predicateType {
+		return p, fmt.Errorf("authz: it is a %s, not a %s", st.PredicateType, predicateType)
+	}
+	if err := json.Unmarshal(st.Predicate, &p); err != nil {
+		return p, fmt.Errorf("authz: reading a %s: %w", predicateType, err)
+	}
+	return p, nil
 }

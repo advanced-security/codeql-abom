@@ -18,7 +18,9 @@ type TraversalStore interface {
 	OrderedRepositories() ([]NamedRepository, error)
 	RepositoryMembership() ([]RepositoryMember, error)
 	RepositoryDependencies() ([]RepositoryDependency, error)
+	RepositoryDependenciesOf(repository string) ([]RepositoryDependency, error)
 	DependencyCalls() ([]DependencyCall, error)
+	DependencyCallsOf(repository string) ([]DependencyCall, error)
 	AdvisoryTargets() ([]AdvisoryTarget, error)
 	SeedDependencies() ([]Item, error)
 	DiscoverySources() ([]DiscoverySource, error)
@@ -211,7 +213,7 @@ func (s *Store) OrderedRepositories() ([]NamedRepository, error) {
 
 func (s *Store) RepositoryMembership() ([]RepositoryMember, error) {
 	rows, err := s.db.Query(`SELECT r.row_id, r.repository_full_name, COALESCE(r.origin, ''), ` +
-		OwnedRepositoryFilter + ` FROM repository r`)
+		ownedRepositoryFilter + ` FROM repository r`)
 	if err != nil {
 		return nil, fmt.Errorf("naming repositories: %w", err)
 	}
@@ -225,15 +227,24 @@ func (s *Store) RepositoryMembership() ([]RepositoryMember, error) {
 }
 
 func (s *Store) RepositoryDependencies() ([]RepositoryDependency, error) {
+	return s.repositoryDependencies("true")
+}
+
+// RepositoryDependenciesOf is RepositoryDependencies for one repository's own edges.
+func (s *Store) RepositoryDependenciesOf(repository string) ([]RepositoryDependency, error) {
+	return s.repositoryDependencies("LOWER(r.repository_full_name) = LOWER(?)", repository)
+}
+
+func (s *Store) repositoryDependencies(which string, args ...any) ([]RepositoryDependency, error) {
 	rows, err := s.db.Query(`
 		SELECT r.repository_full_name, dst.owner || '/' || dst.repo
 		FROM abom_edge_regular e
 		JOIN abom_node_live dst ON dst.row_id = e.dst_node_row_id
 		JOIN repository r ON r.row_id = e.repository_row_id
-		WHERE ` + DependencyEdgeFilter + `
+		WHERE `+DependencyEdgeFilter+` AND `+which+`
 		  AND dst.owner IS NOT NULL AND dst.repo IS NOT NULL
 		  AND dst.owner <> '' AND dst.repo <> ''
-		GROUP BY r.repository_full_name, dst.owner || '/' || dst.repo`)
+		GROUP BY r.repository_full_name, dst.owner || '/' || dst.repo`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("loading dependency edges: %w", err)
 	}
@@ -248,6 +259,15 @@ func (s *Store) RepositoryDependencies() ([]RepositoryDependency, error) {
 }
 
 func (s *Store) DependencyCalls() ([]DependencyCall, error) {
+	return s.dependencyCalls("true")
+}
+
+// DependencyCallsOf is DependencyCalls for one repository's own edges.
+func (s *Store) DependencyCallsOf(repository string) ([]DependencyCall, error) {
+	return s.dependencyCalls("LOWER(r.repository_full_name) = LOWER(?)", repository)
+}
+
+func (s *Store) dependencyCalls(which string, args ...any) ([]DependencyCall, error) {
 	rows, err := s.db.Query(`
 		SELECT COALESCE(src.container_node_row_id, src.row_id), e.dst_node_row_id,
 		       dst.node_key, r.origin
@@ -255,7 +275,7 @@ func (s *Store) DependencyCalls() ([]DependencyCall, error) {
 		JOIN abom_node_live src ON src.row_id = e.src_node_row_id
 		JOIN abom_node_live dst ON dst.row_id = e.dst_node_row_id
 		JOIN repository r ON r.row_id = e.repository_row_id
-		WHERE ` + DependencyEdgeFilter)
+		WHERE `+DependencyEdgeFilter+` AND `+which, args...)
 	if err != nil {
 		return nil, fmt.Errorf("loading dependency calls: %w", err)
 	}
@@ -302,7 +322,7 @@ func (s *Store) SeedDependencies() ([]Item, error) {
 		FROM abom_edge_regular e
 		JOIN abom_node_live n ON n.row_id = e.dst_node_row_id
 		JOIN repository r ON r.row_id = e.repository_row_id
-		WHERE ` + OwnedRepositoryFilter + ` AND ` + dependencyTarget + `
+		WHERE ` + ownedRepositoryFilter + ` AND ` + dependencyTarget + `
 		GROUP BY n.node_key, n.owner, n.repo, n.path, COALESCE(e.ref_value, '')
 		ORDER BY n.node_key, COALESCE(e.ref_value, '')`)
 	if err != nil {

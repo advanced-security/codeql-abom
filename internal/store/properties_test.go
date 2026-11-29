@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"slices"
 	"testing"
 )
@@ -10,7 +11,7 @@ import (
 func ownedStore(t *testing.T, repositories ...string) *Store {
 	t.Helper()
 	s := newTestStore(t)
-	if err := s.SetOwnedScope([]DeclaredAccount{
+	if err := s.DeclareOwnedScope(context.Background(), []DeclaredAccount{
 		{Owner: "has-ghas", Kind: AccountOrganization, Enabled: true},
 	}, DeclaredByCLI); err != nil {
 		t.Fatal(err)

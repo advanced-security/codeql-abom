@@ -25,7 +25,7 @@ import (
 // installationSyncEvery is how often serve rereads the App's installations into the store.
 const installationSyncEvery = time.Hour
 
-// readerApp is the App configured in dir, or nil with none, which leaves every reader exactly as before.
+// readerApp is the App configured in dir, or nil with none, which leaves every reader reading as you.
 func readerApp(dir, publicReads, apiURL string) (*ghapp.App, error) {
 	if !ghapp.Configured(dir) {
 		if publicReads != "" {
@@ -147,9 +147,9 @@ func (c githubCredentials) refuseWrites(cfg serveConfig) error {
 	if c.app == nil {
 		return nil
 	}
-	for flag, value := range map[string]string{"--submit-targets": cfg.submitTargets,
+	for flag, value := range map[string][]string{"--submit-targets": cfg.submitTargets,
 		"--enable-targets": cfg.enableTargets, "--enable-accounts": cfg.enableAccounts} {
-		if strings.TrimSpace(value) != "" {
+		if len(value) > 0 {
 			return fmt.Errorf("serve: %s names something to write, and a server reading as a GitHub App "+
 				"writes nothing; drop it, or serve without the App to write with your own token", flag)
 		}
@@ -221,13 +221,16 @@ func (c githubCredentials) roleReader() func(ctx context.Context, owner, repo, l
 	}
 }
 
-// picker lists an account's repositories and properties through the App; nil leaves the server's gh.
+// picker lists an account's repositories and properties through the App, or through gh without one.
 func (c githubCredentials) picker() (
 	func(context.Context, string, bool) ([]ghauth.Repository, error),
 	func(context.Context, string) ([]ghauth.PropertyDefinition, []ghauth.RepositoryProperties, error),
 ) {
 	if c.app == nil {
-		return nil, nil
+		list := func(ctx context.Context, owner string, own bool) ([]ghauth.Repository, error) {
+			return ghauth.ListRepositories(ctx, ghauth.Exec, owner, own)
+		}
+		return list, serve.ReadPropertiesWith(ghauth.Exec)
 	}
 	list := func(ctx context.Context, owner string, _ bool) ([]ghauth.Repository, error) {
 		return c.app.Repositories(ctx, owner)
@@ -261,14 +264,14 @@ func relayTarget(addr string) string {
 }
 
 // startRelay relays the channel's deliveries to this server's receiver, which verifies each signature.
-func startRelay(ctx context.Context, cfg serveConfig, log io.Writer) error {
+func startRelay(ctx context.Context, cfg serveConfig, secret []byte, log io.Writer) error {
 	if cfg.eventsRelay == "" {
 		return nil
 	}
 	if err := absoluteURL("--events-relay", cfg.eventsRelay); err != nil {
 		return fmt.Errorf("serve: %w", err)
 	}
-	if len(cfg.webhookSecret) == 0 {
+	if len(secret) == 0 {
 		return errors.New("serve: a relay needs a webhook secret to verify what it relays: " +
 			"configure an App, --webhook-secret-file or $" + webhookSecretEnv)
 	}

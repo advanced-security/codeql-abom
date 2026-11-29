@@ -11,8 +11,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
-	"github.com/advanced-security/codeql-abom/internal/frontier"
+	"github.com/advanced-security/codeql-abom/internal/store"
 )
 
 // requireGit states a prerequisite of `make test` rather than sniffing for one.
@@ -164,8 +165,8 @@ func TestFetchReportsNothingToAnalyze(t *testing.T) {
 	if !errors.As(err, &nothing) {
 		t.Fatalf("err = %v, want it to say there is nothing to analyze", err)
 	}
-	if want := headOf(t, origin); nothing.Tree.SHA != want || nothing.Tree.Ref != frontier.HeadRef {
-		t.Errorf("read at %q of %q, want %s of %s", nothing.Tree.SHA, nothing.Tree.Ref, want, frontier.HeadRef)
+	if want := headOf(t, origin); nothing.Tree.SHA != want || nothing.Tree.Ref != store.HeadRef {
+		t.Errorf("read at %q of %q, want %s of %s", nothing.Tree.SHA, nothing.Tree.Ref, want, store.HeadRef)
 	}
 }
 
@@ -287,7 +288,7 @@ func TestTheCrawlSettlesAnOwnedRepositoryWithNoCommitAsNothingToAnalyze(t *testi
 	stats := h.run(10)
 
 	status, sha, attempts := statusOf(t, h.store, "octo/unborn")
-	if status != frontier.StatusNothing || attempts != 0 || sha != "" {
+	if status != store.StatusNothing || attempts != 0 || sha != "" {
 		t.Errorf("status = %q at %q after %d attempts, want nothing to analyze, no commit and no attempt",
 			status, sha, attempts)
 	}
@@ -327,7 +328,7 @@ func TestAnOwnedRepositoryWithNoWorkflowsIsReadAtItsCommit(t *testing.T) {
 	h.run(10)
 
 	status, sha, attempts := statusOf(t, h.store, "octo/docs")
-	if status != frontier.StatusNothing || sha != headOf(t, origin) || attempts != 0 {
+	if status != store.StatusNothing || sha != headOf(t, origin) || attempts != 0 {
 		t.Errorf("status = %q at %q after %d attempts, want nothing to analyze at %s",
 			status, sha, attempts, headOf(t, origin))
 	}
@@ -368,7 +369,7 @@ func TestADependencyWithNoWorkflowsIsStillUnavailable(t *testing.T) {
 
 	stats := h.run(10)
 
-	if status, _, _ := statusOf(t, h.store, "octo/lib"); status != frontier.StatusUnavailable {
+	if status, _, _ := statusOf(t, h.store, "octo/lib"); status != store.StatusUnavailable {
 		t.Errorf("status = %q, want unavailable", status)
 	}
 	if stats.Unavailable != 1 || stats.Nothing != 0 {
@@ -395,10 +396,10 @@ func TestOneCheckoutWithNothingSettlesTheRepositoryAndFailsTheDependency(t *test
 
 	stats := h.run(10)
 
-	if status, _, _ := statusOf(t, h.store, "octo/docs"); status != frontier.StatusNothing {
+	if status, _, _ := statusOf(t, h.store, "octo/docs"); status != store.StatusNothing {
 		t.Errorf("repository status = %q, want nothing to analyze", status)
 	}
-	if status, _, _ := statusOf(t, h.store, "octo/docs/.github/workflows/ci.yml"); status != frontier.StatusUnavailable {
+	if status, _, _ := statusOf(t, h.store, "octo/docs/.github/workflows/ci.yml"); status != store.StatusUnavailable {
 		t.Errorf("dependency status = %q, want unavailable", status)
 	}
 	if stats.Nothing != 1 {
@@ -509,6 +510,40 @@ func TestCloneURLUsesOwnerAndRepo(t *testing.T) {
 	c := &Checkout{}
 	if got := c.cloneURL("actions", "checkout"); got != "https://github.com/actions/checkout.git" {
 		t.Errorf("cloneURL = %q", got)
+	}
+}
+
+// A worker is moved to the origin its grant names, so that origin has to be somewhere git reaches over
+// HTTP, carrying no credential of its own: the worker's lent token is the only one it may present.
+func TestACheckoutMovesOnlyToAnHTTPOriginCarryingNoCredential(t *testing.T) {
+	c := &Checkout{Git: "/opt/git", Timeout: time.Minute}
+	if got := c.Origin(); got != "https://github.com" {
+		t.Errorf("an unconfigured checkout clones from %q; want github.com", got)
+	}
+	for origin, want := range map[string]string{
+		"https://ghe.example/":         "https://ghe.example/actions/checkout.git",
+		"https://ghe.example":          "https://ghe.example/actions/checkout.git",
+		"http://sim.abom.svc:8080/git": "http://sim.abom.svc:8080/git/actions/checkout.git",
+	} {
+		moved, err := c.At(origin)
+		if err != nil {
+			t.Errorf("At(%q) = %v", origin, err)
+			continue
+		}
+		m := moved.(*Checkout)
+		if got := m.cloneURL("actions", "checkout"); got != want || m.Git != c.Git || m.Timeout != c.Timeout {
+			t.Errorf("At(%q) clones %q with git %q and timeout %v; want %q, keeping the rest", origin, got, m.Git, m.Timeout, want)
+		}
+	}
+	if c.BaseURL != "" {
+		t.Errorf("moving a copy moved the checkout itself to %q", c.BaseURL)
+	}
+	for _, origin := range []string{"", "ghe.example", "file:///srv/git", "ssh://ghe.example", "ext::sh -c id",
+		"https://", "https://user:secret@ghe.example", "https://ghe.example/?token=x", "https://ghe.example/#x",
+		"https://ghe.example/?", "https://ghe.example/#"} {
+		if _, err := c.At(origin); err == nil {
+			t.Errorf("At(%q) was accepted", origin)
+		}
 	}
 }
 

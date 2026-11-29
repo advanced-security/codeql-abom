@@ -11,6 +11,7 @@ import (
 	"github.com/advanced-security/codeql-abom/internal/authoring"
 	"github.com/advanced-security/codeql-abom/internal/publish"
 	"github.com/advanced-security/codeql-abom/internal/querypack"
+	"github.com/advanced-security/codeql-abom/internal/regular"
 	"github.com/advanced-security/codeql-abom/internal/store"
 )
 
@@ -99,7 +100,7 @@ func (s *Server) queryComponent(w http.ResponseWriter, r *http.Request) {
 		}
 		// Read again through the pack's root: a file swapped for a link since is never followed.
 		body, err := querypack.ReadFile(s.QueryDir, c.Path)
-		var refused *querypack.Refused
+		var refused *regular.Refused
 		switch {
 		case errors.As(err, &refused):
 			writeProblem(w, problemComponentChanged, c.Path+" is no longer a regular file; read the components again")

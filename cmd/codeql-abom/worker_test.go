@@ -62,19 +62,33 @@ func TestAWorkerJobsCommandLineIsTheWorkersOwn(t *testing.T) {
 	}
 }
 
-// An attempt's key reaches its attestor in the environment, which every process it starts would
-// inherit; it is read once and is gone after.
-func TestAnAttestorTakesItsAttemptsKeyOutOfItsEnvironment(t *testing.T) {
-	key, private, err := execution.NewAttemptKey()
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv(execution.AttemptKeySecret, private)
-	got, err := takeAttemptKey()
-	if err != nil || got.PublicPEM() != key.PublicPEM() {
-		t.Fatalf("the attestor took %v, %v", got, err)
-	}
-	if left, ok := os.LookupEnv(execution.AttemptKeySecret); ok {
-		t.Errorf("the attempt's key is still in the environment: %d bytes", len(left))
-	}
+// What an attempt is lent reaches its pod in the environment, which every process it starts would
+// inherit: the attestor's key and the worker's read token are each read once and are gone after.
+func TestWhatAnAttemptIsLentIsTakenOutOfItsEnvironment(t *testing.T) {
+	t.Run("the attestor's key", func(t *testing.T) {
+		key, err := authz.NewECDSAKey("attempt:")
+		if err != nil {
+			t.Fatal(err)
+		}
+		private, err := key.PrivatePEM()
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv(execution.AttemptKeySecret, private)
+		if got, err := takeAttemptKey(); err != nil || got.PublicPEM() != key.PublicPEM() {
+			t.Fatalf("the attestor took %v, %v", got, err)
+		}
+		if left, ok := os.LookupEnv(execution.AttemptKeySecret); ok {
+			t.Errorf("the attempt's key is still in the environment: %d bytes", len(left))
+		}
+	})
+	t.Run("the worker's token", func(t *testing.T) {
+		t.Setenv(execution.TokenSecret, "ghs_lent")
+		if token, _, err := takeLentToken().Token(context.Background(), "octo"); err != nil || token != "ghs_lent" {
+			t.Fatalf("the worker took %q, %v", token, err)
+		}
+		if _, ok := os.LookupEnv(execution.TokenSecret); ok {
+			t.Error("the lent token is still in the environment")
+		}
+	})
 }

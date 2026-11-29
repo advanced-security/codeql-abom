@@ -14,11 +14,6 @@ namespace Abom.WebAssembly.Tests;
 /// </summary>
 public class SignInTests : AbomTestContext
 {
-    private const string Operator = """
-        {"mode":"signed-in","user":{"id":"https://idp.example#s1","name":"Ada Lovelace","username":"ada@example.com","role":"operator"},
-         "may":["abom/discovery-control"]}
-        """;
-
     // The account menu renders into the popover root, as the layout's does.
     private (IRenderedComponent<MudBlazor.MudPopoverProvider> Menu, IRenderedComponent<Shared.SignedIn> Bar) Account()
     {
@@ -32,7 +27,7 @@ public class SignInTests : AbomTestContext
     [Fact]
     public void ASignedInPersonSeesWhoTheyAreTheirRoleAndWhatItLetsThemDo()
     {
-        Answer("api/me", Operator);
+        SignedInAs("operator", "abom/discovery-control");
 
         var (menu, _) = Account();
 
@@ -52,14 +47,14 @@ public class SignInTests : AbomTestContext
 
         var (menu, _) = Account();
 
-        Assert.Contains("Every operation ABOM has", menu.Find("[data-abom-account-may]").TextContent);
+        Assert.Contains("every operation ABOM has", menu.Find("[data-abom-account-may]").TextContent);
         Assert.Empty(menu.FindAll("[data-abom-account-may] li"));
     }
 
     [Fact]
     public void APersonWithNoRoleIsToldSo()
     {
-        Answer("api/me", Operator.Replace("\"role\":\"operator\"", "\"role\":\"\""));
+        SignedInAs("");
 
         var (menu, _) = Account();
 
@@ -81,7 +76,7 @@ public class SignInTests : AbomTestContext
     [Fact]
     public void SigningOutEndsTheSessionAndLeaves()
     {
-        Answer("api/me", Operator);
+        SignedInAs("operator", "abom/discovery-control");
         AnswerWrite("auth/logout", "{}");
         var navigation = Services.GetRequiredService<NavigationManager>();
         navigation.NavigateTo("inventory");
@@ -97,7 +92,7 @@ public class SignInTests : AbomTestContext
     [Fact]
     public void ASignOutThatFailedSaysSoAndStays()
     {
-        Answer("api/me", Operator);
+        SignedInAs("operator", "abom/discovery-control");
         RefuseWrite("auth/logout", HttpStatusCode.InternalServerError, "the session store is unavailable");
         var navigation = Services.GetRequiredService<NavigationManager>();
         navigation.NavigateTo("inventory");
@@ -114,7 +109,7 @@ public class SignInTests : AbomTestContext
     [Fact]
     public void AnAccountWithNoRoleSeesOneStateInsteadOfThePage()
     {
-        Answer("api/me", Operator.Replace("\"role\":\"operator\"", "\"role\":\"\""));
+        SignedInAs("");
 
         var cut = Render<Shared.AccessState>(p => p.AddChildContent("<p data-the-page>page</p>"));
 
@@ -128,7 +123,7 @@ public class SignInTests : AbomTestContext
     public void NoPageIsDrawnUntilABOMHasSaidWhoIsAsking()
     {
         var release = Withhold("api/me");
-        Answer("api/me", Operator);
+        SignedInAs("operator", "abom/discovery-control");
 
         var cut = Render<Shared.AccessState>(p => p.AddChildContent("<p data-the-page>page</p>"));
 
@@ -148,12 +143,12 @@ public class SignInTests : AbomTestContext
         cut.WaitForElement("[data-the-page]");
     }
 
-    private const string GitHubAdmin = """
+    private static string GitHubAdmin => """
         {"mode":"signed-in","user":{"id":"https://github.com#583231","name":"The Octocat","username":"octocat","role":"admin",
           "claimed":["acme","acme:owners"],"grants":[{"by":"acme","role":"viewer"},{"by":"acme:owners","role":"admin"}],
           "provider":"GitHub","expires":"2026-11-25T20:00:00Z"},
-         "may":["abom/declare-scope","abom/configure"],"needs":{"abom/declare-scope":"operator","abom/configure":"admin"}}
-        """;
+         "may":["abom/declare-scope","abom/configure"],"needs":{"abom/declare-scope":"operator","abom/configure":"admin"},
+        """ + MeWordsAndRanks + "}";
 
     // The bar says who is signed in, by the name the provider knows them by, and under which role,
     // without opening anything: initials alone did not tell a person the account was theirs.
@@ -192,6 +187,25 @@ public class SignInTests : AbomTestContext
         Assert.Contains("its own GitHub App, abom-acme[bot]", you);
     }
 
+    // What each operation lets you do is worded by the server's registry, which the interface keeps no
+    // copy of, so an operation the server adds is never shown by its raw name.
+    [Fact]
+    public void WhatARoleAllowsIsSaidInTheServersWords()
+    {
+        Answer("api/me", """
+            {"mode":"signed-in","user":{"id":"https://github.com#1","name":"","username":"vera","role":"viewer",
+              "claimed":["acme"],"grants":[{"by":"acme","role":"viewer"}],"provider":"GitHub"},
+             "may":["abom/saved-view"],"needs":{"abom/saved-view":"viewer","abom/declare-scope":"operator"},
+             "words":{"abom/saved-view":"Keep views by name","abom/declare-scope":"Say which accounts are yours"},
+             "ranks":{"viewer":1,"analyst":2,"operator":3,"admin":4}}
+            """);
+
+        var cut = Render<Shared.WhoYouAre>();
+
+        Assert.Contains("Keep views by name", cut.WaitForElement("[data-abom-you-may]").TextContent);
+        Assert.Contains("Say which accounts are yours (operator)", cut.Find("[data-abom-you-needs]").TextContent);
+    }
+
     // Below admin, what the role allows is listed, and what it does not is named with the role it needs.
     [Fact]
     public void ARoleBelowAdminSaysWhatNeedsAHigherOne()
@@ -199,8 +213,8 @@ public class SignInTests : AbomTestContext
         Answer("api/me", """
             {"mode":"signed-in","user":{"id":"https://github.com#1","name":"","username":"vera","role":"viewer",
               "claimed":["acme"],"grants":[{"by":"acme","role":"viewer"}],"provider":"GitHub"},
-             "may":["abom/saved-view"],"needs":{"abom/saved-view":"viewer","abom/declare-scope":"operator","abom/configure":"admin"}}
-            """);
+             "may":["abom/saved-view"],"needs":{"abom/saved-view":"viewer","abom/declare-scope":"operator","abom/configure":"admin"},
+            """ + MeWordsAndRanks + "}");
 
         var cut = Render<Shared.WhoYouAre>();
 
@@ -215,7 +229,10 @@ public class SignInTests : AbomTestContext
     [Fact]
     public void WhatAnIdentityProviderGrantedIsShownInItsWords()
     {
-        Answer("api/me", Operator.Replace("\"role\":\"operator\"", "\"role\":\"operator\",\"claimed\":[\"ABOM.Operator\",\"Other\"],\"grants\":[{\"by\":\"ABOM.Operator\",\"role\":\"operator\"}],\"provider\":\"login.example.com\""));
+        Answer("api/me", """
+            {"mode":"signed-in","may":[],"user":{"id":"https://idp.example#s1","name":"Ada Lovelace","role":"operator",
+             "grants":[{"by":"ABOM.Operator","role":"operator"}],"provider":"login.example.com"}}
+            """);
 
         var cut = Render<Shared.WhoYouAre>();
 
@@ -223,8 +240,7 @@ public class SignInTests : AbomTestContext
         Assert.Contains("login.example.com", cut.Find("[data-abom-you-provider]").TextContent);
     }
 
-    // With sign-in off ABOM listens on this machine alone and cannot tell who you are, so Settings
-    // says both, and that every change is recorded as this machine's.
+    // With sign-in off ABOM cannot tell who you are, so Settings says whose account changes are recorded under.
     [Fact]
     public void WithoutSignInSettingsSaysOnlyThisMachineReachesIt()
     {
@@ -235,7 +251,7 @@ public class SignInTests : AbomTestContext
         var local = cut.WaitForElement("[data-abom-you='local']").TextContent;
         Assert.Contains("Sign-in is off", local);
         Assert.Contains("only on this machine's loopback address", local);
-        Assert.Contains("recorded as made at this machine", local);
+        Assert.Contains("recorded under the GitHub account ABOM verified", local);
         Assert.DoesNotContain("Anybody", local);
     }
 
@@ -286,7 +302,10 @@ public class SignInTests : AbomTestContext
 
     private sealed class Respond(HttpStatusCode status, string body) : HttpMessageHandler
     {
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
-            Task.FromResult(new HttpResponseMessage(status) { Content = new StringContent(body, Encoding.UTF8, "application/json") });
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            await Task.Yield();
+            return new HttpResponseMessage(status) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
+        }
     }
 }

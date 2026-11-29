@@ -996,11 +996,9 @@ export function create(elementId, use3d, dotNetRef) {
         .height(Math.max(1, Math.round(box.height)))
         .numDimensions(use3d ? 3 : 2)
         .nodeId('key')
-        // Disabled deliberately: force-graph's tooltip is an HTML element positioned from its own
-        // hover events, and this view already draws labels on the canvas for hover AND selection.
-        // Running both put two labels for one node on screen, and the tooltip lingered on the
-        // last node it saw once a selection existed — it has no notion of ours.
+        // Blank on purpose: the canvas draws every label, and the renderer would write its own as HTML.
         .nodeLabel(() => '')
+        .linkLabel(() => '')
         .nodeVal(nodeRadius)
         // Four segments is plenty for a sphere a few pixels across, and at thousands of nodes
         // triangle count is what decides whether the view stays interactive.
@@ -1654,15 +1652,7 @@ export function regionShapes(projected, by, totals = new Map(), floor = REGION_F
 }
 
 /**
- * The one line that says what the boundaries are, and what is missing from them.
- *
- * The level used to be repeated on every boundary — seventeen copies of the word `owner` on a
- * 669px canvas, which is where the names got wide enough to stack into a column. `github` alone
- * still does not say whether it is an account or a business unit, and the control that decided it
- * is in a toolbar nobody is looking at, so the level is stated once, here.
- *
- * The refusal rides on the same line because a withheld boundary a reader cannot see is worse than
- * the boundary itself: the control claims to be grouping and the canvas shows less than there is.
+ * The one line that says what the boundaries are, once, and what is withheld from them.
  */
 export function regionCaption(groups, refused, by, unnamed = 0, accountless = 0) {
     const level = LEVEL_WORD[by] || by;
@@ -1960,13 +1950,7 @@ export function hoveredRegion(shapes, pointer) {
 
 /**
  * Where a boundary's name goes: inside it if it fits, otherwise outside with a line back to it,
- * and never off the canvas.
- *
- * Names used to be dropped outright on a collision, so in the crowded middle the regions that most
- * needed naming were the ones that went unnamed — and a name placed above a distant boundary is a
- * name whose region a reader cannot identify. Placement was then unaware of the canvas, which put
- * four of 24 names over its edge on the real corpus, `github` and `has-ghas` among them: the
- * largest account and the operator's own, drawn where neither could be read.
+ * and never off the canvas, so the crowded regions that most need a name still get one.
  */
 export function regionLabelSpot(hull, width, height, taken, canvas) {
     if (!hull || hull.length < 3) return null;
@@ -2198,12 +2182,7 @@ function fitCore(it, percentile) {
 }
 
 /**
- * Which mouse button does what.
- *
- * Trackball hardcodes the action per case and matches on the *button number*, so there is no way
- * to say "left pans" other than to swap the two buttons. A flat view has nothing to rotate, which
- * left the button a reader drags first doing nothing while the canvas hint promised it panned:
- * measured on a settled 2D view, a left drag moved the camera **0** units and a right drag 1,831.
+ * Which mouse button does what: a flat view has nothing to rotate, so left pans, which Trackball allows only by swapping buttons.
  */
 export function buttonMap(buttons, use3d) {
     return use3d ? { ...buttons } : { ...buttons, LEFT: buttons.RIGHT, RIGHT: buttons.LEFT };

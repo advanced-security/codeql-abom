@@ -23,7 +23,8 @@ run of that query version.
 
 1. Create a repository for the queries, and copy into it:
    - `codeql-workspace.yml` to its root;
-   - `workflows/test.yml` and `workflows/publish.yml` to `.github/workflows/`.
+   - `workflows/test.yml` and `workflows/publish.yml` to `.github/workflows/`;
+   - `actions/install-codeql/action.yml` to `.github/actions/install-codeql/`, which both install the CLI with.
 2. Lock the workflows' actions: `gh actions-lock`, then commit `.github/workflows/actions.lock`.
 3. Write the CodeQL version `codeql-abom version` names, with a leading `v`, to `.codeql-version`,
    and keep it there as ABOM upgrades. Each pull request names the version its tests last passed

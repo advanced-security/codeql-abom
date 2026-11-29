@@ -50,9 +50,7 @@ public class CoverageResyncTests : AbomTestContext
 
     private IRenderedComponent<Pages.Inventory> Coverage()
     {
-        var page = Render<Pages.Inventory>();
-        page.WaitForAssertion(() => Assert.NotNull(page.Find("[data-abom-unit='coverage']")));
-        page.Find("[data-abom-unit='coverage']").Click();
+        var page = RenderInventory("coverage");
         page.WaitForAssertion(() => Assert.NotEmpty(page.FindAll("[data-abom-coverage-version]")));
         return page;
     }
@@ -67,10 +65,7 @@ public class CoverageResyncTests : AbomTestContext
     [Fact]
     public void AResyncTheRoleDoesNotAllowStaysDisabledNamingTheRole()
     {
-        Answer("api/me", """
-            {"mode":"signed-in","user":{"id":"https://idp.example#s","name":"Grace Hopper","username":"","role":"viewer"},"may":[],
-             "needs":{"abom/discovery-control":"operator"}}
-            """);
+        SignedInAs("viewer");
         var page = Coverage();
 
         Input(page.Find("[data-abom-coverage-pick='actions/checkout@v4']")).Change(true);

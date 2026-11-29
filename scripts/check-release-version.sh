@@ -46,7 +46,7 @@ manifests() {
 }
 
 # Every file's content with ABOM's own pack versions blanked, so any other difference is a leak.
-# Hashed in one pass: a pipeline per file was most of this script's time.
+# Hashed in one pass, since a pipeline per file costs a process for each of them.
 snapshot() {
 	find . -type f | grep -vxF -f <(manifests | sed 's|^|./|') | sort | tr '\n' '\0' | xargs -0 shasum -a 256
 	while IFS= read -r manifest; do
@@ -115,6 +115,7 @@ planted "a pre-release of the ql-mcp server" internal/harness/copilot.go \
 	sed "s/\(codeql-development-mcp-server@[0-9.]*\)/\1-next.1/"
 while IFS= read -r manifest; do
 	if grep -qE '^  codeql/[a-z-]+: [0-9]' "$manifest"; then
+		# shellcheck disable=SC2016 # awk's own $0, which the shell must leave alone
 		planted "a pre-release upstream pin in $manifest that its lock file never resolved" \
 			"$manifest" awk '!done && /^  codeql\/[a-z-]+: [0-9.]+$/ { $0 = $0 "-rc1"; done = 1 } { print }'
 	fi

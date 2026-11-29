@@ -251,14 +251,10 @@ func TestReadingAnAccountsPropertiesIsAControl(t *testing.T) {
 	if rec := get(t, srv, "/api/accounts/acme/properties"); rec.Code == http.StatusOK {
 		t.Errorf("GET answered %d", rec.Code)
 	}
-	if rec := post(t, srv, "/api/accounts/acme/properties"); rec.Code != http.StatusForbidden {
-		t.Errorf("a POST without the control header answered %d", rec.Code)
-	}
 	if len(*asked) != 0 {
 		t.Errorf("gh was asked %v by refused requests", *asked)
 	}
-	rec := httptest.NewRecorder()
-	srv.Handler().ServeHTTP(rec, controlRequest("/api/accounts/codeql/properties"))
+	rec := control(t, srv, http.MethodPost, "/api/accounts/codeql/properties", "")
 	if got := decode[servedProperties](t, rec); got.Problem == nil || got.Problem.Remedy != "authorize it" {
 		t.Errorf("problem %+v, want the remedy carried", got.Problem)
 	}

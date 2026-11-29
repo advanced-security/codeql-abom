@@ -89,6 +89,7 @@ func (p *Pipeline) Run(ctx context.Context, repositories []string) (work.Stats, 
 	}
 
 	pool := &work.Pool{
+		Name:        "ingest",
 		Concurrency: p.Config.Concurrency,
 		Prepare:     p.prepare,
 		Consume:     p.consume,

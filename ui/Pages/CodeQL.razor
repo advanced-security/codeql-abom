@@ -8,20 +8,7 @@
     see where it ran and what it found, and choose what the crawl runs.
 </PageHeader>
 
-@* One strip, one part in view, as with Inventory's units. *@
-<div class="abom-units d-flex flex-wrap align-center gap-1 mb-3" role="tablist" data-abom-tabs>
-    @foreach (var (key, label, tip) in Tabs)
-    {
-        <Tip Text="@tip" Placement="Placement.Bottom">
-            <MudButton Size="Size.Small" DropShadow="false"
-                       Variant="@(_tab == key ? Variant.Filled : Variant.Text)"
-                       Color="@(_tab == key ? Color.Primary : Color.Default)"
-                       Class="@(_tab == key ? "abom-unit-selected" : null)"
-                       role="tab" aria-selected="@(_tab == key ? "true" : "false")"
-                       OnClick="@(() => Choose(key))" data-abom-tab="@key">@label</MudButton>
-        </Tip>
-    }
-</div>
+<TabStrip Tabs="Tabs" Selected="@_tab" Chosen="Choose" data-abom-tabs />
 
 @switch (_tab)
 {
@@ -50,13 +37,13 @@
     private const string TabAudit = "audit";
 
     // Audit sits beside the work it explains, before the crawl's suite controls.
-    private static readonly (string Key, string Label, string Tip)[] Tabs =
+    private static readonly TabStrip.Tab[] Tabs =
     [
-        (TabRequests, "Requests", "Ask for a new CodeQL query, or a fix to one, from examples."),
-        (TabCatalog, "Query catalog", "Every query version ABOM holds, its stage, and where it ran."),
-        (TabRuns, "Runs", "Query runs over a scope, and what each found."),
-        (TabAudit, "Audit log", "Search recorded agent observations, session permissions and reproduction evidence."),
-        (TabSuites, "Suites", "Choose which query suites each crawl tier runs."),
+        new(TabRequests, "Requests", "Ask for a new CodeQL query, or a fix to one, from examples."),
+        new(TabCatalog, "Query catalog", "Every query version ABOM holds, its stage, and where it ran."),
+        new(TabRuns, "Runs", "Query runs over a scope, and what each found."),
+        new(TabAudit, "Audit log", "Search recorded agent observations, session permissions and reproduction evidence."),
+        new(TabSuites, "Suites", "Choose which query suites each crawl tier runs."),
     ];
 
     [SupplyParameterFromQuery(Name = "tab")] public string? TabParam { get; set; }

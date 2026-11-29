@@ -144,7 +144,7 @@ func newSide(t *testing.T) side {
 func (sd side) sessions(t *testing.T, work, workspace string) *harness.Sessions {
 	one, zero := int64(1), int64(0)
 	return &harness.Sessions{Store: sd.store, Workspace: workspace, WorkDir: work, Agent: course{t},
-		Model: "claude-opus-5", Lock: &runner.Lock{}, Limit: time.Minute, Wait: 20 * time.Millisecond,
+		Model: "claude-opus-5", Lock: &runner.Lock{}, Limit: time.Minute,
 		Version: func(context.Context) (string, error) { return "2.27.1", nil },
 		RunTests: func(context.Context, []string) (runner.TestResult, error) {
 			return runner.TestResult{Total: 1, Failed: 1, FailureStage: "RESULT", Missing: &one, Unexpected: &zero,
@@ -283,7 +283,7 @@ func TestASessionInThePoolSettlesAsTheSameSessionRunLocally(t *testing.T) {
 	work := filepath.Join(t.TempDir(), "authoring")
 
 	local := newSide(t)
-	if _, err := local.sessions(t, work, local.pack).Start(local.request, "operator", ""); err != nil {
+	if _, err := local.sessions(t, work, local.pack).Start(local.request, "operator"); err != nil {
 		t.Fatal(err)
 	}
 	local.ended(t)
@@ -303,16 +303,13 @@ func TestASessionInThePoolSettlesAsTheSameSessionRunLocally(t *testing.T) {
 		t.Fatal(err)
 	}
 	objects := execution.DirStore(t.TempDir())
-	launch := &execution.InProcess{Worker: func(secrets map[string]string) (*execution.Worker, error) {
+	launch := &execution.InProcess{Worker: func(lent map[string]string) (execution.Secrets, *execution.Worker, error) {
 		id, err := ca.Issue(authoringID, time.Hour)
 		if err != nil {
-			return nil, err
+			return execution.Secrets{}, nil, err
 		}
-		key, err := execution.ParseAttemptKey(secrets[execution.AttemptKeySecret])
-		if err != nil {
-			return nil, err
-		}
-		return &execution.Worker{Bundle: trust, Identity: id, AttemptKey: key, Objects: objects, Dir: t.TempDir(),
+		key, err := execution.ParseAttemptKey(lent[execution.AttemptKeySecret])
+		return execution.Secrets{Bundle: trust, Identity: id, AttemptKey: key, Objects: objects}, &execution.Worker{Dir: t.TempDir(),
 			Session: func(ctx context.Context, task execution.SessionTask, in execution.SessionRead,
 				report func([]byte) error) (execution.SessionOutcome, error) {
 				var snap store.AuthoringSnapshot
@@ -320,11 +317,11 @@ func TestASessionInThePoolSettlesAsTheSameSessionRunLocally(t *testing.T) {
 					return execution.SessionOutcome{}, err
 				}
 				sessions := remote.sessions(t, work, task.Workspace)
-				sessions.Store, sessions.ReportEvery, sessions.Databases = nil, 5*time.Millisecond, in.Databases
+				sessions.Store, sessions.Databases = harness.NewJournal(snap), in.Databases
 				if task.Run != 0 {
 					sessions.Agent = drafting{t}
 				}
-				tests, err := sessions.Granted(ctx, snap, task.By, func(entries []store.AuthoringEntry, inflight []harness.Flight) error {
+				tests, err := sessions.Granted(ctx, task.By, func(entries []store.AuthoringEntry, inflight []harness.Flight) error {
 					body, err := json.Marshal(harness.Reported{Entries: entries, InFlight: inflight})
 					if err != nil {
 						return err
@@ -332,7 +329,7 @@ func TestASessionInThePoolSettlesAsTheSameSessionRunLocally(t *testing.T) {
 					return report(body)
 				})
 				return execution.SessionOutcome{Tests: tests}, err
-			}}, nil
+			}}, err
 	}}
 	workers := &execution.Runner{Point: point, Objects: objects, Launch: launch, Roots: ca.Pool(),
 		Pool: "authoring", Identity: authoringID, Timeout: time.Minute, ReportPoll: 5 * time.Millisecond}
@@ -341,7 +338,8 @@ func TestASessionInThePoolSettlesAsTheSameSessionRunLocally(t *testing.T) {
 		Mint: func(context.Context) (string, time.Time, error) { return "ghs_session", time.Now().Add(time.Hour), nil }}
 	decided, err := point.Decide(ctx, authz.Request{Operation: authz.OpAuthoring, Principal: authz.Local(""),
 		Subject: authz.RouteSubject("POST /api/query-requests/{id}/sessions"), Allow: true,
-		Evidence: map[string]string{"path": fmt.Sprintf("/api/query-requests/%d/sessions", remote.request)}})
+		Evidence: authz.RouteEvidence{Route: "POST /api/query-requests/{id}/sessions",
+			Path: fmt.Sprintf("/api/query-requests/%d/sessions", remote.request)}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -492,7 +490,7 @@ func TestADraftInThePoolSettlesAsTheSameDraftMadeLocally(t *testing.T) {
 	localRun := local.run(t, databases)
 	sessions := local.sessions(t, work, local.pack)
 	sessions.Agent = drafting{t}
-	if _, err := sessions.Draft(localRun, queryID, picks, "operator", ""); err != nil {
+	if _, err := sessions.Draft(localRun, queryID, picks, "operator"); err != nil {
 		t.Fatal(err)
 	}
 	want := local.drafted(t, localRun)
@@ -513,16 +511,13 @@ func TestADraftInThePoolSettlesAsTheSameDraftMadeLocally(t *testing.T) {
 		t.Fatal(err)
 	}
 	objects := execution.DirStore(t.TempDir())
-	launch := &execution.InProcess{Worker: func(secrets map[string]string) (*execution.Worker, error) {
+	launch := &execution.InProcess{Worker: func(lent map[string]string) (execution.Secrets, *execution.Worker, error) {
 		id, err := ca.Issue(authoringID, time.Hour)
 		if err != nil {
-			return nil, err
+			return execution.Secrets{}, nil, err
 		}
-		key, err := execution.ParseAttemptKey(secrets[execution.AttemptKeySecret])
-		if err != nil {
-			return nil, err
-		}
-		return &execution.Worker{Bundle: trust, Identity: id, AttemptKey: key, Objects: objects, Dir: t.TempDir(), Private: t.TempDir(),
+		key, err := execution.ParseAttemptKey(lent[execution.AttemptKeySecret])
+		return execution.Secrets{Bundle: trust, Identity: id, AttemptKey: key, Objects: objects}, &execution.Worker{Dir: t.TempDir(), Private: t.TempDir(),
 			Session: func(ctx context.Context, task execution.SessionTask, in execution.SessionRead,
 				report func([]byte) error) (execution.SessionOutcome, error) {
 				var snap store.AuthoringSnapshot
@@ -530,9 +525,9 @@ func TestADraftInThePoolSettlesAsTheSameDraftMadeLocally(t *testing.T) {
 					return execution.SessionOutcome{}, err
 				}
 				worker := remote.sessions(t, work, task.Workspace)
-				worker.Store, worker.ReportEvery, worker.Databases = nil, 5*time.Millisecond, in.Databases
+				worker.Store, worker.Databases = harness.NewJournal(snap), in.Databases
 				worker.Agent = drafting{t}
-				tests, err := worker.Granted(ctx, snap, task.By, func(entries []store.AuthoringEntry, inflight []harness.Flight) error {
+				tests, err := worker.Granted(ctx, task.By, func(entries []store.AuthoringEntry, inflight []harness.Flight) error {
 					body, err := json.Marshal(harness.Reported{Entries: entries, InFlight: inflight})
 					if err != nil {
 						return err
@@ -540,7 +535,7 @@ func TestADraftInThePoolSettlesAsTheSameDraftMadeLocally(t *testing.T) {
 					return report(body)
 				})
 				return execution.SessionOutcome{Tests: tests}, err
-			}}, nil
+			}}, err
 	}}
 	workers := &execution.Runner{Point: point, Objects: objects, Launch: launch, Roots: ca.Pool(),
 		Pool: "authoring", Identity: authoringID, Timeout: time.Minute, ReportPoll: 5 * time.Millisecond}
@@ -549,7 +544,7 @@ func TestADraftInThePoolSettlesAsTheSameDraftMadeLocally(t *testing.T) {
 		Mint: func(context.Context) (string, time.Time, error) { return "ghs_session", time.Now().Add(time.Hour), nil }}
 	decided, err := point.Decide(ctx, authz.Request{Operation: authz.OpAuthoring, Principal: authz.Local(""),
 		Subject: authz.RouteSubject("POST /api/runs/{id}/drafts"), Allow: true,
-		Evidence: map[string]string{"path": fmt.Sprintf("/api/runs/%d/drafts", remoteRun)}})
+		Evidence: authz.RouteEvidence{Route: "POST /api/runs/{id}/drafts", Path: fmt.Sprintf("/api/runs/%d/drafts", remoteRun)}})
 	if err != nil {
 		t.Fatal(err)
 	}

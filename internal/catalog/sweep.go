@@ -8,6 +8,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/advanced-security/codeql-abom/internal/ghapp"
 )
 
 // Route names which API answered a read. Which one it was is recorded rather than inferred: the
@@ -280,7 +282,7 @@ func (c *Client) walkGraphQL(
 		}
 		pages++
 		if page.RepositoryOwner == nil {
-			return nil, Marks{}, pages, fmt.Errorf("%s: %w", account, ErrNoDatabase)
+			return nil, Marks{}, pages, fmt.Errorf("%s: %w", account, ghapp.ErrNotFound)
 		}
 
 		for _, node := range page.RepositoryOwner.Repositories.Nodes {
@@ -334,7 +336,7 @@ func (c *Client) walkREST(
 	if err == nil {
 		return repos, marks, pages, nil
 	}
-	if !errors.Is(err, ErrNoDatabase) {
+	if !errors.Is(err, ghapp.ErrNotFound) {
 		return nil, Marks{}, pages, err
 	}
 	// Not an organization. `type=all` is not a parameter the user endpoint takes.
@@ -369,7 +371,7 @@ func (c *Client) walkRESTFrom(
 			resp.Body.Close()
 			return nil, Marks{}, pages, fmt.Errorf("decoding repository page for %s: %w", account, err)
 		}
-		link := resp.Header.Get("Link")
+		link := resp.Header
 		resp.Body.Close()
 
 		for _, r := range page {
@@ -385,7 +387,9 @@ func (c *Client) walkRESTFrom(
 				return repos, marks, pages, nil
 			}
 		}
-		next = nextLink(link)
+		if next, err = ghapp.Next(link, c.baseURL); err != nil {
+			return nil, Marks{}, pages, err
+		}
 	}
 	return repos, marks, pages, nil
 }

@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -66,7 +65,7 @@ func (r *Runner) installPack(ctx context.Context, lock bool) error {
 	for _, dir := range unlockedPacks(root) {
 		// The search path, because the test pack names the query pack, which is on no registry.
 		args := append([]string{"pack", "install", dir}, localPackArgs()...)
-		out, err := exec.CommandContext(ctx, r.codeql(), args...).CombinedOutput()
+		out, err := r.command(ctx, args...).CombinedOutput()
 		if err != nil {
 			return fmt.Errorf("codeql pack install %s: %w: %s", dir, err, strings.TrimSpace(string(out)))
 		}

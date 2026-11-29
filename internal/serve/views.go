@@ -1,7 +1,6 @@
 package serve
 
 import (
-	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
@@ -75,15 +74,11 @@ func (s *Server) views(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) saveView(w http.ResponseWriter, r *http.Request) {
-	if !s.allowControl(w, r) {
-		return
-	}
 	var body struct {
 		Predicate    string `json:"predicate"`
 		Presentation string `json:"presentation"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeError(w, http.StatusBadRequest, "a view is an object with a predicate")
+	if !decodeBody(w, r, &body, "a view is an object with a predicate") {
 		return
 	}
 	if err := s.Store.SaveView(store.SavedView{
@@ -97,9 +92,6 @@ func (s *Server) saveView(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) deleteView(w http.ResponseWriter, r *http.Request) {
-	if !s.allowControl(w, r) {
-		return
-	}
 	if err := s.Store.DeleteView(r.PathValue("name")); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return

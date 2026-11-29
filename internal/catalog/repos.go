@@ -8,6 +8,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/advanced-security/codeql-abom/internal/ghapp"
 )
 
 // reposPerPage is the maximum GitHub allows, chosen because enumerating a 20,000 repository
@@ -64,7 +66,7 @@ func (c *Client) ListRepositories(ctx context.Context, account string) ([]Reposi
 	if err == nil {
 		return repos, nil
 	}
-	if !errors.Is(err, ErrNoDatabase) {
+	if !errors.Is(err, ghapp.ErrNotFound) {
 		return nil, err
 	}
 	// Not an organization. `type=all` is not a parameter the user endpoint takes.
@@ -92,7 +94,7 @@ func (c *Client) listRepositoriesFrom(
 			resp.Body.Close()
 			return nil, fmt.Errorf("decoding repository page for %s: %w", account, err)
 		}
-		link := resp.Header.Get("Link")
+		link := resp.Header
 		resp.Body.Close()
 
 		for _, r := range page {
@@ -104,29 +106,11 @@ func (c *Client) listRepositoriesFrom(
 			repos = append(repos, Repository{
 				FullName: r.FullName, DefaultBranch: r.DefaultBranch})
 		}
-		next = nextLink(link)
+		if next, err = ghapp.Next(link, c.baseURL); err != nil {
+			return nil, err
+		}
 	}
 	return repos, nil
-}
-
-// nextLink extracts the rel="next" URL from a Link header, returning "" on the last page.
-func nextLink(header string) string {
-	for _, part := range strings.Split(header, ",") {
-		segments := strings.Split(strings.TrimSpace(part), ";")
-		if len(segments) < 2 {
-			continue
-		}
-		target := strings.TrimSpace(segments[0])
-		if !strings.HasPrefix(target, "<") || !strings.HasSuffix(target, ">") {
-			continue
-		}
-		for _, attr := range segments[1:] {
-			if strings.TrimSpace(attr) == `rel="next"` {
-				return target[1 : len(target)-1]
-			}
-		}
-	}
-	return ""
 }
 
 func workflowFiles(raw json.RawMessage) *bool {

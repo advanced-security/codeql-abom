@@ -15,12 +15,9 @@ import (
 	"github.com/advanced-security/codeql-abom/internal/store"
 )
 
-// Journal is the store as a session a worker runs sees it. It answers what the session reads from a
-// snapshot of the store as it stood when the session started, with what the session has kept since
-// laid over it, and refuses what the store would refuse, at the same call. What the session keeps
-// becomes entries, in the order it kept them, which the coordinator replays into the store through
-// the statements a session in the single binary writes with.
-type Journal struct {
+// journal is the store as a worker's session sees it: a snapshot with what the session kept laid over
+// it, refusing what the store would refuse at the same call, and keeping entries the coordinator replays.
+type journal struct {
 	// Now stamps what the session keeps, as the store stamps what arrives; the wall clock when nil.
 	Now func() time.Time
 
@@ -37,13 +34,14 @@ type Journal struct {
 	// report, where set, sends a coordinator what is pending as one report, a decision as it is made.
 	report  func([]store.AuthoringEntry) error
 	sending sync.Mutex
+	// tick reports what is pending between decisions; nil ticks every reportEvery.
+	tick <-chan time.Time
 }
 
-var _ Records = (*Journal)(nil)
-
-// newJournal answers from snap, which names the session the coordinator started for the worker.
-func newJournal(snap store.AuthoringSnapshot) *Journal {
-	j := &Journal{snap: snap, tests: map[string][]store.QueryTest{}, trees: map[string]store.AuthoringAST{}}
+// NewJournal is the Store of a session a worker runs: it answers from snap, which names the session
+// the coordinator started for the worker, and keeps what the session does for Granted to report.
+func NewJournal(snap store.AuthoringSnapshot) Records {
+	j := &journal{snap: snap, tests: map[string][]store.QueryTest{}, trees: map[string]store.AuthoringAST{}}
 	if snap.Request != nil {
 		r := *snap.Request
 		j.request = &r
@@ -60,7 +58,7 @@ func newJournal(snap store.AuthoringSnapshot) *Journal {
 
 // flush reports what the session kept since its last report, keeping it for the next if it cannot be
 // sent, all but drop: a decision not reported is not kept, as where the store cannot record it.
-func (j *Journal) flush(drop *store.AuthoringEvent) error {
+func (j *journal) flush(drop *store.AuthoringEvent) error {
 	if j.report == nil {
 		return nil
 	}
@@ -83,25 +81,16 @@ func (j *Journal) flush(drop *store.AuthoringEvent) error {
 	return err
 }
 
-// Take hands over what the session kept since the last Take, in the order it kept it.
-func (j *Journal) Take() []store.AuthoringEntry {
-	j.mu.Lock()
-	defer j.mu.Unlock()
-	out := j.pending
-	j.pending = nil
-	return out
-}
-
-func (j *Journal) now() time.Time {
+func (j *journal) now() time.Time {
 	if j.Now != nil {
 		return j.Now().UTC()
 	}
 	return time.Now().UTC()
 }
 
-func (j *Journal) session() int64 { return j.snap.Session.RowID }
+func (j *journal) session() int64 { return j.snap.Session.RowID }
 
-func (j *Journal) own(session int64) error {
+func (j *journal) own(session int64) error {
 	if session != j.session() {
 		return fmt.Errorf("session %d is not the session this worker runs", session)
 	}
@@ -109,21 +98,21 @@ func (j *Journal) own(session int64) error {
 }
 
 // target is the query the session's request is about, as the session decided it.
-func (j *Journal) target() string {
+func (j *journal) target() string {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	return j.about()
 }
 
 // about is the query the session's request is about, as the session has decided it so far.
-func (j *Journal) about() string {
+func (j *journal) about() string {
 	if j.request == nil {
 		return ""
 	}
 	return j.request.QueryID
 }
 
-func (j *Journal) QueryRequests() ([]store.QueryRequest, error) {
+func (j *journal) QueryRequests() ([]store.QueryRequest, error) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	if j.request == nil {
@@ -132,7 +121,7 @@ func (j *Journal) QueryRequests() ([]store.QueryRequest, error) {
 	return []store.QueryRequest{*j.request}, nil
 }
 
-func (j *Journal) QueryCatalog(working ...store.WorkingQuery) ([]store.CatalogQuery, error) {
+func (j *journal) QueryCatalog(working ...store.WorkingQuery) ([]store.CatalogQuery, error) {
 	if len(working) > 0 {
 		return nil, errors.New("a worker reads the catalog as it stood when the session started, " +
 			"without a working copy laid over it")
@@ -140,19 +129,19 @@ func (j *Journal) QueryCatalog(working ...store.WorkingQuery) ([]store.CatalogQu
 	return slices.Clone(j.snap.Catalog), nil
 }
 
-func (j *Journal) QueryTestsOf(queryID string) ([]store.QueryTest, error) {
+func (j *journal) QueryTestsOf(queryID string) ([]store.QueryTest, error) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	return slices.Clone(j.tests[queryID]), nil
 }
 
-func (j *Journal) NewestASTs() (map[string]store.AuthoringAST, error) {
+func (j *journal) NewestASTs() (map[string]store.AuthoringAST, error) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	return maps.Clone(j.trees), nil
 }
 
-func (j *Journal) AuditSession(session int64, through ...int64) (store.AuditSession, error) {
+func (j *journal) AuditSession(session int64, through ...int64) (store.AuditSession, error) {
 	if err := j.own(session); err != nil {
 		return store.AuditSession{}, err
 	}
@@ -162,14 +151,14 @@ func (j *Journal) AuditSession(session int64, through ...int64) (store.AuditSess
 	return j.snap.Session, nil
 }
 
-func (j *Journal) AnalysisRun(id int64) (store.AnalysisRun, error) {
+func (j *journal) AnalysisRun(id int64) (store.AnalysisRun, error) {
 	if j.snap.Run == nil || j.snap.Run.RowID != id {
 		return store.AnalysisRun{}, fmt.Errorf("run %d is not the run this session drafts from", id)
 	}
 	return *j.snap.Run, nil
 }
 
-func (j *Journal) RecordAuthoringEvent(e store.AuthoringEvent) (int64, error) {
+func (j *journal) RecordAuthoringEvent(e store.AuthoringEvent) (int64, error) {
 	if err := store.CheckAuthoringEvent(e); err != nil {
 		return 0, err
 	}
@@ -191,7 +180,7 @@ func (j *Journal) RecordAuthoringEvent(e store.AuthoringEvent) (int64, error) {
 	return 0, nil
 }
 
-func (j *Journal) RecordAuthoringAST(a store.AuthoringAST) (int64, error) {
+func (j *journal) RecordAuthoringAST(a store.AuthoringAST) (int64, error) {
 	if err := store.CheckAuthoringAST(a); err != nil {
 		return 0, err
 	}
@@ -214,7 +203,7 @@ func (j *Journal) RecordAuthoringAST(a store.AuthoringAST) (int64, error) {
 	return j.tree, nil
 }
 
-func (j *Journal) AddAuthoringSpend(session int64, spent store.AuthoringSpend) error {
+func (j *journal) AddAuthoringSpend(session int64, spent store.AuthoringSpend) error {
 	if err := j.own(session); err != nil {
 		return err
 	}
@@ -224,7 +213,7 @@ func (j *Journal) AddAuthoringSpend(session int64, spent store.AuthoringSpend) e
 	return nil
 }
 
-func (j *Journal) SetAuthoringSessionModel(session int64, model string) error {
+func (j *journal) SetAuthoringSessionModel(session int64, model string) error {
 	if err := j.own(session); err != nil {
 		return err
 	}
@@ -237,7 +226,7 @@ func (j *Journal) SetAuthoringSessionModel(session int64, model string) error {
 	return nil
 }
 
-func (j *Journal) DecideTarget(request int64, queryID, rationale string) error {
+func (j *journal) DecideTarget(request int64, queryID, rationale string) error {
 	if err := store.CheckTargetDecision(queryID, rationale); err != nil {
 		return err
 	}
@@ -256,7 +245,7 @@ func (j *Journal) DecideTarget(request int64, queryID, rationale string) error {
 	return nil
 }
 
-func (j *Journal) RecordQueryTest(t store.QueryTest) error {
+func (j *journal) RecordQueryTest(t store.QueryTest) error {
 	if err := store.CheckQueryTest(t); err != nil {
 		return err
 	}
@@ -282,7 +271,7 @@ func (j *Journal) RecordQueryTest(t store.QueryTest) error {
 	return nil
 }
 
-func (j *Journal) RecordRequestDraft(d store.RequestDraft) (int64, error) {
+func (j *journal) RecordRequestDraft(d store.RequestDraft) (int64, error) {
 	if err := store.CheckRequestDraft(d); err != nil {
 		return 0, err
 	}
@@ -300,7 +289,7 @@ func (j *Journal) RecordRequestDraft(d store.RequestDraft) (int64, error) {
 }
 
 // StartAuthoringSession hands back the session the coordinator started, once.
-func (j *Journal) StartAuthoringSession(request int64, _, _ string) (int64, error) {
+func (j *journal) StartAuthoringSession(request int64, _, _ string) (int64, error) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	switch {
@@ -314,7 +303,7 @@ func (j *Journal) StartAuthoringSession(request int64, _, _ string) (int64, erro
 }
 
 // StartDraftSession hands back the drafting session the coordinator started, once.
-func (j *Journal) StartDraftSession(run int64, _, _, _ string) (int64, error) {
+func (j *journal) StartDraftSession(run int64, _, _, _ string) (int64, error) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	switch {
@@ -328,7 +317,7 @@ func (j *Journal) StartDraftSession(run int64, _, _, _ string) (int64, error) {
 }
 
 // EndAuthoringSession keeps how the session ended as the worker saw it; the coordinator ends it.
-func (j *Journal) EndAuthoringSession(session int64, state, detail string) error {
+func (j *journal) EndAuthoringSession(session int64, state, detail string) error {
 	if err := store.CheckSessionEnd(state); err != nil {
 		return err
 	}
@@ -343,7 +332,7 @@ func (j *Journal) EndAuthoringSession(session int64, state, detail string) error
 	return nil
 }
 
-func (j *Journal) AuthoringSessions(request int64) ([]store.AuthoringSession, error) {
+func (j *journal) AuthoringSessions(request int64) ([]store.AuthoringSession, error) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	if j.request == nil || j.request.RowID != request {
@@ -352,7 +341,7 @@ func (j *Journal) AuthoringSessions(request int64) ([]store.AuthoringSession, er
 	return slices.Clone(j.snap.Sessions), nil
 }
 
-func (j *Journal) DraftSessions(run int64) ([]store.DraftSession, error) {
+func (j *journal) DraftSessions(run int64) ([]store.DraftSession, error) {
 	if j.snap.Session.RequestID != 0 || j.snap.Session.RunID != run {
 		return []store.DraftSession{}, nil
 	}
@@ -374,15 +363,16 @@ type Reported struct {
 // as it makes them.
 const reportEvery = 2 * time.Second
 
-// Granted runs a session a coordinator started, as a worker runs it: reading snap where the single
-// binary reads the store, and reporting what it keeps where the single binary writes it, each decision
-// before the call it decided runs. A ctx that ends stops the session, which reports that it did. Once
-// the session ends it answers the test directory it was bound to, a slash path relative to the pack.
-func (s *Sessions) Granted(ctx context.Context, snap store.AuthoringSnapshot, by string, report Report) (string, error) {
+// Granted runs the session a coordinator started on Store, its NewJournal, reporting each decision
+// before the call it decided runs, and answers the test directory the session was bound to.
+func (s *Sessions) Granted(ctx context.Context, by string, report Report) (string, error) {
+	j, ok := s.Store.(*journal)
+	if !ok {
+		return "", errors.New("a granted session keeps what it does in the journal of its snapshot, and Store is not one")
+	}
+	snap := j.snap
 	request, run := snap.Session.RequestID, snap.Session.RunID
-	j := newJournal(snap)
 	j.report = func(entries []store.AuthoringEntry) error { return report(entries, s.InFlight(request)) }
-	s.Store = j
 	var done <-chan struct{}
 	var err error
 	stop := func() { s.Stop(request) }
@@ -402,12 +392,12 @@ func (s *Sessions) Granted(ctx context.Context, snap store.AuthoringSnapshot, by
 	if err != nil {
 		return "", err
 	}
-	every := s.ReportEvery
-	if every <= 0 {
-		every = reportEvery
+	tick := j.tick
+	if tick == nil {
+		ticker := time.NewTicker(reportEvery)
+		defer ticker.Stop()
+		tick = ticker.C
 	}
-	tick := time.NewTicker(every)
-	defer tick.Stop()
 	for working := true; working; {
 		select {
 		case <-done:
@@ -416,7 +406,7 @@ func (s *Sessions) Granted(ctx context.Context, snap store.AuthoringSnapshot, by
 			stop()
 			<-done
 			working = false
-		case <-tick.C:
+		case <-tick:
 			if err := j.flush(nil); err != nil {
 				slog.Warn("authoring: a report could not be written; what it held goes with the next", "error", err)
 			}

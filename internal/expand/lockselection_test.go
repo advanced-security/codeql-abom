@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/advanced-security/codeql-abom/internal/frontier"
 	"github.com/advanced-security/codeql-abom/internal/lockfile"
 	"github.com/advanced-security/codeql-abom/internal/store"
 )
@@ -259,7 +258,7 @@ func TestALockedSelectionIsAnalyzedAtItsCommitAndNeverRechecked(t *testing.T) {
 	h.run(100)
 
 	locked, ok := queuedAt(t, h, "actions/setup-node", lockedSetupNode)
-	if !ok || locked.status != frontier.StatusDone {
+	if !ok || locked.status != store.StatusDone {
 		t.Fatalf("locked selection = %+v (queued %v), want done", locked, ok)
 	}
 	if locked.resolved != lockedSetupNode {

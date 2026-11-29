@@ -46,13 +46,6 @@ the operator both has the privilege to analyze and the responsibility to remedia
    one `orgs/{o}/repos` from fixtures, and one corpus account declared with an include list. The
    stub must stay a recording, never a pass-through to the real `gh`: without it, opening Settings
    wrote whoever ran the suite into the store under test (33 identity rows).
-3. **A declaration that could not be read is shown as no declaration.** `GetOwnedScopeAsync`
-   answers a failed read with an empty list, so `AccountService` (and through it Settings' "Nothing
-   is declared, so discovery will not start" and every `ScopeDeclared` reader), `DiscoveryControls`
-   and `PruneControl` report a transport failure as an empty declaration. The Explorer reads
-   through `ReadOwnedScopeAsync`, which returns null instead, and draws no stage until the read
-   lands. The others need the same read and a state that says the declaration could not be read,
-   which Settings does not have yet.
 
 ## The constraint that must not be broken
 

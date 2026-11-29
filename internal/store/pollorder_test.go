@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"slices"
 	"strings"
 	"testing"
@@ -116,7 +117,7 @@ func TestPollingAsksOnlyAboutExternalRepositories(t *testing.T) {
 		pollRow{key: "acme/service", ref: "", status: "done", resolved: pollSHA, analyzed: "HEAD"},
 		pollRow{key: "vendor/action", ref: "", status: "done", resolved: pollSHA, analyzed: "HEAD"},
 	)
-	if err := s.SetOwnedScope([]DeclaredAccount{{Owner: "acme", Kind: AccountOrganization, Enabled: true}},
+	if err := s.DeclareOwnedScope(context.Background(), []DeclaredAccount{{Owner: "acme", Kind: AccountOrganization, Enabled: true}},
 		DeclaredByCLI); err != nil {
 		t.Fatal(err)
 	}

@@ -33,22 +33,95 @@ const (
 	BundleFile = "trust.json"
 )
 
-// LocalSigner signs with an ECDSA P-256 key held in a file only its owner can read.
-type LocalSigner struct {
-	key *ecdsa.PrivateKey
-	id  string
+// ECDSAKey signs with an ECDSA private key, named by a prefix and the SHA-256 of its public half so
+// the name cannot be claimed by another key.
+type ECDSAKey struct {
+	private *ecdsa.PrivateKey
+	id      string
+	public  string
 }
 
-func (s *LocalSigner) KeyID() string { return s.id }
+// The prefix a decision key's name carries.
+const decisionKeyPrefix = "sha256:"
 
-func (s *LocalSigner) Sign(_ context.Context, message []byte) ([]byte, error) {
+// NewECDSAKey makes a P-256 key named under prefix.
+func NewECDSAKey(prefix string) (*ECDSAKey, error) {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return nil, fmt.Errorf("authz: generating a key: %w", err)
+	}
+	return ecdsaKey(prefix, key)
+}
+
+// ReadECDSAKey reads a PEM ECDSA private key, PKCS#8 or SEC 1, named under prefix.
+func ReadECDSAKey(prefix string, text []byte) (*ECDSAKey, error) {
+	block, _ := pem.Decode(text)
+	if block == nil {
+		return nil, errors.New("authz: the private key is not PEM")
+	}
+	var key *ecdsa.PrivateKey
+	if parsed, err := x509.ParsePKCS8PrivateKey(block.Bytes); err == nil {
+		key, _ = parsed.(*ecdsa.PrivateKey)
+	} else if ec, err := x509.ParseECPrivateKey(block.Bytes); err == nil {
+		key = ec
+	}
+	if key == nil {
+		return nil, errors.New("authz: the private key is not an ECDSA key")
+	}
+	return ecdsaKey(prefix, key)
+}
+
+func ecdsaKey(prefix string, key *ecdsa.PrivateKey) (*ECDSAKey, error) {
+	der, err := x509.MarshalPKIXPublicKey(&key.PublicKey)
+	if err != nil {
+		return nil, err
+	}
+	return &ECDSAKey{private: key, id: prefix + sha256Hex(der), public: publicPEM(der)}, nil
+}
+
+func (k *ECDSAKey) KeyID() string { return k.id }
+
+func (k *ECDSAKey) Sign(_ context.Context, message []byte) ([]byte, error) {
 	digest := sha256.Sum256(message)
-	return ecdsa.SignASN1(rand.Reader, s.key, digest[:])
+	return ecdsa.SignASN1(rand.Reader, k.private, digest[:])
+}
+
+// PublicPEM is the key's public half, PKIX in PEM.
+func (k *ECDSAKey) PublicPEM() string { return k.public }
+
+// PrivatePEM is the key's private half, PKCS#8 in PEM.
+func (k *ECDSAKey) PrivatePEM() (string, error) {
+	der, err := x509.MarshalPKCS8PrivateKey(k.private)
+	if err != nil {
+		return "", err
+	}
+	return string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})), nil
+}
+
+// ReadPublicKey reads a PEM PKIX ECDSA public key.
+func ReadPublicKey(text []byte) (*ecdsa.PublicKey, error) {
+	block, _ := pem.Decode(text)
+	if block == nil || block.Type != "PUBLIC KEY" {
+		return nil, errors.New("authz: not a PEM public key")
+	}
+	return parsePublicKey(block.Bytes)
+}
+
+func parsePublicKey(der []byte) (*ecdsa.PublicKey, error) {
+	parsed, err := x509.ParsePKIXPublicKey(der)
+	if err != nil {
+		return nil, fmt.Errorf("authz: reading a public key: %w", err)
+	}
+	key, ok := parsed.(*ecdsa.PublicKey)
+	if !ok {
+		return nil, errors.New("authz: the public key is not an ECDSA key")
+	}
+	return key, nil
 }
 
 // Where a key's private half lives.
 const (
-	OriginLocal     = "local"
+	originLocal     = "local"
 	originKMSPrefix = "kms:"
 )
 
@@ -74,8 +147,8 @@ type Bundle struct {
 // key the bundle does not name is refused: signing with it would make decisions nothing verifies.
 // No key is made while a KMS key decides, or a process started without the KMS variable would sign
 // with a new key every verifier trusts.
-func OpenLocal(dir string, now time.Time) (*LocalSigner, error) {
-	key, err := readKey(filepath.Join(dir, keyFile))
+func OpenLocal(dir string, now time.Time) (*ECDSAKey, error) {
+	s, err := readKey(filepath.Join(dir, keyFile))
 	if errors.Is(err, fs.ErrNotExist) {
 		if b, err := ReadBundle(dir); err == nil {
 			for _, k := range b.Keys {
@@ -87,10 +160,6 @@ func OpenLocal(dir string, now time.Time) (*LocalSigner, error) {
 		}
 		return newKey(dir, now)
 	}
-	if err != nil {
-		return nil, err
-	}
-	s, err := signerOf(key)
 	if err != nil {
 		return nil, err
 	}
@@ -111,7 +180,7 @@ func OpenLocal(dir string, now time.Time) (*LocalSigner, error) {
 // RotateLocal replaces the decision key with a new one. The old key stays trusted for overlap for
 // what is presented now, such as a grant a worker already holds, and for the log up to its head;
 // the new key checkpoints that head.
-func RotateLocal(dir string, ledger Ledger, overlap time.Duration, now time.Time) (*LocalSigner, error) {
+func RotateLocal(dir string, ledger Ledger, overlap time.Duration, now time.Time) (*ECDSAKey, error) {
 	old, err := OpenLocal(dir, now)
 	if err != nil {
 		return nil, err
@@ -144,9 +213,6 @@ func RotateLocal(dir string, ledger Ledger, overlap time.Duration, now time.Time
 }
 
 func headSeq(ledger Ledger) (int64, error) {
-	if ledger == nil {
-		return 0, nil
-	}
 	head, ok, err := ledger.Head()
 	if err != nil || !ok {
 		return 0, err
@@ -157,9 +223,6 @@ func headSeq(ledger Ledger) (int64, error) {
 // pin has the key that replaced another checkpoint the log's head, so rewriting what the retired
 // key signed would break a chain the new key vouches for.
 func pin(s Signer, ledger Ledger, now time.Time) error {
-	if ledger == nil {
-		return nil
-	}
 	head, ok, err := ledger.Head()
 	if err != nil || !ok {
 		return err
@@ -168,16 +231,16 @@ func pin(s Signer, ledger Ledger, now time.Time) error {
 	return p.checkpoint(context.Background(), head, p.now())
 }
 
-func newKey(dir string, now time.Time) (*LocalSigner, error) {
+func newKey(dir string, now time.Time) (*ECDSAKey, error) {
 	b, err := bundleIn(dir)
 	if err != nil {
 		return nil, err
 	}
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	s, err := NewECDSAKey(decisionKeyPrefix)
 	if err != nil {
-		return nil, fmt.Errorf("authz: generating the decision key: %w", err)
+		return nil, err
 	}
-	der, err := x509.MarshalPKCS8PrivateKey(key)
+	private, err := s.PrivatePEM()
 	if err != nil {
 		return nil, err
 	}
@@ -186,22 +249,11 @@ func newKey(dir string, now time.Time) (*LocalSigner, error) {
 	if err != nil {
 		return nil, fmt.Errorf("authz: writing the decision key: %w", err)
 	}
-	if err := pem.Encode(f, &pem.Block{Type: "PRIVATE KEY", Bytes: der}); err != nil {
-		_ = f.Close()
+	_, err = f.WriteString(private)
+	if err := errors.Join(err, f.Close()); err != nil {
 		return nil, err
 	}
-	if err := f.Close(); err != nil {
-		return nil, err
-	}
-	s, err := signerOf(key)
-	if err != nil {
-		return nil, err
-	}
-	public, err := x509.MarshalPKIXPublicKey(&key.PublicKey)
-	if err != nil {
-		return nil, err
-	}
-	b.Keys = append(b.Keys, TrustedKey{KeyID: s.id, PublicKey: publicPEM(public), Origin: OriginLocal,
+	b.Keys = append(b.Keys, TrustedKey{KeyID: s.id, PublicKey: s.public, Origin: originLocal,
 		NotBefore: now.UTC().Format(time.RFC3339Nano)})
 	return s, writeBundle(dir, b)
 }
@@ -222,38 +274,25 @@ func publicPEM(der []byte) string {
 	return string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}))
 }
 
-func signerOf(key *ecdsa.PrivateKey) (*LocalSigner, error) {
-	id, err := keyID(&key.PublicKey)
-	if err != nil {
-		return nil, err
-	}
-	return &LocalSigner{key: key, id: id}, nil
-}
-
-// keyID names a key by the SHA-256 of its public half, so the name cannot be claimed by another key.
+// keyID names public as a decision key.
 func keyID(public *ecdsa.PublicKey) (string, error) {
 	der, err := x509.MarshalPKIXPublicKey(public)
 	if err != nil {
 		return "", err
 	}
-	return "sha256:" + sha256Hex(der), nil
+	return decisionKeyPrefix + sha256Hex(der), nil
 }
 
-func readKey(path string) (*ecdsa.PrivateKey, error) {
+func readKey(path string) (*ECDSAKey, error) {
 	body, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
-	block, _ := pem.Decode(body)
-	if block == nil {
-		return nil, fmt.Errorf("authz: %s holds no PEM key", path)
-	}
-	parsed, err := x509.ParsePKCS8PrivateKey(block.Bytes)
+	key, err := ReadECDSAKey(decisionKeyPrefix, body)
 	if err != nil {
-		return nil, fmt.Errorf("authz: reading %s: %w", path, err)
+		return nil, fmt.Errorf("%s: %w", path, err)
 	}
-	key, ok := parsed.(*ecdsa.PrivateKey)
-	if !ok || key.Curve != elliptic.P256() {
+	if key.private.Curve != elliptic.P256() {
 		return nil, fmt.Errorf("authz: %s is not an ECDSA P-256 key", path)
 	}
 	return key, nil
@@ -292,14 +331,8 @@ func (b Bundle) Open(e Envelope, at time.Time) (Statement, error) {
 	return st, err
 }
 
-// OpenLogged verifies an envelope as the log's entry at seq: signed by a key the bundle names that
-// had not retired before the log reached seq.
-func (b Bundle) OpenLogged(e Envelope, seq int64) (Statement, error) {
-	st, _, err := b.openLogged(e, seq)
-	return st, err
-}
-
-// openLogged is OpenLogged, also naming the key whose signature verified.
+// openLogged verifies an envelope as the log's entry at seq: signed by a key the bundle names that
+// had not retired before the log reached seq. It names the key whose signature verified.
 func (b Bundle) openLogged(e Envelope, seq int64) (Statement, string, error) {
 	// A row can be inserted at a position of its own choosing, and one before the log's first would
 	// otherwise sit inside every retired key's trusted range.
@@ -322,7 +355,7 @@ func open(e Envelope, trust func(id string) (*ecdsa.PublicKey, bool), refusal st
 	if err != nil {
 		return Statement{}, "", fmt.Errorf("authz: the payload is not base64: %w", err)
 	}
-	digest := sha256.Sum256(PAE(e.PayloadType, payload))
+	digest := sha256.Sum256(pae(e.PayloadType, payload))
 	by := ""
 	for _, sig := range e.Signatures {
 		key, ok := trust(sig.KeyID)
@@ -346,13 +379,6 @@ func open(e Envelope, trust func(id string) (*ecdsa.PublicKey, bool), refusal st
 		return Statement{}, "", fmt.Errorf("authz: statement type %q is not in-toto's", st.Type)
 	}
 	return st, by, nil
-}
-
-// OpenWithKey verifies an envelope signed by one known ECDSA key, as a worker's result is signed with
-// the key of the identity its certificate names.
-func OpenWithKey(e Envelope, key *ecdsa.PublicKey) (Statement, error) {
-	st, _, err := open(e, func(string) (*ecdsa.PublicKey, bool) { return key, true }, "no signature verifies with the signer's key")
-	return st, err
 }
 
 func (b Bundle) trusted(id string, at time.Time) (*ecdsa.PublicKey, bool) {
@@ -386,13 +412,8 @@ func (b Bundle) key(id string) (TrustedKey, *ecdsa.PublicKey, bool) {
 		if k.KeyID != id {
 			continue
 		}
-		block, _ := pem.Decode([]byte(k.PublicKey))
-		if block == nil {
-			return TrustedKey{}, nil, false
-		}
-		parsed, err := x509.ParsePKIXPublicKey(block.Bytes)
-		key, ok := parsed.(*ecdsa.PublicKey)
-		if err != nil || !ok {
+		key, err := ReadPublicKey([]byte(k.PublicKey))
+		if err != nil {
 			return TrustedKey{}, nil, false
 		}
 		// The id is the key's own digest; a bundle entry naming another key's id is not trusted.

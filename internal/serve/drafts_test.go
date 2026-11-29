@@ -68,18 +68,15 @@ func TestDraftingIsAGuardedControlOverWhatTheRunShowed(t *testing.T) {
 		{"repository":"octo/app","findingRowId":%d,"kind":"false-alarm"},
 		{"repository":"octo/quiet","kind":"missed"}]}`, fired)
 
-	if w := sessionPost(t, s, path, picks, false); w.Code != http.StatusForbidden {
-		t.Errorf("a draft from another origin answered %d, want 403", w.Code)
-	}
-	if w := sessionPost(t, s, path, `{"queryId":"acme/a","by":"operator","evidence":[
-		{"repository":"octo/elsewhere","kind":"missed"}]}`, true); w.Code != http.StatusBadRequest {
+	if w := control(t, s, http.MethodPost, path, `{"queryId":"acme/a","by":"operator","evidence":[
+		{"repository":"octo/elsewhere","kind":"missed"}]}`); w.Code != http.StatusBadRequest {
 		t.Errorf("a draft from a pick the run did not show answered %d, want 400", w.Code)
 	}
 	if len(f.drafted) != 0 {
 		t.Fatalf("refused picks reached the agent: %+v", f.drafted)
 	}
 
-	if w := sessionPost(t, s, path, picks, true); w.Code != http.StatusOK {
+	if w := control(t, s, http.MethodPost, path, picks); w.Code != http.StatusOK {
 		t.Fatalf("drafting answered %d: %s", w.Code, w.Body.String())
 	}
 	if len(f.drafted) != 1 || len(f.drafted[0]) != 2 {
@@ -98,7 +95,7 @@ func TestDraftingIsAGuardedControlOverWhatTheRunShowed(t *testing.T) {
 		listed.Drafts[0].QueryID != "acme/a" {
 		t.Errorf("the run's drafts answered %d with %+v", code, listed.Drafts)
 	}
-	if w := sessionPost(t, s, path+"/stop", "", true); w.Code != http.StatusOK {
+	if w := control(t, s, http.MethodPost, path+"/stop", ""); w.Code != http.StatusOK {
 		t.Errorf("stopping the draft answered %d", w.Code)
 	}
 	// A draft that waits its turn is checked as it begins against the decision that asked for it.
@@ -121,8 +118,8 @@ func TestAServerWithNoAgentSaysSoRatherThanDrafting(t *testing.T) {
 	s, st, _, _ := authoringServer(t)
 	s.Authoring = nil
 	run, _ := pickedRun(t, st)
-	w := sessionPost(t, s, fmt.Sprintf("/api/runs/%d/drafts", run),
-		`{"queryId":"acme/a","by":"operator","evidence":[{"repository":"octo/quiet","kind":"missed"}]}`, true)
+	w := control(t, s, http.MethodPost, fmt.Sprintf("/api/runs/%d/drafts", run),
+		`{"queryId":"acme/a","by":"operator","evidence":[{"repository":"octo/quiet","kind":"missed"}]}`)
 	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "--copilot-cli") {
 		t.Errorf("drafting with no agent answered %d: %s", w.Code, w.Body.String())
 	}

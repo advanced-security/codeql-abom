@@ -7,113 +7,42 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"strings"
+	"strconv"
+	"time"
 
 	"github.com/advanced-security/codeql-abom/internal/authz"
+	"github.com/advanced-security/codeql-abom/internal/loopback"
 	"github.com/advanced-security/codeql-abom/internal/store"
 )
 
-// controlOperations is the operation every API mutation is decided as. A route missing here is
-// refused rather than served, and TestEveryAPIMutationIsARegisteredOperation fails the build first.
-var controlOperations = map[string]string{
-	"PUT /api/owned-scope": authz.OpDeclareScope,
+// maxControlBody bounds a control's body: none sends more than a declaration naming each repository it includes.
+const maxControlBody = 4 << 20
 
-	"POST /api/discovery/start":               authz.OpDiscoveryControl,
-	"POST /api/discovery/pause":               authz.OpDiscoveryControl,
-	"POST /api/discovery/resume-on-start":     authz.OpDiscoveryControl,
-	"POST /api/discovery/requeue/{tier}":      authz.OpDiscoveryControl,
-	"POST /api/discovery/requeue-stale":       authz.OpDiscoveryControl,
-	"POST /api/discovery/requeue-repository":  authz.OpDiscoveryControl,
-	"POST /api/discovery/resync":              authz.OpDiscoveryControl,
-	"POST /api/discovery/retry-unavailable":   authz.OpDiscoveryControl,
-	"POST /api/owned-scope/enumerate":         authz.OpDiscoveryControl,
-	"POST /api/accounts/{owner}/repositories": authz.OpDiscoveryControl,
-	"POST /api/accounts/{owner}/properties":   authz.OpDiscoveryControl,
-
-	"POST /api/accounts/refresh": authz.OpVerifyIdentity,
-	"POST /api/locks/verify":     authz.OpLockVerify,
-
-	"POST /api/code-scanning/previews":              authz.OpEnableScanning,
-	"POST /api/code-scanning/previews/{id}/approve": authz.OpEnableScanning,
-	"POST /api/code-scanning/batches":               authz.OpEnableScanning,
-	"POST /api/code-scanning/batches/{id}/{action}": authz.OpEnableScanning,
-
-	"PUT /api/pools":                   authz.OpConfigure,
-	"PUT /api/discovery/suites/{tier}": authz.OpConfigure,
-
-	"PUT /api/policies":                  authz.OpPolicy,
-	"POST /api/policies/{name}/simulate": authz.OpPolicy,
-	"POST /api/policies/{name}/adopt":    authz.OpPolicy,
-	"POST /api/policies/{name}/waivers":  authz.OpPolicy,
-
-	"POST /api/queries/stage":  authz.OpQueryLifecycle,
-	"POST /api/queries/export": authz.OpExportQuery,
-	"POST /api/queries/test":   authz.OpQueryTest,
-	"POST /api/queries/ast":    authz.OpQueryTest,
-
-	"POST /api/query-requests":         authz.OpQueryRequest,
-	"PUT /api/query-requests/{id}":     authz.OpQueryRequest,
-	"DELETE /api/query-requests/{id}":  authz.OpQueryRequest,
-	"POST /api/query-requests/example": authz.OpQueryRequest,
-
-	"PUT /api/authoring/tools/{tool}":             authz.OpConfigure,
-	"POST /api/query-requests/{id}/sessions":      authz.OpAuthoring,
-	"POST /api/query-requests/{id}/sessions/stop": authz.OpAuthoring,
-	"POST /api/runs/{id}/drafts":                  authz.OpAuthoring,
-	"POST /api/runs/{id}/drafts/stop":             authz.OpAuthoring,
-
-	"POST /api/runs":                  authz.OpRequestedRun,
-	"POST /api/runs/{id}/convert":     authz.OpRequestedRun,
-	"POST /api/runs/{id}/comparisons": authz.OpRequestedRun,
-	"POST /api/runs/{id}/start":       authz.OpRequestedRun,
-	"POST /api/runs/{id}/cancel":      authz.OpRequestedRun,
-
-	"PUT /api/views/{name}":    authz.OpSavedView,
-	"DELETE /api/views/{name}": authz.OpSavedView,
-
-	"POST /api/prune/apply":   authz.OpPrune,
-	"POST /api/prune/compact": authz.OpPrune,
-
-	"POST /api/repositories/{owner}/{name}/snapshot/submit": authz.OpSubmitSnapshot,
-	"POST /api/submissions/renew":                           authz.OpSubmitSnapshot,
-}
-
-// controlled reports whether a route changes something and is therefore decided: an API write,
-// except the webhook, which its own signature authenticates, and the two previews, which write
-// nothing.
-func controlled(pattern string) bool {
-	method, path, _ := strings.Cut(pattern, " ")
-	if method == http.MethodGet || method == http.MethodHead || !strings.HasPrefix(path, "/api/") {
-		return false
-	}
-	switch pattern {
-	case "POST /api/events/github", "POST /api/owned-scope/preview",
-		"POST /api/repositories/{owner}/{name}/snapshot/preview":
-		return false
-	}
-	return true
-}
-
-// maxControlBody bounds what a control's digest is taken over; no control sends more.
-const maxControlBody = 64 << 20
-
-type controlEvidence struct {
-	Route string `json:"route"`
-	Path  string `json:"path"`
-	Query string `json:"query,omitempty"`
-	Host  string `json:"host"`
-	// Body is the sha256 of exactly what was sent, so the log binds the request, not its route.
-	Body string `json:"body"`
-}
-
-// recordControl signs and logs the decision to act on a control the boundary admitted, before its
-// handler runs, and returns it so a decision the handler makes cites it. A decision that cannot be
-// recorded is a control not acted on.
-func (s *Server) recordControl(w http.ResponseWriter, r *http.Request, pattern string) (authz.Decision, bool) {
-	op, ok := controlOperations[pattern]
-	if !ok {
-		writeProblem(w, problemUnregistered, pattern+" is not a registered operation, so nothing can decide it")
+// recordControl signs and logs the decision about a control before its handler runs, which a control unrecorded never does.
+func (s *Server) recordControl(w http.ResponseWriter, r *http.Request, rt route) (authz.Decision, bool) {
+	need, known := authz.Lookup(rt.op)
+	if !known {
+		writeProblem(w, problemUnregistered, rt.pattern+" is not a registered operation, so nothing can decide it")
 		return authz.Decision{}, false
+	}
+	if s.Store == nil {
+		writeError(w, http.StatusServiceUnavailable, "there is no store to record the decision in, so nothing was done")
+		return authz.Decision{}, false
+	}
+	evidence := authz.RouteEvidence{Route: rt.pattern, Path: r.URL.Path, Query: r.URL.RawQuery, Host: r.Host}
+	request := authz.Request{Operation: rt.op, Principal: principalOf(r), Subject: authz.RouteSubject(rt.pattern)}
+	// A signed-in person's role is weighed before the body is read; the local operator holds every role.
+	if u, ok := userOf(r.Context()); ok && !need.Permits(u.Role) {
+		refused := u.Called() + " holds the " + u.Role + " role, and " + rt.op + " needs " + need.Role
+		if !s.mayRefuse(request.Principal) {
+			w.Header().Set("Retry-After", strconv.Itoa(int(refusalEvery.Seconds())))
+			writeError(w, http.StatusTooManyRequests, refused+"; you were refused often enough that this is not recorded")
+			return authz.Decision{}, false
+		}
+		request.Reason, request.Evidence = refused, evidence
+		d, _ := s.Store.Decide(r.Context(), request)
+		writeProblem(w, problemRoleTooLow, refused)
+		return d, false
 	}
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxControlBody))
 	if err != nil {
@@ -121,32 +50,27 @@ func (s *Server) recordControl(w http.ResponseWriter, r *http.Request, pattern s
 		return authz.Decision{}, false
 	}
 	r.Body = io.NopCloser(bytes.NewReader(body))
-	if s.Store == nil {
-		writeError(w, http.StatusServiceUnavailable, "there is no store to record the decision in, so nothing was done")
-		return authz.Decision{}, false
-	}
 	sum := sha256.Sum256(body)
-	// A signed-in person's role is weighed against the operation's; the local operator holds every role.
-	var refused string
-	if u, ok := userOf(r.Context()); ok {
-		need, _ := authz.Lookup(op)
-		if !need.Permits(u.Role) {
-			refused = u.Called() + " holds the " + u.Role + " role, and " + op + " needs " + need.Role
-		}
-	}
-	d, err := s.Store.Decide(r.Context(), authz.Request{Operation: op, Principal: principalOf(r),
-		Subject: authz.RouteSubject(pattern), Allow: refused == "", Reason: refused,
-		Evidence: controlEvidence{Route: pattern, Path: r.URL.Path, Query: r.URL.RawQuery, Host: r.Host,
-			Body: hex.EncodeToString(sum[:])}})
-	switch {
-	case refused != "":
-		writeProblem(w, problemRoleTooLow, refused)
-		return d, false
-	case err != nil:
+	evidence.Body = hex.EncodeToString(sum[:])
+	request.Allow, request.Evidence = true, evidence
+	d, err := s.Store.Decide(r.Context(), request)
+	if err != nil {
 		undecided(w, "the decision to act on this could not be recorded, so nothing was done", err)
 		return d, false
 	}
 	return d, true
+}
+
+// Each signed refusal is kept for good, so one person's are bounded to a burst and then one per refusalEvery.
+const (
+	refusalBurst = 30
+	refusalEvery = 2 * time.Second
+)
+
+// mayRefuse reports whether one more of p's refusals may be signed.
+func (s *Server) mayRefuse(p authz.Principal) bool {
+	s.refusalsOnce.Do(func() { s.refusals.Every, s.refusals.Burst = refusalEvery, refusalBurst })
+	return s.refusals.Allow(p)
 }
 
 // principalOf is who asked: the person signed in, or without sign-in whoever is at this machine,
@@ -155,10 +79,18 @@ func principalOf(r *http.Request) authz.Principal {
 	if u, ok := userOf(r.Context()); ok {
 		return u.Principal()
 	}
-	if isLoopback(r.Host) {
+	if loopback.Is(r.Host) {
 		return authz.Local("")
 	}
 	return authz.Remote(r.Host)
+}
+
+// requester is who asked, with the route decision that admitted them where one did.
+func requester(r *http.Request) authz.Requester {
+	if who, ok := authz.RequesterOf(r.Context()); ok {
+		return who
+	}
+	return authz.Requester{Principal: principalOf(r)}
 }
 
 // undecided answers a decision that could not be recorded: for want of a key, or of the log.

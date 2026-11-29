@@ -1,7 +1,6 @@
 @using Abom.WebAssembly.Models
 
-@* The components of one query, in a dialog the dialog service owns: it closes from its × and Esc
-   alike, because closing is the service's, not a flag the page has to clear. *@
+@* The components of one query, in a dialog the dialog service owns, so it closes from its × and Esc alike. *@
 <MudDialog ContentClass="abom-components-dialog" data-abom-components-dialog="@QueryId">
     <TitleContent>
         <MudText Typo="Typo.h6">Components</MudText>
@@ -13,8 +12,6 @@
 </MudDialog>
 
 @code {
-    [CascadingParameter] private IMudDialogInstance Dialog { get; set; } = default!;
-
     [Parameter, EditorRequired] public string QueryId { get; set; } = string.Empty;
 
     /// <summary>How every components dialog opens: closable from its title bar and by Esc.</summary>

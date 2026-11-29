@@ -12,7 +12,8 @@ import (
 	"github.com/advanced-security/codeql-abom/internal/store"
 )
 
-// controlServer is a server whose decision key directory is known, so its log can be verified.
+// controlServer is a server whose decision key directory is known, so its log can be verified, and
+// which knows you as operator, as gh does once your accounts are refreshed.
 func controlServer(t *testing.T, authzDir string) (*Server, *store.Store, string) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "abom.db")
@@ -27,11 +28,12 @@ func controlServer(t *testing.T, authzDir string) (*Server, *store.Store, string
 	if err := s.Migrate(); err != nil {
 		t.Fatal(err)
 	}
+	verifiedAs(t, s, "operator")
 	return &Server{Store: s}, s, authzDir
 }
 
-// decisionStore is somewhere for a server's controls to be decided, for a test about something else.
-func decisionStore(t *testing.T) *store.Store {
+// newStore is somewhere for a server's controls to be decided, for a test about something else.
+func newStore(t *testing.T) *store.Store {
 	t.Helper()
 	_, s, _ := controlServer(t, "")
 	return s

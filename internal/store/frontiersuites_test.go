@@ -173,7 +173,7 @@ func seedAnalyzedRow(t *testing.T, s *Store, nodeKey, ref, owner, repo, sha stri
 
 func onlyFrontierItem(t *testing.T, s *Store) FrontierItem {
 	t.Helper()
-	items, err := s.FrontierSnapshot("", 0)
+	items, err := s.FrontierSnapshot("", 0, DefaultStuckAfter, uncaused)
 	if err != nil {
 		t.Fatalf("FrontierSnapshot: %v", err)
 	}

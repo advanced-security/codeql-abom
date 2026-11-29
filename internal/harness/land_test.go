@@ -81,7 +81,7 @@ func TestASessionsChangesLandWhereItsBoundsAllowed(t *testing.T) {
 		created("test/SelfHostedRunner/.github/workflows/new.yml", "on: pull_request\n"),
 		removed(t, ws, "test/SelfHostedRunner/.github/workflows/old.yml"),
 		created("test/SelfHostedRunner/SelfHostedRunner.expected", "| x |\n"),
-	})
+	}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,7 +126,7 @@ func TestAChangeOutsideTheSessionsBoundsLandsNothing(t *testing.T) {
 			before := current(t, ws, runnerQuery)
 			change := bad(t, ws)
 			_, err := Land(ws, "acme/self-hosted-runner", []Change{
-				edited(t, ws, runnerQuery, before+"// changed\n"), change})
+				edited(t, ws, runnerQuery, before+"// changed\n"), change}, nil)
 			if err == nil || !strings.Contains(err.Error(), change.Path) {
 				t.Errorf("a landing changing %s answered %v; want it refused naming %s", name, err, change.Path)
 			}
@@ -144,7 +144,7 @@ func TestNothingLandsOverAFileThatChangedSinceTheSessionReadIt(t *testing.T) {
 	query := edited(t, ws, runnerQuery, queryText("SelfHostedRunner", "acme/self-hosted-runner")+"// mine\n")
 	put(t, filepath.Join(ws, "src", "SelfHostedRunner.ql"), queryText("SelfHostedRunner", "acme/self-hosted-runner")+"// theirs\n")
 	_, err := Land(ws, "acme/self-hosted-runner", []Change{query,
-		created("test/SelfHostedRunner/.github/workflows/new.yml", "on: pull_request\n")})
+		created("test/SelfHostedRunner/.github/workflows/new.yml", "on: pull_request\n")}, nil)
 	if err == nil || !strings.Contains(err.Error(), runnerQuery) {
 		t.Errorf("landing over a moved file answered %v; want it refused naming %s", err, runnerQuery)
 	}
@@ -167,7 +167,7 @@ func TestACreatedQueryLandsWithTheTestItsScaffoldLaysOut(t *testing.T) {
 		}
 	}
 	ws := landPack(t)
-	if tests, err := Land(ws, "acme/new-pin", create(scaffold["test/NewPin/NewPin.qlref"])); err != nil ||
+	if tests, err := Land(ws, "acme/new-pin", create(scaffold["test/NewPin/NewPin.qlref"]), nil); err != nil ||
 		tests != "test/NewPin" {
 		t.Fatalf("a created query landed as %q, %v", tests, err)
 	}
@@ -175,7 +175,7 @@ func TestACreatedQueryLandsWithTheTestItsScaffoldLaysOut(t *testing.T) {
 		t.Error("the created query's test did not land")
 	}
 	ws = landPack(t)
-	if _, err := Land(ws, "acme/new-pin", create("query: src/NewPin.ql\n")); err == nil ||
+	if _, err := Land(ws, "acme/new-pin", create("query: src/NewPin.ql\n"), nil); err == nil ||
 		!strings.Contains(err.Error(), "NewPin.qlref") {
 		t.Errorf("a .qlref the scaffold did not write answered %v", err)
 	}
@@ -186,11 +186,11 @@ func TestACreatedQueryLandsWithTheTestItsScaffoldLaysOut(t *testing.T) {
 func TestASessionNotBoundToItsQueryLandsNothing(t *testing.T) {
 	ws := landPack(t)
 	fixture := created("test/SelfHostedRunner/.github/workflows/new.yml", "on: pull_request\n")
-	if _, err := Land(ws, "", []Change{fixture}); err == nil {
+	if _, err := Land(ws, "", []Change{fixture}, nil); err == nil {
 		t.Error("a session that decided no query landed a change")
 	}
 	renamed := edited(t, ws, runnerQuery, queryText("SelfHostedRunner", "acme/renamed"))
-	if _, err := Land(ws, "acme/self-hosted-runner", []Change{renamed, fixture}); err == nil {
+	if _, err := Land(ws, "acme/self-hosted-runner", []Change{renamed, fixture}, nil); err == nil {
 		t.Error("a session that left its query declaring another id landed")
 	}
 	if _, err := os.Stat(filepath.Join(ws, "test", "SelfHostedRunner", ".github", "workflows", "new.yml")); err == nil {
@@ -201,7 +201,7 @@ func TestASessionNotBoundToItsQueryLandsNothing(t *testing.T) {
 // A session that changed nothing lands nothing, whatever it decided.
 func TestASessionThatChangedNothingLandsNothing(t *testing.T) {
 	ws := landPack(t)
-	if tests, err := Land(ws, "", nil); err != nil || tests != "" {
+	if tests, err := Land(ws, "", nil, nil); err != nil || tests != "" {
 		t.Errorf("an empty landing answered %q, %v", tests, err)
 	}
 }
@@ -243,7 +243,7 @@ func TestALandingThatCannotBeWhatTheSessionDidIsRefused(t *testing.T) {
 			before := current(t, ws, runnerQuery)
 			change := bad(t, ws)
 			if _, err := Land(ws, "acme/self-hosted-runner", []Change{
-				edited(t, ws, runnerQuery, before+"// changed\n"), change}); err == nil {
+				edited(t, ws, runnerQuery, before+"// changed\n"), change}, nil); err == nil {
 				t.Errorf("a landing with %s was kept", name)
 			}
 			if current(t, ws, runnerQuery) != before {

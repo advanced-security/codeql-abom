@@ -20,10 +20,10 @@ type SourceAccess struct {
 
 func (c *Client) SourceAccess(ctx context.Context, repository string) (SourceAccess, error) {
 	got, err := c.sourceAccess(ctx, repository)
-	if err == nil || ctx.Err() != nil || (c.token == "" && c.Tokens == nil) {
+	if err == nil || ctx.Err() != nil || c.Tokens == nil || c.Tokens == ghapp.Static("") {
 		return got, err
 	}
-	var status *StatusError
+	var status *ghapp.StatusError
 	refused := errors.As(err, &status) && (status.Code == 401 || status.Code == 403 || status.Code == 404)
 	if !refused && !errors.Is(err, ghapp.ErrNotInstalled) {
 		return got, err

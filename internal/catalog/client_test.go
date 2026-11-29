@@ -247,6 +247,45 @@ func TestRetriesOnPrimaryRateLimit(t *testing.T) {
 	}
 }
 
+// GitHub's secondary limit also answers 403, with budget left and a message saying which limit it
+// was, sometimes with a Retry-After and sometimes without one, when it asks for a minute's wait. Read
+// as a refusal, a burst of concurrent reads would record repositories as ones the App cannot read.
+func TestA403SecondaryRateLimitIsWaitedOutAndRetried(t *testing.T) {
+	for name, retryAfter := range map[string]string{"with Retry-After and older words": "1", "without one": ""} {
+		t.Run(name, func(t *testing.T) {
+			var calls int32
+			var waited []time.Duration
+			c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+				if atomic.AddInt32(&calls, 1) == 1 {
+					w.Header().Set("x-ratelimit-remaining", "4999")
+					if retryAfter != "" {
+						w.Header().Set("Retry-After", retryAfter)
+					}
+					w.WriteHeader(http.StatusForbidden)
+					if retryAfter != "" {
+						fmt.Fprint(w, `{"message":"You have triggered an abuse detection mechanism. Please wait a few minutes before you try again."}`)
+						return
+					}
+					fmt.Fprint(w, `{"message":"You have exceeded a secondary rate limit. Please wait a few minutes before you try again."}`)
+					return
+				}
+				fmt.Fprint(w, listBody)
+			})
+			c.sleep = func(d time.Duration) { waited = append(waited, d) }
+
+			if _, err := c.ListDatabases(context.Background(), "octo-org/app"); err != nil {
+				t.Fatalf("ListDatabases: %v", err)
+			}
+			if n := atomic.LoadInt32(&calls); n != 2 {
+				t.Errorf("made %d calls, want the refused one retried once", n)
+			}
+			if retryAfter == "" && (len(waited) != 1 || waited[0] < time.Minute) {
+				t.Errorf("waited %v before retrying; GitHub asks for at least a minute", waited)
+			}
+		})
+	}
+}
+
 // A 403 that is not a rate limit is a permission problem and must fail immediately.
 func TestForbiddenWithoutRateLimitDoesNotRetry(t *testing.T) {
 	var calls int32

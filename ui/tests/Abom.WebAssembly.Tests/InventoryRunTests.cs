@@ -43,7 +43,7 @@ public class InventoryRunTests : AbomTestContext
     }
 
     private const string Refining = """
-        {"findings":false,"reason":"acme/self-hosted-runner is still being refined (this version is at test), so what this run finds is held until somebody converts it",
+        {"findings":false,"reason":"acme/self-hosted-runner is still being refined (this version is at test), so what this run finds is held until you convert it",
          "queries":[{"queryId":"acme/self-hosted-runner","queryVersion":"9b5327ab01d7","promoted":false,"why":"this version is at test"}]}
         """;
 

@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/advanced-security/codeql-abom/internal/access"
-	"github.com/advanced-security/codeql-abom/internal/authz"
 	"github.com/advanced-security/codeql-abom/internal/ghapp"
 	"github.com/advanced-security/codeql-abom/internal/serve"
 )
@@ -53,35 +52,41 @@ func (c accessFlags) config() (access.Config, error) {
 	default:
 		return access.Config{}, fmt.Errorf("--auth is none, oidc or github, not %q", c.mode)
 	}
-	if c.issuer == "" || c.clientID == "" || c.redirect == "" {
-		return access.Config{}, errors.New("--auth=oidc needs --oidc-issuer, --oidc-client-id and --oidc-redirect-url")
+	secret, err := secretOf("--oidc-client-secret-file", c.secretFile, oidcSecretEnv)
+	if err != nil {
+		return access.Config{}, err
 	}
-	cfg := access.Config{Issuer: c.issuer, ClientID: c.clientID, RedirectURL: c.redirect, RolesClaim: c.rolesClaim,
-		ClientSecret: os.Getenv(oidcSecretEnv)}
-	if c.secretFile != "" {
-		body, err := os.ReadFile(c.secretFile)
-		if err != nil {
-			return access.Config{}, fmt.Errorf("--oidc-client-secret-file: %w", err)
-		}
-		cfg.ClientSecret = strings.TrimSpace(string(body))
+	roles, err := roleMapOf("--oidc-role-map", c.roleMap)
+	if err != nil {
+		return access.Config{}, err
 	}
-	if c.roleMap != "" {
-		roles, err := roleMapOf("--oidc-role-map", c.roleMap)
-		if err != nil {
-			return access.Config{}, err
-		}
-		cfg.RoleMap = roles
-	}
-	return cfg, nil
+	return access.Config{Issuer: c.issuer, ClientID: c.clientID, ClientSecret: secret, RedirectURL: c.redirect,
+		RolesClaim: c.rolesClaim, RoleMap: roles}, nil
 }
 
-// roleMapOf reads key=role pairs, refusing one that names no ABOM role.
+// secretOf reads a secret from the file a flag names, or else from the environment, never from a
+// flag a process listing would show.
+func secretOf(flag, file, env string) (string, error) {
+	if file == "" {
+		return os.Getenv(env), nil
+	}
+	body, err := os.ReadFile(file)
+	if err != nil {
+		return "", fmt.Errorf("%s: %w", flag, err)
+	}
+	return strings.TrimSpace(string(body)), nil
+}
+
+// roleMapOf reads key=role pairs; which roles they name, access judges.
 func roleMapOf(flag, text string) (map[string]string, error) {
+	if text == "" {
+		return nil, nil
+	}
 	out := map[string]string{}
 	for _, pair := range strings.Split(text, ",") {
 		key, role, ok := strings.Cut(strings.TrimSpace(pair), "=")
-		if !ok || authz.Rank(role) == 0 {
-			return nil, fmt.Errorf("%s: %q names no ABOM role; use viewer, analyst, operator or admin", flag, pair)
+		if !ok {
+			return nil, fmt.Errorf("%s: %q is not key=role", flag, pair)
 		}
 		out[key] = role
 	}
@@ -93,16 +98,9 @@ func (c accessFlags) githubConfig(app *ghapp.App) (access.GitHubConfig, error) {
 	if app == nil {
 		return access.GitHubConfig{}, errors.New("--auth=github signs people in through the reading App; create it with codeql-abom app create")
 	}
-	if c.githubRedirect == "" || c.githubRoleMap == "" {
-		return access.GitHubConfig{}, errors.New("--auth=github needs --github-redirect-url and --github-role-map")
-	}
-	secret := os.Getenv(githubSecretEnv)
-	if c.githubSecretFile != "" {
-		body, err := os.ReadFile(c.githubSecretFile)
-		if err != nil {
-			return access.GitHubConfig{}, fmt.Errorf("--github-client-secret-file: %w", err)
-		}
-		secret = strings.TrimSpace(string(body))
+	secret, err := secretOf("--github-client-secret-file", c.githubSecretFile, githubSecretEnv)
+	if err != nil {
+		return access.GitHubConfig{}, err
 	}
 	if secret == "" {
 		return access.GitHubConfig{}, fmt.Errorf("--auth=github needs the reading App's client secret, generated in its "+
@@ -113,15 +111,15 @@ func (c accessFlags) githubConfig(app *ghapp.App) (access.GitHubConfig, error) {
 		return access.GitHubConfig{}, err
 	}
 	app.Credentials.ClientSecret = secret
-	return access.GitHubConfig{App: githubSignIn{app}, Web: app.Web(), RedirectURL: c.githubRedirect,
-		RoleMap: roles, Refresh: c.githubRefresh}, nil
+	return access.GitHubConfig{App: githubSignIn{app}, Web: app.Web(), ClientID: app.Credentials.ClientID,
+		ClientSecret: secret, RedirectURL: c.githubRedirect, RoleMap: roles, Refresh: c.githubRefresh}, nil
 }
 
 // githubSignIn is the reading App as sign-in asks for it.
 type githubSignIn struct{ *ghapp.App }
 
-func (g githubSignIn) SignIn(ctx context.Context, code, verifier, redirect string) (access.GitHubUser, error) {
-	u, err := g.App.SignIn(ctx, code, verifier, redirect)
+func (g githubSignIn) WhoIs(ctx context.Context, token string) (access.GitHubUser, error) {
+	u, err := g.App.WhoIs(ctx, token)
 	return access.GitHubUser(u), err
 }
 
@@ -139,17 +137,17 @@ func wireAccess(ctx context.Context, c accessFlags, app *ghapp.App, srv *serve.S
 		}
 		cfg.Log, cfg.Sessions = srv.Log, srv.Store
 		if a, err = access.NewGitHub(cfg); err != nil {
-			return "", err
+			return "", fmt.Errorf("--auth=github: %w", err)
 		}
 		through = "GitHub at " + cfg.Web
 	default:
 		cfg, err := c.config()
-		if err != nil || cfg.Issuer == "" {
+		if err != nil || c.mode != "oidc" {
 			return "", err
 		}
 		cfg.Log, cfg.Sessions = srv.Log, srv.Store
 		if a, err = access.New(ctx, cfg); err != nil {
-			return "", err
+			return "", fmt.Errorf("--auth=oidc: %w", err)
 		}
 		through = cfg.Issuer
 	}

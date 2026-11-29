@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 )
 
@@ -13,40 +12,8 @@ import (
 // waits, unstarted, until BeginQueuedSession, and keeps decision, the digest of the signed decision
 // that asked for it.
 func (s *Store) QueueAuthoringSession(request int64, startedBy, model, decision string) (int64, error) {
-	if startedBy == "" || model == "" {
-		return 0, errors.New("a session records who started it and the model it runs")
-	}
-	tx, err := s.db.Begin()
-	if err != nil {
-		return 0, fmt.Errorf("beginning transaction: %w", err)
-	}
-	defer tx.Rollback()
-	var exists, under int
-	if err := tx.QueryRow(`
-		SELECT (SELECT COUNT(*) FROM abom_query_request WHERE row_id = ?),
-		       (SELECT COUNT(*) FROM abom_authoring_session WHERE request_id = ? AND state IN (?, ?))`,
-		request, request, SessionRunning, SessionQueued).Scan(&exists, &under); err != nil {
-		return 0, fmt.Errorf("reading request %d: %w", request, err)
-	}
-	switch {
-	case exists == 0:
-		return 0, fmt.Errorf("asking for a session on request %d: %w", request, ErrNoQueryRequest)
-	case under > 0:
-		return 0, fmt.Errorf("request %d: %w", request, ErrSessionUnderWay)
-	}
-	res, err := tx.Exec(`
-		INSERT INTO abom_authoring_session (request_id, state, started_by, model, started_at, queued_at, decision)
-		VALUES (?, ?, ?, ?, '', ?, ?)`,
-		request, SessionQueued, startedBy, model, time.Now().UTC().Format(time.RFC3339Nano), decision)
-	if err != nil {
-		return 0, fmt.Errorf("asking for a session on request %d: %w", request, err)
-	}
-	// A plain INSERT, so LastInsertId is the row it just wrote.
-	id, err := res.LastInsertId()
-	if err != nil {
-		return 0, fmt.Errorf("reading back a session: %w", err)
-	}
-	return id, tx.Commit()
+	return s.insertSession(newSession{request: request, startedBy: startedBy, model: model, decision: decision,
+		queued: true})
 }
 
 // QueuedSession is a session waiting its turn: on a request, or drafting from a run about a query.
@@ -88,50 +55,8 @@ type DraftPick struct {
 // in number: it waits, unstarted, until BeginQueuedSession, with the picks it drafts from and decision,
 // the digest of the signed decision that asked for it.
 func (s *Store) QueueDraftSession(run int64, queryID, startedBy, model, decision string, picks []DraftPick) (int64, error) {
-	if strings.TrimSpace(queryID) == "" || strings.TrimSpace(startedBy) == "" || strings.TrimSpace(model) == "" {
-		return 0, errors.New("a drafting session records the query, who started it and the model it runs")
-	}
-	if len(picks) == 0 {
-		return 0, errors.New("a draft is written from picked results; pick one")
-	}
-	body, err := json.Marshal(picks)
-	if err != nil {
-		return 0, err
-	}
-	tx, err := s.db.Begin()
-	if err != nil {
-		return 0, fmt.Errorf("beginning transaction: %w", err)
-	}
-	defer tx.Rollback()
-	var exists, under int
-	if err := tx.QueryRow(`
-		SELECT (SELECT COUNT(*) FROM abom_analysis_run WHERE row_id = ?),
-		       (SELECT COUNT(*) FROM abom_authoring_session
-		        WHERE run_id = ? AND request_id IS NULL AND state IN (?, ?))`,
-		run, run, SessionRunning, SessionQueued).Scan(&exists, &under); err != nil {
-		return 0, fmt.Errorf("reading run %d: %w", run, err)
-	}
-	switch {
-	case exists == 0:
-		return 0, fmt.Errorf("drafting from run %d: there is no such run", run)
-	case under > 0:
-		return 0, fmt.Errorf("drafting from run %d: %w", run, ErrSessionUnderWay)
-	}
-	res, err := tx.Exec(`
-		INSERT INTO abom_authoring_session (run_id, query_id, state, started_by, model, started_at, queued_at,
-		  decision, draft_picks)
-		VALUES (?, ?, ?, ?, ?, '', ?, ?, ?)`,
-		run, queryID, SessionQueued, startedBy, model, time.Now().UTC().Format(time.RFC3339Nano), decision,
-		string(body))
-	if err != nil {
-		return 0, fmt.Errorf("asking for a draft from run %d: %w", run, err)
-	}
-	// A plain INSERT, so LastInsertId is the row it just wrote.
-	id, err := res.LastInsertId()
-	if err != nil {
-		return 0, fmt.Errorf("reading back a session: %w", err)
-	}
-	return id, tx.Commit()
+	return s.insertSession(newSession{run: run, queryID: queryID, startedBy: startedBy, model: model,
+		decision: decision, picks: picks, queued: true})
 }
 
 // draftPicks are the picks a session asked for by QueueDraftSession drafts from; none for one handed

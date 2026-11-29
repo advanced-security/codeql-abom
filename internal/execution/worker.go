@@ -1,38 +1,29 @@
 package execution
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
-	"github.com/advanced-security/codeql-abom/internal/authz"
 	"github.com/advanced-security/codeql-abom/internal/expand"
+	"github.com/advanced-security/codeql-abom/internal/regular"
+	"github.com/advanced-security/codeql-abom/internal/telemetry"
 )
 
-// Worker runs one granted attempt, reading its grant and inputs and writing what it leaves only
-// through an attestor.
+// Worker runs one granted attempt, reading its grant and inputs and writing what it leaves only through
+// its attestor, which holds every secret the attempt has: the worker holds none.
 type Worker struct {
-	// Attestor holds the worker's secrets for it, in a pod across a socket from another container; nil
-	// holds them in this process, from the fields below.
 	Attestor Attestor
-	// Bundle verifies the grant: the decision point's keys.
-	Bundle   authz.Bundle
-	Identity *Identity
-	// AttemptKey is the key the attempt's grant names, which signs everything the worker signs beside
-	// its identity.
-	AttemptKey *AttemptKey
-	// Renew reads the worker's identity again before each signature, since a session can outlast the
-	// certificate it began with; nil signs with Identity throughout.
-	Renew   func() (*Identity, error)
-	Objects ObjectStore
-	Analyze AnalyzeFunc
+	Analyze  AnalyzeFunc
 	// Test runs a query's tests; a worker without one refuses a test grant.
 	Test TestFunc
 	// Session runs an authoring session; a worker without one refuses a session grant.
@@ -43,7 +34,24 @@ type Worker struct {
 	// Private is a directory only this worker's container holds, for what the agent beside a session
 	// must not read; empty is the system's temporary directory, which in a session's pod is.
 	Private string
-	Now     func() time.Time
+	// Cgroup is the cgroup v2 directory of the worker's container, whose counters hold what everything
+	// in it spent, the CodeQL servers it keeps among them; empty is the container's own.
+	Cgroup string
+}
+
+func (w *Worker) cgroup(file string) string {
+	return filepath.Join(cmp.Or(w.Cgroup, "/sys/fs/cgroup"), file)
+}
+
+// cost is what the attempt begun at started spent since its container had spent cpu, or nothing where
+// the cgroup could not be read: an unread counter is no measurement, not a measurement of nothing.
+func (w *Worker) cost(started time.Time, spent telemetry.CPUReader, before float64) *Cost {
+	after, ok := spent()
+	peak, read := cgroupPeak(w.cgroup("memory.peak"))
+	if !ok || !read || after < before {
+		return nil
+	}
+	return &Cost{WallSeconds: time.Since(started).Seconds(), CPUSeconds: after - before, PeakRSSBytes: peak}
 }
 
 func (w *Worker) private() string {
@@ -53,20 +61,14 @@ func (w *Worker) private() string {
 	return os.TempDir()
 }
 
-// attestor is what holds the worker's secrets for the grant in env.
-func (w *Worker) attestor(env authz.Envelope) Attestor {
-	if w.Attestor != nil {
-		return w.Attestor
+// Run has the attestor verify the grant and does exactly what it says. A grant that does not verify,
+// has expired, or names another identity or key is refused before anything is fetched, and nothing is
+// written.
+func (w *Worker) Run(ctx context.Context) error {
+	a := w.Attestor
+	if a == nil {
+		return errors.New("worker: no attestor holds the attempt's grant")
 	}
-	return Hold(env, Secrets{Bundle: w.Bundle, Identity: w.Identity, Renew: w.Renew, AttemptKey: w.AttemptKey,
-		Objects: w.Objects, Now: w.Now})
-}
-
-// Run verifies the grant and does exactly what it says. A grant that does not verify, has expired,
-// or names another identity or key is refused before anything is fetched, and nothing is written. An
-// attestor that is not in this process verifies the grant it holds, and env is not read.
-func (w *Worker) Run(ctx context.Context, env authz.Envelope) error {
-	a := w.attestor(env)
 	g, _, err := a.Grant(ctx)
 	if err != nil {
 		return err
@@ -77,6 +79,11 @@ func (w *Worker) Run(ctx context.Context, env authz.Envelope) error {
 	}
 	defer os.RemoveAll(dir)
 
+	started := time.Now()
+	spent := telemetry.CgroupCPU(w.cgroup("cpu.stat"))
+	before, measured := spent()
+	timeline := telemetry.NewCPUTimeline(spent)
+	ctx = telemetry.WithTimeline(ctx, timeline)
 	var r Result
 	run := w.runAnalysis
 	switch {
@@ -87,6 +94,13 @@ func (w *Worker) Run(ctx context.Context, env authz.Envelope) error {
 	}
 	if err := run(ctx, a, g, dir, &r); err != nil {
 		return err
+	}
+	if measured {
+		r.Cost = w.cost(started, spent, before)
+	}
+	for _, s := range timeline.Stages() {
+		r.Stages = append(r.Stages, Timing{Stage: s.Stage, Started: s.Start.UTC(), Seconds: s.End.Sub(s.Start).Seconds(),
+			CPUSeconds: s.CPU})
 	}
 	if g.Session != nil {
 		// A session stopped by its pod's SIGTERM still signs what it left, inside its grace period.
@@ -101,7 +115,9 @@ func (w *Worker) Run(ctx context.Context, env authz.Envelope) error {
 func (w *Worker) runAnalysis(ctx context.Context, a Attestor, g Grant, dir string, r *Result) error {
 	task := g.Task
 	if g.PackSHA256 != "" {
+		unpacking := time.Now()
 		root, why := w.unpack(ctx, a, g.PackSHA256, dir)
+		telemetry.Stage(ctx, workerPool, "unpack", unpacking, time.Now())
 		if why != "" {
 			r.Failure = &Failure{Kind: FailedRetryable, Why: why}
 			return nil
@@ -117,8 +133,14 @@ func (w *Worker) runAnalysis(ctx context.Context, a Attestor, g Grant, dir strin
 		r.Failure = classify(err)
 		return nil
 	}
+	uploading := time.Now()
+	defer func() { telemetry.Stage(ctx, workerPool, "upload", uploading, time.Now()) }()
 	return upload(ctx, a, out, r)
 }
+
+// workerPool labels what a worker measures in its own process, which nothing scrapes: the coordinator
+// observes the stages the worker signs, under its own pool.
+const workerPool = "worker"
 
 // runTests runs a test grant: on the pack it binds and no other, then uploads the result and what
 // the run left in each granted test's directory.
@@ -131,7 +153,7 @@ func (w *Worker) runTests(ctx context.Context, a Attestor, g Grant, dir string, 
 		return errors.New("worker: this worker runs no tests")
 	}
 	for _, t := range g.Test.Tests {
-		if !plain(t) {
+		if !regular.Plain(t) {
 			return refuse(fmt.Sprintf("test %q is not a plain relative name", t))
 		}
 	}
@@ -151,7 +173,7 @@ func (w *Worker) runTests(ctx context.Context, a Attestor, g Grant, dir string, 
 	if err != nil {
 		return err
 	}
-	if err := a.Output(ctx, Output{Name: "test/result.json", Kind: KindTestResult}, encoded); err != nil {
+	if err := a.Output(ctx, Output{Name: testResultName, Kind: KindTestResult}, encoded); err != nil {
 		return err
 	}
 	pack, err := os.OpenRoot(root)
@@ -178,9 +200,6 @@ func (w *Worker) unpackAt(ctx context.Context, a Attestor, want, root string) st
 	body, err := a.Input(ctx, Input{Kind: InputPack, SHA256: want})
 	if err != nil {
 		return "reading the pack: " + err.Error()
-	}
-	if got := digest(body); got != want {
-		return "the pack read is not the pack granted"
 	}
 	if err := untarGz(body, root, packLimit); err != nil {
 		return "unpacking the pack: " + err.Error()
@@ -216,7 +235,7 @@ func upload(ctx context.Context, a Attestor, out expand.RemoteOutput, r *Result)
 		}
 	}
 	if out.SarifPath != "" {
-		if err := put("findings.sarif", KindSarif, "", out.SarifPath); err != nil {
+		if err := put(sarifName, KindSarif, "", out.SarifPath); err != nil {
 			return err
 		}
 	}
@@ -243,33 +262,27 @@ func putLeftIn(ctx context.Context, a Attestor, pack *os.Root, test string) erro
 		return err
 	}
 	for _, e := range entries {
-		rel := test + "/" + e.Name()
+		rel := path.Join(test, e.Name())
+		var o Output
+		var body []byte
 		switch {
-		case e.Type().IsRegular() && strings.HasSuffix(e.Name(), ".actual"):
-			body, err := readIn(pack, rel, maxObject)
-			if err != nil {
-				return err
-			}
-			if err := a.Output(ctx, Output{Name: "actual/" + rel, Kind: KindActual}, body); err != nil {
-				return err
-			}
-		case e.IsDir() && strings.HasSuffix(e.Name(), ".testproj"):
+		case e.Type().IsRegular() && leftBeside(KindActual, rel, test):
+			o = Output{Name: pathName(KindActual, rel), Kind: KindActual}
+			body, err = regular.ReadIn(pack, rel, maxObject)
+		case e.IsDir() && leftBeside(KindTestDatabase, rel, test):
 			var files []string
-			if err := fs.WalkDir(pack.FS(), rel, func(p string, d fs.DirEntry, err error) error {
-				if err == nil && d.Type().IsRegular() {
-					files = append(files, p)
-				}
-				return err
-			}); err != nil {
-				return err
+			if _, files, err = packFiles(pack, rel, false); err == nil {
+				o = Output{Name: pathName(KindTestDatabase, rel), Kind: KindTestDatabase}
+				body, err = archiveIn(pack, rel, files, databaseLimit)
 			}
-			archive, err := archiveIn(pack, rel, files, databaseLimit)
-			if err != nil {
-				return err
-			}
-			if err := a.Output(ctx, Output{Name: "database/" + rel + ".tgz", Kind: KindTestDatabase}, archive); err != nil {
-				return err
-			}
+		default:
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if err := a.Output(ctx, o, body); err != nil {
+			return err
 		}
 	}
 	return nil

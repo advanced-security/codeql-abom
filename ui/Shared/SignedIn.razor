@@ -29,22 +29,8 @@
                          Color="@(string.IsNullOrEmpty(user.Role) ? Color.Warning : Color.Default)" data-abom-account-role>
                     @(string.IsNullOrEmpty(user.Role) ? "No ABOM role" : $"Role: {user.Role}")
                 </MudChip>
-                @if (user.Role == "admin")
-                {
-                    <MudText Typo="Typo.caption" Class="mud-text-secondary d-block mt-2" data-abom-account-may>
-                        Every operation ABOM has is yours to do.
-                    </MudText>
-                }
-                else if (_me.May.Count > 0)
-                {
-                    <MudText Typo="Typo.caption" Class="mud-text-secondary d-block mt-2">What your role lets you do</MudText>
-                    <ul class="abom-account-may" data-abom-account-may>
-                        @foreach (var op in _me.May)
-                        {
-                            <li>@RoleService.Words(op)</li>
-                        }
-                    </ul>
-                }
+                <MudText Typo="Typo.caption" Class="mud-text-secondary d-block mt-2">Your role lets you</MudText>
+                <RoleAllows Role="@user.Role" Me="@_me" ListClass="abom-account-may" data-abom-account-may />
                 @if (_signOutFailed)
                 {
                     <MudAlert Severity="Severity.Error" Dense="true" Class="mt-2" data-abom-sign-out-failed>
@@ -67,7 +53,7 @@
 
     private async Task SignOut()
     {
-        _signOutFailed = !await Api.SignOutAsync();
+        _signOutFailed = (await Api.SignOutAsync()).Problem is not null;
         if (!_signOutFailed)
         {
             Navigation.NavigateTo("auth/?signin=signed-out", forceLoad: true);

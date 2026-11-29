@@ -10,9 +10,9 @@ import (
 	"time"
 
 	"github.com/advanced-security/codeql-abom/internal/expand"
-	"github.com/advanced-security/codeql-abom/internal/frontier"
 	"github.com/advanced-security/codeql-abom/internal/graph"
 	"github.com/advanced-security/codeql-abom/internal/store"
+	"github.com/advanced-security/codeql-abom/internal/waittest"
 )
 
 // newSupervisor builds a loop whose expansion claims nothing, so a cycle exercises everything
@@ -28,7 +28,7 @@ func newSupervisor(t *testing.T) (*Supervisor, *store.Store) {
 		t.Fatalf("Migrate: %v", err)
 	}
 
-	q := &frontier.Queue{Store: s, MaxDepth: 5}
+	q := &store.Queue{Store: s, FrontierOptions: store.FrontierOptions{MaxDepth: 5}}
 	return &Supervisor{
 		Store:    s,
 		Queue:    q,
@@ -50,22 +50,20 @@ func TestASupervisorThatWasNeverRunReportsItselfStopped(t *testing.T) {
 // "Paused" on a loop nobody has started reads as one that was interrupted, and sends the reader
 // looking for the failure that stopped it.
 func TestALoopThatWasNeverStartedIsNotReportedAsPaused(t *testing.T) {
-	sup, _ := newSupervisor(t)
+	sup, s := newSupervisor(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
 	go func() { _ = sup.Run(ctx) }()
+	// Once the loop runs it rests, which is when it would read as paused.
+	waittest.Until(t, "the loop to rest", func() bool {
+		version, err := s.GraphVersion()
+		return err == nil && version.ReachRecomputedAt != ""
+	})
 
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		if sup.Status().State == StateStopped {
-			return
-		}
-		if got := sup.Status().State; got == StatePaused {
-			t.Fatalf("state = %q before anything asked it to start", got)
-		}
+	if got := sup.Status().State; got != StateStopped {
+		t.Fatalf("state = %q, want %q before anything asked it to start", got, StateStopped)
 	}
-	t.Fatalf("state = %q, want %q", sup.Status().State, StateStopped)
 }
 
 // Reach nobody measured, or an older build measured without what this one shows, reads wrong on
@@ -77,17 +75,13 @@ func TestALoopNobodyStartedStillMeasuresReach(t *testing.T) {
 
 	go func() { _ = sup.Run(ctx) }()
 
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		if version, err := s.GraphVersion(); err == nil && version.ReachRecomputedAt != "" {
-			if got := sup.Status().State; got != StateStopped {
-				t.Errorf("state = %q; measuring reach is not starting the crawl", got)
-			}
-			return
-		}
-		time.Sleep(10 * time.Millisecond)
+	waittest.Until(t, "reach measured while the crawl was stopped", func() bool {
+		version, err := s.GraphVersion()
+		return err == nil && version.ReachRecomputedAt != ""
+	})
+	if got := sup.Status().State; got != StateStopped {
+		t.Errorf("state = %q; measuring reach is not starting the crawl", got)
 	}
-	t.Fatal("reach was never measured while the crawl was stopped")
 }
 
 // Pressing Start clones repositories and runs CodeQL over each one. What that will cost has to
@@ -167,7 +161,7 @@ func TestACycleMeasuresReachThatWasNeverMeasured(t *testing.T) {
 // The loop is the only thing that can hand back work an interrupted run left claimed.
 func TestACycleReturnsAbandonedClaimsToTheQueue(t *testing.T) {
 	sup, s := newSupervisor(t)
-	if _, err := sup.Queue.Enqueue([]frontier.Item{
+	if _, err := sup.Queue.Enqueue([]store.Item{
 		{NodeKey: "octo/tool", Owner: "octo", Repo: "tool", Depth: 1},
 	}); err != nil {
 		t.Fatalf("Enqueue: %v", err)
@@ -178,7 +172,7 @@ func TestACycleReturnsAbandonedClaimsToTheQueue(t *testing.T) {
 
 	sup.Lease = time.Hour
 	sup.Now = func() time.Time { return time.Now().UTC().Add(2 * time.Hour) }
-	sup.Queue.Now = sup.Now
+	sup.Queue.(*store.Queue).Now = sup.Now
 	sup.cycle(context.Background())
 
 	var status string
@@ -186,7 +180,7 @@ func TestACycleReturnsAbandonedClaimsToTheQueue(t *testing.T) {
 		`SELECT status FROM abom_frontier WHERE node_key='octo/tool'`).Scan(&status); err != nil {
 		t.Fatalf("reading the item: %v", err)
 	}
-	if status != frontier.StatusPending {
+	if status != store.StatusPending {
 		t.Errorf("status = %q, want the abandoned claim back in the queue", status)
 	}
 	if sup.Status().Reclaimed != 1 {
@@ -199,7 +193,7 @@ func TestACycleReturnsAbandonedClaimsToTheQueue(t *testing.T) {
 // in flight that nothing is doing.
 func TestTheFirstCycleReclaimsClaimsLeftByAPreviousProcess(t *testing.T) {
 	sup, s := newSupervisor(t)
-	if _, err := sup.Queue.Enqueue([]frontier.Item{
+	if _, err := sup.Queue.Enqueue([]store.Item{
 		{NodeKey: "octo/tool", Owner: "octo", Repo: "tool", Depth: 1},
 	}); err != nil {
 		t.Fatalf("Enqueue: %v", err)
@@ -217,7 +211,7 @@ func TestTheFirstCycleReclaimsClaimsLeftByAPreviousProcess(t *testing.T) {
 		`SELECT status FROM abom_frontier WHERE node_key='octo/tool'`).Scan(&status); err != nil {
 		t.Fatalf("reading the item: %v", err)
 	}
-	if status != frontier.StatusPending {
+	if status != store.StatusPending {
 		t.Errorf("status = %q, want a claim from a previous process handed straight back", status)
 	}
 }
@@ -228,7 +222,7 @@ func TestLaterCyclesLeaveFreshClaimsAlone(t *testing.T) {
 	sup.Lease = time.Hour
 	sup.cycle(context.Background())
 
-	if _, err := sup.Queue.Enqueue([]frontier.Item{
+	if _, err := sup.Queue.Enqueue([]store.Item{
 		{NodeKey: "octo/tool", Owner: "octo", Repo: "tool", Depth: 1},
 	}); err != nil {
 		t.Fatalf("Enqueue: %v", err)
@@ -243,7 +237,7 @@ func TestLaterCyclesLeaveFreshClaimsAlone(t *testing.T) {
 		`SELECT status FROM abom_frontier WHERE node_key='octo/tool'`).Scan(&status); err != nil {
 		t.Fatalf("reading the item: %v", err)
 	}
-	if status != frontier.StatusRunning {
+	if status != store.StatusRunning {
 		t.Errorf("status = %q, want a claim inside the lease left in flight", status)
 	}
 }

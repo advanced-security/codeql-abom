@@ -20,7 +20,8 @@ func remoteRun(t *testing.T, answer func(RemoteTask, string) (RemoteOutput, erro
 	t.Helper()
 	h, e, id, analyzer := executorHarness(t)
 	delete(h.fetchErr, "octo/absent")
-	h.expander.SourcePolicy = policyOf("public")
+	var moved []string
+	h.expander.Fetcher = located{Fetcher: h.expander.Fetcher, origin: "https://github.com", moved: &moved}
 	var tasks []RemoteTask
 	e.Remote = remoteFunc(func(_ context.Context, task RemoteTask, dir string) (RemoteOutput, error) {
 		tasks = append(tasks, task)
@@ -60,6 +61,9 @@ func TestARunMemberWithNoDatabaseHereIsAnalyzedByAWorker(t *testing.T) {
 	if task.Owner+"/"+task.Repo != "octo/absent" || task.Ref != absentCommit || task.Admitted == "" ||
 		len(task.Findings) == 0 || len(task.Queries) != 0 {
 		t.Errorf("task = %+v; want octo/absent at its commit, admitted, with the run's findings queries only", task)
+	}
+	if task.Origin != "https://github.com" {
+		t.Errorf("the task clones from %q; want where the crawl's own checkout clones from", task.Origin)
 	}
 	absent := membersByRepository(t, h.store, id)["octo/absent"]
 	if absent.Status != store.AnalysisSucceeded || !absent.Counted || absent.Results != 2 || absent.Commit != absentCommit {

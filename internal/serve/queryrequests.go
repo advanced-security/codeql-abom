@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
-	"strconv"
 
 	"github.com/advanced-security/codeql-abom/internal/authoring"
 	"github.com/advanced-security/codeql-abom/internal/customql"
@@ -66,25 +65,22 @@ func (s *Server) queryRequests(w http.ResponseWriter, r *http.Request) {
 // saveQueryRequest keeps a new request.
 func (s *Server) saveQueryRequest(w http.ResponseWriter, r *http.Request) {
 	var body store.QueryRequest
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeError(w, http.StatusBadRequest, "the request body is not the expected JSON")
+	if !decodeBody(w, r, &body, "the request body is not the expected JSON") {
 		return
 	}
-	body.RequestedBy = s.actor(r, body.RequestedBy)
+	body.RequestedBy = s.actor(r)
 	body.RowID = 0
 	s.keepQueryRequest(w, r, body)
 }
 
 // editQueryRequest changes what the request names asks for.
 func (s *Server) editQueryRequest(w http.ResponseWriter, r *http.Request) {
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err != nil || id <= 0 {
-		writeError(w, http.StatusBadRequest, "a request is named by a number")
+	id, ok := pathID(w, r, "a request")
+	if !ok {
 		return
 	}
 	var body store.QueryRequest
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeError(w, http.StatusBadRequest, "the request body is not the expected JSON")
+	if !decodeBody(w, r, &body, "the request body is not the expected JSON") {
 		return
 	}
 	body.RowID = id
@@ -93,12 +89,8 @@ func (s *Server) editQueryRequest(w http.ResponseWriter, r *http.Request) {
 
 // deleteQueryRequest removes a request filed wrongly, with its sessions and their timelines.
 func (s *Server) deleteQueryRequest(w http.ResponseWriter, r *http.Request) {
-	if !s.allowControl(w, r) {
-		return
-	}
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err != nil || id <= 0 {
-		writeError(w, http.StatusBadRequest, "a request is named by a number")
+	id, ok := pathID(w, r, "a request")
+	if !ok {
 		return
 	}
 	switch err := s.Store.DeleteQueryRequest(id); {

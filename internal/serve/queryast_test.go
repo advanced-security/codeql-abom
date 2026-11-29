@@ -48,13 +48,13 @@ func printServer(t *testing.T) (*Server, *store.Store, *fakePrinter, string) {
 	return s, st, printer, root
 }
 
-func printTree(t *testing.T, s *Server, version, by string, control bool) (int, string) {
+func printTree(t *testing.T, s *Server, version string) (int, string) {
 	t.Helper()
-	body, err := json.Marshal(map[string]string{"queryId": "acme/a", "queryVersion": version, "by": by})
+	body, err := json.Marshal(map[string]string{"queryId": "acme/a", "queryVersion": version})
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := sessionPost(t, s, "/api/queries/ast", string(body), control)
+	w := control(t, s, http.MethodPost, "/api/queries/ast", string(body))
 	return w.Code, w.Body.String()
 }
 
@@ -62,7 +62,7 @@ func printTree(t *testing.T, s *Server, version, by string, control bool) (int, 
 // the test database it keeps, and says who asked.
 func TestABOMPrintsAQuerysTreeItselfAndItCountsForTheASTStep(t *testing.T) {
 	s, st, printer, root := printServer(t)
-	code, body := printTree(t, s, versionOf(t, root, "A"), "operator", true)
+	code, body := printTree(t, s, versionOf(t, root, "A"))
 	if code != http.StatusOK {
 		t.Fatalf("printing answered %d: %s", code, body)
 	}
@@ -102,17 +102,11 @@ func TestABOMPrintsAQuerysTreeItselfAndItCountsForTheASTStep(t *testing.T) {
 func TestPrintingIsRefusedWhereTheTreeWouldNotDescribeTheFixtures(t *testing.T) {
 	s, _, printer, root := printServer(t)
 	version := versionOf(t, root, "A")
-	if code, _ := printTree(t, s, version, "operator", false); code != http.StatusForbidden {
-		t.Errorf("printing from another origin answered %d, want 403", code)
-	}
-	if code, _ := printTree(t, s, version, " ", true); code != http.StatusBadRequest {
-		t.Errorf("printing for nobody answered %d, want 400", code)
-	}
-	if code, _ := printTree(t, s, "not-this-version", "operator", true); code != http.StatusConflict {
+	if code, _ := printTree(t, s, "not-this-version"); code != http.StatusConflict {
 		t.Errorf("printing a version not on disk answered %d, want 409", code)
 	}
 	s.Discovery = &crawling{state: supervisor.StateWorking}
-	if code, _ := printTree(t, s, version, "operator", true); code != http.StatusConflict {
+	if code, _ := printTree(t, s, version); code != http.StatusConflict {
 		t.Errorf("printing while discovery runs answered %d, want 409", code)
 	}
 	s.Discovery = nil
@@ -120,14 +114,14 @@ func TestPrintingIsRefusedWhereTheTreeWouldNotDescribeTheFixtures(t *testing.T) 
 	if err := os.Chtimes(filepath.Join(root, "test", "A", ".github", "workflows", "ci.yml"), later, later); err != nil {
 		t.Fatal(err)
 	}
-	code, body := printTree(t, s, version, "operator", true)
+	code, body := printTree(t, s, version)
 	if code != http.StatusConflict || !strings.Contains(body, "older than") {
 		t.Errorf("printing over a database older than its fixtures answered %d: %s", code, body)
 	}
 	if err := os.RemoveAll(filepath.Join(root, "test", "A", "A.testproj")); err != nil {
 		t.Fatal(err)
 	}
-	code, body = printTree(t, s, version, "operator", true)
+	code, body = printTree(t, s, version)
 	if code != http.StatusConflict || !strings.Contains(body, "extracted") {
 		t.Errorf("printing with no database answered %d: %s", code, body)
 	}

@@ -16,13 +16,13 @@ var t0 = time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)
 // The envelope is DSSE's, so the bytes signed are the spec's pre-authentication encoding and a
 // verifier written against the spec, not against this package, reads what ABOM signs.
 func TestTheSignedBytesAreDSSEsPreAuthenticationEncoding(t *testing.T) {
-	got := string(PAE("http://example.com/HelloWorld", []byte("hello world")))
+	got := string(pae("http://example.com/HelloWorld", []byte("hello world")))
 	if want := "DSSEv1 29 http://example.com/HelloWorld 11 hello world"; got != want {
-		t.Errorf("PAE = %q, want the spec's %q", got, want)
+		t.Errorf("pae = %q, want the spec's %q", got, want)
 	}
 }
 
-func signer(t *testing.T) (*LocalSigner, string) {
+func signer(t *testing.T) (*ECDSAKey, string) {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), "authz")
 	s, err := OpenLocal(dir, t0)
@@ -78,7 +78,7 @@ func statement(t *testing.T) Statement {
 // as it was signed: a changed payload, an unknown key or a key outside its window is refused.
 func TestAnEnvelopeOpensOnlyAsSignedByAKeyTrustedAtTheTime(t *testing.T) {
 	s, dir := signer(t)
-	env, err := Seal(context.Background(), s, statement(t))
+	env, err := SealBy(context.Background(), statement(t), s)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +99,7 @@ func TestAnEnvelopeOpensOnlyAsSignedByAKeyTrustedAtTheTime(t *testing.T) {
 		t.Error("an envelope opened at a time before its key was trusted")
 	}
 	other, _ := signer(t)
-	foreign, err := Seal(context.Background(), other, statement(t))
+	foreign, err := SealBy(context.Background(), statement(t), other)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +112,7 @@ func TestAnEnvelopeOpensOnlyAsSignedByAKeyTrustedAtTheTime(t *testing.T) {
 // still verifies while the window lasts and nothing it signs afterwards does.
 func TestARotatedKeyVerifiesOnlyInsideItsWindow(t *testing.T) {
 	old, dir := signer(t)
-	before, err := Seal(context.Background(), old, statement(t))
+	before, err := SealBy(context.Background(), statement(t), old)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +131,7 @@ func TestARotatedKeyVerifiesOnlyInsideItsWindow(t *testing.T) {
 	if _, err := b.Open(before, rotated.Add(2*time.Hour)); err == nil {
 		t.Error("the old key's envelope opened after its window closed")
 	}
-	after, err := Seal(context.Background(), fresh, statement(t))
+	after, err := SealBy(context.Background(), statement(t), fresh)
 	if err != nil {
 		t.Fatal(err)
 	}

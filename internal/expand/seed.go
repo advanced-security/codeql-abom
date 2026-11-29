@@ -3,7 +3,6 @@ package expand
 import (
 	"strings"
 
-	"github.com/advanced-security/codeql-abom/internal/frontier"
 	"github.com/advanced-security/codeql-abom/internal/store"
 )
 
@@ -17,7 +16,7 @@ import (
 //
 // Roots come from the declared scope rather than from `repository.origin`; a bootstrap origin is
 // not proof that the operator owns the account.
-func SeedFrontier(s store.Backend, q *frontier.Queue) (int, error) {
+func SeedFrontier(s store.Backend, q store.Frontier) (int, error) {
 	// The referencing repository is recorded because it is the only answer to "why is this
 	// queued at all", and once the item is analyzed the edge that put it there is no longer
 	// distinguishable from any other. Several repositories usually name the same dependency;
@@ -36,7 +35,7 @@ func SeedFrontier(s store.Backend, q *frontier.Queue) (int, error) {
 
 // fromKey fills an owned target's owner, repository and path from its key, which its node does
 // not carry.
-func fromKey(it *frontier.Item) {
+func fromKey(it *store.Item) {
 	if it.Owner != "" {
 		return
 	}

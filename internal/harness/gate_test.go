@@ -17,14 +17,14 @@ import (
 	"github.com/github/copilot-sdk/go/rpc"
 )
 
-// journal is a recorder that keeps every event, and can be told to fail.
-type journal struct {
+// eventLog is a recorder that keeps every event, and can be told to fail.
+type eventLog struct {
 	mu     sync.Mutex
 	events []Event
 	fail   error
 }
 
-func (j *journal) record(e Event) error {
+func (j *eventLog) record(e Event) error {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	if j.fail != nil {
@@ -34,16 +34,16 @@ func (j *journal) record(e Event) error {
 	return nil
 }
 
-func (j *journal) all() []Event {
+func (j *eventLog) all() []Event {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	return append([]Event(nil), j.events...)
 }
 
-func newGate(t *testing.T) (*Gate, *journal, place) {
+func newGate(t *testing.T) (*Gate, *eventLog, place) {
 	t.Helper()
 	p := newPlace(t)
-	j := &journal{}
+	j := &eventLog{}
 	return NewGate(p.bound(t), j.record), j, p
 }
 
@@ -269,7 +269,7 @@ func TestBindingATargetWidensOnlyWhatComesAfter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	g := NewGate(b, (&journal{}).record)
+	g := NewGate(b, (&eventLog{}).record)
 	write := &rpc.PermissionRequestWrite{FileName: filepath.Join(p.ws, "src", "CheckoutTagPin.ql")}
 	if d, _ := g.Permission(write, copilot.PermissionInvocation{}); isApproved(d) {
 		t.Fatal("write approved before a target")

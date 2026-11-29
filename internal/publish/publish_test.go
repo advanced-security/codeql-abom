@@ -2,28 +2,25 @@ package publish
 
 import (
 	"context"
-	"crypto/rand"
-	"crypto/rsa"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 
-	"github.com/advanced-security/codeql-abom/internal/ghapp"
+	"github.com/advanced-security/codeql-abom/internal/ghapp/ghapptest"
 )
 
-// github is the slice of GitHub the publisher talks to: its installations, a token, and one
-// repository's Git data and pull requests, recording every write.
+// github is the slice of GitHub the publisher talks to: its installations, and one repository's Git
+// data and pull requests, recording every write.
 type github struct {
-	installations []map[string]any
-	repositories  []string
+	installations []ghapptest.Installation
 	mu            sync.Mutex
-	tokenPerms    map[string]string
-	tokenRepos    []any
 	trees         []map[string]any
 	refs          []map[string]any
 	moved         []map[string]any
@@ -34,41 +31,21 @@ type github struct {
 	open     map[string]string
 }
 
-func (g *github) serve(t *testing.T) *httptest.Server {
-	mux := http.NewServeMux()
+func (g *github) serve(t *testing.T) *ghapptest.App {
+	app := ghapptest.NewApp(t, g.installations...)
 	reply := func(w http.ResponseWriter, v any) { _ = json.NewEncoder(w).Encode(v) }
 	read := func(r *http.Request) map[string]any {
 		var body map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		return body
 	}
-	mux.HandleFunc("GET /app/installations", func(w http.ResponseWriter, _ *http.Request) { reply(w, g.installations) })
-	mux.HandleFunc("POST /app/installations/{id}/access_tokens", func(w http.ResponseWriter, r *http.Request) {
-		body := read(r)
-		perms, _ := body["permissions"].(map[string]any)
-		g.mu.Lock()
-		g.tokenPerms = map[string]string{}
-		for k, v := range perms {
-			g.tokenPerms[k], _ = v.(string)
-		}
-		g.tokenRepos, _ = body["repositories"].([]any)
-		g.mu.Unlock()
-		reply(w, map[string]any{"token": "ghs_publisher", "expires_at": "2099-01-01T00:00:00Z"})
-	})
-	mux.HandleFunc("GET /installation/repositories", func(w http.ResponseWriter, _ *http.Request) {
-		var repos []map[string]any
-		for _, name := range g.repositories {
-			repos = append(repos, map[string]any{"name": name})
-		}
-		reply(w, map[string]any{"total_count": len(repos), "repositories": repos})
-	})
-	mux.HandleFunc("GET /repos/acme/queries", func(w http.ResponseWriter, _ *http.Request) {
+	app.Handle("GET /repos/acme/queries", func(w http.ResponseWriter, _ *http.Request) {
 		reply(w, map[string]any{"default_branch": "main"})
 	})
-	mux.HandleFunc("GET /repos/acme/queries/git/ref/heads/main", func(w http.ResponseWriter, _ *http.Request) {
+	app.Handle("GET /repos/acme/queries/git/ref/heads/main", func(w http.ResponseWriter, _ *http.Request) {
 		reply(w, map[string]any{"object": map[string]any{"sha": "head-sha"}})
 	})
-	mux.HandleFunc("GET /repos/acme/queries/git/ref/heads/{branch...}", func(w http.ResponseWriter, r *http.Request) {
+	app.Handle("GET /repos/acme/queries/git/ref/heads/{branch...}", func(w http.ResponseWriter, r *http.Request) {
 		g.mu.Lock()
 		defer g.mu.Unlock()
 		if !g.branches[r.PathValue("branch")] {
@@ -77,7 +54,7 @@ func (g *github) serve(t *testing.T) *httptest.Server {
 		}
 		reply(w, map[string]any{"object": map[string]any{"sha": "export-sha"}})
 	})
-	mux.HandleFunc("GET /repos/acme/queries/pulls", func(w http.ResponseWriter, r *http.Request) {
+	app.Handle("GET /repos/acme/queries/pulls", func(w http.ResponseWriter, r *http.Request) {
 		g.mu.Lock()
 		defer g.mu.Unlock()
 		head := strings.TrimPrefix(r.URL.Query().Get("head"), "acme:")
@@ -87,13 +64,13 @@ func (g *github) serve(t *testing.T) *httptest.Server {
 		}
 		reply(w, pulls)
 	})
-	mux.HandleFunc("GET /repos/acme/queries/git/commits/head-sha", func(w http.ResponseWriter, _ *http.Request) {
+	app.Handle("GET /repos/acme/queries/git/commits/head-sha", func(w http.ResponseWriter, _ *http.Request) {
 		reply(w, map[string]any{"tree": map[string]any{"sha": "head-tree"}})
 	})
-	mux.HandleFunc("GET /repos/acme/queries/git/commits/export-sha", func(w http.ResponseWriter, _ *http.Request) {
+	app.Handle("GET /repos/acme/queries/git/commits/export-sha", func(w http.ResponseWriter, _ *http.Request) {
 		reply(w, map[string]any{"tree": map[string]any{"sha": "export-tree"}})
 	})
-	mux.HandleFunc("PATCH /repos/acme/queries/git/refs/heads/{branch...}", func(w http.ResponseWriter, r *http.Request) {
+	app.Handle("PATCH /repos/acme/queries/git/refs/heads/{branch...}", func(w http.ResponseWriter, r *http.Request) {
 		body := read(r)
 		body["branch"] = r.PathValue("branch")
 		g.mu.Lock()
@@ -101,13 +78,13 @@ func (g *github) serve(t *testing.T) *httptest.Server {
 		g.mu.Unlock()
 		reply(w, map[string]any{"ref": "refs/heads/" + r.PathValue("branch")})
 	})
-	mux.HandleFunc("POST /repos/acme/queries/git/trees", func(w http.ResponseWriter, r *http.Request) {
+	app.Handle("POST /repos/acme/queries/git/trees", func(w http.ResponseWriter, r *http.Request) {
 		g.mu.Lock()
 		g.trees = append(g.trees, read(r))
 		g.mu.Unlock()
 		reply(w, map[string]any{"sha": "new-tree"})
 	})
-	mux.HandleFunc("POST /repos/acme/queries/git/commits", func(w http.ResponseWriter, r *http.Request) {
+	app.Handle("POST /repos/acme/queries/git/commits", func(w http.ResponseWriter, r *http.Request) {
 		body := read(r)
 		if body["tree"] != "new-tree" {
 			http.Error(w, "wrong tree", http.StatusUnprocessableEntity)
@@ -115,7 +92,7 @@ func (g *github) serve(t *testing.T) *httptest.Server {
 		}
 		reply(w, map[string]any{"sha": "new-commit"})
 	})
-	mux.HandleFunc("POST /repos/acme/queries/git/refs", func(w http.ResponseWriter, r *http.Request) {
+	app.Handle("POST /repos/acme/queries/git/refs", func(w http.ResponseWriter, r *http.Request) {
 		body := read(r)
 		g.mu.Lock()
 		g.refs = append(g.refs, body)
@@ -127,7 +104,7 @@ func (g *github) serve(t *testing.T) *httptest.Server {
 		g.mu.Unlock()
 		reply(w, map[string]any{"ref": ref})
 	})
-	mux.HandleFunc("POST /repos/acme/queries/pulls", func(w http.ResponseWriter, r *http.Request) {
+	app.Handle("POST /repos/acme/queries/pulls", func(w http.ResponseWriter, r *http.Request) {
 		body := read(r)
 		g.mu.Lock()
 		g.pulls = append(g.pulls, body)
@@ -140,52 +117,44 @@ func (g *github) serve(t *testing.T) *httptest.Server {
 		g.mu.Unlock()
 		reply(w, map[string]any{"html_url": url, "number": 6 + len(g.pulls)})
 	})
-	srv := httptest.NewServer(mux)
-	t.Cleanup(srv.Close)
-	return srv
+	return app
 }
 
-func installation(perms map[string]string, selection string) map[string]any {
-	return map[string]any{"id": 42, "account": map[string]any{"login": "acme", "type": "Organization"},
-		"repository_selection": selection, "permissions": perms}
+func installation(perms map[string]string, selection string, repos ...string) ghapptest.Installation {
+	return ghapptest.Installation{ID: 42, Login: "acme", Selection: selection, Repos: repos, Granted: perms}
 }
 
 var exact = map[string]string{"contents": "write", "pull_requests": "write", "metadata": "read"}
 
-func publisher(t *testing.T, g *github) *Publisher {
+// publisher acts as the App g serves.
+func publisher(t *testing.T, g *github) (*Publisher, *ghapptest.App) {
 	t.Helper()
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
-	if err != nil {
-		t.Fatal(err)
-	}
-	srv := g.serve(t)
-	return &Publisher{App: &ghapp.App{Credentials: ghapp.Credentials{AppID: 9, Key: key}, API: srv.URL}}
+	app := g.serve(t)
+	return &Publisher{App: app.App()}, app
 }
 
 // The publisher writes to exactly one repository with exactly the permissions it needs: anything
 // broader is refused before anything is written, naming what to change.
 func TestThePublisherIsRefusedUnlessItHoldsExactlyOneRepositoryAndItsPermissions(t *testing.T) {
 	for name, c := range map[string]struct {
-		installations []map[string]any
-		repositories  []string
+		installations []ghapptest.Installation
 		why           string
 	}{
-		"not installed": {nil, nil, "not installed"},
-		"two accounts": {[]map[string]any{installation(exact, "selected"),
-			{"id": 43, "account": map[string]any{"login": "other"}, "repository_selection": "selected", "permissions": exact}},
-			[]string{"queries"}, "2 accounts"},
-		"every repository": {[]map[string]any{installation(exact, "all")}, nil, "every repository"},
-		"two repositories": {[]map[string]any{installation(exact, "selected")}, []string{"queries", "service"}, "2 repositories"},
-		"a broader grant": {[]map[string]any{installation(map[string]string{"contents": "write", "pull_requests": "write",
-			"metadata": "read", "administration": "write"}, "selected")}, []string{"queries"}, "administration"},
-		"a missing grant": {[]map[string]any{installation(map[string]string{"contents": "write", "metadata": "read"},
-			"selected")}, []string{"queries"}, "pull_requests"},
-		"a read where write": {[]map[string]any{installation(map[string]string{"contents": "read", "pull_requests": "write",
-			"metadata": "read"}, "selected")}, []string{"queries"}, "contents"},
+		"not installed": {nil, "not installed"},
+		"two accounts": {[]ghapptest.Installation{installation(exact, "selected", "queries"),
+			{ID: 43, Login: "other", Selection: "selected", Repos: []string{"queries"}, Granted: exact}}, "2 accounts"},
+		"every repository": {[]ghapptest.Installation{installation(exact, "all")}, "every repository"},
+		"two repositories": {[]ghapptest.Installation{installation(exact, "selected", "queries", "service")}, "2 repositories"},
+		"a broader grant": {[]ghapptest.Installation{installation(map[string]string{"contents": "write", "pull_requests": "write",
+			"metadata": "read", "administration": "write"}, "selected", "queries")}, "administration"},
+		"a missing grant": {[]ghapptest.Installation{installation(map[string]string{"contents": "write", "metadata": "read"},
+			"selected", "queries")}, "pull_requests"},
+		"a read where write": {[]ghapptest.Installation{installation(map[string]string{"contents": "read", "pull_requests": "write",
+			"metadata": "read"}, "selected", "queries")}, "contents"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			g := &github{installations: c.installations, repositories: c.repositories}
-			_, err := publisher(t, g).Target(context.Background())
+			p, _ := publisher(t, &github{installations: c.installations})
+			_, err := p.Target(context.Background())
 			var mis *Misinstalled
 			if !errors.As(err, &mis) || !strings.Contains(err.Error(), c.why) {
 				t.Errorf("Target = %v; want it refused as misinstalled, naming %q", err, c.why)
@@ -197,8 +166,7 @@ func TestThePublisherIsRefusedUnlessItHoldsExactlyOneRepositoryAndItsPermissions
 // A listing that could not be read says nothing about how the publisher is installed, so it is
 // not a misinstall: serve keeps running and the next export asks again.
 func TestAnUnreadableListingIsNotAMisinstall(t *testing.T) {
-	g := &github{}
-	p := publisher(t, g)
+	p, _ := publisher(t, &github{})
 	down := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, "unavailable", http.StatusServiceUnavailable)
 	}))
@@ -214,8 +182,8 @@ func TestAnUnreadableListingIsNotAMisinstall(t *testing.T) {
 // An export is one commit on a branch of its own, holding every file, and a pull request you
 // merges; the token it writes with carries the publisher's permissions and no more.
 func TestAnExportIsOneCommitOnItsOwnBranchAndAPullRequest(t *testing.T) {
-	g := &github{installations: []map[string]any{installation(exact, "selected")}, repositories: []string{"queries"}}
-	p := publisher(t, g)
+	g := &github{installations: []ghapptest.Installation{installation(exact, "selected", "queries")}}
+	p, app := publisher(t, g)
 	target, err := p.Target(context.Background())
 	if err != nil {
 		t.Fatal(err)
@@ -241,11 +209,10 @@ func TestAnExportIsOneCommitOnItsOwnBranchAndAPullRequest(t *testing.T) {
 		!strings.Contains(g.pulls[0]["body"].(string), "sha256:abc") {
 		t.Errorf("pulls = %+v", g.pulls)
 	}
-	if len(g.tokenPerms) != len(exact) || g.tokenPerms["contents"] != "write" || g.tokenPerms["pull_requests"] != "write" {
-		t.Errorf("the writing token carried %v; want exactly %v", g.tokenPerms, exact)
-	}
-	if len(g.tokenRepos) != 1 || g.tokenRepos[0] != "queries" {
-		t.Errorf("the writing token reaches %v; want only the target repository", g.tokenRepos)
+	mints := app.Mints()
+	if token := mints[len(mints)-1]; !maps.Equal(token.Permissions, exact) || !slices.Equal(token.Repositories, []string{"queries"}) {
+		t.Errorf("the writing token carried %v to %v; want exactly %v to the target repository alone",
+			token.Permissions, token.Repositories, exact)
 	}
 }
 
@@ -258,8 +225,8 @@ var unpinned = Export{Title: "Add abom/unpinned v3", Body: "decision sha256:abc"
 // The branch is named after the bundle, so exporting the same bundle again is the same proposal: the
 // pull request already open for it is the answer, and nothing is written twice.
 func TestExportingTheSameBundleAgainAnswersItsOpenPullRequest(t *testing.T) {
-	g := &github{installations: []map[string]any{installation(exact, "selected")}, repositories: []string{"queries"}}
-	p := publisher(t, g)
+	g := &github{installations: []ghapptest.Installation{installation(exact, "selected", "queries")}}
+	p, _ := publisher(t, g)
 	target, err := p.Target(context.Background())
 	if err != nil {
 		t.Fatal(err)
@@ -296,5 +263,25 @@ func TestExportingTheSameBundleAgainAnswersItsOpenPullRequest(t *testing.T) {
 	}
 	if g.moved[0]["branch"] != unpinned.Branch || g.moved[0]["sha"] != "new-commit" {
 		t.Errorf("the branch moved as %+v", g.moved[0])
+	}
+}
+
+// A branch is named after the query, so each segment of a ref is escaped: unescaped, a "#" ends the
+// path, and the export would read and move another export's branch.
+func TestAnExportWritesOnlyItsOwnBranchWhateverItIsNamed(t *testing.T) {
+	g := &github{installations: []ghapptest.Installation{installation(exact, "selected", "queries")},
+		branches: map[string]bool{"abom/export/other": true}}
+	p, _ := publisher(t, g)
+	target, err := p.Target(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	odd := unpinned
+	odd.Branch = "abom/export/other#a?b%2F"
+	if _, _, err := p.Open(context.Background(), target, odd); err != nil {
+		t.Fatal(err)
+	}
+	if len(g.moved) != 0 || len(g.refs) != 1 || g.refs[0]["ref"] != "refs/heads/"+odd.Branch {
+		t.Errorf("moved %+v and created %+v; want only refs/heads/%s created", g.moved, g.refs, odd.Branch)
 	}
 }

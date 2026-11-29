@@ -1,10 +1,7 @@
 package access
 
 import (
-	"cmp"
 	"context"
-	"crypto/sha256"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -13,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/advanced-security/codeql-abom/internal/authz"
+	"golang.org/x/oauth2"
 )
 
 // GitHubUser is a person GitHub vouched for: their account ID, which a renamed login keeps, the
@@ -24,13 +21,13 @@ type GitHubUser struct {
 	Name  string
 }
 
-// GitHub is the App people sign in through and whose installations read their memberships.
+// GitHub is the App whose installations read people's memberships.
 type GitHub interface {
-	AuthorizeURL(state, challenge, redirect string) string
-	SignIn(ctx context.Context, code, verifier, redirect string) (GitHubUser, error)
-	// Role is login's role in org, "admin" for an owner, or in org's team when team is named; empty
-	// when they are not an active member.
-	Role(ctx context.Context, org, team, login string) (string, error)
+	// WhoIs reads whose a user token is, and revokes it.
+	WhoIs(ctx context.Context, token string) (GitHubUser, error)
+	// Role is the account's role in org, "admin" for an owner, or in org's team when team is named;
+	// empty when it is not an active member.
+	Role(ctx context.Context, org, team string, account int64) (string, error)
 }
 
 // GitHubConfig signs people in through ABOM's own App.
@@ -38,14 +35,15 @@ type GitHubConfig struct {
 	App GitHub
 	// Web is where people sign in, such as https://github.com; it qualifies every account ID, as an
 	// issuer does a subject.
-	Web         string
-	RedirectURL string
+	Web string
+	// ClientID and ClientSecret are the App's: GitHub exchanges a sign-in for nothing else.
+	ClientID, ClientSecret string
+	RedirectURL            string
 	// RoleMap grants ABOM roles by membership: "org/team" for a team's members, "org" for every
 	// member of the organization, and "org:owners" for its owners alone.
 	RoleMap map[string]string
 	// Refresh is how old a role may be before a request that changes something reads it again.
-	Refresh    time.Duration
-	SessionTTL time.Duration
+	Refresh time.Duration
 	// Sessions keeps who is signed in across restarts; nil holds them in memory alone.
 	Sessions SessionStore
 	Log      io.Writer
@@ -59,26 +57,34 @@ type membershipGrant struct {
 }
 
 type gitHubProvider struct {
-	app      GitHub
-	web      string
-	redirect string
-	grants   []membershipGrant
+	app    GitHub
+	web    string
+	oauth  oauth2.Config
+	grants []membershipGrant
 }
 
 // NewGitHub readies sign-in through GitHub. A role map entry naming no organization, or no ABOM
 // role, is refused here rather than read as granting nothing.
 func NewGitHub(cfg GitHubConfig) (*Authenticator, error) {
-	if cfg.App == nil || cfg.Web == "" || cfg.RedirectURL == "" {
-		return nil, errors.New("access: an App, its web address and a redirect URL are required")
+	if cfg.App == nil || cfg.Web == "" || cfg.ClientID == "" || cfg.RedirectURL == "" {
+		return nil, errors.New("access: an App, its client ID, its web address and a redirect URL are required")
+	}
+	if cfg.ClientSecret == "" {
+		return nil, errors.New("access: GitHub exchanges a sign-in only for the App's client secret, generated in " +
+			"its settings on GitHub")
 	}
 	if len(cfg.RoleMap) == 0 {
 		return nil, errors.New("access: a GitHub role map is required, or nobody who signs in holds a role")
 	}
-	p := &gitHubProvider{app: cfg.App, web: strings.TrimSuffix(cfg.Web, "/"), redirect: cfg.RedirectURL}
+	if err := roles(cfg.RoleMap); err != nil {
+		return nil, err
+	}
+	web := strings.TrimSuffix(cfg.Web, "/")
+	p := &gitHubProvider{app: cfg.App, web: web, oauth: oauth2.Config{ClientID: cfg.ClientID,
+		ClientSecret: cfg.ClientSecret, RedirectURL: cfg.RedirectURL, Endpoint: oauth2.Endpoint{
+			AuthURL: web + "/login/oauth/authorize", TokenURL: web + "/login/oauth/access_token",
+			AuthStyle: oauth2.AuthStyleInParams}}}
 	for key, role := range cfg.RoleMap {
-		if authz.Rank(role) == 0 {
-			return nil, fmt.Errorf("access: %s=%s names no ABOM role; use viewer, analyst, operator or admin", key, role)
-		}
 		g := membershipGrant{key: key, role: role}
 		group, suffix, owners := strings.Cut(key, ":")
 		g.org, g.team, _ = strings.Cut(group, "/")
@@ -90,21 +96,25 @@ func NewGitHub(cfg GitHubConfig) (*Authenticator, error) {
 	}
 	// In a stable order, so what granted a role reads the same at every sign-in.
 	slices.SortFunc(p.grants, func(a, b membershipGrant) int { return strings.Compare(a.key, b.key) })
-	return authenticate(p, cfg.RedirectURL, cmp.Or(cfg.SessionTTL, githubSessionTTL), cfg.Refresh, cfg.Sessions, cfg.Log)
+	return authenticate(p, cfg.RedirectURL, githubSessionTTL, cfg.Refresh, cfg.Sessions, cfg.Log)
 }
 
-func (g *gitHubProvider) authorizeURL(p pending) string {
-	sum := sha256.Sum256([]byte(p.verifier))
-	return g.app.AuthorizeURL(p.state, base64.RawURLEncoding.EncodeToString(sum[:]), g.redirect)
+func (g *gitHubProvider) authorizeURL(l login) string {
+	return g.oauth.AuthCodeURL(l.State, oauth2.S256ChallengeOption(l.Verifier))
 }
 
-func (g *gitHubProvider) identify(ctx context.Context, code string, p pending) (User, error) {
-	who, err := g.app.SignIn(ctx, code, p.verifier, g.redirect)
+// identify exchanges the code with this attempt's verifier, and reads whose the token is.
+func (g *gitHubProvider) identify(ctx context.Context, code string, l login) (User, error) {
+	token, err := g.oauth.Exchange(ctx, code, oauth2.VerifierOption(l.Verifier))
 	if err != nil {
-		return User{}, fmt.Errorf("GitHub did not sign them in: %w", err)
+		return User{}, fmt.Errorf("the code could not be exchanged: %w", err)
+	}
+	who, err := g.app.WhoIs(ctx, token.AccessToken)
+	if err != nil {
+		return User{}, fmt.Errorf("GitHub did not say who signed in: %w", err)
 	}
 	u := User{ID: g.web + "#" + strconv.FormatInt(who.ID, 10), Name: who.Name, Username: who.Login}
-	if u.Role, u.Grants, err = g.roleOf(ctx, who.Login); err != nil {
+	if u.Role, u.Grants, err = g.roleOf(ctx, who.ID); err != nil {
 		return User{}, fmt.Errorf("%s's memberships could not be read: %w", who.Login, err)
 	}
 	u.Claimed = make([]string, 0, len(u.Grants))
@@ -122,24 +132,31 @@ func (g *gitHubProvider) name() string {
 	return "GitHub"
 }
 
+// reread reads the role of the account the session names, by its ID, so a login renamed and taken by
+// somebody else is never read as theirs.
 func (g *gitHubProvider) reread(ctx context.Context, u User) (string, bool, error) {
-	role, _, err := g.roleOf(ctx, u.Username)
+	_, id, _ := strings.Cut(u.ID, "#")
+	account, err := strconv.ParseInt(id, 10, 64)
+	if err != nil {
+		return "", true, fmt.Errorf("%q names no GitHub account", u.ID)
+	}
+	role, _, err := g.roleOf(ctx, account)
 	return role, true, err
 }
 
 // roleOf is the highest role any membership grants, and the entries that granted one.
-func (g *gitHubProvider) roleOf(ctx context.Context, login string) (string, []Grant, error) {
+func (g *gitHubProvider) roleOf(ctx context.Context, account int64) (string, []Grant, error) {
 	read := map[string]string{}
 	membership := func(org, team string) (string, error) {
 		key := org + "/" + team
 		if role, ok := read[key]; ok {
 			return role, nil
 		}
-		role, err := g.app.Role(ctx, org, team, login)
+		role, err := g.app.Role(ctx, org, team, account)
 		read[key] = role
 		return role, err
 	}
-	best, granted := "", []Grant{}
+	granted := []Grant{}
 	for _, gr := range g.grants {
 		role, err := membership(gr.org, gr.team)
 		if err != nil {
@@ -149,9 +166,6 @@ func (g *gitHubProvider) roleOf(ctx context.Context, login string) (string, []Gr
 			continue
 		}
 		granted = append(granted, Grant{By: gr.key, Role: gr.role})
-		if authz.Rank(gr.role) > authz.Rank(best) {
-			best = gr.role
-		}
 	}
-	return best, granted, nil
+	return highest(granted), granted, nil
 }

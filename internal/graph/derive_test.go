@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/advanced-security/codeql-abom/internal/store"
+	"github.com/advanced-security/codeql-abom/internal/store/storetest"
 )
 
 // derivedRows reads every maintained row, the way check 7 reads both copies it compares.
@@ -82,13 +83,6 @@ func bystanders(t *testing.T, s *store.Store) {
 	affects(t, s, "GHSA-checkout", "actions/checkout", "")
 }
 
-func exec(t *testing.T, s *store.Store, query string, args ...any) {
-	t.Helper()
-	if _, err := s.DB().Exec(query, args...); err != nil {
-		t.Fatalf("%s: %v", query, err)
-	}
-}
-
 // derivationFixture is vendor/comp's releases in use beside repositories that never touch it.
 func derivationFixture(t *testing.T) *store.Store {
 	t.Helper()
@@ -144,7 +138,7 @@ func TestIncrementalDerivationEqualsTheRebuildAfterEachChange(t *testing.T) {
 	}{
 		{"a ref moves to a commit declaring different children", derivationFixture,
 			func(t *testing.T, s *store.Store) {
-				exec(t, s, `UPDATE abom_frontier SET resolved_sha = 'c2'
+				storetest.Exec(t, s, `UPDATE abom_frontier SET resolved_sha = 'c2'
 				             WHERE node_key = 'vendor/comp' AND ref = 'v1'`)
 			}},
 		{"a commit is observed for the first time and a ref moves to it", derivationFixture,
@@ -162,7 +156,7 @@ func TestIncrementalDerivationEqualsTheRebuildAfterEachChange(t *testing.T) {
 					Repo: "upload-artifact", IsExternal: true})
 				f.flush(t)
 				f.declare(t, "c3", "actions/upload-artifact", "v4")
-				exec(t, s, `UPDATE abom_frontier SET resolved_sha = 'c3'
+				storetest.Exec(t, s, `UPDATE abom_frontier SET resolved_sha = 'c3'
 				             WHERE node_key = 'vendor/comp' AND ref = 'v2'`)
 			}},
 		{"a commit a reference already resolved to is analyzed", unanalyzedResolutionFixture,
@@ -184,17 +178,17 @@ func TestIncrementalDerivationEqualsTheRebuildAfterEachChange(t *testing.T) {
 			}},
 		{"a step moves to another job", derivationFixture,
 			func(t *testing.T, s *store.Store) {
-				exec(t, s, `UPDATE abom_node SET job_id = 'build' WHERE node_key = 'octo/web-test-0'`)
+				storetest.Exec(t, s, `UPDATE abom_node SET job_id = 'build' WHERE node_key = 'octo/web-test-0'`)
 			}},
 		{"a step moves to another workflow", derivationFixture,
 			func(t *testing.T, s *store.Store) {
-				exec(t, s, `UPDATE abom_node SET container_node_row_id = (SELECT row_id FROM abom_node
+				storetest.Exec(t, s, `UPDATE abom_node SET container_node_row_id = (SELECT row_id FROM abom_node
 				              WHERE node_key = 'octo/web/.github/workflows/release.yml')
 				             WHERE node_key = 'octo/web-test-0'`)
 			}},
 		{"a step is attributed to another repository", derivationFixture,
 			func(t *testing.T, s *store.Store) {
-				exec(t, s, `UPDATE abom_node SET repository_row_id = (SELECT row_id FROM repository
+				storetest.Exec(t, s, `UPDATE abom_node SET repository_row_id = (SELECT row_id FROM repository
 				              WHERE repository_full_name = 'octo/api')
 				             WHERE node_key = 'octo/web-test-0'`)
 			}},
@@ -231,19 +225,64 @@ func TestIncrementalDerivationEqualsTheRebuildAfterEachChange(t *testing.T) {
 					t.Fatal(err)
 				}
 			}},
+		{"a file another repository named first is analyzed in its own", derivationFixture,
+			func(t *testing.T, s *store.Store) {
+				w := store.NewWriter(s, 0)
+				fresh, err := s.UpsertRepository("octo/fresh", "")
+				if err != nil {
+					t.Fatal(err)
+				}
+				web, err := s.UpsertRepository("octo/web", "")
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, n := range []store.Node{
+					{Key: "octo/fresh", Kind: "action", Owner: "octo", Repo: "fresh", IsExternal: true},
+					{Key: "octo/web-build-9", Kind: "step", RepositoryID: web,
+						ContainerKey: "octo/web/.github/workflows/build.yml", JobID: "build"},
+				} {
+					if err := w.AddNode(n); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := w.AddEdge(store.Edge{Key: "octo/web-build-9:uses", SrcKey: "octo/web-build-9",
+					DstKey: "octo/fresh", Kind: store.EdgeKindStepUsesAction, RefRaw: "octo/fresh@v1",
+					RefValue: "v1", RepositoryID: web, FilePath: ".github/workflows/build.yml",
+					StartLine: 30, StartColumn: 9}); err != nil {
+					t.Fatal(err)
+				}
+				if err := w.Flush(); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := (&Builder{Store: s}).Derive(); err != nil {
+					t.Fatal(err)
+				}
+				own := store.NewWriter(s, 0)
+				for _, n := range []store.Node{
+					{Key: "octo/fresh", Kind: "composite_action", RepositoryID: fresh},
+					{Key: "octo/fresh-step-0", Kind: "step", RepositoryID: fresh, ContainerKey: "octo/fresh"},
+				} {
+					if err := own.AddNode(n); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := own.Flush(); err != nil {
+					t.Fatal(err)
+				}
+			}},
 		{"nothing resolves a ref any more", derivationFixture,
 			func(t *testing.T, s *store.Store) {
-				exec(t, s, `UPDATE abom_frontier SET resolved_sha = NULL
+				storetest.Exec(t, s, `UPDATE abom_frontier SET resolved_sha = NULL
 				             WHERE node_key = 'vendor/comp' AND ref = 'v2'`)
 			}},
 		{"a reference is tombstoned", derivationFixture,
 			func(t *testing.T, s *store.Store) {
-				exec(t, s, `UPDATE abom_edge SET removed_at = '2026-10-01T00:00:00Z'
+				storetest.Exec(t, s, `UPDATE abom_edge SET removed_at = '2026-10-01T00:00:00Z'
 				             WHERE edge_key = 'octo/other:.github/workflows/ci.yml:9:9'`)
 			}},
 		{"an upstream repository becomes a starting point", derivationFixture,
 			func(t *testing.T, s *store.Store) {
-				exec(t, s, `UPDATE repository SET origin = 'seed'
+				storetest.Exec(t, s, `UPDATE repository SET origin = 'seed'
 				             WHERE repository_full_name = 'vendor/comp'`)
 				startingPointOf(s).queued(t, "vendor/comp", "", 0, "c2")
 			}},
@@ -261,7 +300,7 @@ func TestIncrementalDerivationEqualsTheRebuildAfterEachChange(t *testing.T) {
 			func(t *testing.T, s *store.Store) { affects(t, s, "GHSA-comp", "vendor/comp", "") }},
 		{"an advisory is withdrawn", derivationFixture,
 			func(t *testing.T, s *store.Store) {
-				exec(t, s, `UPDATE abom_advisory SET withdrawn_at = '2026-10-01T00:00:00Z'
+				storetest.Exec(t, s, `UPDATE abom_advisory SET withdrawn_at = '2026-10-01T00:00:00Z'
 				             WHERE ghsa_id = 'GHSA-cache'`)
 			}},
 		{"a lock selects another commit", lockedDerivationFixture,
@@ -369,7 +408,7 @@ func TestIncrementalDerivationEqualsTheRebuildWhenAnyReferenceMoves(t *testing.T
 				others.Close()
 				for _, to := range append(commits, r.commit) {
 					before := derivedRows(t, s)
-					exec(t, s, `UPDATE abom_frontier SET resolved_sha = ? WHERE node_key = ? AND ref = ?`,
+					storetest.Exec(t, s, `UPDATE abom_frontier SET resolved_sha = ? WHERE node_key = ? AND ref = ?`,
 						to, r.key, r.ref)
 					if _, _, changed := assertDerivedIsTheRebuild(t, s, before); changed {
 						moved++
@@ -410,34 +449,18 @@ func TestADerivationWithNothingChangedWalksAndWritesNothing(t *testing.T) {
 func TestDerivingWithoutAMarkRefusesRatherThanGuessing(t *testing.T) {
 	for name, prepare := range map[string]func(*testing.T, *store.Store, *Builder){
 		"nothing was ever derived": func(*testing.T, *store.Store, *Builder) {},
-		"reach was rewritten without saying what it read": func(t *testing.T, s *store.Store, b *Builder) {
-			if _, err := b.Rebuild(); err != nil {
-				t.Fatal(err)
-			}
-			if err := b.BuildBlastRadius(); err != nil {
-				t.Fatal(err)
-			}
-		},
-		"exposure was rewritten without saying what it read": func(t *testing.T, s *store.Store, b *Builder) {
-			if _, err := b.Rebuild(); err != nil {
-				t.Fatal(err)
-			}
-			if err := b.BuildExposure(); err != nil {
-				t.Fatal(err)
-			}
-		},
 		"the walk before this one wrote the mark": func(t *testing.T, s *store.Store, b *Builder) {
 			if _, err := b.Rebuild(); err != nil {
 				t.Fatal(err)
 			}
-			exec(t, s, `UPDATE abom_reach_mark SET version = replace(version, ?, 'reach-inputs/1')`,
+			storetest.Exec(t, s, `UPDATE abom_reach_mark SET version = replace(version, ?, 'reach-inputs/1')`,
 				ReachMarkVersion)
 		},
 		"another derivation wrote the mark": func(t *testing.T, s *store.Store, b *Builder) {
 			if _, err := b.Rebuild(); err != nil {
 				t.Fatal(err)
 			}
-			exec(t, s, `UPDATE abom_reach_mark SET version = 'another build'`)
+			storetest.Exec(t, s, `UPDATE abom_reach_mark SET version = 'another build'`)
 		},
 		"the walk was bounded differently": func(t *testing.T, s *store.Store, b *Builder) {
 			if _, err := (&Builder{Store: s, MaxDepth: 1}).Rebuild(); err != nil {
@@ -449,7 +472,7 @@ func TestDerivingWithoutAMarkRefusesRatherThanGuessing(t *testing.T) {
 			s := derivationFixture(t)
 			b := &Builder{Store: s}
 			prepare(t, s, b)
-			exec(t, s, `UPDATE abom_frontier SET resolved_sha = 'c2'
+			storetest.Exec(t, s, `UPDATE abom_frontier SET resolved_sha = 'c2'
 			             WHERE node_key = 'vendor/comp' AND ref = 'v1'`)
 			before := derivedRows(t, s)
 

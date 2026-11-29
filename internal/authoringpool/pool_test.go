@@ -5,8 +5,6 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,11 +18,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/advanced-security/codeql-abom/internal/audit"
 	"github.com/advanced-security/codeql-abom/internal/authz"
 	"github.com/advanced-security/codeql-abom/internal/customql"
 	"github.com/advanced-security/codeql-abom/internal/execution"
 	"github.com/advanced-security/codeql-abom/internal/harness"
 	"github.com/advanced-security/codeql-abom/internal/store"
+	"github.com/advanced-security/codeql-abom/internal/waittest"
 )
 
 // workers stand in for the authoring pool's Jobs: each session works until the test says what its
@@ -137,13 +137,12 @@ func (w *workers) next(t *testing.T) int64 {
 	}
 }
 
-func (w *workers) idle(t *testing.T) {
-	t.Helper()
-	select {
-	case s := <-w.began:
-		t.Fatalf("session %d began beyond the limit", s)
-	case <-time.After(100 * time.Millisecond):
-	}
+// launched is how many sessions a worker was launched for. A session's end is recorded only after
+// its worker returns, so once a session reads as ended this count includes it if it was launched.
+func (w *workers) launched() int {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return len(w.tasks)
 }
 
 type bench struct {
@@ -225,23 +224,46 @@ func (b bench) asked(t *testing.T) (request int64, decision string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return request, b.decide(t, request, true)
+	return request, b.decide(t, startRoute, request, true)
 }
 
-func (b bench) decide(t *testing.T, request int64, allow bool) string {
+// decide is the signed decision a press on route, for the request or run id, records.
+func (b bench) decide(t *testing.T, route string, id int64, allow bool) string {
 	t.Helper()
-	ctx := context.Background()
-	point, err := b.store.DecisionPoint(ctx)
+	point, err := b.store.DecisionPoint(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	d, err := point.Decide(ctx, authz.Request{Operation: authz.OpAuthoring, Principal: authz.Local(""),
-		Subject: authz.RouteSubject("POST /api/query-requests/{id}/sessions"), Allow: allow, Reason: "decided",
-		Evidence: map[string]string{"path": fmt.Sprintf("/api/query-requests/%d/sessions", request)}})
+	return decideWith(t, point, route, id, allow)
+}
+
+func decideWith(t *testing.T, point *authz.Point, route string, id int64, allow bool) string {
+	t.Helper()
+	path := strings.Replace(strings.TrimPrefix(route, "POST "), "{id}", fmt.Sprint(id), 1)
+	d, err := point.Decide(context.Background(), authz.Request{Operation: authz.OpAuthoring, Principal: authz.Local(""),
+		Subject: authz.RouteSubject(route), Allow: allow, Reason: "decided",
+		Evidence: authz.RouteEvidence{Route: route, Path: path}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	return d.Digest()
+}
+
+// done closes a request as answered.
+func (b bench) done(t *testing.T, request int64) {
+	t.Helper()
+	requests, err := b.store.QueryRequests()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range requests {
+		if r.RowID == request {
+			r.Status = store.RequestDone
+			if _, err := b.store.SaveQueryRequest(r); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
 }
 
 func (b bench) start(t *testing.T, request int64, decision string) int64 {
@@ -271,22 +293,12 @@ func (b bench) session(t *testing.T, request, session int64) store.AuthoringSess
 // over waits for a session to end, and answers how.
 func (b bench) over(t *testing.T, request, session int64) store.AuthoringSession {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		a := b.session(t, request, session)
-		if a.State != store.SessionRunning && a.State != store.SessionQueued {
-			return a
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("session %d is still %s", session, a.State)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-}
-
-func digest(body []byte) string {
-	sum := sha256.Sum256(body)
-	return hex.EncodeToString(sum[:])
+	var a store.AuthoringSession
+	waittest.Until(t, fmt.Sprintf("session %d to end", session), func() bool {
+		a = b.session(t, request, session)
+		return a.State != store.SessionRunning && a.State != store.SessionQueued
+	})
+	return a
 }
 
 // worked is what a worker does for a session that decided to improve the query, changed query to what
@@ -314,9 +326,9 @@ func (b bench) ended(t *testing.T, session int64, query, state string) left {
 		path, query = "src/Elsewhere.ql", "select 1\n"
 	}
 	l := execution.SessionLanding{Files: map[string][]byte{path: []byte(query)}}
-	c := execution.Changed{Path: path, After: digest([]byte(query))}
+	c := execution.Changed{Path: path, After: audit.Digest([]byte(query))}
 	if path == runnerQuery {
-		c.Before = digest(before)
+		c.Before = audit.Digest(before)
 	}
 	l.Manifest.Changed = []execution.Changed{c}
 	return left{reports: []execution.Reported{report(t, 1, entries)}, landing: &l}
@@ -334,7 +346,9 @@ func TestAtMostTheLimitWorkAtOnceAndTheRestWaitTheirTurn(t *testing.T) {
 	if got := b.workers.next(t); got != sessions[0] {
 		t.Fatalf("session %d began first, not %d", got, sessions[0])
 	}
-	b.workers.idle(t)
+	if n := b.workers.launched(); n != 1 {
+		t.Fatalf("%d sessions began with a limit of one", n)
+	}
 	for i := 1; i < 3; i++ {
 		if a := b.session(t, requests[i], sessions[i]); a.State != store.SessionQueued || a.Ahead != i-1 {
 			t.Errorf("session %d reads %s with %d ahead; want it waiting behind %d", sessions[i], a.State, a.Ahead, i-1)
@@ -393,64 +407,69 @@ func TestASessionWhoseChangesCannotLandEndsFailedWithItsReportKept(t *testing.T)
 }
 
 // A waiting session is checked again as it begins: it begins only on a request still open, asked for
-// by a decision that verifies and allowed a session on that request. One that fails either never
-// works, and ends saying why.
+// by a decision that verifies and allowed a session on that request, or a draft on that run. One that
+// fails either never works, and ends saying why.
 func TestAWaitingSessionIsCheckedAgainAsItBegins(t *testing.T) {
 	for name, tc := range map[string]struct {
-		decision func(b bench, t *testing.T, request int64) string
+		draft    bool
+		decision func(b bench, t *testing.T, id int64) string
 		close    bool
 		state    string
 		why      string
 	}{
 		"its request was closed": {decision: func(b bench, t *testing.T, request int64) string {
-			return b.decide(t, request, true)
+			return b.decide(t, startRoute, request, true)
 		}, close: true, state: store.SessionStopped, why: "done"},
 		"no decision asked for it": {decision: func(bench, *testing.T, int64) string { return "" },
 			state: store.SessionFailed, why: "decision"},
 		"its decision refused it": {decision: func(b bench, t *testing.T, request int64) string {
-			return b.decide(t, request, false)
+			return b.decide(t, startRoute, request, false)
 		}, state: store.SessionFailed, why: "decision"},
 		"its decision was for another request": {decision: func(b bench, t *testing.T, request int64) string {
-			return b.decide(t, request+100, true)
+			return b.decide(t, startRoute, request+100, true)
+		}, state: store.SessionFailed, why: "another request"},
+		"its decision stopped a session rather than starting one": {decision: func(b bench, t *testing.T, request int64) string {
+			return b.decide(t, startRoute+"/stop", request, true)
 		}, state: store.SessionFailed, why: "another request"},
 		"its decision was signed by a key nobody trusts": {decision: func(b bench, t *testing.T, request int64) string {
 			signer, err := authz.OpenLocal(t.TempDir(), time.Now().Add(-time.Minute))
 			if err != nil {
 				t.Fatal(err)
 			}
-			forger := &authz.Point{Signer: signer, Ledger: b.store}
-			d, err := forger.Decide(context.Background(), authz.Request{Operation: authz.OpAuthoring,
-				Principal: authz.Local(""), Subject: authz.RouteSubject("POST /api/query-requests/{id}/sessions"),
-				Allow: true, Evidence: map[string]string{"path": fmt.Sprintf("/api/query-requests/%d/sessions", request)}})
-			if err != nil {
-				t.Fatal(err)
-			}
-			return d.Digest()
+			return decideWith(t, &authz.Point{Signer: signer, Ledger: b.store}, startRoute, request, true)
 		}, state: store.SessionFailed, why: "does not verify"},
+		"its draft was decided for another run": {draft: true, decision: func(b bench, t *testing.T, run int64) string {
+			other, _, _ := b.drafted(t)
+			return b.decide(t, draftRoute, other, true)
+		}, state: store.SessionFailed, why: "another run"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			b := newBench(t, 1)
 			first, decision := b.asked(t)
 			working := b.start(t, first, decision)
 			b.workers.next(t)
-			request, _ := b.asked(t)
-			waiting := b.start(t, request, tc.decision(b, t, request))
-			if tc.close {
-				requests, _ := b.store.QueryRequests()
-				for _, r := range requests {
-					if r.RowID == request {
-						r.Status = store.RequestDone
-						if _, err := b.store.SaveQueryRequest(r); err != nil {
-							t.Fatal(err)
-						}
-					}
+			var ended func() (string, string)
+			if tc.draft {
+				run, _, _ := b.drafted(t)
+				if _, err := b.pool.Draft(run, "acme/self-hosted-runner", picked, "operator", tc.decision(b, t, run)); err != nil {
+					t.Fatal(err)
 				}
+				ended = func() (string, string) { d := b.overDraft(t, run); return d.State, d.Detail }
+			} else {
+				request, _ := b.asked(t)
+				waiting := b.start(t, request, tc.decision(b, t, request))
+				if tc.close {
+					b.done(t, request)
+				}
+				ended = func() (string, string) { a := b.over(t, request, waiting); return a.State, a.Detail }
 			}
 			b.workers.leave(working, b.worked(t, working, queryText("acme/self-hosted-runner")+"// 1\n"))
-			if a := b.over(t, request, waiting); a.State != tc.state || !strings.Contains(a.Detail, tc.why) {
-				t.Errorf("the waiting session ended %s (%q); want %s naming %q", a.State, a.Detail, tc.state, tc.why)
+			if state, detail := ended(); state != tc.state || !strings.Contains(detail, tc.why) {
+				t.Errorf("the waiting session ended %s (%q); want %s naming %q", state, detail, tc.state, tc.why)
 			}
-			b.workers.idle(t)
+			if n := b.workers.launched(); n != 1 {
+				t.Errorf("%d sessions were launched; want only the one working", n)
+			}
 		})
 	}
 }
@@ -551,10 +570,7 @@ func TestASessionsTokenIsRevokedOnceItsWorkerIsDone(t *testing.T) {
 			}
 			end(b, session)
 			b.over(t, request, session)
-			deadline := time.Now().Add(10 * time.Second)
-			for len(b.revoked.list()) == 0 && time.Now().Before(deadline) {
-				time.Sleep(10 * time.Millisecond)
-			}
+			waittest.Until(t, "the session's token to be revoked", func() bool { return len(b.revoked.list()) > 0 })
 			if got := b.revoked.list(); !slices.Equal(got, []string{"ghs_session"}) {
 				t.Errorf("revoked %v once the session %s; want its one token", got, name)
 			}
@@ -571,13 +587,10 @@ func TestTheCallsUnderWayAreTheOnesTheWorkerLastReported(t *testing.T) {
 	flight := harness.Flight{Tool: "ql-mcp-codeql_test_run", Subject: "test/SelfHostedRunner", Step: "tests",
 		Since: time.Date(2026, 11, 26, 12, 0, 0, 0, time.UTC)}
 	b.workers.leave(session, left{more: true, reports: []execution.Reported{report(t, 1, nil, flight)}})
-	deadline := time.Now().Add(10 * time.Second)
-	for got := b.pool.InFlight(request); len(got) != 1 || got[0] != flight; got = b.pool.InFlight(request) {
-		if time.Now().After(deadline) {
-			t.Fatalf("the calls under way read %+v", got)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	waittest.Until(t, "the reported call to be under way", func() bool {
+		got := b.pool.InFlight(request)
+		return len(got) == 1 && got[0] == flight
+	})
 	b.workers.leave(session, b.worked(t, session, queryText("acme/self-hosted-runner")+"// 1\n"))
 	b.over(t, request, session)
 	if got := b.pool.InFlight(request); len(got) != 0 {
@@ -690,13 +703,7 @@ func TestARestartKeepsWhatWorkersReportedBeforeTheyAreInterrupted(t *testing.T) 
 		b.workers.leave(s, left{more: true, reports: []execution.Reported{report(t, 1, event(s, "view"))}})
 	}
 	for i, s := range sessions {
-		deadline := time.Now().Add(10 * time.Second)
-		for b.session(t, requests[i], s).Events != 1 {
-			if time.Now().After(deadline) {
-				t.Fatal("the first reports were not kept")
-			}
-			time.Sleep(10 * time.Millisecond)
-		}
+		waittest.Until(t, "the first reports to be kept", func() bool { return b.session(t, requests[i], s).Events == 1 })
 	}
 	unread := report(t, 3, event(sessions[1], "edit"))
 	unread.Prev = "elsewhere"
@@ -740,23 +747,7 @@ func (b bench) drafted(t *testing.T) (run int64, databases map[string]string, de
 	if err != nil {
 		t.Fatal(err)
 	}
-	return run, databases, b.decideDraft(t, run)
-}
-
-func (b bench) decideDraft(t *testing.T, run int64) string {
-	t.Helper()
-	ctx := context.Background()
-	point, err := b.store.DecisionPoint(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	d, err := point.Decide(ctx, authz.Request{Operation: authz.OpAuthoring, Principal: authz.Local(""),
-		Subject: authz.RouteSubject("POST /api/runs/{id}/drafts"), Allow: true, Reason: "decided",
-		Evidence: map[string]string{"path": fmt.Sprintf("/api/runs/%d/drafts", run)}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return d.Digest()
+	return run, databases, b.decide(t, draftRoute, run, true)
 }
 
 var picked = []harness.Picked{
@@ -777,17 +768,12 @@ func (b bench) draft(t *testing.T, run int64) store.DraftSession {
 // overDraft waits for the draft on run to end, and answers how.
 func (b bench) overDraft(t *testing.T, run int64) store.DraftSession {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		d := b.draft(t, run)
-		if d.State != store.SessionQueued && d.State != store.SessionRunning {
-			return d
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the draft on run %d is still %s", run, d.State)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	var d store.DraftSession
+	waittest.Until(t, fmt.Sprintf("the draft on run %d to end", run), func() bool {
+		d = b.draft(t, run)
+		return d.State != store.SessionQueued && d.State != store.SessionRunning
+	})
+	return d
 }
 
 // A draft waits its turn with the sessions on requests, and its worker is handed what the draft tools
@@ -876,7 +862,9 @@ func TestADraftWhoseDatabaseWentWhileItWaitedEndsStopped(t *testing.T) {
 	if d := b.overDraft(t, run); d.State != store.SessionStopped || !strings.Contains(d.Detail, "gone") {
 		t.Errorf("the draft ended %s (%q)", d.State, d.Detail)
 	}
-	b.workers.idle(t)
+	if n := b.workers.launched(); n != 1 {
+		t.Errorf("%d workers were launched; want none for the draft", n-1)
+	}
 }
 
 // A draft changes no file, so one whose worker says it changed one lands nothing and fails.
@@ -930,16 +918,20 @@ func TestADraftIsStoppedWaitingOrWorking(t *testing.T) {
 	}
 }
 
-// A draft begins only on the decision that asked for it on its own run.
-func TestADraftDecidedForAnotherRunDoesNotBegin(t *testing.T) {
+// What a session's tests left belongs beside the test it was bound to. Left anywhere else, nothing
+// the session changed lands, not even its query, so the pack never holds half a session.
+func TestASessionWhoseTestsLeftSomethingElsewhereLandsNothing(t *testing.T) {
 	b := newBench(t, 1)
-	run, _, _ := b.drafted(t)
-	other, _, _ := b.drafted(t)
-	if _, err := b.pool.Draft(run, "acme/self-hosted-runner", picked, "operator", b.decideDraft(t, other)); err != nil {
-		t.Fatal(err)
+	request, decision := b.asked(t)
+	session := b.start(t, request, decision)
+	b.workers.next(t)
+	l := b.worked(t, session, queryText("acme/self-hosted-runner")+"// improved\n")
+	l.landing.Actuals = map[string][]byte{"test/Elsewhere/Elsewhere.actual": []byte("| 1 |\n")}
+	b.workers.leave(session, l)
+	if a := b.over(t, request, session); a.State != store.SessionFailed || !strings.Contains(a.Detail, "Elsewhere") {
+		t.Errorf("the session ended %s (%q); want failed naming what was left elsewhere", a.State, a.Detail)
 	}
-	if d := b.overDraft(t, run); d.State != store.SessionFailed || !strings.Contains(d.Detail, "another run") {
-		t.Errorf("a draft decided for another run ended %s (%q)", d.State, d.Detail)
+	if body, _ := os.ReadFile(filepath.Join(b.pack, filepath.FromSlash(runnerQuery))); string(body) != queryText("acme/self-hosted-runner") {
+		t.Error("the session's query landed although what its tests left was refused")
 	}
-	b.workers.idle(t)
 }

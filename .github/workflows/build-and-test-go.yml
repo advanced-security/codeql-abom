@@ -14,25 +14,37 @@ on:
       # Fixtures are test input. Without them a regenerated fixture changes what every test
       # asserts and nothing re-runs to say so.
       - '**/testdata/**'
+      # The checks job lints every workflow and the actions they use, and holds every pin the
+      # Dockerfile, the agent's image, the query repository's template and the kind cluster name.
       - 'scripts/**'
-      - '.github/workflows/build-and-test-go.yml'
-      - '.github/workflows/test-go.yml'
+      - '.github/actionlint.yaml'
+      - '.github/actions/**'
+      - '.github/workflows/**'
       - 'go.mod'
       - 'go.sum'
       - 'Makefile'
+      - 'docs/demo.md'
+      - 'infra/docker/**'
       - 'infra/k8s/**'
+      - 'infra/qlaas-repo-template/**'
+      - 'infra/tests/kind/**'
   push:
     branches: ['main']
     paths:
       - '**/*.go'
       - '**/testdata/**'
       - 'scripts/**'
-      - '.github/workflows/build-and-test-go.yml'
-      - '.github/workflows/test-go.yml'
+      - '.github/actionlint.yaml'
+      - '.github/actions/**'
+      - '.github/workflows/**'
       - 'go.mod'
       - 'go.sum'
       - 'Makefile'
+      - 'docs/demo.md'
+      - 'infra/docker/**'
       - 'infra/k8s/**'
+      - 'infra/qlaas-repo-template/**'
+      - 'infra/tests/kind/**'
 
 permissions:
   contents: read
@@ -50,7 +62,7 @@ jobs:
     with:
       # check-corrupt first, because a duplicated package clause reads as a syntax error
       # everywhere else and sends the reader looking in the wrong place.
-      targets: check-corrupt fmt vet script-test build chart
+      targets: check-corrupt fmt vet script-test build chart workflows shellcheck check-versions check-release-version
       cache: true
 
   sqlite:
@@ -92,7 +104,7 @@ jobs:
           {
             echo "## Go"
             echo ""
-            echo "- Checks (corrupted writes, gofmt, vet, scripts, build): $CHECKS"
+            echo "- Checks (corrupted writes, gofmt, vet, scripts, build, chart, workflows, shellcheck, versions): $CHECKS"
             echo "- \`go test ./... -race\` with the store on SQLite: $SQLITE"
             echo "- Replica routing on a PostgreSQL physical standby, and the store suite on PostgreSQL: $POSTGRES"
           } >> "$GITHUB_STEP_SUMMARY"

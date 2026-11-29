@@ -13,7 +13,7 @@ import (
 // The catalog is written in one package and the routes are registered in another, so nothing but
 // this connects them.
 func TestEveryValuesEndpointTheCatalogNamesIsServed(t *testing.T) {
-	mux := (&Server{}).routes()
+	mux := (&Server{}).routing().mux
 
 	for _, term := range viewspec.Catalog() {
 		if term.ValuesFrom == "" {

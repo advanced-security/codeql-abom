@@ -83,7 +83,7 @@ func TestDependentsAreCountedAtEveryLevelAtTheCommitEachStepRuns(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.flush(t)
-	if err := (&Builder{Store: f.s}).BuildBlastRadius(); err != nil {
+	if _, err := (&Builder{Store: f.s}).Rebuild(); err != nil {
 		t.Fatal(err)
 	}
 

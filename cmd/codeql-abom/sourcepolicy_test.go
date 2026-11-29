@@ -12,7 +12,6 @@ import (
 
 	"github.com/advanced-security/codeql-abom/internal/catalog"
 	"github.com/advanced-security/codeql-abom/internal/expand"
-	"github.com/advanced-security/codeql-abom/internal/frontier"
 	"github.com/advanced-security/codeql-abom/internal/sourcepolicy"
 	"github.com/advanced-security/codeql-abom/internal/store"
 	"github.com/advanced-security/codeql-abom/internal/supervisor"
@@ -70,7 +69,7 @@ func TestRemoteContentCannotBypassPrivateSourceOwnership(t *testing.T) {
 
 func TestExpansionRefusesDisabledPrivateSourcesBeforeInvokingGit(t *testing.T) {
 	s := openStore(t)
-	if err := s.SetOwnedScope([]store.DeclaredAccount{
+	if err := s.DeclareOwnedScope(context.Background(), []store.DeclaredAccount{
 		{Owner: "acme", Kind: store.AccountOrganization, Enabled: true},
 	}, store.DeclaredByCLI); err != nil {
 		t.Fatal(err)
@@ -106,7 +105,7 @@ func TestExpansionRefusesDisabledPrivateSourcesBeforeInvokingGit(t *testing.T) {
 
 func TestSecurityEventsRefreshSourcePolicyEvenWithDatabaseReuseDisabled(t *testing.T) {
 	s := openStore(t)
-	if err := s.SetOwnedScope([]store.DeclaredAccount{
+	if err := s.DeclareOwnedScope(context.Background(), []store.DeclaredAccount{
 		{Owner: "acme", Kind: store.AccountOrganization, Enabled: true},
 	}, store.DeclaredByCLI); err != nil {
 		t.Fatal(err)
@@ -114,9 +113,9 @@ func TestSecurityEventsRefreshSourcePolicyEvenWithDatabaseReuseDisabled(t *testi
 	if _, err := s.InsertOwnedRepository("acme/repo"); err != nil {
 		t.Fatal(err)
 	}
-	q := &frontier.Queue{Store: s}
-	key := frontier.Key{NodeKey: "acme/repo"}
-	if _, err := q.Enqueue([]frontier.Item{{NodeKey: key.NodeKey, Owner: "acme", Repo: "repo"}}); err != nil {
+	q := s.Frontier(store.FrontierOptions{})
+	key := store.Key{NodeKey: "acme/repo"}
+	if _, err := q.Enqueue([]store.Item{{NodeKey: key.NodeKey, Owner: "acme", Repo: "repo"}}); err != nil {
 		t.Fatal(err)
 	}
 	enabled := false
@@ -152,7 +151,7 @@ func TestSecurityEventsRefreshSourcePolicyEvenWithDatabaseReuseDisabled(t *testi
 		t.Fatal(err)
 	}
 	stats, err := q.Stats()
-	if err != nil || stats[frontier.StatusPending] != 1 {
+	if err != nil || stats[store.StatusPending] != 1 {
 		t.Fatalf("queue after configuration changed: %v, %v", stats, err)
 	}
 }

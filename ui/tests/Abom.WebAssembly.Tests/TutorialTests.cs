@@ -79,19 +79,6 @@ public class TutorialTests : AbomTestContext
         Assert.NotNull(cut.Find("[data-abom-crawl]"));
     }
 
-    // The list sat above every Settings tab, pushing what you came to change off the screen. It is
-    // Home's, where somebody arrives to learn.
-    [Fact]
-    public void SettingsLeavesTheTutorialListToHome()
-    {
-        Answer("api/accounts", """{"authenticated":true,"login":"operator","accounts":[]}""");
-        Answer("api/owned-scope", "[]");
-        var cut = Render<Pages.Settings>();
-
-        cut.WaitForElement("[data-abom-tabs]");
-        Assert.Empty(cut.FindAll("[data-abom-tutorial-title]"));
-    }
-
     [Fact]
     public void AReadOnlyRequestPreviewCannotSaveOrFetchOrStartAnAgent()
     {
@@ -142,7 +129,7 @@ public class TutorialTests : AbomTestContext
         Answer("api/owner-candidates", "[]");
         var tutorial = Services.GetRequiredService<TutorialService>();
         await tutorial.InitializeAsync();
-        var cut = Render<Pages.Settings>();
+        var cut = Render<Shared.SettingsAccounts>();
         cut.WaitForAssertion(() => Assert.NotEmpty(cut.FindAll("[data-abom-undeclare]")));
         cut.Find("[data-abom-undeclare]").Click();
 

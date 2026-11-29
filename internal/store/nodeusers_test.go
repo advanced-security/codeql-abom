@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"testing"
 )
 
@@ -114,10 +115,10 @@ func TestOwnershipIsUnansweredUntilAnAccountIsVerified(t *testing.T) {
 
 func TestADeclaredAccountMarksItsOwnRepositories(t *testing.T) {
 	s := subgraphFixture(t)
-	if err := s.SetOwnedScope([]DeclaredAccount{
+	if err := s.DeclareOwnedScope(context.Background(), []DeclaredAccount{
 		{Owner: "octo-org", Kind: AccountOrganization, Enabled: true},
 	}, DeclaredByCLI); err != nil {
-		t.Fatalf("SetOwnedScope: %v", err)
+		t.Fatalf("DeclareOwnedScope: %v", err)
 	}
 
 	users, err := s.NodeUsersOf("actions/checkout", "v4")

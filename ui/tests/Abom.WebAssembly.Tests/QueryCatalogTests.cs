@@ -25,19 +25,9 @@ public class QueryCatalogTests : AbomTestContext
         ],"stages":["dev","test","extended-test","review","deploy"]}
         """;
 
-    private const string SignedIn = """
-        {"authenticated":true,"login":"operator","host":"github.com","accounts":[],"canSeeAllOrganizations":true}
-        """;
-
-    private const string SignedOut = """
-        {"authenticated":false,"login":"","host":"","accounts":[],"canSeeAllOrganizations":false}
-        """;
-
-    private IRenderedComponent<CodeQL> Render(string catalog, string identity = SignedIn,
-        string address = "/codeql?tab=catalog")
+    private IRenderedComponent<CodeQL> Render(string catalog, string address = "/codeql?tab=catalog")
     {
         Answer("api/queries", catalog);
-        Answer("api/accounts", identity);
         Fallback("api/runs", """{"runs":[]}""");
         Services.GetService<Bunit.TestDoubles.BunitNavigationManager>()!.NavigateTo(address);
         var page = base.Render<CodeQL>();
@@ -71,8 +61,8 @@ public class QueryCatalogTests : AbomTestContext
 
         dialogs.WaitForAssertion(() => Assert.NotNull(dialogs.Find("[data-abom-components='acme/a']")));
 
-        // It closes from its title bar, which is what a person reaches for, not only from Esc.
-        dialogs.Find(".mud-dialog-title .mud-button-close").Click();
+        // It closes from its title bar, not only from Esc.
+        dialogs.Find("button[aria-label='Close']").Click();
         dialogs.WaitForAssertion(() => Assert.Empty(dialogs.FindAll(".mud-dialog")));
     }
 
@@ -181,25 +171,25 @@ public class QueryCatalogTests : AbomTestContext
         Assert.Contains("discovery", empty.TextContent, StringComparison.OrdinalIgnoreCase);
     }
 
-    /// <summary>
-    /// Advancement is an act somebody signs. With no identity the page says why it cannot be
-    /// signed instead of offering a control that would record a stage against nobody.
-    /// </summary>
+    // Advancement records who did it; the server knows who that is, and refuses with where to say so when it does not.
     [Fact]
-    public void WithNoIdentityThePageSaysWhyItCannotAdvance()
+    public void AnAdvanceTheServerCannotAttributeIsRefusedWithWhereToSayWhoYouAre()
     {
-        var page = Render(TwoVersions, SignedOut);
-
-        Assert.NotNull(page.Find("[data-abom-queries-unsigned]"));
-    }
-
-    /// <summary>With an identity, nothing warns and the control is offered.</summary>
-    [Fact]
-    public void WithAnIdentityAdvancingIsOffered()
-    {
+        RespondWrite("api/queries/stage", System.Net.HttpStatusCode.Forbidden,
+            """{"status":403,"code":"identity-required","detail":"ABOM does not know who you are, so it cannot record who advanced this."}""");
+        var popover = base.Render<MudBlazor.MudPopoverProvider>();
         var page = Render(TwoVersions);
 
-        Assert.Empty(page.FindAll("[data-abom-queries-unsigned]"));
+        page.FindAll("[data-abom-query-advance]")
+            .Single(m => m.Closest("tr")!.TextContent.Contains("actions/unpinned-tag"))
+            .QuerySelector("button")!.Click();
+        popover.WaitForElement("[data-abom-stage-item='deploy']").Click();
+
+        var refusal = page.WaitForElement("[data-abom-queries-refusal]");
+        Assert.Equal("identity-required", refusal.GetAttribute("data-abom-alert"));
+        Assert.Equal("/settings?tab=accounts", refusal.QuerySelector("[data-abom-alert-next]")?.GetAttribute("href"));
+        var sent = Assert.Single(Sent, r => r.Method == "POST" && r.Url.EndsWith("api/queries/stage"));
+        Assert.DoesNotContain("\"by\"", sent.Body);
     }
 
     /// <summary>

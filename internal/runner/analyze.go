@@ -5,7 +5,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 )
@@ -37,7 +36,8 @@ func (r *Runner) AnalyzeQueries(
 		return fmt.Errorf("creating output directory: %w", err)
 	}
 
-	args := append([]string{"database", "analyze", dbPath}, targets...)
+	args := []string{"database", "analyze", dbPath}
+	args = append(args, targets...)
 	args = append(args, localPackArgs()...)
 	args = append(args,
 		"--format=sarif-latest",
@@ -49,12 +49,7 @@ func (r *Runner) AnalyzeQueries(
 		"--download",
 		"--no-sarif-add-file-contents",
 	)
-	if r.Threads > 0 {
-		args = append(args, fmt.Sprintf("--threads=%d", r.Threads))
-	}
-	if r.RAMMB > 0 {
-		args = append(args, fmt.Sprintf("--ram=%d", r.RAMMB))
-	}
+	args = append(args, r.limits()...)
 	if r.ThreatModel != "" {
 		args = append(args, "--threat-model="+r.ThreatModel)
 	}
@@ -65,7 +60,7 @@ func (r *Runner) AnalyzeQueries(
 	}
 	defer release()
 
-	cmd := exec.CommandContext(ctx, r.codeql(), args...)
+	cmd := r.command(ctx, args...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 

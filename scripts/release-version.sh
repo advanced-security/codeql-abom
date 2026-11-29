@@ -22,7 +22,7 @@ usage() {
 	exit 2
 }
 
-mode=set
+mode="set"
 case "${1:-}" in
 --check | --name)
 	mode=${1#--}

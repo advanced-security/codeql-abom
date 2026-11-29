@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+	"sync"
 
 	_ "github.com/mattn/go-sqlite3"
 )
@@ -25,6 +26,14 @@ type Store struct {
 	// snapshot views.
 	decisions *decisionKeys
 	borrowed  bool
+	// world is the simulated world this process names, which migrating an unmarked database marks.
+	world string
+	// renewal is the PostgreSQL connection the coordinator's lease is renewed on, opened when first
+	// renewed.
+	renewal   *sql.DB
+	renewalMu sync.Mutex
+	// closure is what this process last wrote of the closure its queue claims inside.
+	closure *closureMirror
 }
 
 // Options tunes how the database is opened.
@@ -41,9 +50,17 @@ type Options struct {
 	// Demo admits a database marked as Demo practice data, which every other open refuses.
 	Demo bool
 
+	// World is the simulated world this process reads; empty is $ABOM_SIMULATED_WORLD. A database
+	// marked with a world opens only for the process naming it.
+	World string
+
 	// AuthzDir holds the key decisions are signed with and the bundle that verifies them. Empty is
 	// DefaultAuthzDir: beside a SQLite file, and none for PostgreSQL, which then declares nothing.
 	AuthzDir string
+
+	// Measured names the store in what this process serves about itself, such as how long work
+	// waited for its connection. Empty serves nothing, as for every store but a server's own.
+	Measured string
 }
 
 // DefaultCacheSizeKB gives SQLite a 256 MiB page cache, which keeps the b-tree interior pages
@@ -53,7 +70,7 @@ const DefaultCacheSizeKB = 256 * 1024
 // Open opens SQLite directly for backend-specific tests; production uses OpenBackend.
 func Open(path string, opts Options) (*Store, error) {
 	keys := &decisionKeys{dir: cmp.Or(opts.AuthzDir, DefaultAuthzDir(path))}
-	dsn := path + "?_busy_timeout=30000&_foreign_keys=on&_txlock=immediate"
+	dsn := sqliteDSN(path)
 	if opts.ReadOnly {
 		if !strings.HasPrefix(path, "file:") {
 			path = (&url.URL{Scheme: "file", Path: path, OmitHost: true}).String()
@@ -73,7 +90,8 @@ func Open(path string, opts Options) (*Store, error) {
 	// feeding this store, not in competing writers.
 	db.SetMaxOpenConns(1)
 
-	s := &Store{db: &database{DB: db, readOnly: opts.ReadOnly}, bulkMode: opts.BulkLoad, dsn: path, decisions: keys}
+	s := &Store{db: &database{raw: db, readOnly: opts.ReadOnly}, bulkMode: opts.BulkLoad, dsn: path, decisions: keys,
+		closure: newClosureMirror()}
 	if opts.ReadOnly {
 		if err := db.Ping(); err != nil {
 			_ = db.Close()
@@ -87,7 +105,16 @@ func Open(path string, opts Options) (*Store, error) {
 		_ = db.Close()
 		return nil, err
 	}
+	if err := s.refuseWorld(opts); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
 	return s, nil
+}
+
+// sqliteDSN is what a writable store opens the database at path with.
+func sqliteDSN(path string) string {
+	return path + "?_busy_timeout=30000&_foreign_keys=on&_txlock=immediate"
 }
 
 func (s *Store) applyPragmas(opts Options) error {
@@ -160,13 +187,25 @@ var createTables = []struct {
 	{"the code scanning setup tables", setupDDL},
 	{"the default setup write tables", setupWriteDDL},
 	{"the coordinator lease and receipt tables", coordinationDDL},
+	{"the kept document table", keptObjectDDL},
+	{"the queue's closure", queueClosureDDL},
+	{"who wrote the queue's closure", queueClosureWriterDDL},
 	{"the signed-in session table", sessionDDL},
 	{"the demo dataset marker", demoDatasetDDL},
+	{"the simulated world marker", simulatedWorldDDL},
 }
 
-// Migrate creates all tables and adds any columns introduced since the database was created.
-// It is safe to call on an existing database.
+// Migrate creates all tables and adds any columns introduced since the database was created, and
+// marks the database with the simulated world its process names. It is safe to call on an existing
+// database.
 func (s *Store) Migrate() error {
+	if err := s.migrate(); err != nil {
+		return err
+	}
+	return s.markNamed()
+}
+
+func (s *Store) migrate() error {
 	if s.db.readOnly {
 		return fmt.Errorf("migrations are unavailable on a read-only backend")
 	}
@@ -256,17 +295,11 @@ func (s *Store) finishMigration() error {
 	if err := s.upgradeSavedViews(); err != nil {
 		return err
 	}
-	// Every ownership read asks the log for a declaration's decision by digest.
-	if _, err := s.db.Exec(authzLogIndexDDL); err != nil {
-		return fmt.Errorf("indexing the authorization log: %w", err)
-	}
 	// The one index a read-only server cannot wait for CreateIndexes to build.
 	if _, err := s.db.Exec(queryRunIndexDDL); err != nil {
 		return fmt.Errorf("indexing run identity: %w", err)
 	}
-	// The observation table's other reader asks by attribute name, which the fact key cannot
-	// serve. Here rather than in indexDDL because that only runs after a bulk load, so an index
-	// added there never reaches a database that already exists.
+	// The observation table's other reader asks by attribute name, which the fact key cannot serve.
 	if _, err := s.db.Exec(observationIndexDDL); err != nil {
 		return fmt.Errorf("indexing observations by name: %w", err)
 	}
@@ -278,18 +311,11 @@ func (s *Store) finishMigration() error {
 	if _, err := s.db.Exec(requestSlugIndexDDL); err != nil {
 		return fmt.Errorf("indexing request slugs: %w", err)
 	}
-	// And the rest of them, for the same reason, once there is no bulk load to slow down.
-	// `CreateIndexes` is called by the seed build alone, so every other database — one being
-	// served, expanded or read by the CLI — otherwise carries only the indexes it was built with.
-	// Rebuilding an index that exists costs a catalog lookup.
+	// Every other index, unless a bulk load defers them; rebuilding one that exists costs a lookup.
 	if !s.bulkMode {
 		if err := s.CreateIndexes(); err != nil {
 			return err
 		}
-	}
-	// Before the views: the honored scope reads it.
-	if err := s.indexLoggedDecisions(); err != nil {
-		return err
 	}
 	// After the columns, which the views select on.
 	if err := s.createViews(); err != nil {
@@ -387,38 +413,13 @@ func (s *Store) addColumns(keep func(table string) bool) error {
 	return nil
 }
 
-func (s *Store) hasColumn(table, column string) (bool, error) {
-	if s.db.postgres {
-		var exists bool
-		err := s.db.QueryRow(`SELECT EXISTS (SELECT 1 FROM information_schema.columns
-			WHERE table_schema = current_schema() AND table_name = ? AND column_name = ?)`,
-			table, column).Scan(&exists)
-		return exists, err
-	}
-	rows, err := s.db.Query(fmt.Sprintf("PRAGMA table_info(%s)", table))
-	if err != nil {
-		return false, fmt.Errorf("inspecting %s: %w", table, err)
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var cid int
-		var name, colType string
-		var notNull, pk int
-		var dflt sql.NullString
-		if err := rows.Scan(&cid, &name, &colType, &notNull, &dflt, &pk); err != nil {
-			return false, err
-		}
-		if name == column {
-			return true, nil
-		}
-	}
-	return false, rows.Err()
-}
-
 // CreateIndexes builds every index. Call once after bulk loading has finished.
 func (s *Store) CreateIndexes() error {
 	if _, err := s.db.Exec(indexDDL); err != nil {
 		return fmt.Errorf("creating indexes: %w", err)
+	}
+	if err := s.indexClaimOrder(); err != nil {
+		return fmt.Errorf("indexing the claim order: %w", err)
 	}
 	return nil
 }
@@ -433,7 +434,7 @@ func (s *Store) Optimize() error {
 		}
 		// PostgreSQL VACUUM cannot run in a transaction; it publishes no graph mutation.
 		for _, stmt := range []string{"ANALYZE", "VACUUM"} {
-			if _, err := s.db.DB.Exec(stmt); err != nil {
+			if _, err := s.db.raw.Exec(stmt); err != nil {
 				return fmt.Errorf("running %s: %w", stmt, err)
 			}
 		}
@@ -454,12 +455,18 @@ func (s *Store) Close() error {
 		return nil
 	}
 	if s.db.postgres || s.db.readOnly {
-		return s.db.Close()
+		s.renewalMu.Lock()
+		renewal := s.renewal
+		s.renewalMu.Unlock()
+		if renewal != nil {
+			_ = renewal.Close()
+		}
+		return s.db.raw.Close()
 	}
 	if _, err := s.db.Exec("PRAGMA wal_checkpoint(TRUNCATE)"); err != nil {
 		// The checkpoint failure is the one worth reporting; closing is best effort after it.
-		_ = s.db.Close()
+		_ = s.db.raw.Close()
 		return fmt.Errorf("checkpointing wal: %w", err)
 	}
-	return s.db.Close()
+	return s.db.raw.Close()
 }

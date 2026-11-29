@@ -211,7 +211,7 @@ func Summarize(repository string, at time.Time, analyses []catalog.Analysis) sto
 func (r Reader) ReadConfigurations(ctx context.Context, account string) error {
 	at := r.now()
 	configs, err := r.Catalog.SecurityConfigurations(ctx, account)
-	if errors.Is(err, catalog.ErrNoDatabase) {
+	if errors.Is(err, ghapp.ErrNotFound) {
 		// Only an organization offers configurations; a person's account answers 404 and has none.
 		return r.Store.ReplaceSecurityConfigurations(account, at, nil, nil)
 	}
@@ -260,7 +260,7 @@ func Refusal(err error) (string, bool) {
 	if errors.Is(err, ghapp.ErrNotInstalled) {
 		return err.Error(), true
 	}
-	var status *catalog.StatusError
+	var status *ghapp.StatusError
 	if errors.As(err, &status) && (status.Code == http.StatusForbidden || status.Code == http.StatusNotFound) {
 		if status.Message != "" {
 			return status.Message, true

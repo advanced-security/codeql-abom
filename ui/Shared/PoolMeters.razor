@@ -146,6 +146,7 @@ else
                 }
             </tbody>
         </MudSimpleTable>
+        <AbomAlert Problem="@_refusal" Class="mt-2" data-abom-pools-refusal />
         @if (_outcome is { Length: > 0 } outcome)
         {
             <MudText Typo="Typo.body2" Class="@(_refused ? "mt-2 abom-unconfirmed" : "mt-2")" data-abom-pools-outcome>@outcome</MudText>
@@ -157,6 +158,7 @@ else
     private PoolsReport? _report;
     private string? _error;
     private string? _outcome;
+    private ApiProblem? _refusal;
     private bool _refused;
     private bool _busy;
     private readonly Dictionary<string, string?> _rates = [];
@@ -208,10 +210,10 @@ else
         _busy = true;
         try
         {
-            var (report, refusal) = await Api.SetPoolRateAsync(p.Pool, p.Unit, perHour, burst);
+            (var report, _refusal) = await Api.SetPoolRateAsync(p.Pool, p.Unit, perHour, burst);
             if (report is null)
             {
-                (_outcome, _refused) = ($"Nothing was saved: {refusal}", true);
+                _outcome = null;
                 return;
             }
             _report = report;

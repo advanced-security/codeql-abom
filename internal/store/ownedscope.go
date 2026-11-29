@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -312,7 +313,7 @@ func declaredFullName(col string) string {
 }
 
 // DeclarationRefused is a declaration the store will not write, with the reason as a reader reads
-// it. Anything else SetOwnedScope returns is the store failing, not the declaration.
+// it. Anything else DeclareOwnedScope returns is the store failing, not the declaration.
 type DeclarationRefused struct {
 	Reason string
 	// ByRole says the declaration is well formed and the role on record cannot support it, which a
@@ -324,12 +325,6 @@ func (e *DeclarationRefused) Error() string { return "store: " + e.Reason }
 
 func refuse(format string, args ...any) error {
 	return &DeclarationRefused{Reason: fmt.Sprintf(format, args...)}
-}
-
-// SetOwnedScope declares for whoever reaches the store with no route decision behind them: the
-// command line, by default.
-func (s *Store) SetOwnedScope(accounts []DeclaredAccount, by string) error {
-	return s.DeclareOwnedScope(context.Background(), accounts, by)
 }
 
 // DeclareOwnedScope records the declaration wholesale, discarding whatever preceded it, for the
@@ -775,9 +770,9 @@ func (s *Store) OwnedScopeDeclared() (bool, error) {
 	return n > 0, nil
 }
 
-// OwnedRepositoryFilter is the declared-scope predicate against the `repository` table, for use
+// ownedRepositoryFilter is the declared-scope predicate against the `repository` table, for use
 // inside a larger statement that has already joined it as `r`.
-var OwnedRepositoryFilter = ownedFullName("r.repository_full_name")
+var ownedRepositoryFilter = ownedFullName("r.repository_full_name")
 
 // AllRepositories names every repository the corpus holds, in scope or not.
 func (s *Store) AllRepositories() ([]string, error) {
@@ -825,17 +820,12 @@ func (s *Store) OwnedAmong(fullNames []string) (map[string]bool, error) {
 	if ok, err := s.scopeActionable(); err != nil || !ok {
 		return out, err
 	}
-	values := make([]string, 0, len(fullNames))
-	args := make([]any, 0, len(fullNames))
-	for _, name := range fullNames {
-		values = append(values, "(?)")
-		args = append(args, name)
-	}
+	// One parameter however many are asked: an account's whole listing passes any bind limit.
+	asked, _ := json.Marshal(fullNames)
 	names, err := queryAll(s, "reading ownership of repositories", func(r *sql.Rows) (string, error) {
 		var name string
 		return name, r.Scan(&name)
-	}, `WITH asked(name) AS (VALUES `+strings.Join(values, ", ")+`)
-		SELECT name FROM asked WHERE `+ownedFullName("asked.name"), args...)
+	}, `SELECT a.value FROM json_each(?) a WHERE `+ownedFullName("a.value"), string(asked))
 	if err != nil {
 		return nil, err
 	}

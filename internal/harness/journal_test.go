@@ -1,6 +1,7 @@
 package harness
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -182,7 +183,7 @@ func TestASessionKeptInAJournalLeavesTheStoreAsOneKeptLocally(t *testing.T) {
 		t.Fatal(err)
 	}
 	sent := &reports{}
-	tests, err := remote.sessions.Granted(context.Background(), snap, "operator", sent.report)
+	tests, err := remote.grant(context.Background(), snap, sent.report, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -218,8 +219,26 @@ func TestASessionKeptInAJournalLeavesTheStoreAsOneKeptLocally(t *testing.T) {
 	}
 }
 
+// grant runs the session snap names as a worker does, reporting what it keeps between decisions as
+// tick ticks; nil never ticks.
+func (b bench) grant(ctx context.Context, snap store.AuthoringSnapshot, report Report, tick chan time.Time) (string, error) {
+	j := NewJournal(snap).(*journal)
+	j.tick = cmp.Or(tick, make(chan time.Time))
+	b.sessions.Store = j
+	return b.sessions.Granted(ctx, "operator", report)
+}
+
+// taken is what j kept since it was last taken, in the order it kept it.
+func taken(j *journal) []store.AuthoringEntry {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	out := j.pending
+	j.pending = nil
+	return out
+}
+
 // journaled is a journal of a session the coordinator started on a request about acme/pin.
-func journaled(t *testing.T) (bench, *Journal, int64, int64) {
+func journaled(t *testing.T) (bench, *journal, int64, int64) {
 	t.Helper()
 	b := newBench(t, nil)
 	request := b.request(t, "acme/pin")
@@ -231,7 +250,7 @@ func journaled(t *testing.T) (bench, *Journal, int64, int64) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return b, newJournal(snap), request, id
+	return b, NewJournal(snap).(*journal), request, id
 }
 
 // A journal refuses what the store would refuse, at the call the session made, and keeps none of it:
@@ -286,7 +305,7 @@ func TestAJournalRefusesWhatTheStoreWouldAtTheCall(t *testing.T) {
 			t.Errorf("the journal kept %s", name)
 		}
 	}
-	if kept := j.Take(); len(kept) != 0 {
+	if kept := taken(j); len(kept) != 0 {
 		t.Errorf("refused writes left %d entries: %+v", len(kept), kept)
 	}
 }
@@ -308,7 +327,7 @@ func TestAJournalStampsWhatItKeepsWhenTheSessionKeptIt(t *testing.T) {
 	if err := j.EndAuthoringSession(id, store.SessionFinished, "done"); err != nil {
 		t.Fatal(err)
 	}
-	replay(t, b.store, id, j.Take(), 10)
+	replay(t, b.store, id, taken(j), 10)
 
 	page, err := b.store.AuditEvents(store.AuditFilter{Session: id})
 	if err != nil || len(page.Items) != 1 || page.Items[0].ReceivedAt != at.Format(time.RFC3339Nano) {
@@ -401,8 +420,7 @@ func TestADecisionIsReportedBeforeTheCallItDecidedRuns(t *testing.T) {
 		atAnswer = sent.count(HookPreToolUse)
 		return "done", nil
 	}))
-	b.sessions.ReportEvery = time.Hour
-	if _, err := b.sessions.Granted(context.Background(), b.granted(t), "operator", sent.report); err != nil {
+	if _, err := b.grant(context.Background(), b.granted(t), sent.report, nil); err != nil {
 		t.Fatal(err)
 	}
 	if atAnswer != 1 {
@@ -423,7 +441,6 @@ func TestACallWhoseDecisionCannotBeReportedIsRefused(t *testing.T) {
 		answer = editQuery(s)
 		return "done", nil
 	}))
-	b.sessions.ReportEvery = time.Hour
 	unreachable := true
 	sent.refuse = func([]store.AuthoringEntry) error {
 		if unreachable {
@@ -432,7 +449,7 @@ func TestACallWhoseDecisionCannotBeReportedIsRefused(t *testing.T) {
 		}
 		return nil
 	}
-	if _, err := b.sessions.Granted(context.Background(), b.granted(t), "operator", sent.report); err != nil {
+	if _, err := b.grant(context.Background(), b.granted(t), sent.report, nil); err != nil {
 		t.Fatal(err)
 	}
 	if answer == nil || answer.PermissionDecision != "deny" {
@@ -450,14 +467,16 @@ func TestACallWhoseDecisionCannotBeReportedIsRefused(t *testing.T) {
 // written keeps its entries for the next, so nothing is lost and nothing is reordered.
 func TestAReportThatFailsKeepsItsEntriesForTheNext(t *testing.T) {
 	sent := &reports{}
+	ticks := make(chan time.Time)
 	b := newBench(t, stand(func(ctx context.Context, s Setup) (string, error) {
-		for range 3 {
+		for i := range 3 {
 			s.Gate.Say("working")
-			time.Sleep(30 * time.Millisecond)
+			if i < 2 {
+				ticks <- time.Now()
+			}
 		}
 		return "done", nil
 	}))
-	b.sessions.ReportEvery = 10 * time.Millisecond
 	failures := 2
 	sent.refuse = func([]store.AuthoringEntry) error {
 		if failures > 0 {
@@ -466,8 +485,11 @@ func TestAReportThatFailsKeepsItsEntriesForTheNext(t *testing.T) {
 		}
 		return nil
 	}
-	if _, err := b.sessions.Granted(context.Background(), b.granted(t), "operator", sent.report); err != nil {
+	if _, err := b.grant(context.Background(), b.granted(t), sent.report, ticks); err != nil {
 		t.Fatal(err)
+	}
+	if failures != 0 {
+		t.Errorf("%d of the two failing reports were never tried", failures)
 	}
 	if n := sent.count(HookMessage); n != 3 {
 		t.Errorf("%d of the 3 messages were reported", n)
@@ -486,7 +508,7 @@ func TestAWorkerToldToStopReportsItsSessionStopped(t *testing.T) {
 		<-agent.Done()
 		return "", agent.Err()
 	}))
-	if _, err := b.sessions.Granted(ctx, b.granted(t), "operator", sent.report); err != nil {
+	if _, err := b.grant(ctx, b.granted(t), sent.report, nil); err != nil {
 		t.Fatal(err)
 	}
 	if end := sent.end(); end == nil || end.State != store.SessionStopped {

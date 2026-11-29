@@ -1,11 +1,9 @@
 # ABOM on Kubernetes, past kind
 
-**Status:** Built and drilled from zero on a three-node kind cluster: a coordinator and three worker
-pools of Jobs, each its own ServiceAccount and SPIFFE identity, under Pod Security `restricted`,
-enforced NetworkPolicies and signed task grants, with sign-in and a read-only root filesystem on every
-pod; each attempt signs with its own key through an attestor beside its worker, and each pool reaches
-out through its own proxy listener. Stopping, rolling out, rolling back and uninstalling were drilled
-with Jobs running. The EKS profile renders once filled in; nothing here has run on a cloud.
+**Status:** Built and drilled on kind: a coordinator and four pools of Jobs, each pool its own
+ServiceAccount, SPIFFE identity and egress listener, each attempt its own key held by an attestor
+beside its worker, under Pod Security `restricted` and enforced NetworkPolicies. Not yet run on a
+cloud.
 
 ## Why this exists
 
@@ -16,16 +14,15 @@ to run it; this plan holds what stands between that and a production deployment.
 ## Pending
 
 1. **EKS, end to end.** Follow the [runbook](../../docs/deployment/kubernetes.md#on-eks) on a real
-   account, fixing it wherever it is wrong, through every item of its checklist. The KMS signer and
-   per-pool IAM roles are exercised here first. Depends on an AWS account.
-2. **Scale.** Analysis at the concurrency a real organization needs, on a machine larger than a
-   laptop: coordinator and database latency under load, priority and eviction holding the control
-   plane above the workers, and how many Jobs one coordinator sustains. Measured with
-   `infra/tests/kind/stress.sh`, then the pool defaults set from it. Depends on nothing ABOM builds.
-3. **Published images and chart.** Today you build the one image yourself. Decide whether it splits
+   account, fixing it wherever it is wrong, through every item of its checklist. The KMS signer, the
+   per-pool IAM roles and whether Pod Identity honors `eks.amazonaws.com/skip-containers` are exercised
+   here first. Depends on an AWS account.
+2. **Published images and chart.** Today you build the one image yourself. Decide whether it splits
    into interface, coordinator and worker images, then publish multi-architecture images by digest
    with SBOMs and signatures, and the chart as an OCI artifact naming them. Depends on the first
    regular [release](releases.md).
+
+Scaling past kind's measurements is [its own plan](scale.md).
 
 ## The constraints that must not be broken
 
@@ -52,5 +49,5 @@ never decides liveness.
 ## Verification
 
 - Every item of the runbook's checklist on EKS.
-- Under load on a large machine, the coordinator's API latency stays within its budget while workers
-  saturate their nodes, and nothing the coordinator or database runs is evicted.
+- An image and chart published by digest install from the registry alone, and verify against their
+  signatures.

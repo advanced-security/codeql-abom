@@ -3,6 +3,7 @@
 @using Abom.WebAssembly.Services
 @inject AccountService Accounts
 @inject DeclarationService Declaration
+@inject DeclarationDraft Draft
 @inject AbomApi Api
 @inject NavigationManager Nav
 @implements IDisposable
@@ -13,27 +14,7 @@
     What you claim as yours, what discovery does with it, and how ABOM is set up.
 </PageHeader>
 
-@* One strip, one part in view, as on the CodeQL page. *@
-<div class="abom-units d-flex flex-wrap align-center gap-1 mb-3" role="tablist" data-abom-tabs>
-    @foreach (var (key, label, tip) in Tabs)
-    {
-        <Tip Text="@tip" Placement="Placement.Bottom">
-            <MudButton Size="Size.Small" DropShadow="false"
-                       Variant="@(_tab == key ? Variant.Filled : Variant.Text)"
-                       Color="@(_tab == key ? Color.Primary : Color.Default)"
-                       Class="@(_tab == key ? "abom-unit-selected" : null)"
-                       role="tab" aria-selected="@(_tab == key ? "true" : "false")"
-                       aria-controls="@($"settings-{key}")"
-                       OnClick="@(() => Choose(key))" data-abom-tab="@key">
-                @label
-                @if (Badge(key) is { } badge)
-                {
-                    <span class="abom-tab-badge" data-abom-tab-badge>@badge</span>
-                }
-            </MudButton>
-        </Tip>
-    }
-</div>
+<TabStrip Tabs="Tabs" Selected="@_tab" Chosen="Choose" Badge="Badge" Panel="settings" data-abom-tabs />
 
 @* Accounts says it beside Confirm; every other tab says it here, so no figure reads as empty. *@
 @if (_tab != TabAccounts)
@@ -41,36 +22,49 @@
     <DeclarationState />
 }
 
-@* The declaration stays drawn while another tab is open, so an edit not yet saved survives a switch;
-   leaving Settings still asks before it is lost. *@
-<div class="abom-settings-panel" role="tabpanel" id="settings-accounts" hidden="@(_tab != TabAccounts)"
-     data-abom-settings-panel="accounts">
-    <SettingsAccounts DirtyChanged="@(dirty => _dirty = dirty)" />
+<div class="abom-settings-panel" role="tabpanel" id="@($"settings-{_tab}")" data-abom-settings-panel="@_tab">
+    @switch (_tab)
+    {
+        case TabAccounts:
+            <SettingsAccounts />
+            break;
+        case TabCodeScanning:
+            <CodeScanningWrites />
+            break;
+        case TabAgentSessions:
+            <MudText Typo="Typo.subtitle2" Class="mb-1">What agent sessions run on</MudText>
+            <MudText Typo="Typo.body2" Class="mb-3 mud-text-secondary">
+                Each check is the server's own, run when this page asked. A path saved here is used ahead of
+                <code>--codeql</code>, <code>--copilot-cli</code> and <code>COPILOT_CLI_PATH</code>, and only
+                after the server has run it. A Copilot CLI is used from the next session; a CodeQL CLI from the
+                next start. <b>Use default</b> forgets the saved path.
+            </MudText>
+            <AuthoringReadinessPanel Editable="true" />
+            break;
+        case TabData:
+            <PruneControl />
+            break;
+        case TabYou:
+            <WhoYouAre Reader="@(Accounts.IdentityRead ? Accounts.Identity : null)" />
+            break;
+        default:
+            <MudText Typo="Typo.subtitle2" Class="mb-1">How discovery runs</MudText>
+            <MudText Typo="Typo.body2" Class="mb-3 mud-text-secondary">
+                Analysis starts here; what each tier is analyzed with is chosen on the
+                <MudLink Href="/codeql?tab=suites"
+                         title="Open the CodeQL page where each tier's query suites are chosen.">CodeQL page</MudLink>. How far it has got
+                is read where the results are: the
+                <MudLink Href="/inventory?unit=coverage"
+                         title="Open the coverage unit showing which dependencies have been analyzed, queued or unavailable.">Coverage unit</MudLink> lists what is analyzed, queued
+                and unavailable one dependency at a time, and the
+                <MudLink Href="/explore"
+                         title="Open the Explorer graph colored by analysis coverage.">Explorer</MudLink> colors the graph by it.
+            </MudText>
+            <DiscoveryControls Changed="@(() => Accounts.ReloadScopeAsync())" />
+            <PoolMeters />
+            break;
+    }
 </div>
-
-@if (_tab != TabAccounts)
-{
-    <div class="abom-settings-panel" role="tabpanel" id="@($"settings-{_tab}")" data-abom-settings-panel="@_tab">
-        @switch (_tab)
-        {
-            case TabCodeScanning:
-                <CodeScanningWrites />
-                break;
-            case TabAgentSessions:
-                <SettingsAgentSessions />
-                break;
-            case TabData:
-                <PruneControl />
-                break;
-            case TabYou:
-                <WhoYouAre Reader="@(Accounts.Declared is null ? null : Accounts.Identity)" />
-                break;
-            default:
-                <SettingsDiscovery />
-                break;
-        }
-    </div>
-}
 
 @code {
     private const string TabDiscovery = "discovery";
@@ -80,43 +74,34 @@
     private const string TabData = "data";
     private const string TabYou = "you";
 
-    private static readonly (string Key, string Label, string Tip)[] Tabs =
+    private static readonly TabStrip.Tab[] Tabs =
     [
-        (TabDiscovery, "Discovery", "Start and steer the crawl, see what each tier runs, and set what each kind of work may spend."),
-        (TabAccounts, "Accounts", "Declare the GitHub accounts and repositories that are yours."),
-        (TabCodeScanning, "Code scanning", "Preview and turn on Actions in each declared repository's default setup."),
-        (TabAgentSessions, "Agent sessions", "Check and set the tools Copilot authoring sessions run with."),
-        (TabData, "Data", "Remove what the declared scope no longer reaches."),
-        (TabYou, "You", "See who you are signed in as, your role and what it lets you do."),
+        new(TabDiscovery, "Discovery", "Start and steer the crawl, see what each tier runs, and set what each kind of work may spend."),
+        new(TabAccounts, "Accounts", "Declare the GitHub accounts and repositories that are yours."),
+        new(TabCodeScanning, "Code scanning", "Preview and turn on Actions in each declared repository's default setup."),
+        new(TabAgentSessions, "Agent sessions", "Check and set the tools Copilot authoring sessions run with."),
+        new(TabData, "Data", "Remove what the declared scope no longer reaches."),
+        new(TabYou, "You", "See who you are signed in as, your role and what it lets you do."),
     ];
-
-    // Where the page's sections were addressed before it had tabs, so no link into it breaks.
-    private static readonly Dictionary<string, string> Anchors = new(StringComparer.Ordinal)
-    {
-        ["declared-accounts"] = TabAccounts,
-        ["agent-tools"] = TabAgentSessions,
-        ["you"] = TabYou,
-    };
 
     [SupplyParameterFromQuery(Name = "tab")] public string? TabParam { get; set; }
 
     private string _tab = TabDiscovery;
     private ScopeDecision? _decision;
     private AuthoringReadiness? _readiness;
-    private bool _dirty;
 
     protected override async Task OnInitializedAsync()
     {
         Accounts.Changed += Redraw;
+        Draft.Changed += Redraw;
         Declaration.Changed += Reread;
         _decision = await Declaration.ReadAsync();
         _readiness = await Api.GetAuthoringReadinessAsync();
     }
 
-    // A word on a tab that needs you, so it is found without opening each; never a colour alone.
     private string? Badge(string tab) => tab switch
     {
-        TabAccounts when _dirty => "unsaved",
+        TabAccounts when Draft.Dirty => "unsaved",
         TabAccounts when DeclarationService.Unconfirmed(_decision) => "confirm",
         TabAgentSessions when _readiness?.FirstProblem is not null => "problem",
         _ => null,
@@ -128,13 +113,8 @@
         StateHasChanged();
     });
 
-    protected override void OnParametersSet()
-    {
-        var fragment = new Uri(Nav.Uri).Fragment.TrimStart('#');
-        _tab = Tabs.Any(t => t.Key == TabParam) ? TabParam!
-            : Anchors.TryGetValue(fragment, out var tab) ? tab
-            : TabDiscovery;
-    }
+    protected override void OnParametersSet() =>
+        _tab = Tabs.Any(t => t.Key == TabParam) ? TabParam! : TabDiscovery;
 
     private void Choose(string tab)
     {
@@ -147,6 +127,7 @@
     public void Dispose()
     {
         Accounts.Changed -= Redraw;
+        Draft.Changed -= Redraw;
         Declaration.Changed -= Reread;
     }
 }

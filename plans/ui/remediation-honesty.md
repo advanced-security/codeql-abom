@@ -9,7 +9,7 @@ observed side by side and states that it is not deciding whether one falls insid
 CVSS and EPSS are shown for context and are deliberately not part of the score. It splits direct
 from transitive. Two smaller summaries undo some of that, and both fail toward reassurance.
 
-**A count over one population, a table over another.** The coverage strip reads *11 live advisories*
+**A count over one population, a table over another.** The Dashboard reads *11 advisories recorded*
 and the table holds **3**, with nothing on screen accounting for the other 8. The exclusion is
 correct and is the invariant working: those advisories name actions that appear only in upstream
 repositories' own CI, which is nobody's supply chain, so telling an operator to fix them would be
@@ -47,7 +47,7 @@ be built against, because every one of those errors is comfortable and therefore
 
 **Absence of evidence stays distinguishable from evidence of absence.** Eight advisories absent
 because they reach nobody is a different screen from eight absent because nothing has been analyzed.
-The number that reaches the strip must not make those look alike.
+The number that reaches the Dashboard must not make those look alike.
 
 **The interface still does not adjudicate a range.** Reporting fix availability against observed
 references, if item 2 chooses it, is arithmetic over what the advisory published and what was seen —

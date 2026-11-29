@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+
+	"github.com/advanced-security/codeql-abom/internal/ghapp"
 )
 
 // DefaultSetupKeyPrefix begins the analysis key of every analysis default setup makes; any other
@@ -105,7 +107,7 @@ func (c *Client) SecurityConfigurations(ctx context.Context, org string) ([]Secu
 			} `json:"code_scanning_options"`
 		}
 		err = json.NewDecoder(resp.Body).Decode(&page)
-		link := resp.Header.Get("Link")
+		link := resp.Header
 		resp.Body.Close()
 		if err != nil {
 			return nil, fmt.Errorf("decoding the configurations of %s: %w", org, err)
@@ -121,7 +123,9 @@ func (c *Client) SecurityConfigurations(ctx context.Context, org string) ([]Secu
 			}
 			out = append(out, cfg)
 		}
-		next = nextLink(link)
+		if next, err = ghapp.Next(link, c.baseURL); err != nil {
+			return nil, err
+		}
 	}
 	return out, nil
 }
@@ -152,7 +156,7 @@ func (c *Client) ConfigurationRepositories(ctx context.Context, org string, id i
 			} `json:"repository"`
 		}
 		err = json.NewDecoder(resp.Body).Decode(&page)
-		link := resp.Header.Get("Link")
+		link := resp.Header
 		resp.Body.Close()
 		if err != nil {
 			return nil, fmt.Errorf("decoding the repositories of configuration %d in %s: %w", id, org, err)
@@ -163,7 +167,9 @@ func (c *Client) ConfigurationRepositories(ctx context.Context, org string, id i
 			}
 			out = append(out, ConfigurationRepository{Repository: p.Repository.FullName, Status: p.Status})
 		}
-		next = nextLink(link)
+		if next, err = ghapp.Next(link, c.baseURL); err != nil {
+			return nil, err
+		}
 	}
 	return out, nil
 }
@@ -239,7 +245,7 @@ func (c *Client) RepositoryConfiguration(ctx context.Context, repository string)
 	}
 	resp, err := c.do(ctx, fmt.Sprintf("%s/repos/%s/%s/code-security-configuration",
 		c.baseURL, url.PathEscape(owner), url.PathEscape(name)), jsonAccept)
-	var status *StatusError
+	var status *ghapp.StatusError
 	if errors.As(err, &status) && status.Code == http.StatusNoContent {
 		return RepositoryConfiguration{}, nil
 	}

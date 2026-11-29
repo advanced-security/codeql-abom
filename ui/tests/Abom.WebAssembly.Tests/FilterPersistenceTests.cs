@@ -93,17 +93,7 @@ public sealed class FilterPersistenceTests : AbomTestContext
         Assert.Contains("q=checkout", Sent.First(r => r.Url.Contains("api/actions")).Url);
     }
 
-    // The box shows the filter that is applied, not the name of the variable holding it.
-    //
-    // `Value="_search"` on a component passes the literal string `_search`, because Razor only
-    // evaluates an expression behind `@`. Every page using the shared search box did this, so the
-    // grid filtered correctly and the control above it read `_search` — the one place a reader
-    // looks to find out what they are filtered by.
-    /// <summary>
-    /// A term in the address is a term on screen. It used to be the search box's value; it is now a
-    /// chip, and the guarantee is the same one — a filter narrowing the page that a reader cannot
-    /// see is the silent narrowing every surface here promises not to do.
-    /// </summary>
+    /// <summary>A term in the address is a term on screen: a filter you cannot see is a silent narrowing.</summary>
     [Fact]
     public void ATermInTheAddressIsVisibleOnScreen()
     {

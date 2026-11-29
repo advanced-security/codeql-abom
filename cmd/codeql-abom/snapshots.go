@@ -206,15 +206,3 @@ func submissionRecord(
 
 // defaultBranchRef is metadata; GitHub accepts snapshots even when the named SHA is not HEAD.
 const defaultBranchRef = "main"
-
-// splitTargets parses the allow-list. An empty or whitespace entry is dropped rather than
-// becoming a target that matches the empty repository name.
-func splitTargets(s string) []string {
-	var out []string
-	for _, t := range strings.Split(s, ",") {
-		if t = strings.TrimSpace(t); t != "" {
-			out = append(out, t)
-		}
-	}
-	return out
-}

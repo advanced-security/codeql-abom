@@ -25,7 +25,7 @@ func TestSQLiteLockSelectionReachesEveryLockTableByItsKey(t *testing.T) {
 			"0123456789abcdef0123456789abcdef01234567"}},
 		"every repository": {everyRepository, nil},
 	} {
-		plan := explainSteps(t, s, lockGovernedQuery(c.scope), c.args...)
+		plan := sqlitePlan(t, s, lockGovernedQuery(c.scope), c.args...)
 		// The plan names each table by the alias the query gives it.
 		for _, step := range plan {
 			for _, alias := range []string{"w", "d", "parent", "u"} {
@@ -42,26 +42,4 @@ func TestSQLiteLockSelectionReachesEveryLockTableByItsKey(t *testing.T) {
 			}
 		}
 	}
-}
-
-func explainSteps(t *testing.T, s *Store, query string, args ...any) []string {
-	t.Helper()
-	rows, err := s.db.Query("EXPLAIN QUERY PLAN "+query, args...)
-	if err != nil {
-		t.Fatalf("explaining: %v", err)
-	}
-	defer rows.Close()
-	var plan []string
-	for rows.Next() {
-		var id, parent, notused int
-		var detail string
-		if err := rows.Scan(&id, &parent, &notused, &detail); err != nil {
-			t.Fatalf("scanning the query plan: %v", err)
-		}
-		plan = append(plan, detail)
-	}
-	if err := rows.Err(); err != nil {
-		t.Fatalf("reading the query plan: %v", err)
-	}
-	return plan
 }

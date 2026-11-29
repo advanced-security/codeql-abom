@@ -13,6 +13,7 @@ import (
 	"sync"
 
 	"github.com/advanced-security/codeql-abom/internal/catalog"
+	"github.com/advanced-security/codeql-abom/internal/ghapp"
 	"github.com/advanced-security/codeql-abom/internal/store"
 )
 
@@ -380,7 +381,7 @@ func noAnalysisReason(err error) string {
 
 // githubReason is GitHub's own words where it gave some, and the error otherwise.
 func githubReason(err error) string {
-	var status *catalog.StatusError
+	var status *ghapp.StatusError
 	if errors.As(err, &status) && status.Message != "" {
 		return fmt.Sprintf("%d, %s", status.Code, status.Message)
 	}

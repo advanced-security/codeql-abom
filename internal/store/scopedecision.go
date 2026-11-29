@@ -188,7 +188,7 @@ func (s *Store) DecisionPoint(ctx context.Context) (*authz.Point, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &authz.Point{Signer: signer, Ledger: s}, nil
+	return &authz.Point{Signer: signer, Ledger: s, Keys: s.decisions.dir}, nil
 }
 
 // Decide signs a verdict on a registered operation with this database's decision key, and logs it.
@@ -306,12 +306,14 @@ func (s *Store) judgeScope(accounts []DeclaredAccount) (ScopeVerdict, error) {
 		return unverified("%s", unchecked.why)
 	case err != nil:
 		return ScopeVerdict{}, err
-	case d.Operation() != authz.OpDeclareScope:
-		return unverified("its decision is about %s, not a declaration", d.Operation())
-	case !d.Allowed():
-		return unverified("its decision refused it: %s", d.Reason())
-	case d.Subject() != scopeSubject(accounts):
-		return unverified("the declaration does not match its decision; it was changed after it was decided")
+	}
+	if err := d.Allows(authz.OpDeclareScope, func(d authz.Decision) error {
+		if d.Subject() != scopeSubject(accounts) {
+			return errors.New("the declaration does not match it; it was changed after it was decided")
+		}
+		return nil
+	}); err != nil {
+		return unverified("its decision does not allow it: %v", err)
 	}
 	var evidence declarationEvidence
 	_ = json.Unmarshal(d.Evidence(), &evidence)

@@ -57,21 +57,15 @@ const kmsKey = "arn:aws:kms:us-east-1:111122223333:key/abom-decisions"
 func TestAKMSKeySignsWhatTheBundleVerifies(t *testing.T) {
 	dir := t.TempDir()
 	fake := newFakeKMS(t)
-	now := time.Now()
-
-	signer, err := OpenKMS(context.Background(), fake, kmsKey, dir, &memLedger{}, now)
+	signer, err := OpenKMS(context.Background(), fake, kmsKey, dir, &memLedger{}, t0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	env, err := Seal(context.Background(), signer, Statement{Type: StatementType, PredicateType: "test", Predicate: []byte(`{}`)})
+	env, err := SealBy(context.Background(), statement(t), signer)
 	if err != nil {
 		t.Fatal(err)
 	}
-	bundle, err := ReadBundle(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := bundle.Open(env, now.Add(time.Second)); err != nil || fake.signs != 1 {
+	if _, err := bundle(t, dir).Open(env, t0.Add(time.Second)); err != nil || fake.signs != 1 {
 		t.Errorf("a KMS signature does not verify through the bundle (%v), or KMS signed %d times", err, fake.signs)
 	}
 }
@@ -92,39 +86,23 @@ func TestAKMSKeyThatIsNotAP256SigningKeyIsRefused(t *testing.T) {
 	}
 }
 
-// Moving decisions into KMS retires the key that signed before: what it signed still verifies, and
-// a copy of it left on a disk can sign nothing new.
-func TestMovingToAKMSKeyRetiresTheLocalOne(t *testing.T) {
-	dir := t.TempDir()
-	start := time.Now().Add(-time.Hour)
-	local, err := OpenLocal(dir, start)
+// Moving decisions into KMS retires the local key as a rotation does: a grant it signed before the
+// move, which a worker may still hold, verifies for the overlap a rotation leaves, and not after.
+func TestMovingToKMSKeepsWhatTheLocalKeySignedTrustedForTheOverlap(t *testing.T) {
+	local, dir := signer(t)
+	grant, err := SealBy(context.Background(), statement(t), local)
 	if err != nil {
 		t.Fatal(err)
 	}
-	st := Statement{Type: StatementType, PredicateType: "test", Predicate: []byte(`{}`)}
-	before, err := Seal(context.Background(), local, st)
-	if err != nil {
-		t.Fatal(err)
-	}
-	moved := start.Add(30 * time.Minute)
+	moved := t0.Add(time.Hour)
 	if _, err := OpenKMS(context.Background(), newFakeKMS(t), kmsKey, dir, &memLedger{}, moved); err != nil {
 		t.Fatal(err)
 	}
-	bundle, err := ReadBundle(dir)
-	if err != nil {
-		t.Fatal(err)
+	b := bundle(t, dir)
+	if _, err := b.Open(grant, moved.Add(time.Hour)); err != nil {
+		t.Errorf("a grant the local key signed stopped verifying when decisions moved to KMS: %v", err)
 	}
-	if _, err := bundle.Open(before, start.Add(time.Minute)); err != nil {
-		t.Errorf("what the local key signed before the move no longer verifies: %v", err)
-	}
-	after, err := Seal(context.Background(), local, st)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := bundle.Open(after, moved.Add(time.Minute)); err == nil {
-		t.Error("the local key still signs after decisions moved to KMS")
-	}
-	if _, err := OpenLocal(dir, moved.Add(time.Minute)); err == nil {
-		t.Error("the retired local key opened for signing")
+	if _, err := b.Open(grant, moved.Add(RotationOverlap+time.Minute)); err == nil {
+		t.Error("a grant the local key signed still verifies after the overlap")
 	}
 }

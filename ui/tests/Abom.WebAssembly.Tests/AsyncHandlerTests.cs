@@ -11,21 +11,17 @@ public class AsyncHandlerTests
     [Fact]
     public void EveryAsyncVoidHandlerOutlivesItsPage()
     {
-        var root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../.."));
+        var root = Path.GetFullPath(Path.Join(AppContext.BaseDirectory, "../../../../.."));
         var signature = new Regex(@"\basync\s+void\s+(\w+)\s*\([^)]*\)\s*\{");
         var exposed = new List<string>();
         foreach (var file in new[] { "Shared", "Pages", "Services" }
-                     .SelectMany(d => Directory.EnumerateFiles(Path.Combine(root, d), "*.*"))
+                     .SelectMany(d => Directory.EnumerateFiles(Path.Join(root, d), "*.*"))
                      .Where(f => f.EndsWith(".razor", StringComparison.Ordinal) || f.EndsWith(".cs", StringComparison.Ordinal)))
         {
             var source = File.ReadAllText(file);
-            foreach (Match m in signature.Matches(source))
-            {
-                if (!Body(source, m.Index + m.Length - 1).Contains("catch (ObjectDisposedException", StringComparison.Ordinal))
-                {
-                    exposed.Add($"{Path.GetFileName(file)}: {m.Groups[1].Value}");
-                }
-            }
+            exposed.AddRange(signature.Matches(source)
+                .Where(m => !Body(source, m.Index + m.Length - 1).Contains("catch (ObjectDisposedException", StringComparison.Ordinal))
+                .Select(m => $"{Path.GetFileName(file)}: {m.Groups[1].Value}"));
         }
 
         Assert.Empty(exposed);

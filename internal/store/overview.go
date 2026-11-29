@@ -3,7 +3,6 @@ package store
 import (
 	"fmt"
 	"sort"
-	"strings"
 )
 
 // overview is the whole corpus rolled up to repositories.
@@ -129,10 +128,7 @@ func (s *Store) nodesByKey(keys []string, mode string) ([]SubgraphNode, error) {
 		return out, nil
 	}
 
-	args := make([]any, len(keys))
-	for i, k := range keys {
-		args[i] = k
-	}
+	list, args := inValues(keys)
 	rows, err := s.db.Query(`
 		SELECT n.node_key, n.node_kind, COALESCE(r.repository_full_name, ''),
 		       COALESCE(r.origin, ''), COALESCE(n.path, ''), n.is_external,
@@ -141,7 +137,7 @@ func (s *Store) nodesByKey(keys []string, mode string) ([]SubgraphNode, error) {
 		FROM abom_node_live n
 		LEFT JOIN repository r ON r.row_id = n.repository_row_id
 		LEFT JOIN abom_blast_radius b ON b.node_row_id = n.row_id
-		WHERE n.node_key IN (?`+strings.Repeat(",?", len(keys)-1)+`)`, args...)
+		WHERE n.node_key IN `+list, args...)
 	if err != nil {
 		return out, fmt.Errorf("reading overview nodes: %w", err)
 	}

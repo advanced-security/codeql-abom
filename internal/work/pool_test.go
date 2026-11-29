@@ -58,11 +58,20 @@ func TestRunProcessesEveryJobExactlyOnce(t *testing.T) {
 // The store is a single writer, so Consume must never run concurrently. Everything expensive
 // belongs in Prepare instead.
 func TestConsumeIsNeverConcurrent(t *testing.T) {
-	var inFlight, maxInFlight int32
+	const concurrency = 8
+	var inFlight, maxInFlight, prepared int32
+	// While the first job is consumed every worker can still prepare one, and would consume it if
+	// consuming were not serial.
+	everyWorkerPrepared := make(chan struct{})
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
 
 	p := &Pool{
-		Concurrency: 8,
+		Concurrency: concurrency,
 		Prepare: func(_ context.Context, j Job) (Prepared, error) {
+			if atomic.AddInt32(&prepared, 1) == concurrency+1 {
+				close(everyWorkerPrepared)
+			}
 			return Prepared{Job: j}, nil
 		},
 		Consume: func(_ context.Context, pr Prepared) (int, error) {
@@ -73,14 +82,22 @@ func TestConsumeIsNeverConcurrent(t *testing.T) {
 					break
 				}
 			}
-			time.Sleep(time.Millisecond)
+			if n == 1 {
+				select {
+				case <-everyWorkerPrepared:
+				case <-ctx.Done():
+				}
+			}
 			atomic.AddInt32(&inFlight, -1)
 			return 0, nil
 		},
 	}
 
-	if _, err := p.Run(context.Background(), jobs(40)); err != nil {
+	if _, err := p.Run(ctx, jobs(40)); err != nil {
 		t.Fatalf("Run: %v", err)
+	}
+	if ctx.Err() != nil {
+		t.Fatal("the workers never each prepared a job while the first was consumed")
 	}
 	if got := atomic.LoadInt32(&maxInFlight); got != 1 {
 		t.Errorf("Consume ran with %d concurrent callers, want 1", got)
@@ -89,8 +106,16 @@ func TestConsumeIsNeverConcurrent(t *testing.T) {
 
 // 20,000 repositories must never be processed as one batch.
 func TestPrepareConcurrencyIsBounded(t *testing.T) {
-	const limit = 4
-	var inFlight, maxInFlight int32
+	const limit, total = 4, 60
+	var inFlight, maxInFlight, started int32
+	// Each job holds its slot until the job limit-1 after it has started, which keeps the pool as
+	// full as its limit allows without ever needing a slot beyond it.
+	begun := make([]chan struct{}, total+1)
+	for i := range begun {
+		begun[i] = make(chan struct{})
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
 
 	p := &Pool{
 		Concurrency: limit,
@@ -102,21 +127,28 @@ func TestPrepareConcurrencyIsBounded(t *testing.T) {
 					break
 				}
 			}
-			time.Sleep(2 * time.Millisecond)
+			k := atomic.AddInt32(&started, 1)
+			close(begun[k])
+			if k+limit-1 <= total {
+				select {
+				case <-begun[k+limit-1]:
+				case <-ctx.Done():
+				}
+			}
 			atomic.AddInt32(&inFlight, -1)
 			return Prepared{Job: j}, nil
 		},
 		Consume: func(context.Context, Prepared) (int, error) { return 0, nil },
 	}
 
-	if _, err := p.Run(context.Background(), jobs(60)); err != nil {
+	if _, err := p.Run(ctx, jobs(total)); err != nil && ctx.Err() == nil {
 		t.Fatalf("Run: %v", err)
 	}
 	if got := atomic.LoadInt32(&maxInFlight); got > limit {
 		t.Errorf("peak concurrency %d exceeded limit %d", got, limit)
 	}
-	if got := atomic.LoadInt32(&maxInFlight); got < 2 {
-		t.Errorf("peak concurrency %d suggests work never ran in parallel", got)
+	if got := atomic.LoadInt32(&maxInFlight); got < limit {
+		t.Errorf("peak concurrency %d never reached the limit %d", got, limit)
 	}
 }
 

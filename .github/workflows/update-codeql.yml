@@ -179,9 +179,9 @@ jobs:
         id: packs
         run: ./scripts/upgrade-packs.sh
 
-      # The version lint-go.yml runs, so this run and pull requests agree on what is clean.
-      - name: Upgrade - Install golangci-lint
-        run: go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.11.4
+      # The linters `make verify` runs, at the versions pull requests run them at.
+      - name: Upgrade - Install the linters
+        uses: $/.github/actions/setup-verify-tools
 
       # The pinned Helm, for the chart check `make verify` runs, rather than whatever the runner ships.
       - name: Upgrade - Setup Helm

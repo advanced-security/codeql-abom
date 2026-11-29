@@ -1,23 +1,16 @@
 package graph
 
 import (
-	"path/filepath"
 	"testing"
 
 	"github.com/advanced-security/codeql-abom/internal/store"
+	"github.com/advanced-security/codeql-abom/internal/store/storetest"
 )
 
 // needsFixture is a workflow with two jobs and nothing but an ordering edge between them.
 func needsFixture(t *testing.T) *store.Store {
 	t.Helper()
-	s, err := store.Open(filepath.Join(t.TempDir(), "abom.db"), store.Options{BulkLoad: true})
-	if err != nil {
-		t.Fatalf("store.Open: %v", err)
-	}
-	t.Cleanup(func() { _ = s.Close() })
-	if err := s.Migrate(); err != nil {
-		t.Fatalf("Migrate: %v", err)
-	}
+	s := storetest.Open(t)
 
 	w := store.NewWriter(s, 0)
 	repoID, err := s.UpsertRepository("octo-org/app", store.OriginSeed)
@@ -52,8 +45,8 @@ func needsFixture(t *testing.T) *store.Store {
 func TestJobOrderingIsNotADependency(t *testing.T) {
 	s := needsFixture(t)
 
-	if err := (&Builder{Store: s}).BuildBlastRadius(); err != nil {
-		t.Fatalf("BuildBlastRadius: %v", err)
+	if _, err := (&Builder{Store: s}).Rebuild(); err != nil {
+		t.Fatalf("Rebuild: %v", err)
 	}
 
 	var rows int

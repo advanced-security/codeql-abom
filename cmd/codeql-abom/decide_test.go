@@ -166,6 +166,8 @@ func TestACommandsEvidenceCarriesNoCredential(t *testing.T) {
 		"--webhook-secret", "s3cr3t-value",
 		"--github-token=ghs_tokenvalue",
 		"host=db.internal password=pw-four dbname=abom",
+		"https://ghs_asusername@github.com/acme/app.git",
+		"ghp_barepositional",
 	}
 	if _, err := decideCommand(context.Background(), s, "prune", args); err != nil {
 		t.Fatal(err)
@@ -183,12 +185,14 @@ func TestACommandsEvidenceCarriesNoCredential(t *testing.T) {
 		t.Fatal(err)
 	}
 	logged := string(payload)
-	for _, secret := range []string{"hunter2", "second", "pw-three", "s3cr3t-value", "ghs_tokenvalue", "pw-four"} {
+	for _, secret := range []string{"hunter2", "second", "pw-three", "s3cr3t-value", "ghs_tokenvalue", "pw-four",
+		"ghs_asusername", "ghp_barepositional"} {
 		if strings.Contains(logged, secret) {
 			t.Errorf("the log holds %q", secret)
 		}
 	}
-	for _, kept := range []string{`"--org","acme"`, "db.internal:5432", "sslmode=require", "replica/abom", `"--webhook-secret","REDACTED"`} {
+	for _, kept := range []string{`"--org","acme"`, "db.internal:5432", "sslmode=require", "replica/abom",
+		`"--webhook-secret","REDACTED"`, "github.com/acme/app.git"} {
 		if !strings.Contains(logged, kept) {
 			t.Errorf("the log lost %q, which says what the command was given: %s", kept, logged)
 		}

@@ -11,15 +11,18 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"sync/atomic"
+	"time"
 
-	"github.com/advanced-security/codeql-abom/internal/frontier"
+	"github.com/advanced-security/codeql-abom/internal/audit"
 	"github.com/advanced-security/codeql-abom/internal/graph"
 	"github.com/advanced-security/codeql-abom/internal/ingest"
 	"github.com/advanced-security/codeql-abom/internal/lockfile"
 	"github.com/advanced-security/codeql-abom/internal/runner"
 	"github.com/advanced-security/codeql-abom/internal/sourcepolicy"
 	"github.com/advanced-security/codeql-abom/internal/store"
+	"github.com/advanced-security/codeql-abom/internal/telemetry"
 	"github.com/advanced-security/codeql-abom/internal/work"
 )
 
@@ -71,9 +74,13 @@ type Options struct {
 	// meant to grow, so what runs is read from the suite at run time rather than compiled in.
 	Suite   string
 	WorkDir string
-	// Limit caps how many queued dependencies a round claims.
+	// Limit caps how many queued dependencies a round holds claimed at once; a round with a budget
+	// holds at least one a slot.
 	Limit       int
 	Concurrency int
+	// Round is how long a round keeps claiming as slots free, and what its own work discovers, before
+	// it settles and is measured. Zero claims once.
+	Round time.Duration
 	// KeepArtifacts retains checkouts and databases for debugging.
 	KeepArtifacts bool
 }
@@ -119,26 +126,22 @@ type Stats struct {
 type Expander struct {
 	// Remote runs each batch's fetch and CodeQL work elsewhere; nil runs it in this process.
 	Remote       RemoteRunner
-	Queue        *frontier.Queue
+	Queue        store.Frontier
 	Store        store.Backend
 	Ingester     *ingest.Ingester
 	Writer       store.GraphWriter
 	Fetcher      Fetcher
 	SourcePolicy *sourcepolicy.Policy
-	// Probe resolves a reference without fetching it, so the commit that decides whether any
-	// work is outstanding is known before a clone is paid for. Nil fetches first, as before.
+	// Probe resolves a reference without fetching it, so outstanding work is known before a clone. Nil fetches first.
 	Probe RefProbe
-	// Trees lists a commit's tree without fetching it, so a commit whose content is identical to
-	// an analyzed one settles without a clone. Nil clones, as before.
+	// Trees lists a commit's tree without fetching it, so content already analyzed settles without a clone. Nil clones.
 	Trees   TreeReader
 	Builder Builder
 	CodeQL  QueryRunner
 	Decode  Decoder
-	// Cache retains fetched trees by the commit they came from, across references and rounds.
-	// Nil fetches every reference separately and deletes the tree after each unit, as before.
+	// Cache retains fetched trees by commit across references and rounds. Nil fetches each reference and discards it.
 	Cache *CheckoutCache
-	// Databases retains the CodeQL databases this crawl builds, so a query can later be run
-	// across a corpus that already exists. Nil deletes each database after its unit, as before.
+	// Databases retains built databases so a query can later run across the corpus. Nil deletes each after its unit.
 	Databases *DatabaseCache
 	// CodeScanning stands in for builds, and an owned repository's findings lane, where it holds ABOM's own result.
 	CodeScanning CodeScanning
@@ -162,6 +165,18 @@ type Expander struct {
 	// while the round that resolved it is running.
 	digests runner.DigestCache
 
+	// Walks are the owned closure and the supply chain each round takes once and each settle extends.
+	// Nil walks the store.
+	Walks     *graph.Walks
+	walksOnce sync.Once
+
+	// standing is the pool a round's work runs in, if one stands.
+	standing  *standing
+	standingM sync.Mutex
+	// budget is when a round's budget is spent; nil reads the clock.
+	budget func(time.Duration) <-chan time.Time
+	// claimingPaused has every round claim nothing more, while what it holds runs on.
+	claimingPaused atomic.Bool
 	// fetches counts clones across every worker, so a round can report what it spent.
 	fetches atomic.Int64
 	// treeReads counts tree listings the same way.
@@ -183,7 +198,7 @@ type batch struct {
 	// ref is what gets checked out. Two references of one repository are two batches: they are
 	// different trees, and analyzing them together would produce one answer for both.
 	ref   string
-	items []frontier.Item
+	items []store.Item
 	// depth is the shallowest depth among the items, and what discoveries are measured from.
 	depth int
 }
@@ -257,54 +272,14 @@ func (e *Expander) Run(ctx context.Context, opts Options) (Stats, error) {
 	if opts.WorkDir == "" {
 		return Stats{}, fmt.Errorf("expand: WorkDir is required")
 	}
-
 	if err := e.scopeDecided(); err != nil {
-		return Stats{}, err
+		settled, _ := e.Settle(ctx)
+		return settled, err
 	}
-	e.trimBetweenRounds()
-	before := e.roundCounts()
-
-	plans, err := e.checkedPlans(ctx, opts)
-	if err != nil {
-		return Stats{}, err
+	if err := e.walks().Refresh(); err != nil {
+		return Stats{}, fmt.Errorf("walking the owned closure: %w", err)
 	}
-
-	claimed, err := e.Queue.Claim(opts.Limit)
-	if err != nil {
-		return Stats{}, err
-	}
-	if len(claimed) == 0 {
-		return Stats{}, nil
-	}
-	batches := groupByRepository(claimed)
-
-	// Read once for the round: ownership decides a batch's tier and cannot change mid-round.
-	names := make([]string, 0, len(batches))
-	for _, b := range batches {
-		names = append(names, b.owner+"/"+b.repo)
-	}
-	owned, err := e.Store.OwnedAmong(names)
-	if err != nil {
-		return Stats{}, err
-	}
-
-	var stats Stats
-	jobs, byRepo := jobsForBatches(batches)
-	pool := e.pool(opts, plans, owned, byRepo, &stats)
-
-	poolStats, err := pool.Run(ctx, jobs)
-	if err != nil {
-		return stats, err
-	}
-	stats.Processed = poolStats.Processed - stats.Skipped
-	stats.Edges = poolStats.Rows
-	stats.Reused = int(e.Cache.Hits() - before.reused)
-	stats.Fetched = int(e.fetches.Load() - before.fetched)
-	stats.TreeReads = int(e.treeReads.Load() - before.treeReads)
-	stats.Built = int(e.builds.Load() - before.built)
-	stats.Remote = int(e.remotes.Load() - before.remote)
-	stats.CodeScanning = e.ReuseCounts().since(before.codeScanning)
-	return stats, nil
+	return e.stand(ctx, opts)
 }
 
 type expanderCounts struct {
@@ -352,62 +327,187 @@ func (e *Expander) checkedPlans(ctx context.Context, opts Options) (map[string]t
 	return plans, nil
 }
 
-func jobsForBatches(batches []batch) ([]work.Job, map[string]batch) {
-	jobs := make([]work.Job, 0, len(batches))
-	byRepo := make(map[string]batch, len(batches))
-	for _, b := range batches {
-		jobs = append(jobs, work.Job{Repository: b.key()})
-		byRepo[b.key()] = b
-	}
-	return jobs, byRepo
+// round is what one round holds claimed: each job's batch and the plan of the tier it was claimed in,
+// and how many dependencies are claimed and not yet settled. The feeder adds to it while the pool's
+// workers read it.
+type round struct {
+	mu    sync.Mutex
+	byJob map[work.Job]batch
+	// plans are what a claim made now is planned under; bound is the plan each held job was claimed
+	// under, which it keeps whatever a later round reads.
+	plans  map[string]tierPlan
+	bound  map[work.Job]tierPlan
+	held   int
+	claims int
+	// freed is signaled when a job settles, which frees a slot and may have queued what it discovered.
+	freed chan struct{}
+
+	// tally is what settled since the round's statistics were last taken, written as each job settles.
+	tally sync.Mutex
+	stats Stats
+	// done and rows are what the pool consumed: Processed and Edges once the ledger's skips are taken out.
+	done, rows int
+	settled    bool
 }
 
-func (e *Expander) pool(
-	opts Options, plans map[string]tierPlan, owned map[string]bool, byRepo map[string]batch, stats *Stats,
-) *work.Pool {
+func newRound(plans map[string]tierPlan) *round {
+	return &round{byJob: map[work.Job]batch{}, plans: plans, bound: map[work.Job]tierPlan{}, freed: make(chan struct{}, 1)}
+}
+
+// batch resolves the batch a job names, and the plan it was claimed under.
+//
+// A miss fails rather than yield the zero batch, under which analysis would be filed as "/" and its work lost.
+func (r *round) batch(job work.Job) (batch, tierPlan, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	b, ok := r.byJob[job]
+	if !ok {
+		return batch{}, tierPlan{}, fmt.Errorf("expand: no batch claimed for %q", job.Repository)
+	}
+	return b, r.bound[job], nil
+}
+
+// take answers what settled since it was last taken, measured against the expander's counters as they
+// were then; a round that claimed and settled nothing answers nothing, since what moved the counters
+// meanwhile was not its work.
+func (r *round) take(e *Expander, since *expanderCounts) Stats {
+	// Whole under the tally, since a round's stand and a Settle can both take: read apart, the later
+	// reading would be counted from a since the earlier had not yet moved, and counted twice.
+	r.tally.Lock()
+	now := e.roundCounts()
+	stats, done, rows, settled := r.stats, r.done, r.rows, r.settled
+	r.stats, r.done, r.rows, r.settled = Stats{}, 0, 0, false
+	stats.Reused = int(now.reused - since.reused)
+	stats.Fetched = int(now.fetched - since.fetched)
+	stats.TreeReads = int(now.treeReads - since.treeReads)
+	stats.Built = int(now.built - since.built)
+	stats.Remote = int(now.remote - since.remote)
+	stats.CodeScanning = now.codeScanning.since(since.codeScanning)
+	*since = now
+	r.tally.Unlock()
+	r.mu.Lock()
+	claimed := r.claims > 0
+	r.mu.Unlock()
+	if !claimed && !settled {
+		return Stats{}
+	}
+	stats.Processed = done - stats.Skipped
+	stats.Edges = rows
+	return stats
+}
+
+func (r *round) holding() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.held
+}
+
+// release settles a job's claim, after its results were written.
+func (r *round) release(job work.Job) {
+	r.mu.Lock()
+	if b, ok := r.byJob[job]; ok {
+		r.held -= len(b.items)
+		delete(r.byJob, job)
+		delete(r.bound, job)
+	}
+	r.mu.Unlock()
+	signal(r.freed)
+}
+
+// dispatch records what was claimed and hands each repository's batch to the pool.
+func (e *Expander) dispatch(ctx context.Context, r *round, claimed []store.Item, jobs chan<- work.Job) error {
+	if len(claimed) == 0 {
+		return nil
+	}
+	batches := groupByRepository(claimed)
+	// Read as it is claimed: ownership decides a batch's tier and does not change while it runs.
+	names := make([]string, 0, len(batches))
+	for _, b := range batches {
+		names = append(names, b.owner+"/"+b.repo)
+	}
+	owned, err := e.Store.OwnedAmong(names)
+	if err != nil {
+		return err
+	}
+	lowered := make(map[string]bool, len(owned))
+	for name, yes := range owned {
+		lowered[strings.ToLower(name)] = yes
+	}
+	r.mu.Lock()
+	r.claims++
+	pending := make([]work.Job, 0, len(batches))
+	for _, b := range batches {
+		job := work.Job{Repository: b.key(), Claim: r.claims}
+		r.byJob[job] = b
+		r.bound[job] = r.plans[tierOf(b, lowered)]
+		r.held += len(b.items)
+		pending = append(pending, job)
+	}
+	r.mu.Unlock()
+	for _, job := range pending {
+		select {
+		case jobs <- job:
+		case <-ctx.Done():
+			return nil
+		}
+	}
+	return nil
+}
+
+func (e *Expander) pool(opts Options, r *round) *work.Pool {
 	return &work.Pool{
+		Name:        work.PoolAnalysis,
 		Concurrency: opts.Concurrency,
 		Capacity:    e.Capacity,
 		Prepare: func(ctx context.Context, job work.Job) (work.Prepared, error) {
-			b, err := batchFor(byRepo, job.Repository)
+			b, planned, err := r.batch(job)
 			if err != nil {
 				return work.Prepared{}, err
 			}
-			return e.prepare(ctx, b, opts, plans[tierOf(b, owned)])
+			// What the job's stages took is the trace of each row it settles, if one is kept.
+			subjects := make([]string, 0, len(b.items))
+			for _, it := range b.items {
+				subjects = append(subjects, it.Key().Subject())
+			}
+			telemetry.Follow(ctx, subjects...)
+			prepared, err := e.prepare(ctx, b, opts, planned)
+			// The claim, which tells this job from another of the same repository, is the round's.
+			prepared.Job = job
+			return prepared, err
 		},
 		Consume: func(ctx context.Context, p work.Prepared) (int, error) {
-			b, err := batchFor(byRepo, p.Job.Repository)
+			b, planned, err := r.batch(p.Job)
 			if err != nil {
 				return 0, err
 			}
-			return e.consume(ctx, b, p, opts, plans[tierOf(b, owned)], stats)
+			// Counted as consumed in the same hold, so no round is taken between a settle's counts.
+			r.tally.Lock()
+			defer r.tally.Unlock()
+			rows, err := e.consume(ctx, b, p, opts, planned, &r.stats)
+			if err == nil {
+				r.done++
+				r.rows += rows
+			}
+			return rows, err
 		},
 		OnEvent: func(ev work.Event) {
+			r.tally.Lock()
 			if ev.Kind == work.EventFailed {
-				e.settleFailure(byRepo[ev.Job.Repository], ev.Err, stats)
+				b, _, _ := r.batch(ev.Job)
+				e.settleFailure(b, ev.Err, &r.stats)
 			}
+			r.settled = true
+			r.tally.Unlock()
 			if e.OnEvent != nil {
 				e.OnEvent(ev)
 			}
+			r.release(ev.Job)
 		},
 	}
 }
 
-// batchFor resolves the batch a job names.
-//
-// A miss used to yield the zero batch, which holds no items and calls itself "/": analysis ran,
-// was filed under that name, and the dependencies it answered were never taken out of the queue.
-// Failing here instead means the round reports the problem rather than silently losing work.
-func batchFor(byRepo map[string]batch, key string) (batch, error) {
-	b, ok := byRepo[key]
-	if !ok {
-		return batch{}, fmt.Errorf("expand: no batch claimed for %q", key)
-	}
-	return b, nil
-}
-
 // groupByRepository collapses claimed dependencies onto the repositories that answer them.
-func groupByRepository(items []frontier.Item) []batch {
+func groupByRepository(items []store.Item) []batch {
 	order := []string{}
 	seen := map[string]*batch{}
 	for _, it := range items {
@@ -459,9 +559,8 @@ func (p pending) without(sent pending) []string {
 // pendingWork reports which lanes still have something to prove against this exact database.
 //
 // Per lane rather than per repository, because the lanes come from different packs with different
-// digests and nothing about running one requires running the other. On a real repository the
-// database build is 13% of the cost and the two lanes are 87%, so re-running the lane that did
-// not change is most of the bill for a re-analysis.
+// digests and nothing about running one requires running the other, and the lanes cost far more
+// than the database build.
 //
 // An unknown commit leaves everything outstanding: an empty one would collide with every other
 // unknown, so it can never be treated as a match.
@@ -531,31 +630,15 @@ func analyzedRef(ref string) string {
 	return ref
 }
 
-// refSuffix names a reference for a directory. Refs contain slashes and dots — `refs/heads/main`,
-// `v4.2.2` — so they cannot go into a path unaltered without escaping the work directory.
-func refSuffix(ref string) string {
-	if ref == "" {
-		return ""
-	}
-	var b strings.Builder
-	b.WriteString("@")
-	for _, r := range ref {
-		switch {
-		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_':
-			b.WriteRune(r)
-		default:
-			b.WriteRune('-')
-		}
-	}
-	return b.String()
-}
-
 func (e *Expander) prepare(
 	ctx context.Context, b batch, opts Options, planned tierPlan,
 ) (work.Prepared, error) {
 	// One directory per reference: two refs of a repository are two trees, and sharing a path
 	// would have the second overwrite the first mid-round.
-	dir := filepath.Join(opts.WorkDir, b.owner+"_"+b.repo+refSuffix(b.ref))
+	dir := filepath.Join(opts.WorkDir, cacheName(b.full()))
+	if b.ref != "" {
+		dir += "@" + cacheName(b.ref)
+	}
 	src := filepath.Join(dir, "src")
 
 	// Resolved once and carried, because the commit decides both whether anything is
@@ -572,7 +655,9 @@ func (e *Expander) prepare(
 		return e.prepareRemote(ctx, b, opts, planned, dir, lacking)
 	}
 
+	fetching := time.Now()
 	tree, retained, err := e.materialize(ctx, b, src, sha, resolved)
+	telemetry.Since(ctx, work.PoolAnalysis, telemetry.StageCheckout, fetching)
 	if err != nil {
 		return work.Prepared{}, err
 	}
@@ -730,13 +815,21 @@ func (e *Expander) moveOutOfStaging(
 	return tree, false, nil
 }
 
-// fetch clones one reference, paying the rate limit that a cache hit does not.
+// fetch clones one reference once the source policy admits it, paying the rate limit that a cache hit
+// does not.
 func (e *Expander) fetch(ctx context.Context, b batch, dest string) (Tree, error) {
+	if _, err := e.admit(ctx, b.full()); err != nil {
+		return Tree{}, err
+	}
+	return e.fetchWith(ctx, e.Fetcher, b, dest)
+}
+
+func (e *Expander) fetchWith(ctx context.Context, f Fetcher, b batch, dest string) (Tree, error) {
 	if err := e.Pace.Take(ctx); err != nil {
 		return Tree{}, err
 	}
 	e.fetches.Add(1)
-	return e.Fetcher.Fetch(ctx, dest, b.owner, b.repo, b.ref)
+	return f.Fetch(ctx, dest, b.owner, b.repo, b.ref)
 }
 
 // discardTree removes a checkout the cache is not holding.
@@ -922,7 +1015,9 @@ func (e *Expander) analyzeTree(
 		SourceFilter: e.sourceFilter(),
 		Mode:         store.AnalysisModeRegular,
 	}
+	building := time.Now()
 	dbDir, staged, source, err := e.databaseFor(ctx, id, dbDir, tree, planned.cliVersion, &e.reuse)
+	telemetry.Since(ctx, work.PoolAnalysis, telemetry.StageDatabase, building)
 	if err != nil {
 		return work.Prepared{}, err
 	}
@@ -931,7 +1026,9 @@ func (e *Expander) analyzeTree(
 	}
 	reused := source == dbHeld
 
+	evaluating := time.Now()
 	jsonPath, edgesID, extra, err := e.runQueries(ctx, dbDir, dir, outstanding.bqrs)
+	telemetry.Since(ctx, work.PoolAnalysis, telemetry.StageEvaluate, evaluating)
 	if err != nil {
 		return work.Prepared{}, err
 	}
@@ -940,7 +1037,9 @@ func (e *Expander) analyzeTree(
 	var sarifPath string
 	var taken takenAnalysis
 	if outstanding.findings {
+		analyzing := time.Now()
 		sarifPath, taken, err = e.evaluateFindings(ctx, b.full(), tree.SHA, dbDir, planned, filepath.Join(dir, "findings.sarif"))
+		telemetry.Since(ctx, work.PoolAnalysis, telemetry.StageFindings, analyzing)
 		if err != nil {
 			return work.Prepared{}, err
 		}
@@ -1232,9 +1331,9 @@ func (e *Expander) settle(b batch, p work.Prepared, opts Options, stats *Stats) 
 	// pinned to a SHA would make Resolution.Mutable() call an immutable reference movable.
 	ref := b.ref
 	if ref == "" {
-		ref = frontier.HeadRef
+		ref = store.HeadRef
 	}
-	res := frontier.Resolution{Ref: ref, SHA: p.Commit}
+	res := store.Resolution{Ref: ref, SHA: p.Commit}
 	for _, it := range b.items {
 		if err := e.Queue.Complete(it.Key(), res); err != nil {
 			return err
@@ -1251,28 +1350,32 @@ func (e *Expander) settle(b batch, p work.Prepared, opts Options, stats *Stats) 
 // enqueueDiscoveries queues what the repository names. analyzed is the commit this settle is
 // about to record, so the lock read at it can answer before the frontier knows the commit.
 func (e *Expander) enqueueDiscoveries(b batch, analyzed string) (int, error) {
-	chain, err := (&graph.Builder{Store: e.Store}).ClassifyDependencies()
-	if err != nil {
-		return 0, err
-	}
-	closure, err := (&graph.Builder{Store: e.Store}).OwnedClosure()
-	if err != nil {
-		return 0, err
-	}
+	inside, err := e.walks().Settled(b.full())
 	// Nothing owned reaches this repository, so what it names is somebody else's supply chain.
-	if !closure.Contains(b.full()) {
-		return 0, nil
+	if err != nil || !inside {
+		return 0, err
 	}
-	items, err := discoveriesOf(e.Store, chain, b.full(), b.depth, analyzed)
+	items, err := discoveriesOf(e.Store, e.walks().Of, b.full(), b.depth, analyzed)
 	if err != nil {
 		return 0, err
 	}
 	return e.Queue.Enqueue(items)
 }
 
+// walks are the closure and supply chain the crawl's rounds take and its settles extend, walked from
+// the store where none were given.
+func (e *Expander) walks() *graph.Walks {
+	e.walksOnce.Do(func() {
+		if e.Walks == nil {
+			e.Walks = &graph.Walks{Store: e.Store}
+		}
+	})
+	return e.Walks
+}
+
 // ReclassifySupplyChain re-derives how every queued dependency is classified from the whole
 // graph, and is what lets a tightened rule reach a corpus that is already built.
-func ReclassifySupplyChain(s store.Backend, q *frontier.Queue) (int, error) {
+func ReclassifySupplyChain(s store.Backend, q store.Frontier) (int, error) {
 	chain, err := (&graph.Builder{Store: s}).ClassifyDependencies()
 	if err != nil {
 		return 0, err
@@ -1286,7 +1389,7 @@ func ReclassifySupplyChain(s store.Backend, q *frontier.Queue) (int, error) {
 // counts as a dependency reaches an existing database only when something is re-analyzed — and
 // on a drained queue nothing ever is. Enqueue ignores what it already holds, so this settles to
 // zero once the rule and the stored graph agree.
-func SweepDiscoveries(s store.Backend, q *frontier.Queue) (int, error) {
+func SweepDiscoveries(s store.Backend, q store.Frontier) (int, error) {
 	chain, err := (&graph.Builder{Store: s}).ClassifyDependencies()
 	if err != nil {
 		return 0, err
@@ -1308,7 +1411,7 @@ func SweepDiscoveries(s store.Backend, q *frontier.Queue) (int, error) {
 		if !closure.Contains(src.Repository) {
 			continue
 		}
-		items, err := discoveriesOf(s, chain, src.Repository, src.Depth, "")
+		items, err := discoveriesOf(s, chain.Of, src.Repository, src.Depth, "")
 		if err != nil {
 			return added, err
 		}
@@ -1339,8 +1442,8 @@ func SweepDiscoveries(s store.Backend, q *frontier.Queue) (int, error) {
 // rather than instead of it: every reader that describes the source as written is keyed on the
 // declared ref, and an unlocked consumer of the same pin still runs what the tag names.
 func discoveriesOf(
-	s store.Backend, chain *graph.SupplyChain, full string, depth int, analyzed string,
-) ([]frontier.Item, error) {
+	s store.Backend, classify func(nodeKey string) (runtime, known bool), full string, depth int, analyzed string,
+) ([]store.Item, error) {
 	items, err := s.DependenciesToQueue(full)
 	if err != nil {
 		return nil, err
@@ -1350,9 +1453,9 @@ func discoveriesOf(
 		fromKey(it)
 		it.Depth = depth + 1
 		it.DiscoveredFrom = full
-		it.SupplyChain = frontier.SupplyChainBuild
-		if runtime, _ := chain.Of(it.NodeKey); runtime {
-			it.SupplyChain = frontier.SupplyChainRuntime
+		it.SupplyChain = store.SupplyChainBuild
+		if runtime, _ := classify(it.NodeKey); runtime {
+			it.SupplyChain = store.SupplyChainRuntime
 		}
 	}
 
@@ -1363,13 +1466,13 @@ func discoveriesOf(
 		return nil, err
 	}
 	for _, sel := range selected {
-		it := frontier.Item{
+		it := store.Item{
 			NodeKey: sel.NodeKey, Owner: sel.Owner, Repo: sel.Repo, Subpath: sel.Path,
 			Ref: sel.Commit, Depth: depth + 1, DiscoveredFrom: full,
-			SupplyChain: frontier.SupplyChainBuild,
+			SupplyChain: store.SupplyChainBuild,
 		}
-		if runtime, _ := chain.Of(it.NodeKey); runtime {
-			it.SupplyChain = frontier.SupplyChainRuntime
+		if runtime, _ := classify(it.NodeKey); runtime {
+			it.SupplyChain = store.SupplyChainRuntime
 		}
 		items = append(items, it)
 	}
@@ -1380,7 +1483,7 @@ func discoveriesOf(
 func (e *Expander) settleFailure(b batch, cause error, stats *Stats) {
 	permanent := IsUnavailable(cause) || runner.IsNoSourceCode(cause)
 	var nothing *NothingToAnalyze
-	if errors.As(cause, &nothing) && slices.ContainsFunc(b.items, func(it frontier.Item) bool { return it.Depth == 0 }) {
+	if errors.As(cause, &nothing) && slices.ContainsFunc(b.items, func(it store.Item) bool { return it.Depth == 0 }) {
 		for _, it := range b.items {
 			if it.Depth == 0 {
 				_ = e.Queue.Nothing(it.Key(), nothing.Tree.Ref, nothing.Tree.SHA, nothing.Why)
@@ -1409,14 +1512,10 @@ func (e *Expander) settleFailure(b batch, cause error, stats *Stats) {
 	stats.Failed++
 }
 
+// reasonOf is what a row keeps of a failure, bounded: what was being done, and how it ended.
 func reasonOf(err error) string {
 	if err == nil {
 		return ""
 	}
-	msg := strings.TrimSpace(err.Error())
-	const max = 300
-	if len(msg) > max {
-		return msg[:max]
-	}
-	return msg
+	return audit.Clip(strings.TrimSpace(err.Error()), 300)
 }

@@ -1,10 +1,10 @@
 package graph
 
 import (
-	"path/filepath"
 	"testing"
 
 	"github.com/advanced-security/codeql-abom/internal/store"
+	"github.com/advanced-security/codeql-abom/internal/store/storetest"
 )
 
 const flowsCommit = "6666666666666666666666666666666666666666"
@@ -12,27 +12,11 @@ const flowsCommit = "6666666666666666666666666666666666666666"
 // reusableWorkflowFixture separates a called workflow's steps from the callee's own CI.
 func reusableWorkflowFixture(t *testing.T) *store.Store {
 	t.Helper()
-	s, err := store.Open(filepath.Join(t.TempDir(), "abom.db"), store.Options{BulkLoad: true})
-	if err != nil {
-		t.Fatalf("store.Open: %v", err)
-	}
-	t.Cleanup(func() { s.Close() })
-	if err := s.Migrate(); err != nil {
-		t.Fatalf("Migrate: %v", err)
-	}
-	exec := func(query string, args ...any) {
-		t.Helper()
-		if _, err := s.DB().Exec(query, args...); err != nil {
-			t.Fatalf("%s: %v", query, err)
-		}
-	}
+	s := storetest.Open(t)
+	exec := func(query string, args ...any) { t.Helper(); storetest.Exec(t, s, query, args...) }
 	id := func(query string, args ...any) int64 {
 		t.Helper()
-		var out int64
-		if err := s.DB().QueryRow(query+" RETURNING row_id", args...).Scan(&out); err != nil {
-			t.Fatalf("%s: %v", query, err)
-		}
-		return out
+		return storetest.Int(t, s, query+" RETURNING row_id", args...)
 	}
 	app := id(`INSERT INTO repository (repository_full_name, origin) VALUES ('octo/app', 'seed')`)
 	flows := id(`INSERT INTO repository (repository_full_name, origin) VALUES ('third/flows', 'upstream')`)

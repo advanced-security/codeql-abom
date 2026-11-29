@@ -16,13 +16,18 @@ import (
 const Version = 1
 const MaxDetail = 16 * 1024
 
-var credentials = regexp.MustCompile(`(?i)(bearer\s+\S+|(?:gh[pousr]_|github_pat_)[a-zA-Z0-9_]+|(?:token|password|secret|authorization|api[_-]?key)\s*[:=]\s*["']?[^"'\s,;]+)`)
+var credentials = regexp.MustCompile(`(?i)(bearer\s+\S+|(?:gh[pousr]_|github_pat_)[a-zA-Z0-9_]+|(?:token|passw(?:or)?d|secret|authorization|api[_-]?key)\s*[:=]\s*["']?[^"'\s,;]+)`)
 var urls = regexp.MustCompile(`https?://[^\s"'<>]+`)
 var absolute = regexp.MustCompile(`(^|[\s"'(=])((?:/[A-Za-z0-9_.~-]+){2,}|[A-Za-z]:\\[^\s"'<>]+)`)
 
+// Credentials replaces each token, bearer and assigned secret in s, and leaves the rest as it was.
+func Credentials(s string) string {
+	return credentials.ReplaceAllString(s, "[redacted credential]")
+}
+
 // Text is a conservative public-text projection, not a claim that arbitrary prose is secret-free.
 func Text(s string) string {
-	s = credentials.ReplaceAllString(s, "[redacted credential]")
+	s = Credentials(s)
 	s = urls.ReplaceAllStringFunc(s, func(raw string) string {
 		u, err := url.Parse(raw)
 		if err != nil {
@@ -182,4 +187,23 @@ func (p Policy) JSON() (string, error) {
 		return "", fmt.Errorf("the complete effective policy exceeds 16 KiB; refusing execution")
 	}
 	return string(b), nil
+}
+
+// Clip bounds s to n bytes by keeping its first third and its last two, on character boundaries,
+// since a tool says what it was doing first and why it failed last.
+func Clip(s string, n int) string {
+	const mark = "…"
+	if len(s) <= n {
+		return s
+	}
+	room := n - len(mark)
+	head := room / 3
+	for head > 0 && !utf8.RuneStart(s[head]) {
+		head--
+	}
+	tail := len(s) - (room - head)
+	for tail < len(s) && !utf8.RuneStart(s[tail]) {
+		tail++
+	}
+	return s[:head] + mark + s[tail:]
 }

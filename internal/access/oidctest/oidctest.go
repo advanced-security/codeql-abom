@@ -35,8 +35,10 @@ type Person struct {
 type Issuer struct {
 	URL      string
 	ClientID string
-	Key      *rsa.PrivateKey
-	People   map[string]Person
+	// Redirects are the redirect URIs registered for the client, the only places a code is sent.
+	Redirects []string
+	Key       *rsa.PrivateKey
+	People    map[string]Person
 	// Audience and Nonce, when set, replace what every ID token carries, as a provider answering
 	// another client or another sign-in would.
 	Audience, Nonce string
@@ -48,12 +50,13 @@ type Issuer struct {
 type grant struct{ person, challenge, nonce string }
 
 // New is an issuer with a key generated for it, which lasts as long as the process.
-func New(issuerURL, clientID string, people map[string]Person) *Issuer {
+func New(issuerURL, clientID string, redirects []string, people map[string]Person) *Issuer {
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		panic(fmt.Sprintf("oidctest: generating a key: %v", err))
 	}
-	return &Issuer{URL: issuerURL, ClientID: clientID, Key: key, People: people, codes: map[string]grant{}}
+	return &Issuer{URL: issuerURL, ClientID: clientID, Redirects: redirects, Key: key, People: people,
+		codes: map[string]grant{}}
 }
 
 func (i *Issuer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -84,10 +87,15 @@ func (i *Issuer) authorize(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	redirect, err := url.Parse(r.Form.Get("redirect_uri"))
-	if err != nil || !redirect.IsAbs() || r.Form.Get("client_id") != i.ClientID ||
+	registered := slices.Index(i.Redirects, r.Form.Get("redirect_uri"))
+	if registered < 0 || r.Form.Get("client_id") != i.ClientID ||
 		r.Form.Get("code_challenge_method") != "S256" || r.Form.Get("code_challenge") == "" {
-		http.Error(w, "invalid_request: a client, an absolute redirect and an S256 challenge are required", http.StatusBadRequest)
+		http.Error(w, "invalid_request: a client, a registered redirect and an S256 challenge are required", http.StatusBadRequest)
+		return
+	}
+	redirect, err := url.Parse(i.Redirects[registered])
+	if err != nil {
+		http.Error(w, "server_error: the registered redirect is not a URL", http.StatusInternalServerError)
 		return
 	}
 	person := r.Form.Get("person")

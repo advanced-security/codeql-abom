@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/x509"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -36,87 +37,100 @@ type executorConfig struct {
 	trustDomain    string
 	trustConfigMap string
 	spiffeRoots    string
-	s3Secret       string
 	priorityClass  string
-	// analysis is the crawl's pool; tests and runs are the pools a query's own tests and requested
-	// runs use, sized apart from it. Neither of those has a limit flag: each Job may use what it
-	// requests. authoring runs sessions, each a Job whose pod runs the Copilot CLI beside the worker.
+	// analysis is the crawl's pool; tests and runs are the pools a query's own tests and requested runs
+	// use, sized apart from it. authoring runs sessions, each a Job whose pod runs the Copilot CLI
+	// beside the worker.
 	analysis, tests, runs, authoring poolFlags
 	// agentCommand starts the Copilot CLI in a session's pod, from agentImage; qlmcp is the command line
 	// that starts ql-mcp there.
 	agentCommand, agentImage, qlmcp string
 	// noProxy are the hosts every pool's workers reach directly rather than through their proxy.
 	noProxy string
+	// placement is where every pool's Jobs run, as JSON naming a nodeSelector and tolerations.
+	placement string
+	// authority names the ConfigMap of a simulated GitHub's certificate authority, which every worker
+	// then trusts alone.
+	authority string
+	// attestorCPU, attestorMemory and attestorMemoryLimit size the attestor beside every Job's worker.
+	attestorCPU, attestorMemory, attestorMemoryLimit string
 }
 
 // poolFlags size one pool's Jobs, as the flags named with prefix set them, and name the proxy they
-// reach out through.
+// reach out through and the credentials its attestors reach the object store with.
 type poolFlags struct {
-	name, prefix   string
+	name, prefix string
+	// what names one of the pool's Jobs in its flags' help.
+	what           string
 	serviceAccount string
 	cpu, cpuLimit  string
 	memory         string
 	timeout        time.Duration
 	proxy          string
+	s3Secret       string
+}
+
+// register adds the pool's flags to fs, each defaulting to what p holds.
+func (p *poolFlags) register(fs *flag.FlagSet) {
+	f := func(name string) string { return p.prefix + name }
+	fs.StringVar(&p.serviceAccount, f("service-account"), p.serviceAccount, "ServiceAccount "+p.what+" runs as")
+	fs.StringVar(&p.cpu, f("cpu"), p.cpu, "CPU "+p.what+" requests")
+	fs.StringVar(&p.cpuLimit, f("cpu-limit"), "", "CPU "+p.what+" may use (default: --"+f("cpu")+"; 0 for no limit)")
+	fs.StringVar(&p.memory, f("memory"), p.memory, "memory "+p.what+" requests and is limited to")
+	fs.DurationVar(&p.timeout, f("timeout"), p.timeout, "longest "+p.what+" may take, and its grant lasts")
+	fs.StringVar(&p.proxy, f("egress-proxy"), "",
+		"proxy, as a URL, the pool's Jobs reach out through (default: none, and each reaches out directly)")
+	fs.StringVar(&p.s3Secret, f("s3-secret"), "",
+		"Secret holding the credentials the pool's attestors reach the object store with (default: the SDK's own chain)")
 }
 
 func addExecutorFlags(fs *flag.FlagSet) *executorConfig {
 	c := &executorConfig{
-		analysis:  poolFlags{prefix: "worker-"},
-		tests:     poolFlags{name: "qlaas-test", prefix: "test-worker-"},
-		runs:      poolFlags{name: "qlaas-run", prefix: "run-worker-"},
-		authoring: poolFlags{name: "authoring", prefix: "authoring-worker-"},
+		analysis: poolFlags{prefix: "worker-", what: "each analysis Job", serviceAccount: "abom-worker-discovery",
+			cpu: "2", memory: "4Gi", timeout: time.Hour},
+		tests: poolFlags{name: "qlaas-test", prefix: "test-worker-", what: "each Job running a query's tests",
+			serviceAccount: "abom-worker-qlaas-test", cpu: "1", memory: "2Gi", timeout: 30 * time.Minute},
+		runs: poolFlags{name: "qlaas-run", prefix: "run-worker-", what: "each Job analyzing a requested run's repository",
+			serviceAccount: "abom-worker-qlaas-run", cpu: "2", memory: "4Gi", timeout: time.Hour},
+		authoring: poolFlags{name: "authoring", prefix: "authoring-worker-",
+			what: "each session's worker, and the Copilot CLI beside it,", serviceAccount: "abom-worker-authoring",
+			cpu: "1", memory: "3Gi", timeout: time.Hour},
+	}
+	for _, p := range []*poolFlags{&c.analysis, &c.tests, &c.runs, &c.authoring} {
+		p.register(fs)
 	}
 	fs.StringVar(&c.mode, "executor", "local", "where analysis runs: local, in this process, or kubernetes, as one Job per repository")
 	fs.StringVar(&c.namespace, "worker-namespace", "", "namespace analysis Jobs run in (default: this pod's)")
 	fs.StringVar(&c.instance, "worker-instance", "", "the release analysis Jobs are labeled with, so releases sharing a namespace reap only their own")
-	fs.StringVar(&c.image, "worker-image", os.Getenv("ABOM_WORKER_IMAGE"), "image analysis Jobs run (default: $ABOM_WORKER_IMAGE)")
+	fs.StringVar(&c.image, "worker-image", "", "image analysis Jobs run (default: $ABOM_WORKER_IMAGE)")
+	c.image = os.Getenv("ABOM_WORKER_IMAGE")
 	fs.StringVar(&c.analysis.name, "worker-pool", "discovery", "the worker pool analysis Jobs belong to")
-	fs.StringVar(&c.analysis.serviceAccount, "worker-service-account", "abom-worker-discovery", "ServiceAccount analysis Jobs run as")
 	fs.StringVar(&c.trustDomain, "spiffe-trust-domain", "cluster.local", "SPIFFE trust domain workload identities are issued in")
 	fs.StringVar(&c.trustConfigMap, "worker-trust-configmap", "abom-decision-trust", "ConfigMap this server publishes its decision bundle to")
 	fs.StringVar(&c.spiffeRoots, "spiffe-roots", "/etc/abom/spiffe-roots/ca.crt", "CA certificates a worker's identity must chain to")
-	fs.StringVar(&c.s3Secret, "worker-s3-secret", "", "Secret holding the object store credentials analysis Jobs read")
-	fs.StringVar(&c.analysis.cpu, "worker-cpu", "2", "CPU each analysis Job requests")
-	fs.StringVar(&c.analysis.cpuLimit, "worker-cpu-limit", "", "CPU each analysis Job may use (default: --worker-cpu; 0 for no limit)")
 	fs.StringVar(&c.priorityClass, "worker-priority-class", "", "PriorityClass analysis Jobs run at, below the coordinator's")
-	fs.StringVar(&c.analysis.memory, "worker-memory", "4Gi", "memory each analysis Job requests and is limited to")
-	fs.DurationVar(&c.analysis.timeout, "worker-timeout", time.Hour, "longest an analysis Job may take, and its grant lasts")
-	fs.StringVar(&c.tests.serviceAccount, "test-worker-service-account", "abom-worker-qlaas-test",
-		"ServiceAccount the Jobs running a query's tests run as")
-	fs.StringVar(&c.tests.cpu, "test-worker-cpu", "1", "CPU each test Job requests and may use")
-	fs.StringVar(&c.tests.memory, "test-worker-memory", "2Gi", "memory each test Job requests and is limited to")
-	fs.DurationVar(&c.tests.timeout, "test-worker-timeout", 30*time.Minute, "longest a test Job may take, and its grant lasts")
-	fs.StringVar(&c.runs.serviceAccount, "run-worker-service-account", "abom-worker-qlaas-run",
-		"ServiceAccount the Jobs analyzing a requested run's repositories run as")
-	fs.StringVar(&c.runs.cpu, "run-worker-cpu", "2", "CPU each run Job requests and may use")
-	fs.StringVar(&c.runs.memory, "run-worker-memory", "4Gi", "memory each run Job requests and is limited to")
-	fs.DurationVar(&c.runs.timeout, "run-worker-timeout", time.Hour, "longest a run Job may take, and its grant lasts")
-	fs.StringVar(&c.authoring.serviceAccount, "authoring-worker-service-account", "abom-worker-authoring",
-		"ServiceAccount the Jobs running authoring sessions run as")
-	fs.StringVar(&c.authoring.cpu, "authoring-worker-cpu", "1",
-		"CPU a session's worker, and its agent beside it, each request and may use")
-	fs.StringVar(&c.authoring.memory, "authoring-worker-memory", "3Gi",
-		"memory a session's worker, and its agent beside it, each request and are limited to")
-	fs.DurationVar(&c.authoring.timeout, "authoring-worker-timeout", time.Hour,
-		"longest a session's Job may take, and its grant lasts; a session also ends before its Copilot token")
 	fs.StringVar(&c.agentCommand, "authoring-agent-command", "copilot",
 		"command that starts the Copilot CLI in a session's pod")
 	fs.StringVar(&c.agentImage, "authoring-agent-image", "",
 		"image the Copilot CLI runs from in a session's pod (default: --worker-image)")
-	fs.StringVar(&c.authoring.proxy, "authoring-egress-proxy", "",
-		"proxy, as a URL, a session's agent reaches Copilot through; the only way out of its pod")
-	fs.StringVar(&c.analysis.proxy, "worker-egress-proxy", "",
-		"proxy, as a URL, analysis Jobs reach out through (default: none, and each reaches out directly)")
-	fs.StringVar(&c.tests.proxy, "test-worker-egress-proxy", "", "proxy, as a URL, the Jobs running a query's tests reach out through")
-	fs.StringVar(&c.runs.proxy, "run-worker-egress-proxy", "", "proxy, as a URL, the Jobs analyzing a requested run reach out through")
+	fs.StringVar(&c.placement, "worker-placement", "",
+		`where every Job runs, as JSON: {"nodeSelector":{...},"tolerations":[...]} (default: wherever there is room)`)
+	fs.StringVar(&c.authority, "worker-authority", "",
+		"ConfigMap holding ca.crt, a simulated GitHub's certificate authority, which every Job then trusts alone")
+	// The chart states these too; keep the two the same.
+	fs.StringVar(&c.attestorCPU, "attestor-cpu", "10m", "CPU the attestor beside every Job's worker requests")
+	fs.StringVar(&c.attestorMemory, "attestor-memory", "32Mi", "memory the attestor beside every Job's worker requests")
+	fs.StringVar(&c.attestorMemoryLimit, "attestor-memory-limit", "1Gi",
+		"memory the attestor may use, room for the largest output it signs, such as a test database")
 	fs.StringVar(&c.noProxy, "worker-no-proxy", "",
 		"comma-separated hosts every Job reaches directly rather than through its proxy, such as an object store in the cluster")
 	return c
 }
 
 // pools are the Runners beside the crawl's: a query's tests, requested runs, and authoring sessions.
-type pools struct{ tests, runs, authoring *execution.Runner }
+type pools struct {
+	tests, runs, authoring *execution.Runner
+}
 
 // workerTokens lends each worker a read of its own repository through the App. Without an App there
 // is nothing to lend: a person's token never leaves this process.
@@ -145,7 +159,7 @@ func wireExecutor(ctx context.Context, c executorConfig, loop *supervisor.Superv
 	if c.image == "" {
 		return pools{}, errors.New("serve: name the image analysis Jobs run with --worker-image")
 	}
-	k := cluster{c: c, decisions: decisions, stdout: stdout}
+	k := cluster{c: c, decisions: decisions, stdout: stdout, costs: &execution.Costs{Log: stdout}}
 	var err error
 	if k.client, k.namespace, err = inCluster(c.namespace); err != nil {
 		return pools{}, err
@@ -159,7 +173,11 @@ func wireExecutor(ctx context.Context, c executorConfig, loop *supervisor.Superv
 	if k.objects, err = execution.S3FromEnv(ctx); err != nil {
 		return pools{}, fmt.Errorf("serve: %w", err)
 	}
-	k.env, k.envFrom = objectStoreEnv(c.s3Secret)
+	for _, name := range execution.S3Env {
+		if v := os.Getenv(name); v != "" {
+			k.env = append(k.env, corev1.EnvVar{Name: name, Value: v})
+		}
+	}
 
 	analysis, err := k.newPool(ctx, c.analysis, nil)
 	if err != nil {
@@ -198,10 +216,10 @@ func inCluster(namespace string) (kubernetes.Interface, string, error) {
 	if err != nil {
 		return nil, "", fmt.Errorf("serve: reaching the Kubernetes API: %w", err)
 	}
-	// Every attempt's Job is made, read every few seconds and deleted through this one client, whose
-	// default of 5 requests a second would hold back every pool past about ten attempts at once. The
-	// API server's own fairness bounds what this costs it.
+	// Every attempt's Job is made and deleted through this one client, whose default of 5 requests a
+	// second would hold back every pool; the API server's own fairness bounds what this costs it.
 	cfg.QPS, cfg.Burst = 50, 100
+	execution.MeasureKubernetesClient()
 	client, err := kubernetes.NewForConfig(cfg)
 	if err != nil {
 		return nil, "", err
@@ -229,33 +247,18 @@ func workerRoots(path string) (*x509.CertPool, error) {
 	return roots, nil
 }
 
-// objectStoreEnv is how a worker reaches the object store this server does: the same settings, and
-// the credentials from secret rather than from this process.
-func objectStoreEnv(secret string) ([]corev1.EnvVar, []corev1.EnvFromSource) {
-	var env []corev1.EnvVar
-	for _, name := range execution.S3Env {
-		if v := os.Getenv(name); v != "" {
-			env = append(env, corev1.EnvVar{Name: name, Value: v})
-		}
-	}
-	if secret == "" {
-		return env, nil
-	}
-	return env, []corev1.EnvFromSource{{SecretRef: &corev1.SecretEnvSource{LocalObjectReference: corev1.LocalObjectReference{Name: secret}}}}
-}
-
-// cluster is what every pool's Jobs share: where they run, what they read and write, and the point
-// that signs their grants.
+// cluster is what every pool's Jobs share: where they run, the object store they reach as this server
+// does, and the point that signs their grants.
 type cluster struct {
 	c         executorConfig
 	client    kubernetes.Interface
 	namespace string
 	env       []corev1.EnvVar
-	envFrom   []corev1.EnvFromSource
 	decisions *authz.Point
 	objects   *execution.S3Store
 	roots     *x509.CertPool
 	stdout    io.Writer
+	costs     *execution.Costs
 }
 
 // newPool is the Runner for one pool's Jobs, once the Jobs a previous server left running in it
@@ -265,15 +268,28 @@ func (k cluster) newPool(ctx context.Context, p poolFlags, agent *execution.Agen
 	if err != nil {
 		return nil, fmt.Errorf("serve: %w", err)
 	}
+	placement, err := workerPlacement(k.c.placement)
+	if err != nil {
+		return nil, fmt.Errorf("serve: %w", err)
+	}
+	attestor, err := k.c.attestor()
+	if err != nil {
+		return nil, fmt.Errorf("serve: %w", err)
+	}
 	if agent != nil {
 		agent.Resources = budget
 		codeqlArgs = append(codeqlArgs, "--ql-mcp", k.c.qlmcp)
 	}
+	var credentials []corev1.EnvFromSource
+	if p.s3Secret != "" {
+		credentials = []corev1.EnvFromSource{{SecretRef: &corev1.SecretEnvSource{
+			LocalObjectReference: corev1.LocalObjectReference{Name: p.s3Secret}}}}
+	}
 	identity := fmt.Sprintf("spiffe://%s/ns/%s/sa/%s", k.c.trustDomain, k.namespace, p.serviceAccount)
 	launcher := &execution.Kubernetes{Client: k.client, Namespace: k.namespace, Instance: k.c.instance, Image: k.c.image, Pool: p.name,
-		ServiceAccount: p.serviceAccount, TrustConfigMap: k.c.trustConfigMap, Env: k.env, EnvFrom: k.envFrom,
-		Deadline: p.timeout, Args: codeqlArgs, Resources: budget, PriorityClass: k.c.priorityClass, Agent: agent,
-		Proxy: p.proxy, NoProxy: splitList(k.c.noProxy)}
+		ServiceAccount: p.serviceAccount, TrustConfigMap: k.c.trustConfigMap, Env: k.env, EnvFrom: credentials,
+		Deadline: p.timeout, Args: codeqlArgs, Resources: budget, PriorityClass: k.c.priorityClass, Placement: placement, Agent: agent,
+		Proxy: p.proxy, NoProxy: splitList(k.c.noProxy), Authority: k.c.authority, AttestorResources: attestor}
 	reaped, err := launcher.Reap(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("serve: %w", err)
@@ -281,8 +297,11 @@ func (k cluster) newPool(ctx context.Context, p poolFlags, agent *execution.Agen
 	if reaped > 0 {
 		fmt.Fprintf(k.stdout, "serve: stopped %d %s jobs a previous server left running\n", reaped, p.name)
 	}
+	if err := launcher.Watch(ctx); err != nil {
+		return nil, fmt.Errorf("serve: %w", err)
+	}
 	return &execution.Runner{Point: k.decisions, Objects: k.objects, Roots: k.roots, Pool: p.name, Identity: identity,
-		Timeout: p.timeout, Launch: launcher, PackRoot: runner.CustomPackRoot}, nil
+		Timeout: p.timeout, Launch: launcher, PackRoot: runner.CustomPackRoot, Costs: k.costs}, nil
 }
 
 // remoteTests runs a query's tests in the test pool's Jobs, and everything else a tester does here.
@@ -314,11 +333,69 @@ func publishTrust(ctx context.Context, client kubernetes.Interface, namespace, n
 	return nil
 }
 
-// budget is what each of the pool's Jobs is given, and the CodeQL budget that fits inside it.
-//
-// The CPU limit is what keeps analysis off the coordinator's and the database's cores; the RAM
-// budget leaves room beside CodeQL's two JVMs for git and the worker itself, since CodeQL would
-// otherwise size its heap from the node rather than from the pod.
+// attestor is what the attestor beside every Job's worker is given, as the flags size it.
+func (c executorConfig) attestor() (corev1.ResourceRequirements, error) {
+	out := corev1.ResourceRequirements{Requests: corev1.ResourceList{}, Limits: corev1.ResourceList{}}
+	for _, q := range []struct {
+		flag, value string
+		into        corev1.ResourceList
+		name        corev1.ResourceName
+	}{
+		{"attestor-cpu", c.attestorCPU, out.Requests, corev1.ResourceCPU},
+		{"attestor-memory", c.attestorMemory, out.Requests, corev1.ResourceMemory},
+		{"attestor-memory-limit", c.attestorMemoryLimit, out.Limits, corev1.ResourceMemory},
+	} {
+		quantity, err := resource.ParseQuantity(q.value)
+		if err != nil || quantity.Sign() <= 0 {
+			return corev1.ResourceRequirements{}, fmt.Errorf("--%s %q is not a positive quantity", q.flag, q.value)
+		}
+		q.into[q.name] = quantity
+	}
+	return out, nil
+}
+
+// workerPlacement reads --worker-placement, refusing anything it does not name: a key mistyped and
+// dropped places every Job wherever there is room, or nowhere at all on a tainted node group.
+func workerPlacement(flag string) (execution.Placement, error) {
+	var p execution.Placement
+	if strings.TrimSpace(flag) == "" {
+		return p, nil
+	}
+	dec := json.NewDecoder(strings.NewReader(flag))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&p); err != nil {
+		return p, fmt.Errorf("--worker-placement: %w", err)
+	}
+	if dec.More() {
+		return p, errors.New("--worker-placement: holds more than one placement")
+	}
+	return p, nil
+}
+
+// CodeQL is told 3/5 of a Job's memory, leaving room beside its two JVMs for git and the worker, since
+// it would otherwise size its heap from the node; told less than minCodeQLRAM MiB it refuses every
+// analysis ("Evaluator heap must be at least 384.00 MiB"), so a Job is given at least 1792Mi.
+const minCodeQLRAM = 1075
+
+// codeqlRAM is the RAM in MiB CodeQL is told inside a Job given memory, refusing too little.
+func codeqlRAM(memory resource.Quantity) (int64, error) {
+	ram := memory.Value() / (1 << 20) * 3 / 5
+	if err := enoughForCodeQL(ram); err != nil {
+		return 0, fmt.Errorf("%s: %w; give each Job at least 1792Mi", memory.String(), err)
+	}
+	return ram, nil
+}
+
+// enoughForCodeQL refuses a RAM budget in MiB that CodeQL cannot evaluate in; zero lets it decide.
+func enoughForCodeQL(ram int64) error {
+	if ram != 0 && ram < minCodeQLRAM {
+		return fmt.Errorf("CodeQL is told %d MiB, less than the %d it needs", ram, minCodeQLRAM)
+	}
+	return nil
+}
+
+// budget is what each of the pool's Jobs is given, and the CodeQL budget that fits inside it. The CPU
+// limit keeps analysis off the coordinator's and the database's cores.
 func (p poolFlags) budget() (corev1.ResourceRequirements, []string, error) {
 	refused := func(flag string, err error) (corev1.ResourceRequirements, []string, error) {
 		return corev1.ResourceRequirements{}, nil, fmt.Errorf("--%s%s: %w", p.prefix, flag, err)
@@ -340,6 +417,10 @@ func (p poolFlags) budget() (corev1.ResourceRequirements, []string, error) {
 	if err != nil {
 		return refused("memory", err)
 	}
+	ram, err := codeqlRAM(mem)
+	if err != nil {
+		return refused("memory", err)
+	}
 	out := corev1.ResourceRequirements{
 		Requests: corev1.ResourceList{corev1.ResourceCPU: request, corev1.ResourceMemory: mem},
 		Limits:   corev1.ResourceList{corev1.ResourceMemory: mem}}
@@ -348,6 +429,5 @@ func (p poolFlags) budget() (corev1.ResourceRequirements, []string, error) {
 		out.Limits[corev1.ResourceCPU] = limit
 		threads = limit.Value()
 	}
-	ram := mem.Value() / (1 << 20) * 3 / 5
 	return out, []string{"--threads", fmt.Sprint(max(1, threads)), "--ram", fmt.Sprint(ram)}, nil
 }

@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -32,6 +33,8 @@ type QueryServer struct {
 	// Threads and RAMMB are fixed when the server starts, unlike a per-invocation flag.
 	Threads int
 	RAMMB   int
+	// JVM are options for the JVM the server runs in, fixed when it starts.
+	JVM []string
 
 	// One evaluation at a time: responses arrive on one stream, so a second request in flight
 	// would race for the first one's answer.
@@ -205,15 +208,8 @@ func (q *QueryServer) call(method string, params any) (json.RawMessage, error) {
 }
 
 func (q *QueryServer) start(ctx context.Context) error {
-	args := []string{"execute", "query-server2"}
-	if q.Threads > 0 {
-		args = append(args, fmt.Sprintf("--threads=%d", q.Threads))
-	}
-	if q.RAMMB > 0 {
-		args = append(args, fmt.Sprintf("--ram=%d", q.RAMMB))
-	}
-
-	return q.startProcess(ctx, q.CodeQLPath, args...)
+	return q.startProcess(ctx, q.CodeQLPath,
+		slices.Concat([]string{"execute", "query-server2"}, jvm(q.JVM), limitArgs(q.Threads, q.RAMMB))...)
 }
 
 // writeMessage frames one JSON-RPC message the way the query server expects: an LSP header, a

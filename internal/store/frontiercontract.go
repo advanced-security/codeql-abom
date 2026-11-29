@@ -7,14 +7,15 @@ type Frontier interface {
 	Enqueue([]Item) (int, error)
 	Rescore() error
 	Claim(int) ([]Item, error)
-	ReclaimStale(time.Duration) (int, error)
+	ReclaimStale(lease time.Duration, held ...string) (int, error)
 	ReclaimOrphaned() (int, error)
 	NextAttemptAt() (time.Time, bool, error)
 	Complete(Key, Resolution) error
 	DueForRecheck(time.Duration, int) ([]Recheck, error)
 	DueForReprobe(time.Duration, []string, int, func(string) bool) ([]Recheck, error)
 	Touch(Key) error
-	MarkStale(Key, string) error
+	MarkStale(Key, string, Cause) error
+	Observed(Key, string, Cause) (bool, error)
 	ReviewDependencies(Key, bool) error
 	Release(Key) error
 	Fail(Key, string) error
@@ -29,6 +30,7 @@ type Frontier interface {
 	Reclassify(Classification) (int, error)
 	Completeness() ([]DepthProgress, error)
 	StuckAfterAttempts() int
+	DepthLimit() int
 	Drained() (bool, error)
 	Stages() (QueueStages, error)
 	Inside() (func(string) bool, error)

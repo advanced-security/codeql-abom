@@ -41,4 +41,14 @@ public sealed class AbomAlertTests : AbomTestContext
     {
         Assert.Equal(offered, Alert(code, status).FindAll("[data-abom-alert-retry]").Count == 1);
     }
+
+    // An address from the server is followed only over http(s): a sign-in link may never run script.
+    [Fact]
+    public void ASignInLinkIsNeverAScript()
+    {
+        var alert = Render<Shared.AbomAlert>(p => p.Add(a => a.Problem,
+            new ApiProblem { Code = "sign-in-required", Status = 401, Detail = "why", Login = "javascript:alert(1)" }));
+
+        Assert.DoesNotContain("javascript:", alert.Find("[data-abom-alert-next]").GetAttribute("href"));
+    }
 }

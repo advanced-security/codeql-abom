@@ -10,9 +10,7 @@ import (
 
 // Selection is what one selective requeue put back, and what it judged by.
 //
-// The identity travels with the count because the count alone cannot be checked: "1,742
-// requeued" is a number, "1,742 out of date against CodeQL 2.26.4 and 4 packs" is a claim
-// anybody can test.
+// The identity travels with the count because a count alone cannot be checked against anything.
 type Selection struct {
 	Requeued int
 	// Expedited counts what will run ahead of the ranking. Requeueing and expediting are
@@ -68,22 +66,21 @@ func (e *Expander) RequeueRepository(name string) (Selection, error) {
 	return Selection{Requeued: n, Expedited: expedited}, nil
 }
 
-// Resync puts back exactly the rows somebody chose and runs them ahead of the ranking, reading each
-// repository's source eligibility again: the request follows a fix, so a remembered refusal would
-// refuse it in all but name. It reports how many rows it moved ahead.
-func (e *Expander) Resync(refs []store.NodeRef) (store.Resync, int, error) {
+// PutBack runs exactly the chosen rows again ahead of the ranking, having admission read each
+// repository again: what prompts it follows a fix, so a remembered refusal would refuse it in all but
+// name. It reports how many rows it moved ahead.
+func (e *Expander) PutBack(refs []store.NodeRef) (store.Resync, int, error) {
 	got, err := e.Store.ResyncRows(refs)
 	if err != nil {
 		return got, 0, err
 	}
-	if e.SourcePolicy != nil {
-		for _, repository := range got.Repositories {
-			e.SourcePolicy.Invalidate(repository)
-		}
+	for _, repository := range got.Repositories {
+		e.SourcePolicy.Invalidate(repository)
 	}
 	expedited, err := e.Queue.ExpediteRefs(refs)
 	if err != nil {
 		return got, 0, err
 	}
+	e.Poke()
 	return got, expedited, nil
 }

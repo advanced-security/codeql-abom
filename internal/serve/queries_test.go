@@ -1,7 +1,6 @@
 package serve
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -193,12 +192,7 @@ func runQueryTest(t *testing.T, s *Server, id, version string) *httptest.Respons
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := httptest.NewRequest(http.MethodPost, "/api/queries/test", bytes.NewReader(body))
-	r.Host = "127.0.0.1:8080"
-	r.Header.Set(controlHeader, "1")
-	w := httptest.NewRecorder()
-	s.testQuery(w, r)
-	return w
+	return control(t, s, http.MethodPost, "/api/queries/test", string(body))
 }
 
 // A query is written and tested before anything runs it, so the catalog lists it from the moment

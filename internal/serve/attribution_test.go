@@ -6,11 +6,14 @@ import (
 	"go/token"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/advanced-security/codeql-abom/internal/access"
 	"github.com/advanced-security/codeql-abom/internal/authz"
+	"github.com/advanced-security/codeql-abom/internal/store"
 )
 
 // With sign-in on, who filed a request is the person signed in, whatever name the body carries:
@@ -32,30 +35,85 @@ func TestWithSignInTheSignedInPersonIsWhoFiledARequest(t *testing.T) {
 	}
 }
 
-// Without sign-in nobody signed in to say otherwise, so the name the interface sent is kept.
-func TestWithoutSignInTheNameSentIsWhoFiledARequest(t *testing.T) {
-	s, _, _ := controlServer(t, "")
-	r := localRequest(http.MethodPost, "/api/query-requests", strings.NewReader(aRequestBody))
+// Without sign-in, what you do is attributed to the GitHub identity this server verified itself,
+// never to a name the request carries, which anything able to send one could set.
+func TestWithoutSignInTheIdentityThisServerVerifiedFiledTheRequest(t *testing.T) {
+	s, st, _ := controlServer(t, "")
+	verifiedAs(t, st, "octocat")
+	r := localRequest(http.MethodPost, "/api/query-requests", strings.NewReader(
+		`{"description":"flag a self-hosted runner","compliant":"runs-on: ubuntu-latest",
+		  "nonCompliant":"runs-on: self-hosted","requestedBy":"mallory"}`))
 	r.Header.Set(controlHeader, "1")
 
 	if w := serveAs(s, "", r); w.Code != http.StatusOK {
 		t.Fatalf("filing a request answered %d: %s", w.Code, w.Body.String())
 	}
 
-	if got := readRequests(t, s); len(got.Requests) != 1 || got.Requests[0].RequestedBy != "operator" {
-		t.Errorf("requests = %+v; want one filed by operator", got.Requests)
+	if got := readRequests(t, s); len(got.Requests) != 1 || got.Requests[0].RequestedBy != "octocat" {
+		t.Errorf("requests = %+v; want one filed by octocat", got.Requests)
 	}
 }
 
-func TestTheActorIsTheSignedInPersonWhenThereIsOne(t *testing.T) {
-	s, _ := newServer(t)
+func TestTheActorIsWhoeverThisServerKnowsAsked(t *testing.T) {
+	s, st := newServer(t)
+	unverified(t, st)
 	r := localRequest(http.MethodPost, "/api/runs", nil)
-	if got := s.actor(r, "mallory"); got != "mallory" {
-		t.Errorf("without sign-in, actor = %q; want the name sent", got)
+	if got := s.actor(r); got != "" {
+		t.Errorf("with nobody verified, actor = %q; want nobody", got)
+	}
+	verifiedAs(t, st, "octocat")
+	if got := s.actor(r); got != "octocat" {
+		t.Errorf("without sign-in, actor = %q; want the verified octocat", got)
 	}
 	r = r.WithContext(withUser(r.Context(), access.User{ID: "https://github.com#1", Username: "ada"}))
-	if got := s.actor(r, "mallory"); got != "ada" {
+	if got := s.actor(r); got != "ada" {
 		t.Errorf("signed in, actor = %q; want ada", got)
+	}
+}
+
+// What records who did it is refused while nobody is known to have: without sign-in and without a
+// verified identity, it would be recorded as nobody's, or as whoever the request claimed.
+func TestWhatRecordsWhoDidItWaitsForAnIdentity(t *testing.T) {
+	s, st := newServer(t)
+	unverified(t, st)
+	attributed := 0
+	for _, rt := range s.table() {
+		if !rt.attributed {
+			continue
+		}
+		attributed++
+		method, path := concrete(rt.pattern)
+		w := control(t, s, method, path, `{"by":"mallory","requestedBy":"mallory"}`)
+		if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), string(problemIdentityRequired)) {
+			t.Errorf("%s with nobody verified answered %d: %s", rt.pattern, w.Code, w.Body.String())
+		}
+	}
+	for _, pattern := range []string{"POST /api/runs/{id}/comparisons", "POST /api/runs/{id}/convert",
+		"POST /api/query-requests", "POST /api/runs", "POST /api/query-requests/{id}/sessions",
+		"POST /api/runs/{id}/drafts", "POST /api/queries/stage", "POST /api/queries/ast"} {
+		if i := slices.IndexFunc(s.table(), func(rt route) bool { return rt.pattern == pattern }); i < 0 || !s.table()[i].attributed {
+			t.Errorf("%s records who did it and is not marked so", pattern)
+		}
+	}
+	if _, logged, _ := st.Head(); logged || attributed == 0 {
+		t.Errorf("%d controls wait for an identity, and a refusal was logged: %v", attributed, logged)
+	}
+}
+
+// unverified forgets every identity this server verified.
+func unverified(t *testing.T, st *store.Store) {
+	t.Helper()
+	if err := st.ReplaceAccounts(store.Verification{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// verifiedAs records login as the identity this server verified.
+func verifiedAs(t *testing.T, st *store.Store, login string) {
+	t.Helper()
+	if err := st.ReplaceAccounts(store.Verification{Login: login, Host: "github.com", VerifiedAt: time.Now(),
+		Accounts: []store.Account{{Owner: login, Kind: store.AccountUser, Role: store.RoleOwner}}}); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -63,7 +121,7 @@ func TestTheActorIsTheSignedInPersonWhenThereIsOne(t *testing.T) {
 var claimedActors = map[string]bool{"By": true, "RequestedBy": true, "GrantedBy": true}
 
 // Every handler replaces the name a body claims with s.actor before anything reads it, so no path
-// can record a name the person signed in did not hold. Checked over the source rather than path
+// can record a name nobody established. Checked over the source rather than path
 // by path, because the next handler that takes a `by` is the one nobody remembers to test.
 func TestNoHandlerReadsAClaimedActorBeforeTheActorReplacesIt(t *testing.T) {
 	files, err := filepath.Glob("*.go")

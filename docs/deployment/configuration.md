@@ -115,23 +115,13 @@ lease from its source; wait for that copied lease to expire before starting a co
 Startup refuses a competing coordinator; it does not turn that process into an automatic standby.
 Run readers explicitly and let process orchestration retry coordinator startup after a failure.
 
-### Read replicas
+### The read pool
 
-An optional `ABOM_READ_REPLICA` or `--read-replica` names a physical PostgreSQL standby belonging
-to the same database and schema. Graph and inventory reads use it when eligible. Responses state
-`X-Abom-Read-Source` and `X-Abom-Replica-Lag-Ms`; unknown or excessive lag uses the primary rather
-than pretending the replica is current. The default `--replica-max-lag=0` requires WAL catch-up;
-an operator may explicitly allow a bounded lag for ordinary reads.
-
-Controls and their immediate responses use the primary. A control response sets an HTTP-only
-consistency cookie: subsequent reads stay on the primary until the standby has replayed that
-write. Cookie-aware API clients preserve the same guarantee as the browser.
-
-`serve --reader-only` starts an independently scalable API reader without running migrations,
-acquiring the coordinator lease, receiving events, or starting analysis. Give it read-only
-database credentials and an already initialized schema. It refuses mutation requests; route
-controls and live execution/authoring endpoints to the coordinator. Data reads may use the
-standby while consistent readbacks use its read-only connection to the primary.
+`--read-pool` has the interface read a PostgreSQL store through a connection of its own, so no write
+holds a read back. It reads the database the coordinator writes, so what a control writes is there
+for the next read. Every interface read goes through it, except the query catalog and prune, which
+answer from what the coordinator holds beside the store. Responses read through it say
+`X-Abom-Read-Source: read-pool`. The chart turns it on (`database.readPool`).
 
 Consistency checks use native, isolated snapshots on either backend. PostgreSQL checks require
 permission to create and remove their temporary schemas; they do not convert the graph into a
@@ -244,7 +234,7 @@ environment variables that the executable automatically interprets:
 | `ABOM_TMP` | `.abom/` | Parent of the default runtime paths; not all of its contents are disposable. |
 | `ABOM_DB` | `.abom/db/abom.db` | Durable SQLite path or PostgreSQL URL; supply URL credentials through the environment. |
 | `ABOM_AUTHZ_DIR` | `authz/` beside a SQLite `ABOM_DB` | Decision key and trust bundle; required for a PostgreSQL `ABOM_DB` to declare or act on a declaration. |
-| `ABOM_AUTHZ_KMS_KEY` | unset | An AWS KMS key (`ECC_NIST_P256`, `SIGN_VERIFY`) decisions are signed with instead of the key in `ABOM_AUTHZ_DIR`, whose bundle still verifies them. Naming a new key retires every key trusted before it. |
+| `ABOM_AUTHZ_KMS_KEY` | unset | An AWS KMS key (`ECC_NIST_P256`, `SIGN_VERIFY`) decisions are signed with instead of the key in `ABOM_AUTHZ_DIR`, whose bundle still verifies them. Naming a new key retires every key trusted before it at the log's head; they stay trusted for 7 days for what is presented now. |
 | `ABOM_WORK` | `.abom/work/` | Checkout and analysis work area; may also contain run/authoring artifacts. |
 | `ABOM_UI` | `.abom/ui/` | Generated published UI; `make start` rebuilds it. |
 | `ABOM_LOG` | `.abom/logs/serve.log` | Background-server output. |
@@ -278,12 +268,13 @@ choice explicit. Do not add `--expand` to installation commands merely to prove 
 | Code scanning reuse | On by default: a database or default setup analysis is taken only where it is what ABOM would produce. `--code-scanning-reuse=false` builds and evaluates everything. `--code-scanning-wait` (10 minutes; `0` never waits) bounds how long a push to an owned default branch waits for code scanning's own analysis of it. Nothing is taken while `LGTM_INDEX_FILTERS` is set in the server's environment. |
 | Resource limits | `--expand-concurrency`, `--expand-threads`, `--expand-ram` and `--rate-limit-per-hour`. Set budgets appropriate to the host; no universal organization-size default is promised. |
 | Custom queries | `--custom-ql-dir` names a writable operator pack and scaffolds it if empty. Preserve it as authored state, not as a disposable cache. |
-| AI authoring | Custom-query workspace plus `--copilot-cli` or `COPILOT_CLI_PATH`, supported Copilot CLI credentials and the configured ql-mcp/Node command. It is off without an executable explicitly named. Use authoring time and credit limits. Settings → *What agent sessions run on* lists the server's own check of each dependency (`GET /api/authoring/readiness`, `?fresh=1` to probe again) and can name the CodeQL and Copilot CLIs (`PUT /api/authoring/tools/{codeql\|copilot}`). Settings takes only an absolute path to a file named `codeql` or `copilot` that no other account can change, since the server runs it as itself; name any other program with the flag or variable. A saved path is run before it is kept, and is used ahead of `--codeql`, `--copilot-cli` and `COPILOT_CLI_PATH`; an empty one returns to them. A Copilot CLI applies from the next session, a CodeQL CLI from the next start. |
-| AI authoring in a cluster | With `--executor=kubernetes` each session is a Job: `--authoring-worker-{service-account,cpu,memory,timeout}` size it, `--authoring-agent-image` names the image built with `--target authoring`, `--authoring-egress-proxy` the proxy its pod reaches Copilot through, and `--ql-mcp` the ql-mcp that image runs. `--authoring-concurrency` sessions work at once and the rest wait their turn; `--authoring-credits` is 500 per session unless given. A session needs a GitHub App, which mints a Copilot token for it and revokes it when it is done. |
-| Jobs' egress in a cluster | Each pool's Jobs reach out through their own listener of the egress proxy: `--worker-egress-proxy`, `--test-worker-egress-proxy`, `--run-worker-egress-proxy` and `--authoring-egress-proxy`, each a URL; a pool given none reaches out directly, as its NetworkPolicy allows. `--worker-no-proxy` names the hosts every Job reaches directly instead, such as an object store in the cluster. The chart sets them all from `egressProxy`. |
+| AI authoring | Custom-query workspace plus `--copilot-cli` or `COPILOT_CLI_PATH`, an absolute path, supported Copilot CLI credentials and the configured ql-mcp/Node command. It is off without an executable explicitly named. Use authoring time and credit limits. Settings → *What agent sessions run on* lists the server's own check of each dependency (`GET /api/authoring/readiness`, `?fresh=1` to probe again) and can name the CodeQL and Copilot CLIs (`PUT /api/authoring/tools/{codeql\|copilot}`). Settings takes only an absolute path to a file named `codeql` or `copilot` that no other account can change, since the server runs it as itself; name any other program with the flag or variable. A saved path is run before it is kept, and is used ahead of `--codeql`, `--copilot-cli` and `COPILOT_CLI_PATH`; an empty one returns to them. A Copilot CLI applies from the next session, a CodeQL CLI from the next start. |
+| AI authoring in a cluster | With `--executor=kubernetes` each session is a Job: `--authoring-worker-{service-account,cpu,cpu-limit,memory,timeout}` size it, `--authoring-agent-image` names the image built with `--target authoring`, `--authoring-worker-egress-proxy` the proxy its pod reaches Copilot through, and `--ql-mcp` the ql-mcp that image runs. `--authoring-concurrency` sessions work at once and the rest wait their turn; `--authoring-credits` is 500 per session unless given. A session needs a GitHub App, which mints a Copilot token for it and revokes it when it is done. |
+| Jobs' egress in a cluster | Each pool's Jobs reach out through their own listener of the egress proxy: `--worker-egress-proxy`, `--test-worker-egress-proxy`, `--run-worker-egress-proxy` and `--authoring-worker-egress-proxy`, each a URL; a pool given none reaches out directly, as its NetworkPolicy allows. `--worker-no-proxy` names the hosts every Job reaches directly instead, such as an object store in the cluster. The chart sets them all from `egressProxy`. |
+| Jobs' object store in a cluster | Each pool's attestors use their own credentials: `--worker-s3-secret`, `--test-worker-s3-secret`, `--run-worker-s3-secret` and `--authoring-worker-s3-secret` name a Secret (the chart's `objectStore.workerSecrets`). Leave them empty on EKS, where each pool's ServiceAccount role reaches only its own prefix; the coordinator's `objectStore.secretName` reaches no Job. |
 | Query export | A second GitHub App, created with `codeql-abom app create --publisher` and installed on the one repository exports go to; `serve` finds it in `github-app-publisher` beside `--db`, or in `--publisher-app-dir` (the chart's `publisherApp.secretName`). `app status --publisher` names that repository or why it is refused. Off without one. See [`infra/qlaas-repo-template/`](../../infra/qlaas-repo-template/README.md) for the repository's workflows. |
 | Explicit workflow-lock verification | The `gh actions-lock` extension; use the supported tool version and contracts described by the [lock-tooling plan](../../plans/tools/actions-lock.md). It is distinct from ABOM reading lockfiles during analysis. |
-| Diagnostics | `--diagnostics` enables performance endpoints. Keep these local; they are not an authenticated monitoring service. |
+| Diagnostics | `--diagnostics` serves `/debug/pprof/`, which reads the heap; keep it on this machine. It cannot be combined with `--auth`. |
 
 Use `./bin/codeql-abom serve --help` for the flag reference. Store-backed preferences and suite
 bindings are configured through their existing interface controls, not guessed JSON keys.
@@ -304,8 +295,8 @@ signing out, land on `/auth/`, which says how it went and offers to sign in agai
 by itself. Each control is refused below the role its operation needs, and every decision names who
 asked by an identifier their provider keeps for them: the issuer and subject, or the GitHub account
 ID. What they were called is kept beside it. Whoever a record says started a run, filed a request
-or adopted a policy is the person signed in; a name a script sends with `by` or `requestedBy` is
-ignored. The bar shows who you are signed in as and your role, and Settings → *You* says who
+or adopted a policy is the person signed in; a name a request carries in `by`, `requestedBy` or
+`grantedBy` is ignored, with or without sign-in. The bar shows who you are signed in as and your role, and Settings → *You* says who
 vouched for you, what granted your role, what it lets you do and when the session ends. Every control
 your role does not allow is offered disabled, naming the role it needs. Sessions are kept in the
 database, by a digest of the cookie, so a restart or a rollout signs nobody out: one through an
@@ -328,20 +319,29 @@ provider:
   members, `org` for every member and `org:owners` for owners alone. Memberships are read with the
   App's `members: read` permission, which each organization's owners approve;
   `codeql-abom app installations` names an installation that has not. A change made with a role
-  read more than `--github-role-refresh` ago (5 minutes) reads it again first, so someone removed
-  from a team loses what it granted within that time. The token GitHub issues for signing in is used
-  once, to learn who signed in, and revoked.
+  read more than `--github-role-refresh` ago (5 minutes) reads it again first, by account ID, so
+  someone removed from a team loses what it granted within that time and a login renamed and taken by
+  somebody else never carries their role. The token GitHub issues for signing in is used once, to
+  learn who signed in, and revoked. A sign-in in progress is carried in a cookie of its own, signed
+  by the server, so the server holds nothing for it.
 
 Every request, including reads and diagnostics, requires a loopback Host by default. A hostname
 that resolves to loopback is not enough, and forwarded headers do not grant access.
 With sign-in on, `--allow-remote-control` relaxes that Host restriction for reads and controls; it
-does not remove the control-header or cross-site checks, or let a `--reader-only` instance accept
-writes.
+does not remove the control-header or cross-site checks.
 
 API mutations and linked-source reads require `X-Abom-Control: 1`. The ownership and dependency
 snapshot previews are read-only POSTs and need no control header, but still enforce the Host
 boundary. Only `POST /api/events/github` uses its webhook HMAC in place of these request checks;
-the webhook status and other event routes are not exempt.
+the webhook status and other event routes are not exempt. Every other write a browser marks
+cross-site (`Sec-Fetch-Site`) is refused. A control's body is at most 4 MiB, and its role is
+checked before the body is read. Refusals are signed and logged, up to a burst of 30 for one person
+and then one every 2 seconds; past that a refusal answers 429 unrecorded. Every response forbids
+framing.
+
+Without sign-in, a record of who acted names the GitHub identity this server verified. A control
+that records who did it, such as starting a run or filing a request, is refused with
+`identity-required` until one is verified.
 
 `make security-test` exercises these boundaries and deployed-suite input validation without
 external services. It also runs in the Go Self Audit job and before `make selfcheck`.

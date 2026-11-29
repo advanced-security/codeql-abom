@@ -81,3 +81,90 @@ func checkReceiptReplay(t *testing.T, s Backend, lease Lease) {
 		t.Fatal("the same attempt ID accepted different evidence")
 	}
 }
+
+// A lease is renewed while a long write holds the store, as recomputing reach does for twenty
+// seconds and more: a renewal that waited behind it let the lease lapse, and a coordinator whose
+// lease lapses stops, its pushes refused and its crawl left paused. SQLite serializes every write at
+// the file, so there a second connection would wait all the same.
+func TestALeaseIsRenewedWhileALongWriteHoldsTheStore(t *testing.T) {
+	s := newTestStore(t)
+	if !s.db.postgres {
+		t.Skip("SQLite serializes every write at the file, so a renewal waits on a long write whatever its connection")
+	}
+	lease, acquired, err := s.AcquireLease("discovery", "holder", time.Minute)
+	if err != nil || !acquired {
+		t.Fatalf("acquiring: %v %v", acquired, err)
+	}
+	// Through the fence, as every write the coordinator makes is: it holds the lease's row.
+	long, err := s.withLease(lease).db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = long.Rollback() }()
+	if _, err := long.Exec(`UPDATE abom_commit_sequence SET value = value WHERE singleton = 1`); err != nil {
+		t.Fatal(err)
+	}
+	renewed := make(chan error, 1)
+	go func() {
+		_, ok, err := s.RenewLease(lease, time.Minute)
+		if err == nil && !ok {
+			err = ErrLeaseLost
+		}
+		renewed <- err
+	}()
+
+	select {
+	case err := <-renewed:
+		if err != nil {
+			t.Errorf("renewing beside a long write: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("the lease was not renewed while a write held the store")
+	}
+}
+
+// A write under the lease holds its row against a takeover but not against its holder's renewal: the
+// renewal must not wait on the holder's own writes, and a successor must wait for every one still in
+// flight. Read here outside the write lock, which also orders a takeover, so the row's own locks show.
+func TestAWriteUnderTheLeaseHoldsItsRowAgainstATakeoverButNotARenewal(t *testing.T) {
+	s := newTestStore(t)
+	if !s.db.postgres {
+		t.Skip("SQLite serializes every write at the file")
+	}
+	lease, acquired, err := s.AcquireLease("discovery", "holder", time.Minute)
+	if err != nil || !acquired {
+		t.Fatalf("acquiring: %v %v", acquired, err)
+	}
+	inFlight, err := s.withLease(lease).db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = inFlight.Rollback() }()
+	other, err := openPostgres(s.dsn, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	lock := func(mode string) error {
+		raw, err := other.db.raw.Begin()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = raw.Rollback() }()
+		tx := &transaction{Tx: raw, postgres: true}
+		if _, err := tx.Exec(`SET LOCAL lock_timeout = '300ms'`); err != nil {
+			t.Fatal(err)
+		}
+		_, _, err = other.readLease(tx, "discovery", mode)
+		return err
+	}
+
+	takeover, renewal := lock(leaseTakeover), lock(leaseRenew)
+
+	if takeover == nil {
+		t.Error("a takeover locked the lease's row while a write under it was in flight")
+	}
+	if renewal != nil {
+		t.Errorf("a renewal waited on a write under the lease it renews: %v", renewal)
+	}
+}

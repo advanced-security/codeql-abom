@@ -2,11 +2,9 @@ package serve
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
-	"strconv"
 	"strings"
 
 	"github.com/advanced-security/codeql-abom/internal/store"
@@ -35,11 +33,10 @@ func (s *Server) startRun(w http.ResponseWriter, r *http.Request) {
 		// Held keeps what the queries report apart from findings; absent takes the suggestion.
 		Held *bool `json:"held"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeError(w, http.StatusBadRequest, "the request body is not the expected JSON")
+	if !decodeBody(w, r, &body, "the request body is not the expected JSON") {
 		return
 	}
-	body.By = s.actor(r, body.By)
+	body.By = s.actor(r)
 	held := body.Held != nil && *body.Held
 	if body.Held == nil && len(body.Queries) > 0 {
 		suggested, err := s.Store.SuggestFindings(body.Queries)
@@ -103,9 +100,8 @@ func (s *Server) runs(w http.ResponseWriter, r *http.Request) {
 // runResults lists what one member of a run reported, optionally for one query, so a reader can
 // pick the results to push back on.
 func (s *Server) runResults(w http.ResponseWriter, r *http.Request) {
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "a run is named by a number")
+	id, ok := pathID(w, r, "a run")
+	if !ok {
 		return
 	}
 	repository := r.URL.Query().Get("repository")
@@ -161,12 +157,8 @@ func (s *Server) runSuggestion(w http.ResponseWriter, r *http.Request) {
 // convertHeld makes findings of what a held run kept: the whole run, one member, or the results
 // named in it. Guarded like any write, since every surface reads what it adds.
 func (s *Server) convertHeld(w http.ResponseWriter, r *http.Request) {
-	if !s.allowControl(w, r) {
-		return
-	}
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "a run is named by a number")
+	id, ok := pathID(w, r, "a run")
+	if !ok {
 		return
 	}
 	var body struct {
@@ -174,15 +166,14 @@ func (s *Server) convertHeld(w http.ResponseWriter, r *http.Request) {
 		Results    []int64 `json:"results"`
 		By         string  `json:"by"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeError(w, http.StatusBadRequest, "the request body is not the expected JSON")
+	if !decodeBody(w, r, &body, "the request body is not the expected JSON") {
 		return
 	}
 	if _, err := s.Store.AnalysisRun(id); err != nil {
 		writeError(w, http.StatusNotFound, err.Error())
 		return
 	}
-	body.By = s.actor(r, body.By)
+	body.By = s.actor(r)
 	converted, err := s.Store.ConvertHeld(id, body.Repository, body.Results, body.By)
 	switch {
 	case errors.Is(err, store.ErrNoRunMember):
@@ -197,9 +188,8 @@ func (s *Server) convertHeld(w http.ResponseWriter, r *http.Request) {
 
 // findingTrace sends one finding with every evaluation that reported it.
 func (s *Server) findingTrace(w http.ResponseWriter, r *http.Request) {
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err != nil || id <= 0 {
-		writeError(w, http.StatusBadRequest, "a finding is named by a number")
+	id, ok := pathID(w, r, "a finding")
+	if !ok {
 		return
 	}
 	trace, err := s.Store.FindingTrace(id)
@@ -216,9 +206,8 @@ func (s *Server) findingTrace(w http.ResponseWriter, r *http.Request) {
 
 // run reads one request with every member, which is where a reader sees what it could not cover.
 func (s *Server) run(w http.ResponseWriter, r *http.Request) {
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "a run is named by a number")
+	id, ok := pathID(w, r, "a run")
+	if !ok {
 		return
 	}
 	found, err := s.Store.AnalysisRun(id)
@@ -236,9 +225,8 @@ func (s *Server) run(w http.ResponseWriter, r *http.Request) {
 // the state a reader polls is the run's own. The background context is deliberate for the same
 // reason -- canceling because a browser tab closed would stop work somebody asked for.
 func (s *Server) executeRun(w http.ResponseWriter, r *http.Request) {
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "a run is named by a number")
+	id, ok := pathID(w, r, "a run")
+	if !ok {
 		return
 	}
 	found, err := s.Store.AnalysisRun(id)
@@ -280,12 +268,8 @@ func (s *Server) executeRun(w http.ResponseWriter, r *http.Request) {
 // been analyzed is kept and the rest is left as it was. A run nobody can stop is minutes of
 // CodeQL a reader has to wait out or kill the server to escape.
 func (s *Server) cancelRun(w http.ResponseWriter, r *http.Request) {
-	if !s.allowControl(w, r) {
-		return
-	}
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "a run is named by a number")
+	id, ok := pathID(w, r, "a run")
+	if !ok {
 		return
 	}
 	if !s.stopRun(id) {

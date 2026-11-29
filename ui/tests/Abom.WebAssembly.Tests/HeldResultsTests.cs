@@ -39,7 +39,6 @@ public class HeldResultsTests : AbomTestContext
 
     public HeldResultsTests()
     {
-        Answer("api/accounts", """{"authenticated":true,"login":"operator","accounts":[]}""");
     }
 
     private IRenderedComponent<Shared.RunResults> Opened()
@@ -66,7 +65,7 @@ public class HeldResultsTests : AbomTestContext
         Assert.True(summary.IndexOf("2 of 4", StringComparison.Ordinal)
                     < summary.IndexOf("reported", StringComparison.Ordinal),
             "the coverage is not stated before the count");
-        Assert.Contains("held until somebody converts them to findings", summary);
+        Assert.Contains("held until you convert them to findings", summary);
         Assert.Contains("see why. Its queries reported", summary);
     }
 
@@ -175,7 +174,6 @@ public class HeldResultsTests : AbomTestContext
             var sent = Assert.Single(Sent, r => r.Method == "POST" && r.Url.EndsWith("api/runs/7/convert"));
             Assert.Contains("\"repository\":\"octo/app\"", sent.Body);
             Assert.Contains("\"results\":[41]", sent.Body);
-            Assert.Contains("\"by\":\"operator\"", sent.Body);
             Assert.Contains("1 result converted to findings", cut.Find("[data-abom-held-converted]").TextContent);
         });
         Assert.Equal(2, Sent.Count(r => r.Url.Contains("api/runs/7/results")));

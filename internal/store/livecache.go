@@ -1,7 +1,6 @@
 package store
 
 import (
-	"context"
 	"fmt"
 	"runtime"
 	"sync"
@@ -20,17 +19,11 @@ import (
 // cache invalidates the other.
 type declarationCache struct {
 	mu      sync.Mutex
-	state   connectionState
+	state   StateKey
 	answers string
 	read    bool
 	tables  map[string]bool
 	loads   int
-}
-
-type connectionState struct {
-	conn        any
-	changes     int64
-	dataVersion int64
 }
 
 // declarationCaches holds one cache per store, dropped when the store is.
@@ -51,7 +44,7 @@ func (s *Store) declarationCache() *declarationCache {
 func (c *declarationCache) current(s *Store) error {
 	// Read before loading: a commit landing during the load leaves the key behind what was read,
 	// which costs the next request a reload and never serves anything older than the key.
-	state, err := s.connectionState()
+	state, err := s.DatabaseState()
 	if err != nil {
 		return err
 	}
@@ -166,31 +159,4 @@ func (s *Store) declaredEdgeTable(mode string) (string, error) {
 	}
 	c.tables[name] = true
 	return table, nil
-}
-
-func (s *Store) connectionState() (connectionState, error) {
-	if s.db.postgres {
-		var revision int64
-		err := s.db.QueryRow(`SELECT revision FROM abom_store_revision WHERE singleton = 1`).Scan(&revision)
-		return connectionState{conn: s.db, changes: revision}, err
-	}
-	ctx := context.Background()
-	conn, err := s.db.Conn(ctx)
-	if err != nil {
-		return connectionState{}, fmt.Errorf("reserving a connection to read the database state: %w", err)
-	}
-	defer func() { _ = conn.Close() }()
-	var st connectionState
-	if err := conn.Raw(func(driverConn any) error {
-		st.conn = driverConn
-		return nil
-	}); err != nil {
-		return connectionState{}, fmt.Errorf("identifying the connection: %w", err)
-	}
-	if err := conn.QueryRowContext(ctx,
-		`SELECT total_changes(), data_version FROM pragma_data_version`).Scan(
-		&st.changes, &st.dataVersion); err != nil {
-		return connectionState{}, fmt.Errorf("reading the database state: %w", err)
-	}
-	return st, nil
 }

@@ -56,7 +56,7 @@ and confirmation of the applicable distribution terms are separate pre-release w
 the [LICENSE](../../LICENSE) as part of deployment implementation.
 
 **Base-repository GHAS Code Scanning eligibility is a separate pre-release policy task.**
-[SeedOwnedRepositories](../../internal/expand/seedowned.go) does not enforce that prerequisite.
+[QueueOwned](../../internal/expand/seedowned.go) does not enforce that prerequisite.
 That task must establish the authoritative eligibility evidence, unknown and revoked states, and
 the permitted treatment of transitive dependencies. `has_database` is provenance, not an
 eligibility proxy, and a root's setting is not proof of authorization for every dependency.
@@ -320,8 +320,8 @@ the real local/remote execution and artifact contracts, not by a generic plugin 
 | [Serve lifecycle](../../cmd/codeql-abom/serve.go), [discovery wiring](../../cmd/codeql-abom/discovery.go), [authoring wiring](../../cmd/codeql-abom/authoring.go) | Backend configuration, restart behavior, capabilities and worker orchestration. |
 | [Runner suite discovery](../../internal/runner/suites.go), [pack search](../../internal/runner/packsearch.go) | One installed/source/custom-pack resolution contract. |
 | [Preparation and ingestion](../../internal/expand/expand.go), [requested runs](../../internal/expand/executor.go), [work pool](../../internal/work/pool.go) | Typed local/remote execution while preserving evidence and serialized persistence. |
-| [Frontier](../../internal/frontier/queue.go), [store schema](../../internal/store/schema.go) | Attempt/receipt persistence, reconciliation and fenced acceptance; new SQL through store APIs. |
-| [HTTP server](../../internal/serve/serve.go), [control guard](../../internal/serve/discovery.go), [AST](../../internal/serve/queryast.go) | Separate internal worker protocol, health/status and existing browser/API integration. |
+| [Frontier](../../internal/store/frontierqueue.go), [store schema](../../internal/store/schema.go) | Attempt/receipt persistence, reconciliation and fenced acceptance; new SQL through store APIs. |
+| [HTTP server](../../internal/serve/serve.go), [route table](../../internal/serve/routes.go), [AST](../../internal/serve/queryast.go) | Separate internal worker protocol, health/status and existing browser/API integration. |
 | [Authoring sessions](../../internal/harness/session.go), [Copilot adapter](../../internal/harness/copilot.go), [confinement](../../internal/harness/confine.go) | Remote optional execution without losing workspace or credential boundaries. |
 | [UI project](../../ui/Abom.WebAssembly.csproj), [browser tests](../../ui/tests/e2e/) | Static image publication and existing-view state/interaction coverage. |
 

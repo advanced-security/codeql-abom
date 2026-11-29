@@ -129,7 +129,7 @@ run_pack_upgrade() {
 	fi
 	if is_unpublished_dependency_error "${output}"; then
 		echo "  ⚠️  Skipping ${pack_dir}: a transitive dependency is not yet published to the registry." >&2
-		echo "${output}" | sed 's/^/      /' >&2
+		printf '      %s\n' "${output//$'\n'/$'\n      '}" >&2
 		SKIPPED_PACKS+=("${pack_dir}")
 		return 2
 	fi
@@ -204,6 +204,7 @@ pin_upstream_deps() {
 ## Libraries first, then src, then test: workspace dependents resolve through their pins.
 pack_dirs() {
 	local lang_glob="$1" manifest
+	# shellcheck disable=SC2231 # the language is itself a glob, such as *
 	for manifest in ql/${lang_glob}/lib/codeql-pack.yml ql/${lang_glob}/*/src/codeql-pack.yml ql/${lang_glob}/*/test/codeql-pack.yml; do
 		[[ -e "${manifest}" ]] && dirname "${manifest}"
 	done

@@ -85,7 +85,7 @@
                     @if (e.Capture.ArtifactDigest.Length > 0)
                     {
                         <Tip Text="Open the printed tree this event kept, named by the digest of what it says.">
-                            <MudLink Href="@($"api/authoring-sessions/{e.SessionId}/asts/{e.Capture.ArtifactDigest}")"
+                            <MudLink Href="@($"api/authoring-sessions/{e.SessionId}/asts/{Uri.EscapeDataString(e.Capture.ArtifactDigest)}")"
                                      data-abom-printed-tree>Printed tree @e.Capture.ArtifactDigest[..Math.Min(12, e.Capture.ArtifactDigest.Length)]</MudLink>
                         </Tip>
                     }
@@ -186,18 +186,21 @@
         {
             var spec = _spec.With("cursor", _cursor);
             if (_cutoff is { } cutoff) spec = spec.With("through", cutoff.ToString());
-            var page = await Api.GetAuditEventsAsync(spec.Query, token);
-            if (!token.IsCancellationRequested) { _page = page; _cutoff = page.Through; }
-        }
-        catch (AuditFilterException ex)
-        {
-            if (!token.IsCancellationRequested) _error = $"Correct the audit filters: {ex.Message}";
-        }
-        // A superseded load is cancelled by its own token and says nothing; a timeout is a
-        // cancellation nobody asked for, and is a failure like any other.
-        catch (Exception ex) when (ex is HttpRequestException or JsonException or OperationCanceledException)
-        {
-            if (!token.IsCancellationRequested) _error = "Cannot load the audit log: the server is unavailable or returned an invalid response. Retry; this is not an empty log.";
+            var (page, problem) = await Api.GetAuditEventsAsync(spec.Query, token);
+            // A superseded load is cancelled by its own token and says nothing; a timeout is a failure like any other.
+            if (token.IsCancellationRequested) return;
+            if (page is not null)
+            {
+                _page = page;
+                _cutoff = page.Through;
+            }
+            else
+            {
+                // A 400 or 404 answers the filters themselves; neither is an unavailable server nor an empty log.
+                _error = problem is { Status: 400 or 404 }
+                    ? $"Correct the audit filters: {problem.Detail}"
+                    : "Cannot load the audit log: the server is unavailable or returned an invalid response. Retry; this is not an empty log.";
+            }
         }
         finally { if (!token.IsCancellationRequested) _busy = false; }
     }
@@ -238,9 +241,15 @@
             while (await timer.WaitForNextTickAsync(token))
             {
                 var spec = _spec;
-                var latest = await Api.GetAuditEventsAsync(spec.With("cursor", "").With("through", "")
+                var (latest, _) = await Api.GetAuditEventsAsync(spec.With("cursor", "").With("through", "")
                     .With("limit", "1").With("order", "desc").Query, token);
-                if (!token.IsCancellationRequested && spec == _spec && latest.Items.Any(e => e.RowId > (_cutoff ?? 0)))
+                if (token.IsCancellationRequested) return;
+                if (latest is null)
+                {
+                    await InvokeAsync(() => { _follow = false; _followError = FollowStopped; StateHasChanged(); });
+                    return;
+                }
+                if (spec == _spec && latest.Items.Any(e => e.RowId > (_cutoff ?? 0)))
                     await InvokeAsync(async () =>
                     {
                         // Shown where they belong; a reader who paged away is told rather than moved.
@@ -259,12 +268,13 @@
                     });
             }
         }
-        catch (Exception ex) when (ex is HttpRequestException or JsonException or OperationCanceledException)
+        catch (OperationCanceledException)
         {
-            if (!token.IsCancellationRequested)
-                await InvokeAsync(() => { _follow = false; _followError = "Follow stopped: newer events could not be read. The page shown is unchanged; turn Follow on to try again."; StateHasChanged(); });
+            // Following was turned off, or the page went away.
         }
     }
+
+    private const string FollowStopped = "Follow stopped: newer events could not be read. The page shown is unchanged; turn Follow on to try again.";
     private void StopWatch() { _watch?.Cancel(); _watch?.Dispose(); _watch = null; }
     public void Dispose() { _follow = false; StopWatch(); _load?.Cancel(); _load?.Dispose(); }
 }

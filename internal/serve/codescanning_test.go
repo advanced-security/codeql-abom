@@ -1,9 +1,9 @@
 package serve
 
 import (
+	"context"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -30,7 +30,7 @@ type readingsBody struct {
 
 func TestCodeScanningReadingsListEveryClassWithItsEvidence(t *testing.T) {
 	srv, s := newServer(t)
-	if err := s.SetOwnedScope([]store.DeclaredAccount{
+	if err := s.DeclareOwnedScope(context.Background(), []store.DeclaredAccount{
 		{Owner: "octo", Kind: store.AccountOrganization, Enabled: true},
 	}, store.DeclaredByCLI); err != nil {
 		t.Fatal(err)
@@ -78,7 +78,7 @@ func TestCodeScanningReadingsListEveryClassWithItsEvidence(t *testing.T) {
 func writesServer(t *testing.T) (*Server, *store.Store) {
 	t.Helper()
 	srv, s := newServer(t)
-	if err := s.SetOwnedScope([]store.DeclaredAccount{
+	if err := s.DeclareOwnedScope(context.Background(), []store.DeclaredAccount{
 		{Owner: "octo", Kind: store.AccountOrganization, Enabled: true},
 	}, store.DeclaredByCLI); err != nil {
 		t.Fatal(err)
@@ -134,11 +134,6 @@ func TestAPreviewIsTheViewsRepositoriesAndChangesNothing(t *testing.T) {
 
 func TestWritingIsControlledAndRefusedWhereTheServerWritesNothing(t *testing.T) {
 	srv, _ := writesServer(t)
-	rec := httptest.NewRecorder()
-	srv.Handler().ServeHTTP(rec, localRequest(http.MethodPost, "/api/code-scanning/previews", strings.NewReader(`{}`)))
-	if rec.Code != http.StatusForbidden {
-		t.Errorf("a preview without the control header answered %d, want 403", rec.Code)
-	}
 	created := decode[struct {
 		ID int64 `json:"id"`
 	}](t, control(t, srv, http.MethodPost, "/api/code-scanning/previews", `{}`))

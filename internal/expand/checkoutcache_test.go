@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/advanced-security/codeql-abom/internal/frontier"
+	"github.com/advanced-security/codeql-abom/internal/store"
 )
 
 // gate releases every goroutine only once n of them have arrived.
@@ -99,7 +99,7 @@ func (h *harness) fetchCount() int {
 
 // itemAt is item with the reference that named it. The frontier is keyed on the pair, so two
 // references of one repository are two rows and two batches.
-func itemAt(owner, repo, subpath, ref string, depth int) frontier.Item {
+func itemAt(owner, repo, subpath, ref string, depth int) store.Item {
 	it := item(owner, repo, subpath, depth)
 	it.Ref = ref
 	return it

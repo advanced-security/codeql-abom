@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/advanced-security/codeql-abom/internal/frontier"
 	"github.com/advanced-security/codeql-abom/internal/store"
+	"github.com/advanced-security/codeql-abom/internal/supervisor"
 )
 
 const (
@@ -25,7 +25,7 @@ type fixture struct {
 	t          *testing.T
 	path       string
 	store      *store.Store
-	queue      *frontier.Queue
+	queue      store.Frontier
 	calls      []string
 	answers    map[string]string
 	probeErrs  map[string]error
@@ -60,7 +60,7 @@ func (f *fixture) open() {
 		f.t.Fatalf("Migrate: %v", err)
 	}
 	f.store = s
-	f.queue = &frontier.Queue{Store: s}
+	f.queue = s.Frontier(store.FrontierOptions{})
 }
 
 // reopen is a restart: nothing held in memory survives it.
@@ -82,10 +82,10 @@ func newFixture(t *testing.T) *fixture {
 	}
 	f.open()
 	t.Cleanup(func() { f.store.Close() })
-	if err := f.store.SetOwnedScope([]store.DeclaredAccount{
+	if err := f.store.DeclareOwnedScope(context.Background(), []store.DeclaredAccount{
 		{Owner: "acme", Kind: store.AccountOrganization, Enabled: true},
 	}, store.DeclaredByCLI); err != nil {
-		t.Fatalf("SetOwnedScope: %v", err)
+		t.Fatalf("DeclareOwnedScope: %v", err)
 	}
 	f.owned("acme/service", "main", shaA)
 	return f
@@ -106,13 +106,13 @@ func (f *fixture) owned(fullName, defaultBranch, sha string) {
 func (f *fixture) analyzed(fullName, ref string, depth int, sha string) {
 	f.t.Helper()
 	owner, repo, _ := strings.Cut(fullName, "/")
-	if _, err := f.queue.Enqueue([]frontier.Item{
+	if _, err := f.queue.Enqueue([]store.Item{
 		{NodeKey: fullName, Ref: ref, Owner: owner, Repo: repo, Depth: depth},
 	}); err != nil {
 		f.t.Fatalf("Enqueue: %v", err)
 	}
-	if err := f.queue.Complete(frontier.Key{NodeKey: fullName, Ref: ref},
-		frontier.Resolution{Ref: ref, SHA: sha}); err != nil {
+	if err := f.queue.Complete(store.Key{NodeKey: fullName, Ref: ref},
+		store.Resolution{Ref: ref, SHA: sha}); err != nil {
 		f.t.Fatalf("Complete: %v", err)
 	}
 }
@@ -185,7 +185,7 @@ func TestAPushToAnOwnedDefaultBranchIsProbedAndRequeuedAheadOfTheRanking(t *test
 		t.Errorf("calls = %v, want one probe of the default branch's row", f.calls)
 	}
 	row := f.row("acme/service", "")
-	if row.Status != frontier.StatusPending || !row.Expedited {
+	if row.Status != store.StatusPending || !row.Expedited {
 		t.Errorf("row = %+v, want pending and expedited", row)
 	}
 	if row.ResolvedSHA != shaA {
@@ -211,7 +211,7 @@ func TestAForgedPayloadSHADoesNotMoveTheRecordedCommitUnlessTheProbeAgrees(t *te
 
 		d := f.settled("d-1", store.EventDone, ReasonUnchanged)
 		row := f.row("acme/service", "")
-		if row.Status != frontier.StatusDone || row.ResolvedSHA != shaA || row.Expedited {
+		if row.Status != store.StatusDone || row.ResolvedSHA != shaA || row.Expedited {
 			t.Errorf("row = %+v, want it left done at %s and not expedited", row, shaA)
 		}
 		if row.CheckedAt == "" {
@@ -262,8 +262,8 @@ func TestAPushToAProtectedBranchIsProbedAtThatBranch(t *testing.T) {
 	if _, err := f.store.SetProtectedBranches("acme/service", []string{"release"}); err != nil {
 		t.Fatalf("SetProtectedBranches: %v", err)
 	}
-	if err := f.queue.Complete(frontier.Key{NodeKey: "acme/service", Ref: "release"},
-		frontier.Resolution{Ref: "release", SHA: shaA}); err != nil {
+	if err := f.queue.Complete(store.Key{NodeKey: "acme/service", Ref: "release"},
+		store.Resolution{Ref: "release", SHA: shaA}); err != nil {
 		t.Fatalf("Complete: %v", err)
 	}
 	f.answers["acme/service@release"] = shaB
@@ -275,10 +275,10 @@ func TestAPushToAProtectedBranchIsProbedAtThatBranch(t *testing.T) {
 	if !slices.Equal(f.calls, []string{"probe acme/service@release"}) {
 		t.Errorf("calls = %v, want the release row probed at release", f.calls)
 	}
-	if row := f.row("acme/service", "release"); row.Status != frontier.StatusPending || !row.Expedited {
+	if row := f.row("acme/service", "release"); row.Status != store.StatusPending || !row.Expedited {
 		t.Errorf("release row = %+v, want pending and expedited", row)
 	}
-	if row := f.row("acme/service", ""); row.Status != frontier.StatusDone || row.Expedited {
+	if row := f.row("acme/service", ""); row.Status != store.StatusDone || row.Expedited {
 		t.Errorf("default row = %+v, want it untouched", row)
 	}
 }
@@ -487,8 +487,8 @@ func TestAPushWhoseBranchIsBeingAnalyzedWaitsWithoutHoldingUpTheRest(t *testing.
 		t.Errorf("calls = %v, want only acme/other probed", f.calls)
 	}
 
-	if err := f.queue.Complete(frontier.Key{NodeKey: "acme/service"},
-		frontier.Resolution{SHA: shaB}); err != nil {
+	if err := f.queue.Complete(store.Key{NodeKey: "acme/service"},
+		store.Resolution{SHA: shaB}); err != nil {
 		t.Fatalf("Complete: %v", err)
 	}
 	f.answers["acme/service@"] = shaB
@@ -509,7 +509,7 @@ func TestAProbeThatFailsLeavesTheQueueAloneAndSaysSo(t *testing.T) {
 		t.Errorf("detail %q does not carry the failure", d.Detail)
 	}
 	row := f.row("acme/service", "")
-	if row.Status != frontier.StatusDone || row.Expedited || row.CheckedAt != "" {
+	if row.Status != store.StatusDone || row.Expedited || row.CheckedAt != "" {
 		t.Errorf("row = %+v, want it untouched", row)
 	}
 }
@@ -627,10 +627,10 @@ func TestAnEventAboutADeclaredAccountsRepositoriesHasItReadOrListed(t *testing.T
 // them whichever account it is on; only a declared account is listed.
 func TestInstallationEventsReReadTheInstallationsAndListOnlyDeclaredAccounts(t *testing.T) {
 	f := newFixture(t)
-	var listed []string
 	var reread int
+	a := &asked{answers: []supervisor.Asking{supervisor.List}}
 	p := f.processor()
-	p.List = func(owner string) { listed = append(listed, owner) }
+	p.Loop = a
 	p.Installations = func() { reread++ }
 	f.deliver("i-1", "installation", installationPayload("created", "other"))
 	f.deliver("i-2", "installation_repositories", installationPayload("removed", "acme"))
@@ -645,8 +645,8 @@ func TestInstallationEventsReReadTheInstallationsAndListOnlyDeclaredAccounts(t *
 		}
 	}
 	f.settled("i-2", store.EventDone, ReasonListingRequested)
-	if !slices.Equal(listed, []string{"acme"}) || reread != 2 {
-		t.Errorf("listed %v and re-read installations %d times; want acme alone, and twice", listed, reread)
+	if !slices.Equal(a.calls, []string{"list acme"}) || reread != 2 {
+		t.Errorf("asked %v and re-read installations %d times; want acme listed alone, and twice", a.calls, reread)
 	}
 }
 
@@ -656,9 +656,9 @@ func TestInstallationEventsReReadTheInstallationsAndListOnlyDeclaredAccounts(t *
 // cannot bring a reference back, and asks nothing.
 func TestAnInstallationThatCanGrantAccessHasItsAccountProbedAgain(t *testing.T) {
 	f := newFixture(t)
-	var reprobed []string
+	a := &asked{answers: []supervisor.Asking{supervisor.Reprobe}}
 	p := f.processor()
-	p.Reprobe = func(owner string) { reprobed = append(reprobed, owner) }
+	p.Loop = a
 	f.deliver("i-1", "installation", installationPayload("created", "vendor"))
 	f.deliver("i-2", "installation_repositories", installationPayload("added", "acme"))
 	f.deliver("i-3", "installation", installationPayload("unsuspend", "tools"))
@@ -669,8 +669,8 @@ func TestAnInstallationThatCanGrantAccessHasItsAccountProbedAgain(t *testing.T) 
 	if _, err := p.Drain(context.Background()); err != nil {
 		t.Fatalf("Drain: %v", err)
 	}
-	if want := []string{"vendor", "acme", "tools", "kit"}; !slices.Equal(reprobed, want) {
-		t.Errorf("probed again %v, want %v", reprobed, want)
+	if want := []string{"reprobe vendor", "reprobe acme", "reprobe tools", "reprobe kit"}; !slices.Equal(a.calls, want) {
+		t.Errorf("asked %v, want %v", a.calls, want)
 	}
 }
 
@@ -682,12 +682,12 @@ func TestAPushRequeuesEveryRowStandingAtItsBranch(t *testing.T) {
 	f.analyzed("acme/service", "main", 1, shaA)
 	f.analyzed("acme/service", "dev", 2, shaA)
 	f.analyzed("acme/service", "v1", 1, shaA)
-	if _, err := f.queue.Enqueue([]frontier.Item{{NodeKey: "acme/service/lint", Ref: "main",
+	if _, err := f.queue.Enqueue([]store.Item{{NodeKey: "acme/service/lint", Ref: "main",
 		Owner: "acme", Repo: "service", Subpath: "lint", Depth: 2}}); err != nil {
 		t.Fatalf("Enqueue: %v", err)
 	}
-	if err := f.queue.Complete(frontier.Key{NodeKey: "acme/service/lint", Ref: "main"},
-		frontier.Resolution{Ref: "main", SHA: shaA}); err != nil {
+	if err := f.queue.Complete(store.Key{NodeKey: "acme/service/lint", Ref: "main"},
+		store.Resolution{Ref: "main", SHA: shaA}); err != nil {
 		t.Fatalf("Complete: %v", err)
 	}
 	f.answers["acme/service@"] = shaB
@@ -703,12 +703,12 @@ func TestAPushRequeuesEveryRowStandingAtItsBranch(t *testing.T) {
 	for _, k := range [][2]string{
 		{"acme/service", ""}, {"acme/service", "main"}, {"acme/service/lint", "main"}, {"acme/service", "dev"},
 	} {
-		if r := f.row(k[0], k[1]); r.Status != frontier.StatusPending || !r.Expedited {
+		if r := f.row(k[0], k[1]); r.Status != store.StatusPending || !r.Expedited {
 			t.Errorf("%s@%s is %s (expedited %v), want requeued ahead of the ranking",
 				k[0], k[1], r.Status, r.Expedited)
 		}
 	}
-	if r := f.row("acme/service", "v1"); r.Status != frontier.StatusDone {
+	if r := f.row("acme/service", "v1"); r.Status != store.StatusDone {
 		t.Errorf("acme/service@v1 is %s, but no push moved v1", r.Status)
 	}
 	want := []string{"probe acme/service@", "probe acme/service@main", "probe acme/service@dev"}
@@ -717,9 +717,8 @@ func TestAPushRequeuesEveryRowStandingAtItsBranch(t *testing.T) {
 	}
 }
 
-// Expedited work still waits out the cycle interval unless something wakes discovery: test-repo-3's
-// first workflow sat requeued 58 s with the loop idle. A delivery that queues work wakes it, and one
-// that changes nothing does not, or every probe would cost a cycle.
+// Expedited work waits out the cycle interval unless something wakes discovery, and waking for a
+// delivery that changes nothing would cost a cycle a probe.
 func TestADeliveryThatQueuesWorkWakesDiscovery(t *testing.T) {
 	f := newFixture(t)
 	f.analyzed("acme/service", "main", 1, shaA)
@@ -765,7 +764,7 @@ func TestADeliveryThatQueuesWorkWakesDiscovery(t *testing.T) {
 func TestAPushToARepositoryWithNothingToAnalyzeIsComparedAgainstItsCommit(t *testing.T) {
 	t.Run("the branch is where it was read", func(t *testing.T) {
 		f := newFixture(t)
-		if err := f.queue.Nothing(frontier.Key{NodeKey: "acme/service"}, "", shaA, "no workflows"); err != nil {
+		if err := f.queue.Nothing(store.Key{NodeKey: "acme/service"}, "", shaA, "no workflows"); err != nil {
 			t.Fatal(err)
 		}
 		f.answers["acme/service@"] = shaA
@@ -775,14 +774,14 @@ func TestAPushToARepositoryWithNothingToAnalyzeIsComparedAgainstItsCommit(t *tes
 
 		f.settled("d-1", store.EventDone, ReasonUnchanged)
 		row := f.row("acme/service", "")
-		if row.Status != frontier.StatusNothing || row.CheckedAt == "" || row.Expedited {
+		if row.Status != store.StatusNothing || row.CheckedAt == "" || row.Expedited {
 			t.Errorf("row = %+v, want it left with nothing to analyze and the probe recorded", row)
 		}
 	})
 
 	t.Run("the branch moved", func(t *testing.T) {
 		f := newFixture(t)
-		if err := f.queue.Nothing(frontier.Key{NodeKey: "acme/service"}, "", shaA, "no workflows"); err != nil {
+		if err := f.queue.Nothing(store.Key{NodeKey: "acme/service"}, "", shaA, "no workflows"); err != nil {
 			t.Fatal(err)
 		}
 		f.answers["acme/service@"] = shaB
@@ -792,7 +791,7 @@ func TestAPushToARepositoryWithNothingToAnalyzeIsComparedAgainstItsCommit(t *tes
 
 		f.settled("d-1", store.EventDone, ReasonRequeued)
 		row := f.row("acme/service", "")
-		if row.Status != frontier.StatusPending || !row.Expedited {
+		if row.Status != store.StatusPending || !row.Expedited {
 			t.Errorf("row = %+v, want it read again ahead of the ranking", row)
 		}
 	})

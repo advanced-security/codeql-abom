@@ -146,9 +146,6 @@ func TestListingAnAccountIsAControlNotARead(t *testing.T) {
 	if rec := get(t, srv, "/api/accounts/has-ghas/repositories"); rec.Code == http.StatusOK {
 		t.Errorf("GET answered %d", rec.Code)
 	}
-	if rec := post(t, srv, "/api/accounts/has-ghas/repositories"); rec.Code != http.StatusForbidden {
-		t.Errorf("a POST without the control header answered %d, want 403", rec.Code)
-	}
 	if len(*calls) != 0 {
 		t.Errorf("gh was asked %+v by requests that should have been refused", *calls)
 	}

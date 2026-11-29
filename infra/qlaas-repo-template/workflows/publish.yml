@@ -25,16 +25,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install CodeQL
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_CODEQL_COMMIT: a6311fd2f257d5c8bf11b1d4a8702492f7c9f556
-        run: |
-          gh extension install github/gh-codeql --pin "$GH_CODEQL_COMMIT"
-          gh codeql set-version "$(cat .codeql-version)"
-          mkdir -p "$HOME/.local/bin"
-          gh codeql install-stub "$HOME/.local/bin"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - uses: ./.github/actions/install-codeql
 
       - name: Compile the pack
         run: |

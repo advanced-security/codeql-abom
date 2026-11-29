@@ -57,9 +57,8 @@ const (
 	docEvents      = "https://docs.github.com/en/webhooks/webhook-events-and-payloads"
 )
 
-// Permissions is everything the App requests: reads, and Copilot requests for authoring. Each call is
-// minted a token carrying only the subset it needs, so a crawl never holds Copilot. The App writes
-// nothing to a repository: a dependency snapshot and default setup are the repository's own to change.
+// Permissions is everything the App requests: reads, and Copilot requests for authoring, each call
+// minted only the subset it needs. It writes nothing to a repository.
 var Permissions = []Grant{
 	{Permission: "metadata", Access: "read",
 		Doc: docPermissions + `#repository-permissions-for-metadata (GitHub grants it to every App)`,
@@ -175,24 +174,23 @@ func NewManifest(name, homepage, webhookURL, redirectURL string) Manifest {
 		DefaultPermissions: map[string]string{},
 		DefaultEvents:      []string{},
 	}
-	maps.Copy(m.DefaultPermissions, permissionSetOf(Permissions))
+	maps.Copy(m.DefaultPermissions, readerPermissions)
 	for _, s := range Events {
 		m.DefaultEvents = append(m.DefaultEvents, s.Event)
 	}
 	return m
 }
 
-// PublisherGrants is everything the publisher App requests, each traced to the calls that need it:
-// one repository's contents and pull requests, which it writes, and the metadata every App reads. It
-// is a second App so the reader above can keep writing nothing.
-var PublisherGrants = []Grant{
+// publisherGrants is everything the publisher, a second App so the reader writes nothing, requests to
+// write one repository's contents and pull requests.
+var publisherGrants = []Grant{
 	{Permission: "contents", Access: "write",
 		Doc: docPermissions + "#repository-permissions-for-contents",
 		Uses: []Use{
 			{"publish.Publisher.Open", "GET /repos/{owner}/{repo}/git/ref/{ref}", "/git/ref/heads/"},
-			{"publish.Publisher.commit", "POST /repos/{owner}/{repo}/git/trees", "/git/trees"},
-			{"publish.Publisher.commit", "POST /repos/{owner}/{repo}/git/commits", "/git/commits"},
-			{"publish.Publisher.commit", "POST /repos/{owner}/{repo}/git/refs", "/git/refs"},
+			{"publish.commit", "POST /repos/{owner}/{repo}/git/trees", "/git/trees"},
+			{"publish.commit", "POST /repos/{owner}/{repo}/git/commits", "/git/commits"},
+			{"publish.commit", "POST /repos/{owner}/{repo}/git/refs", "/git/refs"},
 		}},
 	{Permission: "pull_requests", Access: "write",
 		Doc: docPermissions + "#repository-permissions-for-pull-requests",
@@ -205,8 +203,11 @@ var PublisherGrants = []Grant{
 		Uses: []Use{{"publish.Publisher.Open", "GET /repos/{owner}/{repo}", "/repos/"}}},
 }
 
-// PublisherPermissions is what each of the publisher's tokens carries: PublisherGrants, as a set.
-var PublisherPermissions = permissionSetOf(PublisherGrants)
+// PublisherPermissions is what each of the publisher's tokens carries: its grants, as a set.
+var PublisherPermissions = permissionSetOf(publisherGrants)
+
+// readerPermissions is everything the reader App requests, as a set.
+var readerPermissions = permissionSetOf(Permissions)
 
 func permissionSetOf(grants []Grant) PermissionSet {
 	out := PermissionSet{}
@@ -216,9 +217,9 @@ func permissionSetOf(grants []Grant) PermissionSet {
 	return out
 }
 
-// NewPublisherManifest is the manifest for the publisher: PublisherPermissions, no events, and no
+// newPublisherManifest is the manifest for the publisher: PublisherPermissions, no events, and no
 // deliveries, because it reads nothing and is told nothing.
-func NewPublisherManifest(name, homepage, redirectURL string) Manifest {
+func newPublisherManifest(name, homepage, redirectURL string) Manifest {
 	m := Manifest{
 		Name: name, URL: homepage, RedirectURL: redirectURL,
 		Description: "Opens pull requests of codeql-abom query exports in the one repository it is " +

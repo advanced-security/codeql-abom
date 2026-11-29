@@ -19,8 +19,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/advanced-security/codeql-abom/internal/authz"
 )
 
 // DirStore is an object store in a directory.
@@ -42,7 +40,34 @@ func (d DirStore) Put(_ context.Context, key string, body []byte) error {
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		return err
 	}
-	return os.WriteFile(p, body, 0o644)
+	// Whole or absent, as S3 answers: a report polled while it is written must never read empty.
+	tmp, err := os.CreateTemp(filepath.Dir(p), ".put-*")
+	if err != nil {
+		return err
+	}
+	if _, err := tmp.Write(body); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmp.Name())
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmp.Name())
+		return err
+	}
+	return os.Rename(tmp.Name(), p)
+}
+
+func (d DirStore) Delete(_ context.Context, keys []string) error {
+	for _, key := range keys {
+		p, err := d.path(key)
+		if err != nil {
+			return err
+		}
+		if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	return nil
 }
 
 func (d DirStore) Get(_ context.Context, key string, limit int64) ([]byte, error) {
@@ -52,7 +77,7 @@ func (d DirStore) Get(_ context.Context, key string, limit int64) ([]byte, error
 	}
 	f, err := os.Open(p)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, fmt.Errorf("reading %s: %w", key, ErrNotFound)
+		return nil, fmt.Errorf("reading %s: %w", key, errNotFound)
 	}
 	if err != nil {
 		return nil, err
@@ -62,10 +87,10 @@ func (d DirStore) Get(_ context.Context, key string, limit int64) ([]byte, error
 }
 
 // InProcess launches each attempt's worker as a goroutine of this process, with an attestor holding the
-// worker's secrets across a socket as one does in a pod: the worker it makes keeps none of them.
+// attempt's secrets across a socket as one does in a pod: the worker keeps none of them.
 type InProcess struct {
-	// Worker makes the worker for one attempt from the secrets lent to it.
-	Worker func(secrets map[string]string) (*Worker, error)
+	// Worker makes what one attempt's attestor holds, from what was lent to the attempt, and its worker.
+	Worker func(lent map[string]string) (Secrets, *Worker, error)
 	// After runs once the worker has finished, as a test's hook to tamper with what it wrote.
 	After func(objects ObjectStore, attempt string)
 
@@ -75,10 +100,16 @@ type InProcess struct {
 }
 
 func (p *InProcess) Start(ctx context.Context, l Launch) error {
-	w, err := p.Worker(l.Secrets)
+	secrets, w, err := p.Worker(l.Secrets)
 	if err != nil {
 		return err
 	}
+	// The attestor's context is not the worker's, as an attestor outlives its pod's worker being stopped.
+	attestor, closeAttestor, err := serveApart(Hold(l.Grant, secrets))
+	if err != nil {
+		return err
+	}
+	w.Attestor = attestor
 	ch := make(chan error, 1)
 	ctx, cancel := context.WithCancel(ctx)
 	p.mu.Lock()
@@ -87,29 +118,19 @@ func (p *InProcess) Start(ctx context.Context, l Launch) error {
 	}
 	p.done[l.Attempt], p.stop[l.Attempt] = ch, cancel
 	p.mu.Unlock()
-	objects := w.Objects
-	worker, closeAttestor, err := attestedApart(w, l.Grant)
-	if err != nil {
-		cancel()
-		return err
-	}
 	go func() {
-		err := worker.Run(ctx, authz.Envelope{})
+		err := w.Run(ctx)
 		closeAttestor()
 		if p.After != nil {
-			p.After(objects, l.Attempt)
+			p.After(secrets.Objects, l.Attempt)
 		}
 		ch <- err
 	}()
 	return nil
 }
 
-// attestedApart is w with its secrets handed to an attestor holding them for the grant in env, served
-// on a socket of its own, and how to stop it. Its context is not the worker's, as an attestor outlives
-// its pod's worker being stopped.
-func attestedApart(w *Worker, env authz.Envelope) (*Worker, func(), error) {
-	held := Hold(env, Secrets{Bundle: w.Bundle, Identity: w.Identity, Renew: w.Renew, AttemptKey: w.AttemptKey,
-		Objects: w.Objects, Now: w.Now})
+// serveApart serves a on a socket of its own, answering the worker's side of it and how to stop it.
+func serveApart(a Attestor) (Attestor, func(), error) {
 	dir, err := os.MkdirTemp("", "abom-attest")
 	if err != nil {
 		return nil, nil, err
@@ -122,11 +143,8 @@ func attestedApart(w *Worker, env authz.Envelope) (*Worker, func(), error) {
 	}
 	serving, stop := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- ServeAttestor(serving, ln, held) }()
-	apart := *w
-	apart.Bundle, apart.Identity, apart.Renew, apart.AttemptKey, apart.Objects = authz.Bundle{}, nil, nil, nil, nil
-	apart.Attestor = DialAttestor(socket)
-	return &apart, func() {
+	go func() { done <- ServeAttestor(serving, ln, a) }()
+	return DialAttestor(socket), func() {
 		stop()
 		<-done
 		_ = os.RemoveAll(dir)
@@ -200,23 +218,37 @@ func (ca *localCA) Pool() *x509.CertPool {
 
 // Issue makes an identity naming id, valid for ttl.
 func (ca *localCA) Issue(id string, ttl time.Duration) (*Identity, error) {
+	chain, key, err := ca.certificate(id, ttl, func(*x509.Certificate) {})
+	if err != nil {
+		return nil, err
+	}
+	return identityOf(chain, key)
+}
+
+// certificate is a chain and its PEM key naming id, valid for ttl, shaped by shape before it is signed.
+func (ca *localCA) certificate(id string, ttl time.Duration, shape func(*x509.Certificate)) ([]byte, []byte, error) {
 	u, err := url.Parse(id)
 	if err != nil || u.Scheme != "spiffe" {
-		return nil, fmt.Errorf("%q is not a SPIFFE ID", id)
+		return nil, nil, fmt.Errorf("%q is not a SPIFFE ID", id)
 	}
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	template := &x509.Certificate{SerialNumber: serial(), URIs: []*url.URL{u},
 		NotBefore: time.Now().Add(-time.Minute), NotAfter: time.Now().Add(ttl),
 		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}
+	shape(template)
 	der, err := x509.CreateCertificate(rand.Reader, template, ca.cert, &key.PublicKey, ca.key)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	chain := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
-	return newIdentity(id, chain, key)
+	private, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		return nil, nil, err
+	}
+	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}),
+		pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: private}), nil
 }
 
 func serial() *big.Int {

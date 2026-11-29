@@ -8,6 +8,7 @@ package expand
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -20,7 +21,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/advanced-security/codeql-abom/internal/failure"
 	"github.com/advanced-security/codeql-abom/internal/ghapp"
 	"github.com/advanced-security/codeql-abom/internal/sourcepolicy"
 	"github.com/advanced-security/codeql-abom/internal/store"
@@ -82,8 +82,9 @@ type Checkout struct {
 
 // gitIdentity is the credential every git call under one fetch or probe carries, and the owner it was lent for.
 type gitIdentity struct {
-	auth ghapp.GitAuth
-	lent string
+	auth  ghapp.GitAuth
+	lent  string
+	token string
 }
 
 type gitIdentityKey struct{}
@@ -97,11 +98,21 @@ func (c *Checkout) as(ctx context.Context, owner string) (context.Context, error
 	if err != nil {
 		return ctx, fmt.Errorf("choosing a credential to read %s: %w", owner, err)
 	}
-	id := gitIdentity{auth: ghapp.GitCredentials(c.host(), token)}
+	id := gitIdentity{auth: ghapp.GitCredentials(c.host(), token), token: token}
 	if lent {
 		id.lent = owner
 	}
 	return context.WithValue(ctx, gitIdentityKey{}, id), nil
+}
+
+// rejected tells the token source git's remote refused the credential under ctx, and reports whether
+// another can be had: a token GitHub revoked early costs a token, not the repository.
+func (c *Checkout) rejected(ctx context.Context, err error) bool {
+	id, _ := ctx.Value(gitIdentityKey{}).(gitIdentity)
+	if c.Tokens == nil || id.token == "" || err == nil || !credentialRefused(err.Error()) {
+		return false
+	}
+	return c.Tokens.Reject(id.token)
 }
 
 // host is the scheme and authority the credential is scoped to, so it reaches no other host.
@@ -120,7 +131,7 @@ func (c *Checkout) host() string {
 // ErrNotInstalled where a lent token was refused, since a private repository needs the App; anything
 // else is retried, because one outage must not end coverage.
 func unavailable(ctx context.Context, said, format string, args ...any) error {
-	if !failure.Classify(said).Terminal() {
+	if !classifyFailure(said).terminal() {
 		return fmt.Errorf(format, args...)
 	}
 	err := fmt.Errorf("%w: "+format, append([]any{ErrUnavailable}, args...)...)
@@ -179,6 +190,38 @@ func (c *Checkout) git() string {
 // correct outcome: none of them contain the paths that were added.
 func (c *Checkout) SparsePatterns() []string { return sparsePatterns }
 
+// Origin is where this checkout clones from.
+func (c *Checkout) Origin() string {
+	return strings.TrimSuffix(cmp.Or(c.BaseURL, "https://github.com"), "/")
+}
+
+// At is this checkout cloning from origin instead, which must be an HTTP(S) place carrying no
+// credential, query or fragment: git would present one, or read the rest as part of every path.
+func (c *Checkout) At(origin string) (Fetcher, error) {
+	u, err := url.Parse(origin)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.User != nil ||
+		u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.Contains(origin, "#") {
+		return nil, fmt.Errorf("%w: %q is not an HTTP(S) origin without credentials to clone from", ErrUnavailable, origin)
+	}
+	moved := *c
+	moved.BaseURL = strings.TrimSuffix(origin, "/")
+	return &moved, nil
+}
+
+// relocatable is a fetcher that clones from one origin, and can be moved to clone from another.
+type relocatable interface {
+	Origin() string
+	At(origin string) (Fetcher, error)
+}
+
+// originOf is where f clones from, or nothing for a fetcher that says nothing about it.
+func originOf(f Fetcher) string {
+	if l, ok := f.(relocatable); ok {
+		return l.Origin()
+	}
+	return ""
+}
+
 func (c *Checkout) cloneURL(owner, repo string) string {
 	base := c.BaseURL
 	if base == "" {
@@ -207,10 +250,20 @@ func (c *Checkout) Fetch(ctx context.Context, dest, owner, repo, ref string) (Tr
 			return Tree{}, err
 		}
 	}
-	ctx, err := c.as(ctx, owner)
-	if err != nil {
-		return Tree{}, err
+	for attempt := 0; ; attempt++ {
+		ctx, err := c.as(ctx, owner)
+		if err != nil {
+			return Tree{}, err
+		}
+		tree, err := c.fetch(ctx, dest, owner, repo, ref)
+		if attempt == 0 && c.rejected(ctx, err) {
+			continue
+		}
+		return tree, err
 	}
+}
+
+func (c *Checkout) fetch(ctx context.Context, dest, owner, repo, ref string) (Tree, error) {
 	if err := prepareCheckoutDir(dest); err != nil {
 		return Tree{}, err
 	}
@@ -358,11 +411,15 @@ func (c *Checkout) run(ctx context.Context, dir string, args ...string) (string,
 }
 
 // Reconsidered reports whether an unavailable row's answer no longer holds: a git failure that was
-// only for now, as the classification reads it today.
+// only for now, as the classification reads it today, or GitHub refusing a token, which a new
+// process replaces before it reads anything.
 func Reconsidered(r store.UnavailableRow) bool {
+	if credentialRefused(r.Reason) {
+		return true
+	}
 	switch reasonOp(r.Reason) {
 	case opClone, opFetch, opResolve:
-		return !failure.Classify(r.Reason).Terminal()
+		return !classifyFailure(r.Reason).terminal()
 	}
 	return false
 }

@@ -27,7 +27,8 @@ import (
 // only bare. Methods and fields are left out: one satisfying an interface, or read by
 // encoding/json, has no textual use, so flagging them would report the working code. So is a
 // constant with a value of its own, which names a value the data can hold whether or not Go code
-// spells it; one re-exporting another package's is checked.
+// spells it; one re-exporting another package's is checked. A package named for tests, such as
+// telemetrytest, exists for tests, so there a test's use counts.
 func TestNoExportedNameInInternalIsOnlyUsedByTests(t *testing.T) {
 	root := repoRoot(t)
 	const module = "github.com/advanced-security/codeql-abom/"
@@ -45,15 +46,18 @@ func TestNoExportedNameInInternalIsOnlyUsedByTests(t *testing.T) {
 	// a command, so what it uses is used.
 	for _, top := range []string{"internal", "cmd", "infra"} {
 		forEachGoFile(t, filepath.Join(root, top), func(path string, file *ast.File) {
-			if strings.HasSuffix(path, "_test.go") {
-				return
-			}
+			test := strings.HasSuffix(path, "_test.go")
 			dir := filepath.Dir(path)
+			use := func(n exportedName, from string) {
+				if !test || forTests(n.dir) {
+					use(n, from)
+				}
+			}
 
 			// The declaration's own name is not a use of it. Skipping by *identifier* rather than
 			// by file matters: `Batch` and `OrgKey` are both used in the file that declares them.
 			own := map[*ast.Ident]bool{}
-			if top == "internal" {
+			if top == "internal" && !test {
 				for _, id := range exportedDeclarations(file) {
 					own[id] = true
 					declared[exportedName{dir, id.Name}] = path
@@ -114,6 +118,9 @@ func TestNoExportedNameInInternalIsOnlyUsedByTests(t *testing.T) {
 }
 
 type exportedName struct{ dir, name string }
+
+// forTests reports whether the package in dir exists for tests, as telemetrytest does.
+func forTests(dir string) bool { return strings.HasSuffix(filepath.Base(dir), "test") }
 
 // reexports reports whether the i-th constant of spec is another package's, named through it.
 func reexports(spec *ast.ValueSpec, i int) bool {

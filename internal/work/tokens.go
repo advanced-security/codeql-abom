@@ -4,6 +4,11 @@ import (
 	"context"
 	"sync"
 	"time"
+
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/promauto"
+
+	"github.com/advanced-security/codeql-abom/internal/telemetry"
 )
 
 // Pools: one per kind of work, each in the unit its provider charges.
@@ -181,12 +186,29 @@ func (p *TokenPool) Rate() (perHour, burst int) {
 	return p.perHour, max(p.burst, 1)
 }
 
+var (
+	tokenWait = promauto.With(telemetry.Registry).NewHistogramVec(prometheus.HistogramOpts{
+		Name:    "abom_token_wait_seconds",
+		Help:    "Time work waited on a pool: for the provider's allowance to reset, then for the pool's rate.",
+		Buckets: telemetry.StageBuckets,
+	}, []string{"pool", "unit"})
+	tokenCharged = promauto.With(telemetry.Registry).NewCounterVec(prometheus.CounterOpts{
+		Name: "abom_token_charged_total", Help: "Units the provider charged work drawing on a pool.",
+	}, []string{"pool", "unit"})
+	allowanceRemaining = promauto.With(telemetry.Registry).NewGaugeVec(prometheus.GaugeOpts{
+		Name: "abom_github_allowance_remaining",
+		Help: "What the provider last reported left of an allowance every pool on it shares; absent until one reports.",
+	}, []string{"resource"})
+)
+
 // Wait holds a caller while the provider's allowance is reported spent, then for the pool's rate.
 // A pool with room, and an allowance nobody reported, hold nobody.
 func (p *TokenPool) Wait(ctx context.Context) error {
 	if err := ctx.Err(); err != nil || p == nil {
 		return err
 	}
+	asked := p.now()
+	defer func() { tokenWait.WithLabelValues(p.Kind.Pool, p.Kind.Unit).Observe(p.now().Sub(asked).Seconds()) }()
 	if reset, spent := p.ceiling.exhausted(); spent {
 		if err := p.ceiling.sleep(ctx, reset.Sub(p.ceiling.now())); err != nil {
 			return err
@@ -212,6 +234,9 @@ func (p *TokenPool) Spend(requests, charged int) {
 		return
 	}
 	p.limiter.Charge(charged - requests)
+	if charged > 0 {
+		tokenCharged.WithLabelValues(p.Kind.Pool, p.Kind.Unit).Add(float64(charged))
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	s := p.bucket()
@@ -225,6 +250,9 @@ func (p *TokenPool) Observe(r Reading) {
 		return
 	}
 	p.ceiling.Observe(r)
+	if p.Kind.Resource != "" {
+		allowanceRemaining.WithLabelValues(p.Kind.Resource).Set(float64(r.Remaining))
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.bucket().Reading = r

@@ -2,7 +2,6 @@ package serve
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -51,15 +50,11 @@ func (s *Server) queries(w http.ResponseWriter, _ *http.Request) {
 // database built from the fixture tree and compares the output to the checked-in `.expected`.
 // This records that verdict, and `AdvanceQueryStage` is what reads it.
 func (s *Server) testQuery(w http.ResponseWriter, r *http.Request) {
-	if !s.allowControl(w, r) {
-		return
-	}
 	var body struct {
 		QueryID string `json:"queryId"`
 		Version string `json:"queryVersion"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeError(w, http.StatusBadRequest, "the request body is not the expected JSON")
+	if !decodeBody(w, r, &body, "the request body is not the expected JSON") {
 		return
 	}
 	switch {
@@ -274,20 +269,16 @@ func (s *Server) workingCopy() ([]store.WorkingQuery, map[string][]authoring.Ste
 // `extended-test` unless every step of the version on disk is passing, which is what makes the
 // first two rungs of the ladder earned rather than pressed.
 func (s *Server) advanceQuery(w http.ResponseWriter, r *http.Request) {
-	if !s.allowControl(w, r) {
-		return
-	}
 	var body struct {
 		QueryID string `json:"queryId"`
 		Version string `json:"queryVersion"`
 		Stage   string `json:"stage"`
 		By      string `json:"by"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeError(w, http.StatusBadRequest, "the request body is not the expected JSON")
+	if !decodeBody(w, r, &body, "the request body is not the expected JSON") {
 		return
 	}
-	body.By = s.actor(r, body.By)
+	body.By = s.actor(r)
 	refusal, err := s.queryVersionRefusal(body.QueryID, body.Version)
 	if err != nil {
 		writeJSON(w, nil, err)

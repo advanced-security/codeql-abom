@@ -22,6 +22,9 @@ ABOM_SERVE_FLAGS ?=
 GOTOOLCHAIN := go1.26.0
 export GOTOOLCHAIN
 
+# The linters' versions, which CI and the agent install from the same file.
+include .github/actions/setup-verify-tools/versions
+
 BIN      := bin/codeql-abom
 # Repository Go source only: a killed go test leaves unformatted cgo output under $(ABOM_TMP).
 GO_FILES := $(shell find . \( -path ./ui -o -path '$(patsubst $(CURDIR)/%,./%,$(abspath $(ABOM_TMP)))' \) -prune -o -name '*.go' -print)
@@ -36,17 +39,16 @@ ABOM_RELEASE ?= $(ABOM_TMP)/release
 .PHONY: backend-test bench build chart check check-corrupt corpus check-release-version check-versions clean demo demo-check demo-login \
 	demo-reset download e2e e2e-corpus e2e-corpus-run e2e-run e2e-signin e2e-signin-run oidc-issuer go-test test-postgres test-sqlite \
 	fmt itest js kind-up lint logs package pins publish ql \
-	quality release-archive release-ui restart script-test security-test selfcheck serve start status stop style test ui \
-	ui-test verify vet workflows
+	quality release-archive release-ui restart script-test security-test selfcheck serve shellcheck start status stop style \
+	test ui ui-test verify vet workflows
 
 .DEFAULT_GOAL := build
 
-## verify: every check, as groups run side by side, each logging under $(ABOM_TMP)/verify; what
-## defines verified. ABOM_VERIFY_JOBS=1 runs one group at a time. CI runs the same targets as jobs.
+## verify: every check, as the groups scripts/verify.groups names run side by side, each logging under
+## $(ABOM_TMP)/verify; what defines verified. ABOM_VERIFY_JOBS=1 runs one group at a time. CI runs the
+## same targets as jobs.
 verify:
-	@ABOM_VERIFY_LOGS="$(ABOM_TMP)/verify" scripts/verify.sh interface:ui,ui-test,e2e,e2e-signin go:test-sqlite \
-		postgres:test-postgres ql:ql \
-		checks:check-corrupt,check-versions,check-release-version,pins,workflows,chart,fmt,vet,lint,script-test,js,style
+	@ABOM_VERIFY_LOGS="$(ABOM_TMP)/verify" scripts/verify.sh $(shell sed -n '/^[a-z]/p' scripts/verify.groups)
 
 ## check: what the diff against main touched, chosen by scripts/check-changed.py and run as verify
 ## runs; between changes, never what calls work done.
@@ -258,10 +260,15 @@ pins:
 	@gh actions-lock --verify-local --no-fix --no-interactive
 
 ## workflows: actionlint, with shellcheck, over the workflows here and in the query repository template.
-# CI and the Copilot setup steps install this version; the script refuses any other.
-ACTIONLINT_VERSION = v1.7.12
 workflows:
 	@ACTIONLINT_VERSION=$(ACTIONLINT_VERSION) scripts/check-workflows.sh
+
+## shellcheck: the repository's own shell scripts, as actionlint checks the workflows' steps.
+shellcheck:
+	@if ! command -v shellcheck >/dev/null 2>&1; then \
+		echo "shellcheck is not installed: brew install shellcheck, or apt-get install shellcheck"; exit 1; \
+	fi
+	@shellcheck -x scripts/*.sh scripts/release/*.sh infra/tests/kind/*.sh && echo "shellcheck: clean"
 
 ## publish: build the interface into $(ABOM_UI). Separate from `ui`, which only typechecks it.
 publish:
@@ -418,8 +425,8 @@ test-sqlite:
 	@mkdir -p "$(ABOM_TMP)/gotest"
 	@TMPDIR="$(ABOM_TMP)/gotest" go test ./... -count=1 -race -timeout=20m
 
-## test-postgres: replica routing against a Docker PostgreSQL physical standby, then the store suite
-## on that primary in ABOM_TEST_SHARDS concurrent processes (default: one per CPU, at most 4).
+## test-postgres: the read pool, store and graph suites against a Docker PostgreSQL, each in
+## ABOM_TEST_SHARDS concurrent processes (default: one per CPU, at most 4).
 test-postgres:
 	@mkdir -p "$(ABOM_TMP)/gotest"
 	@TMPDIR="$(ABOM_TMP)/gotest" python3 scripts/with-postgres.py store

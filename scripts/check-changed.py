@@ -12,13 +12,26 @@ import subprocess
 import sys
 from dataclasses import dataclass, field
 
-# Order is verify's: the longest group starts first.
-GROUPS = ["interface", "go", "postgres", "ql", "checks"]
-CHECKS = ["check-corrupt", "check-versions", "check-release-version", "pins", "workflows", "chart", "fmt",
-          "vet", "lint", "script-test", "js", "style"]
+VERIFY_GROUPS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "verify.groups")
+
+
+def verify_groups(path=VERIFY_GROUPS):
+    """The groups `make verify` runs, in its order, each with its targets."""
+    groups = {}
+    with open(path) as f:
+        for line in f:
+            if line[:1].isalpha():
+                name, targets = line.strip().split(":", 1)
+                groups[name] = targets.split(",")
+    return groups
+
+
+# Order is verify's: the longest group starts first, and a group's checks run in its order.
+GROUPS = list(verify_groups())
+CHECKS = verify_groups()["checks"]
 
 # A change to any of these reaches every check.
-EVERYTHING = {"Makefile", "go.mod", "go.sum", ".codeql-version"}
+EVERYTHING = {"Makefile", "go.mod", "go.sum", ".codeql-version", "scripts/verify.groups"}
 EVERYTHING_UNDER = ("testdata/",)
 # What signing in in a browser depends on: the access package, the test identity provider and the suite.
 SIGN_IN = ("internal/access/", "infra/tests/oidc-issuer/", "ui/tests/e2e/signin/", "ui/tests/e2e/playwright.signin.config.mjs")
@@ -26,7 +39,21 @@ SIGN_IN = ("internal/access/", "infra/tests/oidc-issuer/", "ui/tests/e2e/signin/
 # Read by people, and by no check.
 UNCHECKED = {"LICENSE", "NOTICE", "CODEOWNERS", ".gitattributes", ".gitignore"}
 UNCHECKED_UNDER = ("docs/", "plans/", ".github/skills/", ".github/instructions/", ".github/agents/",
-                   ".github/codeql/", "infra/tests/kind/")
+                   ".github/codeql/")
+
+# Files Go tests read without importing them: a change to one runs the tests of each package named.
+READ_BY_TESTS = {
+    "infra/k8s/dashboards/": ("internal/telemetry", "cmd/abom-sim"),
+    "infra/k8s/helm/codeql-abom/templates/monitoring.yaml": ("internal/telemetry", "cmd/abom-sim"),
+    "infra/k8s/helm/codeql-abom/values.yaml": ("internal/egress",),
+    "infra/tests/kind/stress.sh": ("internal/telemetry",),
+    "infra/tests/kind/profiles/": ("internal/synthetic",),
+}
+# The scripts shellcheck reads.
+SHELL_SCRIPTS = ("scripts/", "infra/tests/kind/")
+# The values files check-chart renders the chart with.
+CHART_VALUES = ("infra/tests/kind/values.yaml", "infra/tests/kind/simulator/values.yaml",
+                "infra/tests/kind/monitoring/values.yaml")
 
 STORE = "/internal/store"
 
@@ -47,6 +74,9 @@ class Plan:
                 continue
             targets = self.groups[group]
             if group == "checks":
+                unknown = [t for t in targets if t not in CHECKS]
+                if unknown:
+                    raise ValueError(f"make verify runs no check named {unknown}")
                 targets = [t for t in CHECKS if t in targets]
             out.append(group + ":" + ",".join(targets))
         return out
@@ -69,15 +99,22 @@ def plan(changed, packages, dirs):
     maps a package's directory, relative to the repository, to the package.
     """
     p = Plan()
-    touched = set()
+    touched, read = set(), set()
     for path in changed:
         top = path.split("/", 1)[0]
         if path in EVERYTHING or path.startswith(EVERYTHING_UNDER):
             return None
-        if path == "infra/tests/kind/values.yaml":
-            p.add("checks", "chart")
-            continue
         if path in UNCHECKED or path.startswith(UNCHECKED_UNDER) or path.endswith(".md"):
+            continue
+        for prefix, readers in READ_BY_TESTS.items():
+            if path.startswith(prefix):
+                if any(d not in dirs for d in readers):
+                    return None
+                read.update(dirs[d] for d in readers)
+        if path.endswith(".sh") and path.startswith(SHELL_SCRIPTS):
+            p.add("checks", "shellcheck")
+        if path in CHART_VALUES:
+            p.add("checks", "chart")
             continue
         if path.endswith(".go") or top in ("cmd", "internal"):
             pkg = package_of(path, dirs)
@@ -114,6 +151,9 @@ def plan(changed, packages, dirs):
             p.add("checks", "check-versions", "check-release-version")
         elif path in ("scripts/check-workflows.sh", ".github/actionlint.yaml"):
             p.add("checks", "workflows")
+        elif path.startswith("infra/tests/kind/"):
+            # Every image it runs is pinned, which check-versions holds it to.
+            p.add("checks", "check-versions")
         elif top in ("scripts", ".devcontainer"):
             p.add("checks", "script-test")
         elif path.startswith((".github/workflows/", ".github/actions/")):
@@ -126,8 +166,8 @@ def plan(changed, packages, dirs):
             p.add("checks", "js")
         else:
             return None
-    if touched:
-        p.packages = sorted(pkg for pkg, deps in packages.items() if pkg in touched or deps & touched)
+    if touched or read:
+        p.packages = sorted(pkg for pkg, deps in packages.items() if pkg in touched or deps & touched or pkg in read)
         p.add("go", "go-test")
         if any(pkg.endswith(STORE) for pkg in p.packages):
             p.add("postgres", "test-postgres")
@@ -180,7 +220,8 @@ def main(argv):
     # --plan says what would run, and runs nothing.
     only_plan = "--plan" in argv
     os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-    make = os.environ.get("MAKE", "make")
+    # The make on PATH, never one an environment variable names: this execs it.
+    make = "make"
     base, ref = merge_base()
     if base is None:
         print("check: no merge base with main, so everything runs", flush=True)
@@ -207,7 +248,7 @@ def main(argv):
         return 0
     env = dict(os.environ, ABOM_GO_PACKAGES=" ".join(chosen.packages),
                ABOM_VERIFY_LOGS=os.path.join(os.environ.get("ABOM_TMP", ".abom"), "check"))
-    os.execvpe("scripts/verify.sh", ["scripts/verify.sh", *chosen.specs()], env)
+    return os.execvpe("scripts/verify.sh", ["scripts/verify.sh", *chosen.specs()], env)
 
 
 if __name__ == "__main__":

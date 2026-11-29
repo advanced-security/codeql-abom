@@ -11,6 +11,8 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+
+	"github.com/advanced-security/codeql-abom/internal/ghapp"
 )
 
 // PropertyValue is one custom property value GitHub holds for a repository.
@@ -157,7 +159,7 @@ func (c *Client) attachRESTProperties(
 		}
 		var page []restPropertyEntry
 		decodeErr := json.NewDecoder(resp.Body).Decode(&page)
-		link := resp.Header.Get("Link")
+		link := resp.Header
 		resp.Body.Close()
 		if decodeErr != nil {
 			return false, fmt.Sprintf("decoding property values for %s: %v", account, decodeErr)
@@ -170,7 +172,9 @@ func (c *Client) attachRESTProperties(
 				byName[key] = append(byName[key], node.values()...)
 			}
 		}
-		next = nextLink(link)
+		if next, err = ghapp.Next(link, c.baseURL); err != nil {
+			return false, err.Error()
+		}
 	}
 
 	for i := range repos {

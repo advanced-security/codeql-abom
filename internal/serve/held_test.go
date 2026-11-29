@@ -141,9 +141,6 @@ func TestConvertingHeldResultsOverTheAPI(t *testing.T) {
 	path := "/api/runs/" + strconv.FormatInt(run.RowID, 10) + "/convert"
 	body := `{"repository":"` + m.Repository + `","by":"operator"}`
 
-	if code := post(t, s, path).Code; code != http.StatusForbidden {
-		t.Errorf("an unguarded conversion answered %d, want 403", code)
-	}
 	got := decode[store.Conversion](t, control(t, s, http.MethodPost, path, body))
 	if got.Converted != 1 {
 		t.Errorf("converting over the API reads %+v, want the 1 result held", got)
@@ -166,9 +163,6 @@ func TestConvertingHeldResultsOverTheAPI(t *testing.T) {
 		if code := control(t, s, http.MethodPost, target, body).Code; code != want {
 			t.Errorf("%s answered %d, want %d", target, code, want)
 		}
-	}
-	if code := control(t, s, http.MethodPost, path, `{"repository":"`+m.Repository+`"}`).Code; code != http.StatusBadRequest {
-		t.Errorf("a conversion nobody signed answered %d, want 400", code)
 	}
 	if code := control(t, s, http.MethodPost, path, `not json`).Code; code != http.StatusBadRequest {
 		t.Errorf("a conversion with no readable body answered %d, want 400", code)

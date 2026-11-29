@@ -91,7 +91,7 @@ func runAttestor(ctx context.Context, args []string, stdout, stderr io.Writer) e
 
 // takeAttemptKey reads the attempt's key from the environment, and leaves it gone from what anything
 // this process starts would inherit.
-func takeAttemptKey() (*execution.AttemptKey, error) {
+func takeAttemptKey() (*authz.ECDSAKey, error) {
 	key, err := execution.ParseAttemptKey(os.Getenv(execution.AttemptKeySecret))
 	_ = os.Unsetenv(execution.AttemptKeySecret)
 	return key, err

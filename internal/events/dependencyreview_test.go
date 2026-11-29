@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/advanced-security/codeql-abom/internal/catalog"
-	"github.com/advanced-security/codeql-abom/internal/frontier"
 	"github.com/advanced-security/codeql-abom/internal/store"
 )
 
@@ -200,12 +199,12 @@ func TestOnlyAMoveFromACommitReadIsCompared(t *testing.T) {
 func TestOnePushIsOneComparison(t *testing.T) {
 	f := newFixture(t)
 	f.analyzed("acme/service", "main", 1, shaA)
-	if _, err := f.queue.Enqueue([]frontier.Item{{NodeKey: "acme/service/lint", Ref: "main",
+	if _, err := f.queue.Enqueue([]store.Item{{NodeKey: "acme/service/lint", Ref: "main",
 		Owner: "acme", Repo: "service", Subpath: "lint", Depth: 2}}); err != nil {
 		t.Fatalf("Enqueue: %v", err)
 	}
-	if err := f.queue.Complete(frontier.Key{NodeKey: "acme/service/lint", Ref: "main"},
-		frontier.Resolution{Ref: "main", SHA: shaA}); err != nil {
+	if err := f.queue.Complete(store.Key{NodeKey: "acme/service/lint", Ref: "main"},
+		store.Resolution{Ref: "main", SHA: shaA}); err != nil {
 		t.Fatalf("Complete: %v", err)
 	}
 	f.answers["acme/service@"] = shaB
@@ -259,7 +258,7 @@ func TestALaterPushComparesAgainFromTheAnalyzedCommit(t *testing.T) {
 // a commit and itself there is nothing to compare.
 func TestAReferenceBackAtItsAnalyzedCommitIsNotCompared(t *testing.T) {
 	f := newFixture(t)
-	if err := f.queue.Unavailable(frontier.Key{NodeKey: "acme/service"}, "reference gone"); err != nil {
+	if err := f.queue.Unavailable(store.Key{NodeKey: "acme/service"}, "reference gone"); err != nil {
 		t.Fatal(err)
 	}
 	f.answers["acme/service@"] = shaA

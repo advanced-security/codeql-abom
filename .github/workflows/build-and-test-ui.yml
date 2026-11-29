@@ -187,7 +187,8 @@ jobs:
   # the runner. Both databases run here, in the same job: they are different questions, the empty
   # one answering "does this work where nobody has crawled anything" and the populated one
   # reaching every assertion an empty database skips, and a second job per spec would pay the
-  # browser install again to save nothing.
+  # browser install again to save nothing. One more job signs people in through the test identity
+  # provider, which no spec file can do because each of their pages assumes nobody signs in.
   suite:
     name: Interface - Browser suite (${{ matrix.spec }})
     needs: build
@@ -200,6 +201,8 @@ jobs:
       fail-fast: false
       matrix:
         spec: ${{ fromJSON(needs.build.outputs.specs) }}
+        include:
+          - spec: sign-in
 
     steps:
       - name: Browser suite - Checkout repository
@@ -249,66 +252,26 @@ jobs:
       # `-run` rather than `make e2e`: the binary, the interface and the data set were built once
       # and unpacked above, and rebuilding them here would be the whole saving spent again.
       - name: Browser suite - Against an empty database
+        if: matrix.spec != 'sign-in'
         env:
           SPEC: ${{ matrix.spec }}
         run: make e2e-run ABOM_E2E_SPECS="specs/$SPEC"
 
       - name: Browser suite - Against the shared data set
+        if: matrix.spec != 'sign-in'
         env:
           SPEC: ${{ matrix.spec }}
         run: make e2e-corpus-run ABOM_E2E_SPECS="specs/$SPEC"
 
-  # The interface with sign-in on: people signed in through the test identity provider, which no
-  # spec in the suite above can do because every one of its pages assumes nobody signs in.
-  signin:
-    name: Interface - Browser suite with sign-in
-    needs: build
-    runs-on: ubuntu-26.04
-
-    steps:
-      - name: Sign-in suite - Checkout repository
-        uses: actions/checkout@v7.0.1
-
-      - name: Sign-in suite - Setup Node.js
-        uses: actions/setup-node@v7.0.0
-        with:
-          node-version-file: '.node-version'
-          cache: 'npm'
-          cache-dependency-path: ui/tests/e2e/package-lock.json
-
-      - name: Sign-in suite - Download what it drives
-        uses: actions/download-artifact@v8.0.1
-        with:
-          name: interface
-
-      - name: Sign-in suite - Unpack what it drives
-        run: tar -xzf interface.tar.gz && rm interface.tar.gz
-
-      - name: Sign-in suite - Install the harness
-        working-directory: ui/tests/e2e
-        run: npm ci --no-fund --no-audit
-
-      - name: Sign-in suite - Cache the pinned browser
-        uses: actions/cache@v6.1.0
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ hashFiles('ui/tests/e2e/package-lock.json') }}
-
-      - name: Sign-in suite - Install the pinned browser
-        working-directory: ui/tests/e2e
-        run: npx playwright install --with-deps chromium
-
-      - name: Sign-in suite - Setup Graphviz
-        run: scripts/setup-graphviz.sh
-
-      - name: Sign-in suite - Sign in as each role
+      - name: Browser suite - Sign in as each role
+        if: matrix.spec == 'sign-in'
         run: make e2e-signin-run
 
   # One check to read, and one name for a ruleset to require. A split workflow otherwise reports
   # as a list that grows whenever a spec file is added, which no required-check list can follow.
   interface:
     name: Build and Test - Interface
-    needs: [browser, build, components, signin, suite]
+    needs: [browser, build, components, suite]
     if: always()
     runs-on: ubuntu-26.04
 
@@ -319,7 +282,6 @@ jobs:
           BUILD: ${{ needs.build.result }}
           COMPONENTS: ${{ needs.components.result }}
           SUITE: ${{ needs.suite.result }}
-          SIGNIN: ${{ needs.signin.result }}
         run: |
           {
             echo "## Interface"
@@ -329,9 +291,8 @@ jobs:
             echo "| Browser module tests and style | $BROWSER |"
             echo "| Blazor build and component tests | $COMPONENTS |"
             echo "| Binary, interface and shared data set | $BUILD |"
-            echo "| Browser suite, empty and populated | $SUITE |"
-            echo "| Browser suite with sign-in | $SIGNIN |"
+            echo "| Browser suite, empty, populated and signed in | $SUITE |"
           } >> "$GITHUB_STEP_SUMMARY"
-          for result in "$BROWSER" "$BUILD" "$COMPONENTS" "$SIGNIN" "$SUITE"; do
+          for result in "$BROWSER" "$BUILD" "$COMPONENTS" "$SUITE"; do
             if [ "$result" != "success" ]; then exit 1; fi
           done

@@ -134,9 +134,6 @@ func (s *Server) prunePreview() ([]string, PruneView, error) {
 // organization a later `gh` check could not see stops counting as owned — so everything the
 // preview kept has to be kept still.
 func (s *Server) pruneApply(w http.ResponseWriter, r *http.Request) {
-	if !s.allowControl(w, r) {
-		return
-	}
 	var asked struct {
 		Proof    string `json:"proof"`
 		Majority bool   `json:"majority"`
@@ -285,9 +282,6 @@ func sample(names []string, n int) string {
 // pruneCompact deletes what has already been tombstoned and bumps the epoch, which makes every
 // open page reload. Not reversible at all.
 func (s *Server) pruneCompact(w http.ResponseWriter, r *http.Request) {
-	if !s.allowControl(w, r) {
-		return
-	}
 	report, err := s.Store.Compact()
 	if err != nil {
 		// Never a refusal: the epoch bump follows the deletion, so this can come after one happened.

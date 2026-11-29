@@ -130,7 +130,7 @@ public class TutorialStateTests : AbomTestContext
         AnswerWrite("api/runs", """{"rowId":42,"state":"running"}""");
         await Tutorial.InitializeAsync();
         var api = Services.GetRequiredService<AbomApi>();
-        await api.StartAnalysisRunAsync("", [], "operator", false, Xunit.TestContext.Current.CancellationToken);
+        await api.StartAnalysisRunAsync("", [], false, Xunit.TestContext.Current.CancellationToken);
 
         await Tutorial.StartAsync("orientation");
 

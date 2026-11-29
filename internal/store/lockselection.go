@@ -1,6 +1,8 @@
 package store
 
 import (
+	"context"
+	"database/sql"
 	"fmt"
 	"strings"
 )
@@ -74,8 +76,7 @@ func (s *Store) LockSelectedDependencies(repository, analyzed string) ([]LockSel
 	if !ok {
 		return []LockSelection{}, nil
 	}
-	// Asked first, by key, because almost nothing is locked: without it every settle would pay
-	// for the frontier walk below on behalf of a lock that does not exist.
+	// Asked first, by key: almost nothing is locked, and the walk below is a settle's to pay.
 	var governed bool
 	if err := s.db.QueryRow(`
 		SELECT EXISTS(SELECT 1 FROM abom_lock_workflow_pin WHERE repository = ?1)
@@ -86,30 +87,71 @@ func (s *Store) LockSelectedDependencies(repository, analyzed string) ([]LockSel
 	if !governed {
 		return []LockSelection{}, nil
 	}
-	rows, err := s.db.Query(`
-		SELECT DISTINCT node_key, owner, repo, path, commit_sha FROM (`+
-		lockGovernedQuery(oneRepository)+`)
-		ORDER BY node_key, commit_sha`, repository, owner, repo, analyzed)
+	out := []LockSelection{}
+	err := s.queryInWrittenOrder(lockSelectionQuery(), []any{repository, owner, repo, analyzed}, func(rows *sql.Rows) error {
+		for rows.Next() {
+			var sel LockSelection
+			if err := rows.Scan(&sel.NodeKey, &sel.Owner, &sel.Repo, &sel.Path, &sel.Commit); err != nil {
+				return err
+			}
+			out = append(out, sel)
+		}
+		return nil
+	})
 	if err != nil {
 		return nil, fmt.Errorf("reading lock selections for %s: %w", repository, err)
 	}
-	defer rows.Close()
-
-	out := []LockSelection{}
-	for rows.Next() {
-		var sel LockSelection
-		if err := rows.Scan(&sel.NodeKey, &sel.Owner, &sel.Repo, &sel.Path, &sel.Commit); err != nil {
-			return nil, fmt.Errorf("reading lock selections for %s: %w", repository, err)
-		}
-		out = append(out, sel)
-	}
-	return out, rows.Err()
+	return out, nil
 }
 
-// LockGovernedEdges reports every edge a current lock governs, across the corpus.
-//
-// Nothing at all when no lock has been read, without walking anything: the corpus this was
-// measured on holds no lock, and every reader asking pays for this.
+// lockSelectionQuery is what LockSelectedDependencies asks: the repository, its owner, its name and
+// the commit being settled.
+func lockSelectionQuery() string {
+	return `SELECT DISTINCT node_key, owner, repo, path, commit_sha FROM (` + lockGovernedQuery(oneRepository) + `)
+		ORDER BY node_key, commit_sha`
+}
+
+// queryInWrittenOrder runs q with its tables joined in the order it writes them, and hands its rows to
+// scan: PostgreSQL reads a CROSS JOIN as an inner join it may reorder, and ordered itself, the lock walk
+// started from every lock in the organization rather than the repository asked about.
+func (s *Store) queryInWrittenOrder(q string, args []any, scan func(*sql.Rows) error) error {
+	if !s.db.postgres {
+		rows, err := s.db.Query(q, args...)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		if err := scan(rows); err != nil {
+			return err
+		}
+		return rows.Err()
+	}
+	ctx := context.Background()
+	tx, err := s.db.raw.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	// Local to the transaction: the store has one connection, and every later query would be held to it.
+	if _, err := tx.ExecContext(ctx, `SET LOCAL join_collapse_limit = 1`); err != nil {
+		return err
+	}
+	if q, err = s.db.expandRelations(q); err != nil {
+		return err
+	}
+	rows, err := queryRows(ctx, tx, true, q, args...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	if err := scan(rows); err != nil {
+		return err
+	}
+	return rows.Err()
+}
+
+// LockGovernedEdges reports every edge a current lock governs, across the corpus, without walking
+// anything where no lock has been read, as in most corpora.
 func (s *Store) LockGovernedEdges() ([]LockGoverned, error) {
 	var any bool
 	if err := s.db.QueryRow(
@@ -119,6 +161,7 @@ func (s *Store) LockGovernedEdges() ([]LockGoverned, error) {
 	if !any {
 		return []LockGoverned{}, nil
 	}
+	// The planner's own order: asked about every repository, the written order is the slower one.
 	rows, err := s.db.Query(lockGovernedQuery(everyRepository) + `
 		ORDER BY node_key, declared_ref, commit_sha, repository, consumer, context`)
 	if err != nil {
@@ -184,6 +227,14 @@ func lockGovernedQuery(scope lockScope) string {
 	scoped(row_id, full_name, owner, repo) AS (
 	  ` + scoped + `
 	),
+	-- The edges every rule below reads, reached by repository: from the dependency's end, one every
+	-- repository runs is every repository's edge.
+	scoped_edge(row_id, edge_key, repository_row_id, file_path, dst_node_row_id, ref_value, edge_kind) AS MATERIALIZED (
+	  SELECT e.row_id, e.edge_key, e.repository_row_id, e.file_path, e.dst_node_row_id, e.ref_value, e.edge_kind
+	  FROM scoped sc
+	  CROSS JOIN abom_edge_regular e ON e.repository_row_id = sc.row_id
+	  WHERE e.edge_kind IN ('step-uses-action', 'composite-step-uses-action')
+	),
 	-- The repository's own composites each of its workflows reaches, through any depth of
 	-- composites calling composites. Seeded only where a lock is there to govern them.
 	reach(row_id, full_name, workflow_path, node_row_id) AS (
@@ -210,7 +261,7 @@ func lockGovernedQuery(scope lockScope) string {
 	       w.repository AS consumer, w.commit_sha AS consumer_commit,
 	       w.workflow_path AS context, '` + LockRuleWorkflow + `' AS rule
 	FROM scoped sc
-	CROSS JOIN abom_edge_regular e ON e.repository_row_id = sc.row_id
+	CROSS JOIN scoped_edge e ON e.repository_row_id = sc.row_id
 	CROSS JOIN abom_node_live n ON n.row_id = e.dst_node_row_id
 	JOIN abom_lock_workflow_pin w ON w.repository = sc.full_name COLLATE NOCASE AND w.workflow_path = e.file_path
 	JOIN current_root c ON c.repository = LOWER(w.repository) AND c.commit_sha = LOWER(w.commit_sha)
@@ -244,7 +295,7 @@ func lockGovernedQuery(scope lockScope) string {
 	 AND u.parent_pin = parent.pin_key
 	JOIN abom_lock_dependency d
 	  ON d.repository = u.repository AND d.commit_sha = u.commit_sha AND d.pin_key = u.child_pin
-	CROSS JOIN abom_edge_regular e ON e.repository_row_id = sc.row_id
+	CROSS JOIN scoped_edge e ON e.repository_row_id = sc.row_id
 	CROSS JOIN abom_node_live n ON n.row_id = e.dst_node_row_id
 	WHERE e.edge_kind = 'composite-step-uses-action' AND ` + lockEntryNamesTarget
 }

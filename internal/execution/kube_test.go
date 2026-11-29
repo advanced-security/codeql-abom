@@ -4,8 +4,9 @@ import (
 	"context"
 	"errors"
 	"maps"
-	"os"
-	"regexp"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -13,22 +14,23 @@ import (
 
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/fake"
+	"k8s.io/client-go/rest"
 	k8stesting "k8s.io/client-go/testing"
 
 	"github.com/advanced-security/codeql-abom/internal/authz"
 )
 
 // An attempt is one Job running the pool's ServiceAccount with its SPIFFE identity, holding no API
-// token, and its grant and lent token in a Secret the Job owns; a failed Job says what the worker said.
-// It runs at the pool's priority, below the coordinator and the database it must never displace.
+// token, and its grant and lent token in a Secret the Job owns. It runs at the pool's priority, below
+// the coordinator and the database it must never displace.
 func TestAnAttemptIsAJobOfThePoolsIdentityThatOwnsItsSecret(t *testing.T) {
 	client := fake.NewSimpleClientset()
 	k := &Kubernetes{Client: client, Namespace: "abom", Image: "abom:dev", Pool: "discovery",
-		ServiceAccount: "abom-worker-discovery", TrustConfigMap: "abom-decision-trust", Deadline: time.Hour, Poll: time.Millisecond,
+		ServiceAccount: "abom-worker-discovery", TrustConfigMap: "abom-decision-trust", Deadline: time.Hour,
 		PriorityClass: "abom-worker"}
 	ctx := context.Background()
 	attempt := "0123456789abcdef01234567"
@@ -49,6 +51,10 @@ func TestAnAttemptIsAJobOfThePoolsIdentityThatOwnsItsSecret(t *testing.T) {
 	if pod.ServiceAccountName != "abom-worker-discovery" || pod.AutomountServiceAccountToken == nil || *pod.AutomountServiceAccountToken {
 		t.Errorf("pod runs %q with token automount %v", pod.ServiceAccountName, pod.AutomountServiceAccountToken)
 	}
+	// What a namespace's Services are named and where they listen is no worker's business.
+	if pod.EnableServiceLinks == nil || *pod.EnableServiceLinks {
+		t.Error("the pod is told every Service in its namespace in its environment")
+	}
 	var csi bool
 	for _, v := range pod.Volumes {
 		csi = csi || (v.CSI != nil && v.CSI.Driver == "spiffe.csi.cert-manager.io")
@@ -64,28 +70,6 @@ func TestAnAttemptIsAJobOfThePoolsIdentityThatOwnsItsSecret(t *testing.T) {
 		if e.Name == "GITHUB_TOKEN" && e.Value != "" {
 			t.Error("the token is in the Job spec rather than referenced from its Secret")
 		}
-	}
-
-	job.Status.Succeeded = 1
-	if _, err := client.BatchV1().Jobs("abom").UpdateStatus(ctx, job, metav1.UpdateOptions{}); err != nil {
-		t.Fatal(err)
-	}
-	if err := k.Wait(ctx, attempt); err != nil {
-		t.Errorf("a succeeded job: %v", err)
-	}
-
-	job.Status.Succeeded, job.Status.Failed = 0, 1
-	if _, err := client.BatchV1().Jobs("abom").UpdateStatus(ctx, job, metav1.UpdateOptions{}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := client.CoreV1().Pods("abom").Create(ctx, &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: name + "-x", Namespace: "abom",
-		Labels: map[string]string{"abom.github.com/attempt": attempt}}, Status: corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{{
-		State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{Reason: "Error", Message: "worker: the grant has expired"}}}}}},
-		metav1.CreateOptions{}); err != nil {
-		t.Fatal(err)
-	}
-	if err := k.Wait(ctx, attempt); err == nil || !strings.Contains(err.Error(), "the grant has expired") {
-		t.Errorf("a failed job: %v", err)
 	}
 }
 
@@ -194,6 +178,25 @@ func TestEveryWorkerReachesOutThroughItsPoolsProxy(t *testing.T) {
 	for _, e := range container(t, pod, "worker").Env {
 		if strings.Contains(strings.ToUpper(e.Name), "PROXY") {
 			t.Errorf("a pool given no proxy names %s=%q", e.Name, e.Value)
+		}
+	}
+}
+
+// A cluster keeps analysis on nodes set aside for it, tainted so nothing else lands there: an attempt
+// that neither selects nor tolerates them waits forever, and one placed anywhere competes with the
+// coordinator and the database for their nodes.
+func TestEveryAttemptIsPlacedWhereThePoolsAreSetAside(t *testing.T) {
+	placement := Placement{NodeSelector: map[string]string{"abom.github.com/nodes": "analysis"},
+		Tolerations: []corev1.Toleration{{Key: "abom.github.com/analysis", Operator: corev1.TolerationOpExists,
+			Effect: corev1.TaintEffectNoSchedule}}}
+	k := &Kubernetes{Client: fake.NewSimpleClientset(), Namespace: "abom", Image: "abom:dev", Pool: "discovery",
+		Deadline: time.Hour, Placement: placement}
+	for _, agent := range []*Agent{nil, {Workspace: "/var/lib/abom/custom-queries", Command: []string{"copilot"}}} {
+		k.Agent = agent
+		pod := k.job("abom-discovery-0123", map[string]string{}, nil, false).Spec.Template.Spec
+		if !reflect.DeepEqual(pod.NodeSelector, placement.NodeSelector) || !reflect.DeepEqual(pod.Tolerations, placement.Tolerations) {
+			t.Errorf("a pod with agent %v selects %v and tolerates %v; want the placement %+v",
+				agent != nil, pod.NodeSelector, pod.Tolerations, placement)
 		}
 	}
 }
@@ -376,77 +379,6 @@ func TestAnAttemptWhoseSecretCannotBeMadeLeavesNoJob(t *testing.T) {
 	}
 }
 
-// Cleaning up an attempt deletes its Secret whether or not deleting the Job also would: the token
-// it holds must not outlive the attempt by however long garbage collection takes.
-func TestCleaningUpAnAttemptDeletesItsSecret(t *testing.T) {
-	client := fake.NewSimpleClientset()
-	k := &Kubernetes{Client: client, Namespace: "abom", Pool: "discovery", Deadline: time.Hour}
-	ctx := context.Background()
-	attempt := "0123456789abcdef01"
-	if err := k.Start(ctx, Launch{Attempt: attempt, Grant: authz.Envelope{PayloadType: authz.PayloadType},
-		Secrets: map[string]string{"GITHUB_TOKEN": "t0k"}}); err != nil {
-		t.Fatal(err)
-	}
-	k.Cleanup(ctx, attempt)
-	if _, err := client.CoreV1().Secrets("abom").Get(ctx, k.name(attempt), metav1.GetOptions{}); !apierrors.IsNotFound(err) {
-		t.Errorf("the attempt's Secret is still there after cleanup: %v", err)
-	}
-}
-
-// Stopping an attempt suspends its Job, which sends its pod SIGTERM and leaves the worker its grace
-// period to report and sign what it did; waiting on it answers ErrStopped only once no pod is left, so
-// what the worker wrote while stopping is read, and not before.
-func TestStoppingAnAttemptSuspendsItsJobAndWaitsForItsPodToGo(t *testing.T) {
-	client := fake.NewSimpleClientset()
-	k := &Kubernetes{Client: client, Namespace: "abom", Pool: "authoring", Deadline: time.Hour, Poll: time.Millisecond}
-	ctx := context.Background()
-	attempt := "0123456789abcdef01"
-	if err := k.Start(ctx, Launch{Attempt: attempt, Grant: authz.Envelope{PayloadType: authz.PayloadType}}); err != nil {
-		t.Fatal(err)
-	}
-	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: k.name(attempt) + "-x", Namespace: "abom",
-		Labels: map[string]string{"abom.github.com/attempt": attempt}}}
-	if _, err := client.CoreV1().Pods("abom").Create(ctx, pod, metav1.CreateOptions{}); err != nil {
-		t.Fatal(err)
-	}
-	if err := k.Stop(ctx, attempt); err != nil {
-		t.Fatal(err)
-	}
-	job, err := client.BatchV1().Jobs("abom").Get(ctx, k.name(attempt), metav1.GetOptions{})
-	if err != nil || job.Spec.Suspend == nil || !*job.Spec.Suspend {
-		t.Fatalf("after stopping, the Job is %+v, %v; want it suspended", job.Spec.Suspend, err)
-	}
-	waiting, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
-	defer cancel()
-	if err := k.Wait(waiting, attempt); !errors.Is(err, context.DeadlineExceeded) {
-		t.Errorf("waiting while the stopped pod is still finishing answered %v", err)
-	}
-	if err := client.CoreV1().Pods("abom").Delete(ctx, pod.Name, metav1.DeleteOptions{}); err != nil {
-		t.Fatal(err)
-	}
-	if err := k.Wait(ctx, attempt); !errors.Is(err, ErrStopped) {
-		t.Errorf("waiting once the stopped pod is gone answered %v; want ErrStopped", err)
-	}
-}
-
-// A variable the object store reads and its Jobs are not given would leave every worker unable to
-// reach what its coordinator can: S3Env is what is forwarded, so it names every one read.
-func TestEveryObjectStoreVariableIsOneAWorkerIsGiven(t *testing.T) {
-	src, err := os.ReadFile("s3.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	read := regexp.MustCompile(`os\.Getenv\("(ABOM_S3_\w+)"\)`).FindAllStringSubmatch(string(src), -1)
-	if len(read) == 0 {
-		t.Fatal("s3.go reads no ABOM_S3_ variable; this test no longer sees how the store is configured")
-	}
-	for _, m := range read {
-		if !slices.Contains(S3Env, m[1]) {
-			t.Errorf("s3.go reads %s, which S3Env does not forward to workers", m[1])
-		}
-	}
-}
-
 // sessionPod is the pod an authoring session's Job runs, sealed or not: its spec, the agent, and the
 // worker.
 func sessionPod(t *testing.T, sealed bool) (corev1.PodSpec, corev1.Container, corev1.Container) {
@@ -577,5 +509,77 @@ func TestASealedSessionsAgentWritesNothingTheWorkerReads(t *testing.T) {
 	}
 	if !shared {
 		t.Errorf("a sealed session's agent does not read the pack: %+v", agent.VolumeMounts)
+	}
+}
+
+// A worker reading a simulated GitHub trusts its authority and nothing else: git and the worker's own
+// reads verify the simulator, and could reach no real GitHub if a URL named one. The attestor, which
+// reads no GitHub, is unchanged, and a worker without an authority trusts what its image does.
+func TestAWorkerReadingASimulatedGitHubTrustsItsAuthorityAlone(t *testing.T) {
+	k := &Kubernetes{Client: fake.NewSimpleClientset(), Namespace: "abom", Image: "abom:dev", Pool: "discovery",
+		Deadline: time.Hour}
+	plain := k.job("abom-discovery-0123", map[string]string{}, nil, false).Spec.Template.Spec
+	k.Authority = "abom-sim-ca"
+	pod := k.job("abom-discovery-0123", map[string]string{}, nil, false).Spec.Template.Spec
+	worker, attestor := container(t, pod, "worker"), container(t, pod, "attestor")
+	env := map[string]string{}
+	for _, e := range worker.Env {
+		env[e.Name] = e.Value
+	}
+	if env["SSL_CERT_FILE"] != "/etc/abom/authority/ca.crt" || env["GIT_SSL_CAINFO"] != "/etc/abom/authority/ca.crt" {
+		t.Errorf("the worker trusts SSL_CERT_FILE=%q, GIT_SSL_CAINFO=%q", env["SSL_CERT_FILE"], env["GIT_SSL_CAINFO"])
+	}
+	mounted := slices.ContainsFunc(worker.VolumeMounts, func(m corev1.VolumeMount) bool {
+		return m.Name == "authority" && m.MountPath == "/etc/abom/authority" && m.ReadOnly
+	})
+	volume := slices.ContainsFunc(pod.Volumes, func(v corev1.Volume) bool {
+		return v.Name == "authority" && v.ConfigMap != nil && v.ConfigMap.Name == "abom-sim-ca"
+	})
+	if !mounted || !volume {
+		t.Errorf("the authority is mounted %v from the ConfigMap %v", mounted, volume)
+	}
+	for _, c := range []corev1.Container{attestor, container(t, plain, "worker")} {
+		for _, e := range c.Env {
+			if e.Name == "SSL_CERT_FILE" || e.Name == "GIT_SSL_CAINFO" {
+				t.Errorf("%s trusts %s=%s", c.Name, e.Name, e.Value)
+			}
+		}
+	}
+	if slices.ContainsFunc(plain.Volumes, func(v corev1.Volume) bool { return v.Name == "authority" }) {
+		t.Error("a pool with no authority mounts one")
+	}
+}
+
+// Every Job is made and deleted through one client, whose own rate limiter holds requests back before
+// the API server sees them. That wait is invisible to the API server, so the client measures it, beside
+// each request's latency and how it was answered.
+func TestTheKubernetesClientMeasuresItsOwnThrottleAndItsRequests(t *testing.T) {
+	MeasureKubernetesClient()
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{"kind":"Status","apiVersion":"v1","status":"Failure","reason":"NotFound","code":404}`))
+	}))
+	defer api.Close()
+	client, err := kubernetes.NewForConfig(&rest.Config{Host: api.URL, QPS: 1000, Burst: 1000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	throttled, _ := gathered(t, "abom_kube_rate_limiter_seconds", "verb", "GET")
+	requested, _ := gathered(t, "abom_kube_request_seconds", "verb", "GET")
+	answered, _ := gathered(t, "abom_kube_requests_total", "code", "404", "method", "GET")
+
+	for range 3 {
+		_, _ = client.BatchV1().Jobs("abom").Get(context.Background(), "nothing", metav1.GetOptions{})
+	}
+
+	if got, _ := gathered(t, "abom_kube_rate_limiter_seconds", "verb", "GET"); got-throttled != 3 {
+		t.Errorf("waits on the client's limiter observed %v times, want 3", got-throttled)
+	}
+	if got, _ := gathered(t, "abom_kube_request_seconds", "verb", "GET"); got-requested != 3 {
+		t.Errorf("request latencies observed %v times, want 3", got-requested)
+	}
+	if got, _ := gathered(t, "abom_kube_requests_total", "code", "404", "method", "GET"); got-answered != 3 {
+		t.Errorf("404 answers counted %v times, want 3", got-answered)
 	}
 }

@@ -19,8 +19,12 @@ spec:
         app.kubernetes.io/component: coordinator
     spec:
       serviceAccountName: {{ include "abom.name" . }}-coordinator
+      enableServiceLinks: false
       {{- if .Values.priority.create }}
       priorityClassName: {{ include "abom.name" . }}-control
+      {{- end }}
+      {{- with include "abom.placement" .Values.placement.control }}
+      {{- . | trim | nindent 6 }}
       {{- end }}
       securityContext:
         runAsNonRoot: true
@@ -68,16 +72,21 @@ spec:
             # restarting into a backoff that outlasts it.
             - --wait-for-coordinator=2m
             - --executor=kubernetes
+            {{- if .Values.database.readPool }}
+            - --read-pool
+            {{- end }}
             - --worker-image={{ include "abom.image" . }}
             - --worker-instance={{ .Release.Name }}
             - --worker-trust-configmap={{ include "abom.name" . }}-decision-trust
             - --spiffe-trust-domain={{ .Values.spiffe.trustDomain }}
             - --spiffe-roots=/etc/abom/spiffe-roots/ca.crt
-            {{- with .Values.objectStore.secretName }}
-            - --worker-s3-secret={{ . }}
-            {{- end }}
             {{- if .Values.priority.create }}
             - --worker-priority-class={{ include "abom.name" . }}-worker
+            {{- end }}
+            {{- with .Values.placement.workers }}
+            {{- if or .nodeSelector .tolerations }}
+            - {{ printf "--worker-placement=%s" (toJson .) | quote }}
+            {{- end }}
             {{- end }}
             {{- range $pool := fromYamlArray (include "abom.pools" .) }}
             {{- $size := index $.Values.workers $pool.key }}
@@ -89,11 +98,28 @@ spec:
             - --{{ $pool.flags }}-memory={{ $size.memory }}
             - --{{ $pool.flags }}-timeout={{ $size.timeout }}
             {{- if include "abom.egressAllow" (dict "pool" $pool "root" $) }}
-            - --{{ $pool.proxyFlag }}=http://{{ include "abom.name" $ }}-egress-proxy:{{ $pool.port }}
+            - --{{ $pool.flags }}-egress-proxy=http://{{ include "abom.name" $ }}-egress-proxy:{{ $pool.port }}
+            {{- end }}
+            {{- with index $.Values.objectStore.workerSecrets $pool.key }}
+            - --{{ $pool.flags }}-s3-secret={{ . }}
+            {{- end }}
+            {{- end }}
+            {{- with .Values.workers.attestor }}
+            {{- with .cpu }}
+            - --attestor-cpu={{ . }}
+            {{- end }}
+            {{- with .memory }}
+            - --attestor-memory={{ . }}
+            {{- end }}
+            {{- with .memoryLimit }}
+            - --attestor-memory-limit={{ . }}
             {{- end }}
             {{- end }}
             {{- with include "abom.egressDirect" . }}
             - --worker-no-proxy={{ . }}
+            {{- end }}
+            {{- if include "abom.simulated" . }}
+            - --worker-authority={{ .Values.simulation.caConfigMap }}
             {{- end }}
             - --authoring-agent-image={{ include "abom.agentImage" . }}
             # Installed in the agent's image, so nothing is fetched when a session starts.
@@ -133,6 +159,12 @@ spec:
             - --github-role-refresh={{ . }}
             {{- end }}
             {{- end }}
+            {{- with .Values.tracing.endpoint }}
+            # Off unless a collector is named; the coordinator alone sends traces, a worker none.
+            - --trace-endpoint={{ . }}
+            - --trace-slow={{ $.Values.tracing.slow }}
+            - --trace-ratio={{ $.Values.tracing.ratio }}
+            {{- end }}
             {{- range .Values.coordinator.extraArgs }}
             - {{ . | quote }}
             {{- end }}
@@ -144,6 +176,14 @@ spec:
             - {name: ABOM_AUTHZ_DIR, value: /var/lib/abom/authz}
             # The lock every CodeQL invocation takes is made in the user's cache directory.
             - {name: XDG_CACHE_HOME, value: /tmp/cache}
+            {{- if include "abom.simulated" . }}
+            # A simulated GitHub: serve refuses any other world, and trusts its authority beside the
+            # image's for every read and alone for git, which reaches no other host.
+            - {name: ABOM_SIMULATED_WORLD, value: {{ .Values.simulation.world | quote }}}
+            - {name: GITHUB_API_URL, value: {{ .Values.simulation.apiUrl | quote }}}
+            - {name: SSL_CERT_DIR, value: /etc/ssl/certs:/etc/abom/authority}
+            - {name: GIT_SSL_CAINFO, value: /etc/abom/authority/ca.crt}
+            {{- end }}
             {{- if .Values.githubApp.secretName }}
             - {name: ABOM_APP_DIR, value: /run/abom/github-app}
             {{- end }}
@@ -184,6 +224,9 @@ spec:
             - {name: state, mountPath: /var/lib/abom}
             - {name: scratch, mountPath: /tmp}
             - {name: spiffe-roots, mountPath: /etc/abom/spiffe-roots, readOnly: true}
+            {{- if include "abom.simulated" . }}
+            - {name: authority, mountPath: /etc/abom/authority, readOnly: true}
+            {{- end }}
             {{- range $apps }}
             - {name: {{ .dir }}, mountPath: /run/abom/{{ .dir }}}
             {{- end }}
@@ -192,6 +235,10 @@ spec:
           persistentVolumeClaim: {claimName: {{ include "abom.name" . }}-state}
         - name: spiffe-roots
           configMap: {name: {{ .Values.spiffe.rootsConfigMap }}}
+        {{- if include "abom.simulated" . }}
+        - name: authority
+          configMap: {name: {{ .Values.simulation.caConfigMap }}}
+        {{- end }}
         - name: scratch
           emptyDir: {medium: Memory, sizeLimit: 256Mi}
         {{- range $apps }}

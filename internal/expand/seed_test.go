@@ -1,11 +1,11 @@
 package expand
 
 import (
+	"context"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/advanced-security/codeql-abom/internal/frontier"
 	"github.com/advanced-security/codeql-abom/internal/store"
 )
 
@@ -14,7 +14,7 @@ import (
 type seedHarness struct {
 	t     *testing.T
 	store *store.Store
-	queue *frontier.Queue
+	queue store.Frontier
 }
 
 // parseExternalKey splits an external node key into the owner, repo and path components a real
@@ -43,7 +43,7 @@ func newSeedHarness(t *testing.T) *seedHarness {
 	if err := s.Migrate(); err != nil {
 		t.Fatalf("Migrate: %v", err)
 	}
-	return &seedHarness{t: t, store: s, queue: &frontier.Queue{Store: s, MaxDepth: 3}}
+	return &seedHarness{t: t, store: s, queue: s.Frontier(store.FrontierOptions{MaxDepth: 3})}
 }
 
 // declare adds a repository's account to the declared scope, additively.
@@ -62,8 +62,8 @@ func (h *seedHarness) declare(repoFullName string) {
 	declared = append(declared, store.DeclaredAccount{
 		Owner: owner, Kind: store.AccountOrganization, Enabled: true,
 	})
-	if err := h.store.SetOwnedScope(declared, store.DeclaredByCLI); err != nil {
-		h.t.Fatalf("SetOwnedScope: %v", err)
+	if err := h.store.DeclareOwnedScope(context.Background(), declared, store.DeclaredByCLI); err != nil {
+		h.t.Fatalf("DeclareOwnedScope: %v", err)
 	}
 }
 

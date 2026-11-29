@@ -23,7 +23,7 @@ standing record for the review described in
    that the page default (`top=200`) answers in 48 ms, but the linear factor returns at scale.
 2. **`ReachOfNode` calls `Builder.load()` per request** — a full in-memory graph load to answer
    one node's reach. `abom_node_reach` now stores the pairs with their hop count, so this can be a
-   read rather than a walk; `graph.Dependents` has the same shape and no caller at all.
+   read rather than a walk.
 3. **Steps are focus-scoped but not focus-*fetched*.** The toggle requires a selection, which
    stops the global case, but the payload behind it is still `/api/graph/full?steps=true`.
 4. **The frontier's repository arm and the stored data disagree, and the unit test passes anyway.**
@@ -34,12 +34,39 @@ standing record for the review described in
    thing. Re-measure against a declared organization, then settle which before either is changed.
 5. **Two edge facts are derived only by a rebuild.** The finding-route and owned-depth closures cost
    0.67 s on the crawled organization now that `idx_node_unit` lets their recursive steps reach a
-   unit's nodes by index — 23.1 s before, when every step read every edge — so the incremental
-   derivation could run them each cycle. Until it does, a new edge's two facts stay NULL, unknown
-   rather than clean, until the next rebuild, which now follows every drain after a change.
+   unit's nodes by index — 23.1 s before, when every step read every edge. On PostgreSQL each edge
+   then looked both closures up again, 10 s of a 13 s rebuild at 2,300 of 10,000 simulated
+   repositories; joined, they are read once (30.3 s to 3.5 s on a copy of that store). Measure the
+   rebuild's `facts` step at 10,000 before deciding the incremental derivation can run them each
+   cycle. Until it does, a new edge's two facts stay NULL, unknown rather than clean, until the next
+   rebuild, which now follows every drain after a change.
 6. **`/api/jobs?top=0` takes 29 s** on a copy of the crawled organization, the same before and
    after the one-version views read live declarations, so it is not theirs. Measure where it goes
    before changing anything.
+7. **Each run stores its rules' documentation again.** `abom_query_run_rule.documentation_json` is
+   written for every rule of every evaluation: at 4,500 analyses of 10,000 simulated repositories,
+   18,649 rows held 26 distinct documents, 95 MB for 145 kB, and every re-analysis adds its own. Keep
+   each document once, by digest, and have a run's rule name the digest; a reader that shows a run's
+   documentation must still show the one that run reported, so a rule whose documentation changed
+   keeps both.
+8. **The SARIF the database keeps ages out.** Each result's full JSON is kept beside the finding it
+   became (`abom_finding_sighting.evidence_json`), for every run, forever; the object store keeps
+   every SARIF document whole (`abom_kept_object`), so the database's copy is for searching recent
+   results quickly. Decided: per repository, keep the evidence of the newest scan of every protected
+   branch and of up to 10 feature branches, the most recently scanned, whatever their age; drop any
+   other scan's evidence 1 day after a newer scan of its branch superseded it. Both numbers are
+   settings. The finding rows themselves stay: they are the graph's facts, not the document.
+9. **Migrations for databases nobody keeps.** `migrateFrontierRefKey`, `migrateObservationFactKey`,
+   `migrateAuthoringOwners`, `migrateQueryTestKey`, `migrateEvidenceKey`, `migrateHeldNames`,
+   `droppedColumns` and the rebuilds they extend (`frontierColumns`, `sessionCopyColumns`) convert
+   databases written before their schema, about 600 lines and 1,000 lines of tests. An unpublished
+   project has no legacy: check each backfill is a migration and not a derivation, then delete it
+   with its tests.
+10. **One timestamp encoding.** Times are written trimmed RFC 3339 with nanoseconds, plain RFC 3339
+    and fixed width. Trimmed strings do not sort as instants, so the claim order pads them
+    (`frontierTimestampOrder`) and `ReclaimStale` and the event log compare through `julianday()`,
+    which no index serves. Write one fixed-width form everywhere and compare columns directly; a
+    kept store is rebuilt, not migrated.
 
 ## The constraints that must not be broken
 

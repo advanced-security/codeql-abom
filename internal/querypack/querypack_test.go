@@ -6,6 +6,7 @@ import (
 	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -395,5 +396,38 @@ func TestALinkedDirectoryOnAComponentsPathIsRefusedNeverFollowed(t *testing.T) {
 	}
 	if _, err := ReadFile(dir, "test/linked/Secret.ql"); err == nil {
 		t.Error("ReadFile read through a linked directory")
+	}
+}
+
+// A query's @id names its bundle, its export branch and the record beside it, so one no query ABOM
+// lays out could declare is refused rather than carried into a path or a URL.
+func TestAQueryWhoseIDCannotBeDeclaredIsRefused(t *testing.T) {
+	dir, q := pack(t)
+	for _, id := range []string{"acme/q#other", "acme/../q", "acme/q?x", "Acme/Q", "q"} {
+		q.ID = id
+		if m, err := Read(dir, q); err == nil {
+			t.Errorf("%q was read, bundled as %s", id, m.BundleSHA256)
+		}
+	}
+}
+
+// A pack's files are read into memory to be shown and sent, so one larger than ABOM bundles is named
+// missing with why, rather than read whole by every request that lists the components.
+func TestAComponentTooLargeToBundleIsNamedRatherThanRead(t *testing.T) {
+	dir, q := pack(t)
+	f, err := os.Create(filepath.Join(dir, "test", "Q", "huge.bin"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(f.Truncate(maxComponent+1), f.Close()); err != nil {
+		t.Fatal(err)
+	}
+	m, err := Read(dir, q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.ContainsFunc(m.Components, func(c Component) bool { return c.Path == "test/Q/huge.bin" }) ||
+		!slices.ContainsFunc(m.Missing, func(x Missing) bool { return x.Path == "test/Q/huge.bin" && strings.Contains(x.Why, "longer") }) {
+		t.Errorf("components %+v, missing %+v; want the large fixture named missing because of its size", m.Components, m.Missing)
 	}
 }

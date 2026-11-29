@@ -1,15 +1,15 @@
 package store
 
 import (
+	"context"
 	"slices"
 	"testing"
 	"time"
 )
 
-// An account discovery could not read used to leave one line in a log and the supervisor's last
-// error, so a declared organization the App was never installed on read as an organization with
-// nothing in it. The failure is kept beside the account, and its repositories' beside them, until
-// a read answers.
+// A declared organization the App was never installed on must not read as an organization with
+// nothing in it: the failure is kept beside the account, and its repositories' beside them, until a
+// read answers.
 func TestAReadThatFailedIsKeptBesideTheAccountUntilOneAnswers(t *testing.T) {
 	s := newTestStore(t)
 	declare(t, s, DeclaredAccount{Owner: "advanced-security", Kind: AccountOrganization, Enabled: true})
@@ -133,7 +133,7 @@ func rowStates(t *testing.T, s *Store) map[NodeRef]rowState {
 // and every other row, including another reference of the same dependency, is left exactly as it was.
 func TestResyncingPutsBackOnlyTheChosenRowsAsTheirStateAllows(t *testing.T) {
 	s := newTestStore(t)
-	if err := s.SetOwnedScope([]DeclaredAccount{{Owner: "octo", Kind: AccountOrganization, Enabled: true}},
+	if err := s.DeclareOwnedScope(context.Background(), []DeclaredAccount{{Owner: "octo", Kind: AccountOrganization, Enabled: true}},
 		DeclaredByInterface); err != nil {
 		t.Fatal(err)
 	}
@@ -247,6 +247,24 @@ func TestUnavailableRowsAreReconsideredOneByOne(t *testing.T) {
 	}
 }
 
+// Which unavailable rows go back is your code's decision, and it may read the store: asked inside the
+// write, a read waited forever on the one connection the write held.
+func TestReconsideringAsksWhichRowsBeforeItWrites(t *testing.T) {
+	s := newTestStore(t)
+	insertResyncRow(t, s, resyncRow{key: "octo/empty", owner: "octo", repo: "empty", status: "unavailable", reason: "retry me"})
+	var read error
+	n, err := s.ReconsiderUnavailable(func(UnavailableRow) bool {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		var one int
+		read = s.db.QueryRowContext(ctx, `SELECT 1`).Scan(&one)
+		return read == nil
+	})
+	if err != nil || read != nil || n != 1 {
+		t.Errorf("reconsidering with a read in the decision put back %d, %v; the read answered %v", n, err, read)
+	}
+}
+
 // An unavailable row is a reason that must still be true, and nothing else looks at one again: a
 // dependency is named by no event. A probe can change only an answer about reaching a reference, so
 // only those are due — once a day after the row was settled or last probed, or at once when an
@@ -337,7 +355,7 @@ func TestTheCoverageGridDatesEachRowsLastAttemptAndProbe(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	items, err := s.FrontierSnapshot("", 10)
+	items, err := s.FrontierSnapshot("", 10, DefaultStuckAfter, uncaused)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -363,7 +381,7 @@ func TestTheCoverageGridDatesEachRowsLastAttemptAndProbe(t *testing.T) {
 // when it was settled, which is what an alert on its age reads.
 func TestTheQueueIsTalliedByTierAndStateWithStuckApart(t *testing.T) {
 	s := newTestStore(t)
-	if err := s.SetOwnedScope([]DeclaredAccount{{Owner: "octo", Kind: AccountOrganization, Enabled: true}},
+	if err := s.DeclareOwnedScope(context.Background(), []DeclaredAccount{{Owner: "octo", Kind: AccountOrganization, Enabled: true}},
 		DeclaredByInterface); err != nil {
 		t.Fatal(err)
 	}

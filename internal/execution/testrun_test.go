@@ -3,15 +3,12 @@ package execution
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/advanced-security/codeql-abom/internal/authz"
 	"github.com/advanced-security/codeql-abom/internal/expand"
@@ -130,29 +127,18 @@ func TestAQueryTestRunsInAWorkerOnThePackItsGrantBinds(t *testing.T) {
 // grantOf reads the grant an entry of the log holds.
 func grantOf(t *testing.T, e authz.Entry) Grant {
 	t.Helper()
-	var env authz.Envelope
-	if err := json.Unmarshal(e.Envelope, &env); err != nil {
-		t.Fatal(err)
-	}
-	payload, err := base64.StdEncoding.DecodeString(env.Payload)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var st struct {
-		Predicate Grant `json:"predicate"`
-	}
-	if err := json.Unmarshal(payload, &st); err != nil {
-		t.Fatal(err)
-	}
-	return st.Predicate
+	return grantIn(t, e.Envelope)
 }
 
-// swapping is an object store whose pack is replaced after the grant was signed over it.
-type swapping struct{ ObjectStore }
+// swapped is an object store whose objects under at are replaced after the grant was signed over them.
+type swapped struct {
+	ObjectStore
+	at string
+}
 
-func (s swapping) Get(ctx context.Context, key string, limit int64) ([]byte, error) {
+func (s swapped) Get(ctx context.Context, key string, limit int64) ([]byte, error) {
 	body, err := s.ObjectStore.Get(ctx, key, limit)
-	if strings.Contains(key, "/packs/") {
+	if strings.Contains(key, s.at) {
 		return append(bytes.Clone(body), 0), err
 	}
 	return body, err
@@ -167,12 +153,12 @@ func TestAWorkerRunsNoTestsOnAPackOtherThanTheOneGranted(t *testing.T) {
 		return runner.TestResult{Passed: true}, nil
 	})
 	worker := f.launch.Worker
-	f.launch.Worker = func(secrets map[string]string) (*Worker, error) {
-		w, err := worker(secrets)
-		if w != nil {
-			w.Objects = swapping{w.Objects}
+	f.launch.Worker = func(lent map[string]string) (Secrets, *Worker, error) {
+		s, w, err := worker(lent)
+		if err == nil {
+			s.Objects = swapped{s.Objects, "/packs/"}
 		}
-		return w, err
+		return s, w, err
 	}
 	root := pack(t)
 
@@ -217,39 +203,16 @@ func forge(t *testing.T, f *fixture, objects ObjectStore, attempt string, extra 
 // forgeAs is forge, adding outputs of kind.
 func forgeAs(t *testing.T, f *fixture, objects ObjectStore, attempt, kind string, extra map[string]string) {
 	t.Helper()
-	ctx := context.Background()
-	signed, err := objects.Get(ctx, attestationKey(f.runner.prefix(), attempt), maxSigned)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var env authz.Envelope
-	if err := json.Unmarshal(signed, &env); err != nil {
-		t.Fatal(err)
-	}
-	payload, _ := base64.StdEncoding.DecodeString(env.Payload)
-	var st struct {
-		Predicate Result `json:"predicate"`
-	}
-	if err := json.Unmarshal(payload, &st); err != nil {
-		t.Fatal(err)
-	}
-	id, err := f.ca.Issue(f.identity, time.Hour)
-	if err != nil {
-		t.Fatal(err)
-	}
-	r := st.Predicate
-	r.Chain = id.ChainPEM()
-	h := &held{s: Secrets{Identity: id, AttemptKey: f.keyOf(t, attempt), Objects: objects}}
-	g := Grant{Attempt: attempt, Prefix: f.runner.prefix()}
 	for name, body := range extra {
-		if err := objects.Put(ctx, outputKey(g.Prefix, attempt, name), []byte(body)); err != nil {
+		if err := objects.Put(context.Background(), outputKey(f.runner.prefix(), attempt, name), []byte(body)); err != nil {
 			t.Fatal(err)
 		}
-		r.Outputs = append(r.Outputs, Output{Name: name, Kind: kind, SHA256: digest([]byte(body)), Size: int64(len(body))})
 	}
-	if err := h.attest(ctx, g, r); err != nil {
-		t.Fatal(err)
-	}
+	resign(t, f, objects, attempt, func(r *Result) {
+		for name, body := range extra {
+			r.Outputs = append(r.Outputs, Output{Name: name, Kind: kind, SHA256: digest([]byte(body)), Size: int64(len(body))})
+		}
+	})
 }
 
 // A run of a custom query sends the pack it lives in, bound by digest, and the worker runs
@@ -263,12 +226,12 @@ func TestAnOperatorsQueryTravelsWithItsPack(t *testing.T) {
 	})
 	var prepared string
 	worker := f.launch.Worker
-	f.launch.Worker = func(secrets map[string]string) (*Worker, error) {
-		w, err := worker(secrets)
+	f.launch.Worker = func(lent map[string]string) (Secrets, *Worker, error) {
+		s, w, err := worker(lent)
 		if w != nil {
 			w.Pack = func(_ context.Context, root string) error { prepared = root; return nil }
 		}
-		return w, err
+		return s, w, err
 	}
 	f.runner.PackRoot = func() string { return root }
 	tk := task()

@@ -7,12 +7,13 @@ import (
 	"fmt"
 	"html/template"
 	"maps"
-	"net"
 	"net/http"
 	"slices"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/advanced-security/codeql-abom/internal/loopback"
 )
 
 // Setup serves the manifest flow on loopback; the operator's click on GitHub's page is what creates the App.
@@ -61,7 +62,7 @@ func (s *Setup) Handler() http.Handler {
 		w.Header().Set("Cache-Control", "no-store")
 		// The callback's URL carries the code, and its page links to GitHub.
 		w.Header().Set("Referrer-Policy", "no-referrer")
-		if !isLoopback(r.Host) {
+		if !loopback.Is(r.Host) {
 			http.Error(w, "this setup answers only on a loopback address", http.StatusForbidden)
 			return
 		}
@@ -95,7 +96,7 @@ func (s *Setup) manifest(w http.ResponseWriter, r *http.Request) {
 	}
 	events, permissions := []string{}, requestedFrom(Permissions, Events)
 	if s.Publisher {
-		permissions = requestedFrom(PublisherGrants, nil)
+		permissions = requestedFrom(publisherGrants, nil)
 	} else {
 		for _, e := range Events {
 			events = append(events, e.Event)
@@ -173,42 +174,18 @@ func (s *Setup) callback(w http.ResponseWriter, r *http.Request) {
 // wanted is the manifest this setup asks GitHub for.
 func (s *Setup) wanted() Manifest {
 	if s.Publisher {
-		return NewPublisherManifest(s.Name, s.Homepage, s.RedirectURL)
+		return newPublisherManifest(s.Name, s.Homepage, s.RedirectURL)
 	}
 	return NewManifest(s.Name, s.Homepage, s.WebhookURL, s.RedirectURL)
 }
 
 // granted names any difference between what GitHub created and what was requested.
 func granted(c Conversion, want Manifest) string {
-	var diff []string
-	for _, p := range slices.Sorted(maps.Keys(want.DefaultPermissions)) {
-		if c.Permissions[p] != want.DefaultPermissions[p] {
-			diff = append(diff, fmt.Sprintf("%s is %q, requested %q", p, c.Permissions[p], want.DefaultPermissions[p]))
-		}
-	}
-	for _, p := range slices.Sorted(maps.Keys(c.Permissions)) {
-		if _, ok := want.DefaultPermissions[p]; !ok {
-			diff = append(diff, fmt.Sprintf("%s is %q, never requested", p, c.Permissions[p]))
-		}
-	}
+	diff := PermissionSet(want.DefaultPermissions).Diff(c.Permissions)
 	if got, w := slices.Sorted(slices.Values(c.Events)), slices.Sorted(slices.Values(want.DefaultEvents)); !slices.Equal(got, w) {
 		diff = append(diff, fmt.Sprintf("events are %v, requested %v", got, w))
 	}
 	return strings.Join(diff, "; ")
-}
-
-// isLoopback checks the Host header, which a rebinding attack controls, rather than the socket.
-func isLoopback(host string) bool {
-	name := host
-	if h, _, err := net.SplitHostPort(host); err == nil {
-		name = h
-	}
-	name = strings.Trim(name, "[]")
-	if strings.EqualFold(name, "localhost") {
-		return true
-	}
-	ip := net.ParseIP(name)
-	return ip != nil && ip.IsLoopback()
 }
 
 var createdPage = template.Must(template.New("created").Parse(`<!doctype html>

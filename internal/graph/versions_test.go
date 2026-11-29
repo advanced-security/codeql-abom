@@ -57,7 +57,7 @@ func TestALocalPathIsNotAVersionInUse(t *testing.T) {
 	f := releasesInUse(t)
 	f.pins(t, "vendor/self", "")
 	b := &Builder{Store: f.s}
-	if err := b.BuildBlastRadius(); err != nil {
+	if _, err := b.Rebuild(); err != nil {
 		t.Fatal(err)
 	}
 
@@ -91,7 +91,7 @@ func TestAVersionOnlyUpstreamRepositoriesUseIsLeftOutAndSaidSo(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.flush(t)
-	if err := (&Builder{Store: f.s}).BuildBlastRadius(); err != nil {
+	if _, err := (&Builder{Store: f.s}).Rebuild(); err != nil {
 		t.Fatal(err)
 	}
 

@@ -1,17 +1,11 @@
 @using Abom.WebAssembly.Models
 @using Abom.WebAssembly.Services
 @inject AbomApi Api
-@inject RoleService Roles
 
-@* Deliberately quiet: removal is rare, and the two halves are separated because only one of them
-   is reversible. It sits with the declaration because that is what defines the closure it prunes
-   against. Nothing here opens by itself: a removal is asked for, reviewed as the server reads it
-   at that moment, and applied only as reviewed. *@
-<MudText Typo="Typo.subtitle2" Class="mt-8 mb-1">Removing what you no longer own</MudText>
+@* Quiet because removal is rare, in two halves because only one is reversible; a removal is asked for, reviewed as the server reads it then, and applied only as reviewed. *@
+<MudText Typo="Typo.subtitle2" Class="mb-1">Removing what you no longer own</MudText>
 @if (_readError is { Length: > 0 } failed)
 {
-    @* A read that failed and a read still arriving look identical if both just wait, and this one
-       waited for ever. *@
     <MudAlert Severity="Severity.Error" Dense="true" Class="mb-3" data-abom-prune-error>
         This view could not reach the server: @failed
     </MudAlert>
@@ -60,27 +54,26 @@ else
     <div class="d-flex flex-wrap align-center gap-3 mb-8">
         @if (!_prune.RemovesNothing)
         {
-            <Tip Text="@(_mayNotPrune ?? "Read exactly what would be removed, as it stands now, before anything is.")">
-                <MudButton Size="Size.Small" Variant="Variant.Outlined" Disabled="@(_pruning || _mayNotPrune is not null)"
+            <Guarded Operation="abom/prune" Context="denied" Tip="Read exactly what would be removed, as it stands now, before anything is.">
+                <MudButton Size="Size.Small" Variant="Variant.Outlined" Disabled="@(_pruning || denied is not null)"
                            OnClick="Review" data-abom-prune-review>Review removal&hellip;</MudButton>
-            </Tip>
+            </Guarded>
         }
-        @* Offered only when there is something tombstoned for it to delete. Shown regardless, it
-           answers "Deleted 0 nodes and 0 edges", which reads as a graph that turned out clean
-           rather than as a button that could never have done anything. *@
+        @* Offered only with something tombstoned: otherwise "Deleted 0 nodes" reads as a graph that turned out clean. *@
         @if (_prune.Tombstoned > 0)
         {
-            <Tip Text="@(_mayNotPrune ?? "Delete what is already removed from view, permanently. You are asked first.")">
+            <Guarded Operation="abom/prune" Context="denied" Tip="Delete what is already removed from view, permanently. You are asked first.">
                 <MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Error"
-                           Disabled="@(_pruning || _mayNotPrune is not null)" OnClick="@(() => _compacting = true)" data-abom-prune-compact>
+                           Disabled="@(_pruning || denied is not null)" OnClick="@(() => _compacting = true)" data-abom-prune-compact>
                     Delete @_prune.Tombstoned.ToString("N0") permanently&hellip;
                 </MudButton>
-            </Tip>
+            </Guarded>
         }
         @if (_pruneOutcome is not null)
         {
             <MudText Typo="Typo.body2" data-abom-prune-outcome>@_pruneOutcome</MudText>
         }
+        <AbomAlert Problem="@_pruneRefusal" data-abom-prune-outcome />
     </div>
 }
 
@@ -183,25 +176,16 @@ else
     // drawing it.
     private MudDialog? _reviewDialog, _compactDialog;
     private string? _pruneOutcome;
-    private string? _mayNotPrune;
+    private ApiProblem? _pruneRefusal;
 
-    protected override async Task OnInitializedAsync()
-    {
-        _mayNotPrune = await Roles.RefusalAsync("abom/prune");
-        StateHasChanged();
-        await Load();
-    }
+    protected override Task OnInitializedAsync() => Load();
 
     private async Task Load()
     {
-        _declared = await Api.GetOwnedScopeAsync();
-        // Skipped rather than attempted when nothing is declared: the server refuses to prune
-        // against an empty closure, and that refusal would otherwise land in LastError and be
-        // reported as an unreachable server on every first run.
-        _prune = _declared is { Count: 0 } ? null : await Api.GetPruneAsync();
-        _readError = _declared is { Count: > 0 } && _prune is null
-            ? Api.LastError ?? "the prune endpoint did not answer"
-            : null;
+        _declared = await Api.ReadOwnedScopeAsync();
+        // Not asked with nothing declared: the server refuses to prune against an empty closure.
+        _prune = _declared is { Count: > 0 } ? await Api.GetPruneAsync() : null;
+        _readError = _declared is null || _declared.Count > 0 && _prune is null ? Api.LastError : null;
     }
 
     private static string Reach(PruneView v) =>
@@ -241,12 +225,13 @@ else
     private async Task Review()
     {
         _pruneOutcome = null;
+        _pruneRefusal = null;
         _changed = null;
         _majority = false;
         var fresh = await Api.GetPruneAsync();
         if (fresh is null)
         {
-            _pruneOutcome = "Nothing was removed: " + (Api.LastError ?? "what would be removed could not be read");
+            _pruneOutcome = "Nothing was removed: " + Api.LastError;
             return;
         }
         if (fresh.Unavailable.Length > 0)
@@ -278,40 +263,23 @@ else
         _pruning = true;
         try
         {
-            var outcome = await Api.ApplyPruneAsync(review.Proof, review.Majority && _majority);
-            if (outcome.Changed is { } changed)
+            var (done, problem) = await Api.ApplyPruneAsync(review.Proof, review.Majority && _majority);
+            if (problem?.View is { } now)
             {
-                // Nothing moved. What would go now is reviewed afresh, and a majority asked again.
-                _review = changed.View;
-                _changed = changed.Detail;
+                // Nothing moved: what would go now is reviewed afresh, and a majority asked again.
+                _review = now;
+                _changed = problem.Detail;
                 _majority = false;
                 return;
             }
-            var done = outcome.Applied;
-            _pruneOutcome = done is null
-                ? "Nothing came back."
+            _pruneRefusal = Failed(problem, "The removal was refused", "The removal did not finish cleanly",
+                "Whether anything was removed is not known", "What is outside your scope now is read again.");
+            _pruneOutcome = problem is not null ? null
+                : done is null ? "Nothing came back."
                 : $"Removed {done.Removed.Nodes:N0} nodes and {done.Removed.Edges:N0} edges from view"
                   + (done.Removed.Queued > 0 ? $", and {done.Removed.Queued:N0} queued dependencies." : ".");
             await CloseReview();
-            // Re-read rather than trusting the response: what is left is the question the next
-            // decision turns on, and the answer to "what did that cost" is a different one.
-            await Load();
-        }
-        catch (HttpRequestException e) when (e.StatusCode is { } status)
-        {
-            // In the server's words. A 4xx refused before anything changed; a 5xx can come part way
-            // through, so it is not reported as nothing having happened, and what is left is read again.
-            _pruneOutcome = (int)status < 500
-                ? "The removal was refused: " + Said(e.Message)
-                : $"The removal did not finish cleanly: {Said(e.Message)} What is outside your scope now is read again.";
-            await CloseReview();
-            await Load();
-        }
-        catch (Exception e) when (e is HttpRequestException or OperationCanceledException or System.Text.Json.JsonException)
-        {
-            // No answer, or none that could be read: it may have removed and lost the reply.
-            _pruneOutcome = $"Whether anything was removed is not known: {Said(e.Message)} What is outside your scope now is read again.";
-            await CloseReview();
+            // Read again rather than trusting the reply: what is left is what the next decision turns on.
             await Load();
         }
         finally
@@ -325,24 +293,12 @@ else
         _pruning = true;
         try
         {
-            var done = await Api.CompactPruneAsync();
-            _pruneOutcome = done is null
-                ? "Nothing came back."
+            var (done, problem) = await Api.CompactPruneAsync();
+            _pruneRefusal = Failed(problem, "Deleting was refused", "Deleting did not finish cleanly",
+                "Whether anything was deleted is not known", "What is left is read again.");
+            _pruneOutcome = problem is not null ? null
+                : done is null ? "Nothing came back."
                 : $"Deleted {done.Removed.Nodes:N0} nodes and {done.Removed.Edges:N0} edges.";
-            await CloseCompact();
-            await Load();
-        }
-        catch (HttpRequestException e) when (e.StatusCode is { } status)
-        {
-            _pruneOutcome = (int)status < 500
-                ? "Deleting was refused: " + Said(e.Message)
-                : $"Deleting did not finish cleanly: {Said(e.Message)} What is left is read again.";
-            await CloseCompact();
-            await Load();
-        }
-        catch (Exception e) when (e is HttpRequestException or OperationCanceledException or System.Text.Json.JsonException)
-        {
-            _pruneOutcome = $"Whether anything was deleted is not known: {Said(e.Message)} What is left is read again.";
             await CloseCompact();
             await Load();
         }
@@ -351,6 +307,16 @@ else
             _pruning = false;
         }
     }
+
+    // A 4xx refused before anything changed; a 5xx or no answer may come part way through, so neither is called a refusal.
+    private static ApiProblem? Failed(ApiProblem? problem, string refused, string failed, string unknown, string reread) =>
+        problem switch
+        {
+            null => null,
+            { Code: ApiProblem.UnreachableCode } => problem with { Title = unknown, Detail = $"{Said(problem.Detail)} {reread}" },
+            { Status: >= 500 } => problem with { Title = failed, Detail = $"{Said(problem.Detail)} {reread}" },
+            _ => problem with { Title = refused },
+        };
 
     private static string Said(string message)
     {

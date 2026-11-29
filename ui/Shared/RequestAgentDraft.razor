@@ -1,7 +1,6 @@
 @using Abom.WebAssembly.Models
 @using Abom.WebAssembly.Services
 @inject AbomApi Api
-@inject AccountService Accounts
 @implements IDisposable
 
 @* An agent drafts the request from what was picked; the operator decides whether the draft is used,
@@ -11,7 +10,7 @@
         @if (Live is { State: "queued" } waiting)
         {
             <MudText Typo="Typo.caption" data-abom-draft-waiting>
-                Your draft is waiting its turn since @TimeText.DayAndTime(waiting.QueuedAt, "HH:mm:ss"): @WaitingText(waiting).
+                Your draft is waiting its turn since @TimeText.DayAndTime(waiting.QueuedAt, "HH:mm:ss"): @waiting.WaitingText.
             </MudText>
         }
         else if (Live is not null)
@@ -29,18 +28,14 @@
         }
         else
         {
-            <Guarded Operation="abom/authoring" Context="denied"
-                     Tip="@(CanStart ? "Have an agent write the request from the results and code you picked." : "Sign in with gh to record who asked.")">
+            <Guarded Operation="abom/authoring" Context="denied" Tip="Have an agent write the request from the results and code you picked.">
                 <MudButton Size="Size.Small" Variant="Variant.Outlined" DropShadow="false"
-                           StartIcon="@Icons.Material.Outlined.SmartToy" Disabled="@(!CanStart || _busy || denied is not null)"
+                           StartIcon="@Icons.Material.Outlined.SmartToy" Disabled="@(QueryId.Length == 0 || _busy || denied is not null)"
                            OnClick="Start" data-abom-draft-start>Draft it with an agent</MudButton>
             </Guarded>
         }
     </div>
-    @if (_refusal is { Length: > 0 } refused)
-    {
-        <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-1" data-abom-draft-refusal>@refused</MudAlert>
-    }
+    <AbomAlert Problem="@_refusal" Class="mt-1" data-abom-draft-refusal />
     @if (Newest is { Draft: { } draft })
     {
         <div class="mt-1" data-abom-draft-offer>
@@ -57,7 +52,7 @@
             </Tip>
         </div>
     }
-    else if (Newest is { } ended && ended.State is not ("running" or "queued"))
+    else if (Newest is { } ended && !ended.Live)
     {
         <MudText Typo="Typo.caption" Class="d-block mud-text-secondary mt-1" data-abom-draft-ended>
             The last drafting session @ended.State without a draft@(ended.Detail.Length > 0 ? $": {ended.Detail}" : ".")
@@ -75,7 +70,7 @@
     [Parameter] public EventCallback<AgentDraft> OnUse { get; set; }
 
     private DraftSessionList? _drafts;
-    private string? _refusal;
+    private ApiProblem? _refusal;
     private bool _busy;
     private Timer? _timer;
 
@@ -85,25 +80,17 @@
     private DraftSession? Newest => _drafts?.Drafts.FirstOrDefault(d => d.RowId >= _since);
 
     // A draft waiting its turn is as live as one working: it can be stopped, and is followed until it ends.
-    private DraftSession? Live => Newest is { State: "running" or "queued" } live ? live : null;
+    private DraftSession? Live => Newest is { Live: true } live ? live : null;
 
     private string StopTip => Live is { State: "queued" }
         ? "Stop this draft before it begins. Nothing is filed."
         : "End the drafting agent. Nothing is filed.";
 
-    private static string WaitingText(DraftSession d) => d.Ahead > 0
-        ? CountText.Of(d.Ahead, "session ahead", "sessions ahead")
-        : "next to begin";
-
     private long _since = long.MaxValue;
-
-    private bool CanStart => Accounts.Identity.Login.Length > 0 && QueryId.Length > 0;
-
-    protected override async Task OnInitializedAsync() => await Accounts.EnsureLoadedAsync();
 
     private async Task Load()
     {
-        _drafts = await Api.GetDraftsAsync(Asked.SourceRunId);
+        _drafts = await Api.GetDraftsAsync(Asked.SourceRunId) ?? _drafts;
         if (Live is null)
         {
             _timer?.Dispose();
@@ -116,9 +103,7 @@
         _busy = true;
         try
         {
-            var (session, refusal) = await Api.StartDraftAsync(Asked.SourceRunId, QueryId, Asked.Evidence,
-                Accounts.Identity.Actor);
-            _refusal = refusal;
+            (var session, _refusal) = await Api.StartDraftAsync(Asked.SourceRunId, QueryId, Asked.Evidence);
             if (session is not null)
             {
                 _since = session.RowId;
@@ -137,8 +122,7 @@
         _busy = true;
         try
         {
-            var (list, refusal) = await Api.StopDraftAsync(Asked.SourceRunId);
-            _refusal = refusal;
+            (var list, _refusal) = await Api.StopDraftAsync(Asked.SourceRunId);
             if (list is not null)
             {
                 _drafts = list;

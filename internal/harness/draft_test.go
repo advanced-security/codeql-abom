@@ -170,15 +170,15 @@ func TestADraftIsRefusedWithoutAnAgentOrAPick(t *testing.T) {
 	b := newBench(t, nil)
 	run := b.analysisRun(t, map[string]string{"octo/app": ""})
 	if _, err := b.sessions.Draft(run, "acme/pin", []Picked{{Repository: "octo/app",
-		Kind: store.RequestMissed}}, "operator", ""); !errors.Is(err, ErrNoAgent) {
+		Kind: store.RequestMissed}}, "operator"); !errors.Is(err, ErrNoAgent) {
 		t.Errorf("a draft with no agent: %v, want ErrNoAgent", err)
 	}
 	b.sessions.Agent = stand(func(context.Context, Setup) (string, error) { return "done", nil })
-	if _, err := b.sessions.Draft(run, "acme/pin", nil, "operator", ""); err == nil {
+	if _, err := b.sessions.Draft(run, "acme/pin", nil, "operator"); err == nil {
 		t.Error("a draft from nothing picked was started")
 	}
 	if _, err := b.sessions.Draft(run, "acme/pin", []Picked{{Repository: "octo/elsewhere",
-		Kind: store.RequestMissed}}, "operator", ""); err == nil {
+		Kind: store.RequestMissed}}, "operator"); err == nil {
 		t.Error("a draft from a repository the run does not hold was started")
 	}
 }

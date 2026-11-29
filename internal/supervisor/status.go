@@ -2,6 +2,8 @@ package supervisor
 
 import (
 	"time"
+
+	"github.com/advanced-security/codeql-abom/internal/enumerate"
 )
 
 // Loop states, as the interface shows them.
@@ -81,6 +83,9 @@ type Status struct {
 	StuckAfter int `json:"stuckAfter"`
 	// CodeScanningUnasked says why the crawl asks code scanning for nothing, and is empty when it asks.
 	CodeScanningUnasked string `json:"codeScanningUnasked"`
+	// Readings is what is read beside the loop of the repositories listings handed over, and absent
+	// where nothing is.
+	Readings *enumerate.ReadingsProgress `json:"readings,omitempty"`
 }
 
 // Status returns a copy of the current state.
@@ -100,12 +105,12 @@ func (s *Supervisor) Status() Status {
 	out.WorkDir = s.Options.WorkDir
 	out.ClaimsPerCycle = s.Options.Limit
 	out.ReachThreshold = s.Aggregates.afterEdges()
-	if s.Expander != nil {
-		out.CodeScanningUnasked = s.Expander.CodeScanningUnasked()
-	}
-	if s.Queue != nil {
-		out.MaxDepth = s.Queue.MaxDepth
-		out.StuckAfter = s.Queue.StuckAfterAttempts()
+	out.CodeScanningUnasked = s.Expander.CodeScanningUnasked()
+	out.MaxDepth = s.Queue.DepthLimit()
+	out.StuckAfter = s.Queue.StuckAfterAttempts()
+	if s.Readings != nil {
+		progress := s.Readings.Progress()
+		out.Readings = &progress
 	}
 	return out
 }

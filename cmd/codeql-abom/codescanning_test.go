@@ -18,8 +18,8 @@ import (
 func TestTheCrawlAsksCodeScanningThroughTheResponseCacheWithoutWaiting(t *testing.T) {
 	loop := &supervisor.Supervisor{Expander: &expand.Expander{}}
 
-	wireCodeScanning(context.Background(), loop, newTestStore(t), serveConfig{
-		apiURL: "https://api.example.test", discovery: discoveryOptions{codeScanningReuse: true}})
+	wireCodeScanning(context.Background(), loop, openStore(t), serveConfig{
+		apiURL: "https://api.example.test", discovery: discoveryOptions{codeScanningReuse: true}}, nil)
 
 	client, ok := loop.Expander.CodeScanning.(*catalog.Client)
 	if !ok || client == nil {
@@ -60,7 +60,7 @@ func TestReuseIsOnUnlessTurnedOffAndThenTheCrawlSaysWhy(t *testing.T) {
 		saying string
 	}{{on, true, ""}, {off, false, "--code-scanning-reuse=false"}} {
 		loop := &supervisor.Supervisor{Expander: &expand.Expander{}}
-		wireCodeScanning(context.Background(), loop, s, c.cfg)
+		wireCodeScanning(context.Background(), loop, s, c.cfg, nil)
 		if got := loop.Expander.CodeScanning != nil; got != c.reads {
 			t.Errorf("with reuse %v the crawl reads code scanning: %v", c.cfg.discovery.codeScanningReuse, got)
 		}

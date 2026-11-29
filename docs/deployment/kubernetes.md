@@ -18,10 +18,11 @@ registry.
 | Attestor | One beside every Job's worker. It alone holds the attempt's grant, the decision bundle, the pool's SPIFFE identity, the attempt's own key and the object store's credentials; it reads only what the grant binds, signs each report and the result, and reads nothing the worker or an agent wrote. The worker reaches it over a socket only the two mount. |
 | Egress proxy | One Deployment, with a listener for each pool: the only way out of a Job's pod. Each tunnels to the hosts its pool names in `egressProxy.allow`, at public addresses, and refuses and logs everything else; a pool naming none has no listener. |
 | PostgreSQL | `DATABASE_URL` in the `database.secretName` Secret. Only the coordinator holds it. |
-| Object store | S3, or an S3-compatible store beside kind. Grants, packs and results pass through it. |
+| Object store | S3, or an S3-compatible store beside kind. Grants, packs and results pass through it. The coordinator's credentials (`objectStore.secretName`) reach no Job; on a store without per-pool roles, `objectStore.workerSecrets` names each pool's own. |
 | Workload PKI | cert-manager, trust-manager and csi-driver-spiffe. Each pool runs as its own ServiceAccount and SPIFFE identity. Each attempt is lent a key of its own, named in its grant, and a report or result is accepted only signed by both its pool's identity and that key. |
 
-Every pod runs as a non-root user with a read-only root filesystem. A Job writes only to its own
+Every pod runs as a non-root user with a read-only root filesystem, and none is handed the
+namespace's Services in its environment. A Job writes only to its own
 scratch volume and `/tmp`, so nothing an attempt does changes what the next one runs. The attestor
 and the Copilot CLI run as native sidecars, so the chart needs Kubernetes 1.29 or later.
 
@@ -33,7 +34,11 @@ admits the bucket's own host and no other bucket's.
 ## On kind
 
 `make kind-up` builds the image and brings up the cluster, its PKI, PostgreSQL, an object store and
-the chart, and is safe to run again. Reach it with
+the chart, and is safe to run again. The cluster is a control plane, a system node and analysis
+nodes, sized by `ABOM_KIND_ANALYSIS_NODES`, `ABOM_KIND_SYSTEM_CPU`, `ABOM_KIND_SYSTEM_MEMORY`,
+`ABOM_KIND_MAX_PODS` and `ABOM_KIND_EVENT_TTL`; on a machine too small for them it refuses and names
+them. `ABOM_KIND_VALUES` layers values files over the kind profile. Each pool reads and writes the
+object store as its own user, confined to its own attempts. Reach it with
 `kubectl --context kind-abom -n abom port-forward svc/abom 8080:8080`; the port-forward gives the
 loopback address controls require, and has to be restarted when the coordinator's pod is replaced.
 
@@ -50,8 +55,14 @@ helm --kube-context kind-abom -n abom upgrade abom infra/k8s/helm/codeql-abom --
   --set signIn.clientSecretName=abom-oidc --set signIn.redirectUrl=http://127.0.0.1:8080/auth/callback
 ```
 
-`make kind-up` turns sign-in off again. `infra/tests/kind/stress.sh` crawls an organization on a
-larger cluster and records how quickly the coordinator answers while the workers are busy. It is for
+`make kind-up` turns sign-in off again. `infra/tests/kind/stress.sh` runs ABOM on a larger cluster
+against a simulated enterprise, with Prometheus, Grafana and Tempo beside it; it needs `jq`. The
+simulated world pushes each commit to the coordinator as its clock reaches it, and the run steps the
+clock through `ABOM_STRESS_RAMP`, each step `ABOM_STRESS_STEP_MINUTES` long. `abom-sim report` writes
+the summary, which names the first step whose changes arrived faster than they were analyzed, and
+what was full then. It also says how far each repository's analysis stood behind the
+commits made, timed from when each was made. Each run picks up the world's clock where the last one
+left it; `ABOM_STRESS_FRESH=1` empties the store and starts over, so you can repeat a run. It is for
 a machine with cores to spare.
 
 ## On EKS
@@ -60,8 +71,10 @@ Nothing here provisions for you; each step says what must exist, in whichever to
 placeholders are `<ACCOUNT_ID>`, `<REGION>`, `<CLUSTER>`, `<ECR_REPO>`, `<RDS_ENDPOINT>`,
 `<BUCKET>`, `<KMS_KEY_ARN>`, `<HOST>` and `<ACM_CERT_ARN>`.
 
-1. **Cluster.** Private node groups: a system group for the coordinator and its dependencies, and
-   a worker group, tainted for analysis, of the image's architecture. The VPC CNI with network
+1. **Cluster.** Private node groups: a system group for the coordinator and its dependencies,
+   labelled `abom.github.com/nodes=system`, and a worker group of the image's architecture,
+   labelled `abom.github.com/nodes=analysis` and tainted `abom.github.com/analysis=true:NoSchedule`,
+   as the profile's `placement` expects. Every Job tolerates that taint; nothing else does. The VPC CNI with network
    policy enabled, so the chart's NetworkPolicies are enforced. IMDSv2 with a hop limit of 1, so a
    pod cannot borrow its node's role.
 2. **Image.** `docker buildx build --platform linux/<arch> -f infra/docker/Dockerfile`, pushed to
@@ -70,13 +83,17 @@ placeholders are `<ACCOUNT_ID>`, `<REGION>`, `<CLUSTER>`, `<ECR_REPO>`, `<RDS_EN
    `sslmode=verify-full`. Put its URL in the `abom-database` Secret under `DATABASE_URL`; only the
    coordinator mounts it.
 4. **Object store.** `<BUCKET>` with public access blocked, SSE-KMS, and a lifecycle rule
-   expiring `attempts/`. Set `objectStore.region`, `objectStore.bucket` and `objectStore.prefix`.
-   Every attempt's objects live under `<prefix>attempts/<pool>/`, which is what confines a pool.
+   expiring `attempts/` after a day. Set `objectStore.region`, `objectStore.bucket` and
+   `objectStore.prefix`. Every attempt's objects live under `<prefix>attempts/<pool>/`, which is
+   what confines a pool. Once an analysis's result has landed, the coordinator keeps its SARIF and
+   the attestation that signed it under `<prefix>sarif/<pool>/`, which no lifecycle rule expires,
+   records where each is beside the run, and deletes the attempt; what a refused or failed attempt
+   left stays for the rule to expire, for diagnosis.
 5. **Decision key.** An asymmetric KMS key of spec `ECC_NIST_P256` for `SIGN_VERIFY`, named in
    `decisions.kmsKey` as `<KMS_KEY_ARN>`; ABOM calls it in the region the ARN names. Naming a new
    key rotates: the next start trusts it and retires every other key still deciding. What those
-   keys signed still verifies, and nothing they sign afterwards does. `audit rotate-key` refuses
-   while a KMS key is named.
+   keys signed still verifies for 7 days for what is presented then, and nothing they sign afterwards
+   does. `audit rotate-key` refuses while a KMS key is named.
 6. **Identities.** EKS Pod Identity associations, or IRSA with
    `serviceAccounts.<name>.annotations`. The EKS profile lets a Job's attestor reach the Pod
    Identity agent at `169.254.170.23` on port 80, directly rather than through the proxy; the rest
@@ -84,8 +101,9 @@ placeholders are `<ACCOUNT_ID>`, `<REGION>`, `<CLUSTER>`, `<ECR_REPO>`, `<RDS_EN
    `sts.<region>.amazonaws.com` in `egressProxy.everyPool` instead. Each Job's pod asks the
    identity webhook to skip its worker and agent containers, so only the attestor is handed the
    role. One role each:
-   - `abom-coordinator`: `s3:GetObject` and `s3:PutObject` on `<prefix>attempts/*`, and
-     `kms:Sign` and `kms:GetPublicKey` on the decision key, and nothing else.
+   - `abom-coordinator`: `s3:GetObject`, `s3:PutObject` and `s3:DeleteObject` on
+     `<prefix>attempts/*`, `s3:PutObject` on `<prefix>sarif/*`, and `kms:Sign` and
+     `kms:GetPublicKey` on the decision key, and nothing else.
    - `abom-worker-discovery`, `abom-worker-qlaas-test`, `abom-worker-qlaas-run` and
      `abom-worker-authoring`: the same two S3 actions on their own pool's prefix only,
      `<prefix>attempts/discovery/*`, `<prefix>attempts/qlaas-test/*`,
@@ -95,6 +113,15 @@ placeholders are `<ACCOUNT_ID>`, `<REGION>`, `<CLUSTER>`, `<ECR_REPO>`, `<RDS_EN
    hand. The CA `ClusterIssuer` and trust `Bundle` are those in
    [`infra/tests/kind/spiffe.yaml`](../../infra/tests/kind/spiffe.yaml). Label the namespace
    `abom.github.com/spiffe-roots=true` and `pod-security.kubernetes.io/enforce=restricted`.
+   csi-driver-spiffe's node DaemonSet must tolerate the analysis group's
+   `abom.github.com/analysis:NoSchedule` taint: every Job mounts its identity through it, and a
+   node without the driver holds Jobs in `ContainerCreating` until their deadline. Every Job
+   requests a certificate, and each issuer's request controller reports every request it will not
+   sign: where nothing else in the cluster uses them, turn off the ACME, Vault and Venafi ones
+   (`--controllers=*,-certificaterequests-approver,-certificaterequests-issuer-acme,-certificaterequests-issuer-vault,-certificaterequests-issuer-venafi`),
+   since each writes an event for every Job. Keep the self-signed one: trust-manager's webhook
+   certificate is issued by a self-signed Issuer, and without that controller trust-manager never
+   starts.
 8. **Load balancer.** The AWS Load Balancer Controller, an ACM certificate `<ACM_CERT_ARN>` for
    `<HOST>`, and DNS for `<HOST>`. The profile's ingress is an internal ALB terminating TLS and
    health-checking `/healthz`; name its subnets in `networkPolicy.webFrom`. The chart refuses an
@@ -115,7 +142,16 @@ placeholders are `<ACCOUNT_ID>`, `<REGION>`, `<CLUSTER>`, `<ECR_REPO>`, `<RDS_EN
     `helm upgrade --install abom infra/k8s/helm/codeql-abom -n abom -f <your copy>`. Installing
     creates two cluster-wide PriorityClasses, which needs the right to, or `priority.create=false`.
 12. **Monitoring**, if you want it. Amazon Managed Service for Prometheus or kube-prometheus-stack,
-    named in `networkPolicy.scrapeFrom`, scraping the probe port.
+    named in `networkPolicy.scrapeFrom`. Where the Prometheus Operator's CRDs exist, the chart's
+    ServiceMonitor scrapes the coordinator's probe port and each egress proxy listener. Its rules
+    alert on coverage, and on changes that wait longer than `metrics.lagObjectiveSeconds` to be
+    analyzed or that arrive faster than they are analyzed. `tracing.endpoint` names an OTLP/HTTP
+    collector, such as Tempo, over https, or plain http only inside the cluster (`*.svc`), which receives a trace of each slow change and each discovery cycle.
+    The dashboards in `infra/k8s/dashboards` read these series. Every analysis is a pod of its own,
+    so a stock kubelet and kube-state-metrics scrape adds about 350 series an analysis. Keep each
+    container's CPU and working-set memory and each pod's phase, which the dashboards read, and drop
+    the rest for pods named `abom-<pool>-<16 hex>`, as the kind harness's monitoring values do: about
+    9 series an analysis.
 
 ## Check it
 
@@ -132,6 +168,43 @@ What the kind cluster is drilled against, on EKS:
 - `kubectl -n abom exec deploy/abom-coordinator -- codeql-abom audit verify` verifies every signed
   decision, grant and receipt, reading the database and the trust bundle from the pod's
   environment.
+
+## Size it
+
+These figures come from kind, against simulated enterprises of up to 100,000 repositories
+(`infra/tests/kind/stress.sh`, which reads no real repository).
+
+- **A discovery Job** analyzes one repository on one thread, in 15–20 CPU-seconds, half of it the
+  findings suites. CodeQL sizes its threads from the Job's CPU limit, so keep the limit at the
+  request: uncapped, the same analysis spends 60% more. The chart gives each Job 1 CPU and 2Gi.
+- **Memory is not where to save.** CodeQL is told three fifths of a Job's memory and refuses to start
+  with less than 1075 MiB, so `serve` refuses a pool given under 1792Mi. Most analyses use a quarter
+  of 2Gi, and a repository's database can need all of it. An attempt's peak memory counts its query
+  server too, read from `memory.peak`, which needs Linux 5.19 or later.
+- **Add nodes, not Jobs.** More Jobs than cores runs no more analyses an hour: each runs slower, on
+  more CPU. Request what a Job may use.
+- **The attestor** beside each worker uses a few millicores and under 20Mi. The chart requests 10m and
+  32Mi (`workers.attestor`) and limits memory to 1Gi, room for the largest output it signs.
+- **`coordinator.concurrency`** is how many Jobs run at once: give it the cores your analysis nodes
+  offer. The chart's default is 12. One coordinator watches its Jobs rather than asking for each, so
+  the cluster, not the client's request budget, bounds them. It consumes a result in about a quarter
+  of a second; 80 Jobs on 24 cores ran about 4,000 analyses an hour, with the workers' CPU the limit.
+- **The store's one writer is the next limit.** Each cycle's derivation of reach still reads the
+  whole graph: about 4 seconds at 3,500 of 100,000 analyzed, and a full recompute about 9, holding the
+  writer. Watch *Deriving reach, by step* in `infra/k8s/dashboards/abom-where-time-goes.json`.
+- **The interface reads through connections of its own** (`database.readPool`), so a write never
+  holds a page back. A full recompute of reach waits nine times as long as the last one took.
+- **GitHub's budget binds before the cluster does.** An installation's REST budget, 15,000 requests
+  an hour on Enterprise Cloud, is spent at 4–5 requests an analysis and 2–3 reading a repository's
+  setup and protected branches, so a first pass over a very large organization takes days of it.
+  The analysis pool's `admit` stage shows the wait.
+- **What each analysis leaves behind.** About 160 KB in the database; two objects in the object store,
+  its SARIF and attestation, about 265 KB, with everything else the attempt wrote deleted as it lands;
+  and 14 events in the API server, kept for its `--event-ttl`. Jobs, pods and their Secrets are
+  deleted once they finish.
+- **The object store** must survive a minute's absence: reads and writes of it wait that long before
+  an attempt fails. One run beside the cluster keeps each object as a file, so give it memory for the
+  attempts in flight, not for a day of them.
 
 ## Stop, restart and uninstall
 

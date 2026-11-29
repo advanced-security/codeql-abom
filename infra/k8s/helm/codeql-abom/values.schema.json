@@ -46,12 +46,69 @@
             "number"
           ]
         },
+        "cpuLimit": {
+          "type": [
+            "string",
+            "number"
+          ]
+        },
         "memory": {
           "type": "string"
         },
         "timeout": {
           "$ref": "#/$defs/duration"
         }
+      }
+    },
+    "placement": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "nodeSelector": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "tolerations": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "key": {
+                "type": "string"
+              },
+              "operator": {
+                "enum": [
+                  "Exists",
+                  "Equal"
+                ]
+              },
+              "value": {
+                "type": "string"
+              },
+              "effect": {
+                "enum": [
+                  "",
+                  "NoSchedule",
+                  "PreferNoSchedule",
+                  "NoExecute"
+                ]
+              },
+              "tolerationSeconds": {
+                "type": "integer"
+              }
+            }
+          }
+        }
+      }
+    },
+    "hosts": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^\\.?[A-Za-z0-9.-]+$"
       }
     },
     "peers": {
@@ -106,6 +163,9 @@
       "properties": {
         "secretName": {
           "$ref": "#/$defs/required"
+        },
+        "readPool": {
+          "type": "boolean"
         }
       }
     },
@@ -133,6 +193,24 @@
         },
         "secretName": {
           "$ref": "#/$defs/named"
+        },
+        "workerSecrets": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "discovery": {
+              "$ref": "#/$defs/named"
+            },
+            "qlaasTest": {
+              "$ref": "#/$defs/named"
+            },
+            "qlaasRun": {
+              "$ref": "#/$defs/named"
+            },
+            "authoring": {
+              "$ref": "#/$defs/named"
+            }
+          }
         }
       }
     },
@@ -266,6 +344,51 @@
         }
       }
     },
+    "placement": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "control": {
+          "$ref": "#/$defs/placement"
+        },
+        "workers": {
+          "$ref": "#/$defs/placement"
+        }
+      }
+    },
+    "simulation": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "world": {
+          "type": "string",
+          "pattern": "^(w-[0-9a-f]{12})?$"
+        },
+        "apiUrl": {
+          "type": "string"
+        },
+        "caConfigMap": {
+          "type": "string"
+        },
+        "namespace": {
+          "type": "string"
+        },
+        "podLabels": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "podPort": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        }
+      }
+    },
     "metrics": {
       "type": "object",
       "additionalProperties": false,
@@ -275,6 +398,28 @@
         },
         "interval": {
           "$ref": "#/$defs/duration"
+        },
+        "lagObjectiveSeconds": {
+          "type": "integer",
+          "minimum": 60
+        }
+      }
+    },
+    "tracing": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "endpoint": {
+          "type": "string",
+          "pattern": "^(https://[^\\s]+|http://(localhost|127\\.[0-9.]+|\\[::1\\]|[A-Za-z0-9.-]+\\.svc)(:[0-9]+)?(/[^\\s]*)?)?$"
+        },
+        "slow": {
+          "$ref": "#/$defs/duration"
+        },
+        "ratio": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
         }
       }
     },
@@ -336,28 +481,7 @@
       "additionalProperties": false,
       "properties": {
         "discovery": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "cpu": {
-              "type": [
-                "string",
-                "number"
-              ]
-            },
-            "cpuLimit": {
-              "type": [
-                "string",
-                "number"
-              ]
-            },
-            "memory": {
-              "type": "string"
-            },
-            "timeout": {
-              "$ref": "#/$defs/duration"
-            }
-          }
+          "$ref": "#/$defs/pool"
         },
         "qlaasTest": {
           "$ref": "#/$defs/pool"
@@ -370,16 +494,16 @@
           "additionalProperties": false,
           "properties": {
             "cpu": {
-              "type": [
-                "string",
-                "number"
-              ]
+              "$ref": "#/$defs/pool/properties/cpu"
+            },
+            "cpuLimit": {
+              "$ref": "#/$defs/pool/properties/cpuLimit"
             },
             "memory": {
-              "type": "string"
+              "$ref": "#/$defs/pool/properties/memory"
             },
             "timeout": {
-              "$ref": "#/$defs/duration"
+              "$ref": "#/$defs/pool/properties/timeout"
             },
             "image": {
               "$ref": "#/$defs/named"
@@ -400,6 +524,24 @@
               "pattern": "^(0|[0-9]+(\\.[0-9]+)?)?$"
             }
           }
+        },
+        "attestor": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "cpu": {
+              "type": [
+                "string",
+                "number"
+              ]
+            },
+            "memory": {
+              "type": "string"
+            },
+            "memoryLimit": {
+              "type": "string"
+            }
+          }
         }
       }
     },
@@ -412,32 +554,16 @@
           "additionalProperties": false,
           "properties": {
             "discovery": {
-              "type": "array",
-              "items": {
-                "type": "string",
-                "pattern": "^\\.?[A-Za-z0-9.-]+$"
-              }
+              "$ref": "#/$defs/hosts"
             },
             "qlaasTest": {
-              "type": "array",
-              "items": {
-                "type": "string",
-                "pattern": "^\\.?[A-Za-z0-9.-]+$"
-              }
+              "$ref": "#/$defs/hosts"
             },
             "qlaasRun": {
-              "type": "array",
-              "items": {
-                "type": "string",
-                "pattern": "^\\.?[A-Za-z0-9.-]+$"
-              }
+              "$ref": "#/$defs/hosts"
             },
             "authoring": {
-              "type": "array",
-              "items": {
-                "type": "string",
-                "pattern": "^\\.?[A-Za-z0-9.-]+$"
-              }
+              "$ref": "#/$defs/hosts"
             }
           }
         },
@@ -445,11 +571,7 @@
           "type": "object"
         },
         "everyPool": {
-          "type": "array",
-          "items": {
-            "type": "string",
-            "pattern": "^\\.?[A-Za-z0-9.-]+$"
-          }
+          "$ref": "#/$defs/hosts"
         },
         "direct": {
           "type": "array",

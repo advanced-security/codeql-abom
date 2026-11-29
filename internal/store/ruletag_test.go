@@ -107,7 +107,7 @@ func TestSQLiteTagIsLookedUpByRunAndRuleRatherThanScanned(t *testing.T) {
 		t.Fatalf("CreateIndexes: %v", err)
 	}
 	query := buildFindingMatchQuery(FindingSelector{Tags: []string{"security"}})
-	plan := strings.Join(explainPlan(t, s, `SELECT f.row_id FROM `+query.from+
+	plan := strings.Join(sqlitePlan(t, s, `SELECT f.row_id FROM `+query.from+
 		` WHERE `+strings.Join(query.where, " AND "), query.args...), "\n")
 	if strings.Contains(plan, "SCAN t") {
 		t.Fatalf("a tag scans the tag table:\n%s", plan)

@@ -117,17 +117,14 @@ func (s *Store) readAt(d *NodeDetail, at []string) ([]int64, []string, error) {
 		FROM abom_node_live WHERE node_key = ?`, d.Key).Scan(&repository); err != nil {
 		return nil, nil, fmt.Errorf("reading the repository of %q: %w", d.Key, err)
 	}
-	args := make([]any, len(at))
-	for i, ref := range at {
-		args[i] = ref
-	}
+	list, args := inValues(at)
 	resolved := map[string]string{}
 	rows, err := queryAll(s, "resolving references", func(r *sql.Rows) ([2]string, error) {
 		var p [2]string
 		return p, r.Scan(&p[0], &p[1])
 	}, `SELECT COALESCE(ref, ''), LOWER(resolved_sha) FROM abom_frontier
 	     WHERE node_key = ? AND COALESCE(resolved_sha, '') <> ''
-	       AND COALESCE(ref, '') IN (`+placeholders(len(at))+`)`,
+	       AND COALESCE(ref, '') IN `+list,
 		append([]any{d.Key}, args...)...)
 	if err != nil {
 		return nil, nil, err
@@ -168,7 +165,7 @@ func (s *Store) readAt(d *NodeDetail, at []string) ([]int64, []string, error) {
 func (s *Store) nodeRules(key string, findings []int64, narrowed bool) ([]RuleCount, error) {
 	only, args := "", []any{key}
 	if narrowed {
-		list, ids := idList(findings)
+		list, ids := inValues(findings)
 		only, args = ` AND f.row_id IN `+list, append(args, ids...)
 	}
 	rows, err := s.db.Query(`

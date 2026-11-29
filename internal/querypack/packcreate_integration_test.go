@@ -14,40 +14,10 @@ import (
 	"testing"
 )
 
-// fullLock is what `codeql pack install` resolved for codeql/actions-all 0.7.0 on the custom pack.
-const fullLock = `---
-lockVersion: 1.0.0
-dependencies:
-  codeql/actions-all:
-    version: 0.7.0
-  codeql/concepts:
-    version: 0.0.34
-  codeql/controlflow:
-    version: 2.0.44
-  codeql/dataflow:
-    version: 2.1.16
-  codeql/javascript-all:
-    version: 2.10.4
-  codeql/mad:
-    version: 1.0.60
-  codeql/regex:
-    version: 1.0.60
-  codeql/ssa:
-    version: 2.0.36
-  codeql/threat-models:
-    version: 1.1.0
-  codeql/tutorial:
-    version: 1.0.60
-  codeql/typetracking:
-    version: 2.0.44
-  codeql/util:
-    version: 2.0.47
-  codeql/xml:
-    version: 1.0.60
-  codeql/yaml:
-    version: 1.0.60
-compiled: false
-`
+// libraryLock is the lock ABOM's own query library resolves, whose packs `codeql pack install` on
+// ql/actions/lib puts in the cache: a bundle's lock naming any other versions names packs a CodeQL
+// upgrade left behind, and pack create cannot find them.
+const libraryLock = "../../ql/actions/lib/codeql-pack.lock.yml"
 
 // CodeQL's own packaging is the independent reading: the files `codeql pack create` builds the query
 // pack from, less what it generates, must be exactly the bundle's files outside the test pack.
@@ -56,8 +26,12 @@ func TestCodeQLBuildsTheQueryPackFromExactlyTheBundlesFiles(t *testing.T) {
 		t.Skip("set ABOM_ITEST_CODEQL=1 to run `codeql pack create` over a bundle")
 	}
 	dir, q := pack(t)
+	fullLock, err := os.ReadFile(libraryLock)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for name, body := range map[string]string{
-		"codeql-pack.lock.yml": fullLock,
+		"codeql-pack.lock.yml": string(fullLock),
 		"src/Q.ql": "/**\n * @name Q\n * @description q\n * @kind problem\n * @problem.severity warning\n * @id acme/q\n */\n" +
 			"import actions\nprivate import lib.Helper\nfrom Workflow w where helper() select w, \"q\"\n",
 		"src/lib/Helper.qll": "import Shared\nimport codeql.actions.Ast\npredicate helper() { shared() }\n",

@@ -2,11 +2,12 @@ package execution
 
 import (
 	"context"
-	"encoding/base64"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -78,6 +79,8 @@ type fixture struct {
 	identity string
 	test     TestFunc
 	session  SessionFunc
+	// cgroup is the cgroup every worker's container counts what it spent in; empty files measure nothing.
+	cgroup string
 }
 
 func newFixture(t *testing.T, analyze AnalyzeFunc) *fixture {
@@ -93,31 +96,56 @@ func newFixture(t *testing.T, analyze AnalyzeFunc) *fixture {
 	}
 	objects := DirStore(t.TempDir())
 	ledger := &memLedger{}
-	f := &fixture{ledger: ledger, ca: ca, keys: keys, identity: discovery, objects: objects, private: t.TempDir()}
-	f.launch = &InProcess{Worker: func(secrets map[string]string) (*Worker, error) {
-		f.lent = append(f.lent, secrets)
-		id, err := ca.Issue(f.identity, time.Hour)
+	f := &fixture{ledger: ledger, ca: ca, keys: keys, identity: discovery, objects: objects, private: t.TempDir(),
+		cgroup: t.TempDir()}
+	f.launch = &InProcess{Worker: func(lent map[string]string) (Secrets, *Worker, error) {
+		f.lent = append(f.lent, lent)
+		key, err := ParseAttemptKey(lent[AttemptKeySecret])
 		if err != nil {
-			return nil, err
+			return Secrets{}, nil, err
 		}
-		trust, err := authz.ReadBundle(keys)
-		if err != nil {
-			return nil, err
-		}
-		key, err := ParseAttemptKey(secrets[AttemptKeySecret])
-		if err != nil {
-			return nil, err
-		}
-		return &Worker{Bundle: trust, Identity: id, AttemptKey: key, Objects: objects, Analyze: analyze, Test: f.test,
-			Session: f.session, Dir: t.TempDir(), Private: f.private}, nil
+		secrets, err := f.secrets(key)
+		return secrets, &Worker{Analyze: analyze, Test: f.test, Session: f.session, Dir: t.TempDir(), Private: f.private,
+			Cgroup: f.cgroup}, err
 	}}
 	f.runner = &Runner{Point: &authz.Point{Signer: signer, Ledger: ledger}, Objects: objects, Launch: f.launch,
 		Roots: ca.Pool(), Pool: "discovery", Identity: discovery, Timeout: time.Minute}
 	return f
 }
 
+// secrets are what an attestor of f's pool holds for an attempt lent key.
+func (f *fixture) secrets(key *authz.ECDSAKey) (Secrets, error) {
+	id, err := f.ca.Issue(f.identity, time.Hour)
+	if err != nil {
+		return Secrets{}, err
+	}
+	trust, err := authz.ReadBundle(f.keys)
+	return Secrets{Bundle: trust, Identity: id, AttemptKey: key, Objects: f.objects}, err
+}
+
+// spends has every worker's container count cpu seconds spent and peak bytes held, as its cgroup does;
+// a negative figure leaves that counter unreadable.
+func (f *fixture) spends(t *testing.T, cpu float64, peak int64) {
+	for file, body := range map[string]string{"cpu.stat": fmt.Sprintf("usage_usec %d\n", int64(cpu*1e6)),
+		"memory.peak": fmt.Sprintf("%d\n", peak)} {
+		path := filepath.Join(f.cgroup, file)
+		var err error
+		if (file == "cpu.stat" && cpu < 0) || (file == "memory.peak" && peak < 0) {
+			err = os.Remove(path)
+			if errors.Is(err, fs.ErrNotExist) {
+				err = nil
+			}
+		} else {
+			err = os.WriteFile(path, []byte(body), 0o644)
+		}
+		if err != nil {
+			t.Error(err)
+		}
+	}
+}
+
 // keyOf is the key attempt was lent, found by the public half the grant the coordinator kept names.
-func (f *fixture) keyOf(t *testing.T, attempt string) *AttemptKey {
+func (f *fixture) keyOf(t *testing.T, attempt string) *authz.ECDSAKey {
 	t.Helper()
 	signed, err := f.objects.Get(context.Background(), grantKey(f.runner.prefix(), attempt), maxSigned)
 	if err != nil {
@@ -133,24 +161,28 @@ func (f *fixture) keyOf(t *testing.T, attempt string) *AttemptKey {
 	return nil
 }
 
-// grantIn is the grant a signed envelope holds, unverified.
-func grantIn(t *testing.T, signed []byte) Grant {
+// unsigned is the predicate of predicateType a signed envelope holds, unverified.
+func unsigned[T any](t *testing.T, signed []byte, predicateType string) T {
 	t.Helper()
 	var env authz.Envelope
 	if err := json.Unmarshal(signed, &env); err != nil {
 		t.Fatal(err)
 	}
-	payload, err := base64.StdEncoding.DecodeString(env.Payload)
+	st, err := env.Unverified()
 	if err != nil {
 		t.Fatal(err)
 	}
-	var st struct {
-		Predicate Grant `json:"predicate"`
-	}
-	if err := json.Unmarshal(payload, &st); err != nil {
+	p, err := authz.Predicate[T](st, predicateType)
+	if err != nil {
 		t.Fatal(err)
 	}
-	return st.Predicate
+	return p
+}
+
+// grantIn is the grant a signed envelope holds, unverified.
+func grantIn(t *testing.T, signed []byte) Grant {
+	t.Helper()
+	return unsigned[Grant](t, signed, authz.PredicateTaskGrant)
 }
 
 func task() expand.RemoteTask {
@@ -193,44 +225,86 @@ func TestAWorkerDoesWhatItsGrantSaysAndItsOutputArrivesIntact(t *testing.T) {
 	}
 }
 
+// What an attempt cost is measured where it ran and kept by pool, so a pool is sized from what its
+// attempts used rather than from a guess. An attempt that measured nothing counts as unmeasured,
+// never as one that cost nothing.
+func TestTheCoordinatorKeepsWhatEachPoolsAttemptsCost(t *testing.T) {
+	var f *fixture
+	peak := int64(3 << 30)
+	f = newFixture(t, func(ctx context.Context, tk expand.RemoteTask, dir string) (expand.RemoteOutput, error) {
+		f.spends(t, 12.5, peak)
+		return analysis(ctx, tk, dir)
+	})
+	f.runner.Costs = &Costs{}
+	measured, unmeasured := counted(t, attemptsVerified, "discovery", "true"), counted(t, attemptsVerified, "discovery", "false")
+	_, cpuBefore := observed(t, attemptCPU, "discovery")
+	_, wallBefore := observed(t, attemptWall, "discovery")
+	turnedBefore, turnaroundBefore := observed(t, attemptTurnaround, "discovery")
+	f.spends(t, 0, 0)
+	if _, err := f.runner.Run(context.Background(), task(), t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	// A container whose peak cannot be read is unmeasured, though its CPU can be.
+	f.spends(t, 0, -1)
+	peak = -1
+	if _, err := f.runner.Run(context.Background(), task(), t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := counted(t, attemptsVerified, "discovery", "true") - measured; got != 1 {
+		t.Errorf("measured attempts rose by %v, want 1", got)
+	}
+	if got := counted(t, attemptsVerified, "discovery", "false") - unmeasured; got != 1 {
+		t.Errorf("unmeasured attempts rose by %v, want 1", got)
+	}
+	if _, cpu := observed(t, attemptCPU, "discovery"); cpu-cpuBefore != 12.5 {
+		t.Errorf("CPU seconds rose by %v, want 12.5", cpu-cpuBefore)
+	}
+	if peak, ok := gathered(t, "abom_attempt_peak_rss_bytes_max", "pool", "discovery"); !ok || peak < 3<<30 {
+		t.Errorf("the largest peak = %v (present %v), want at least 3 GiB", peak, ok)
+	}
+	_, wall := observed(t, attemptWall, "discovery")
+	turned, turnaround := observed(t, attemptTurnaround, "discovery")
+	if wall-wallBefore <= 0 || turned-turnedBefore != 2 || turnaround-turnaroundBefore < wall-wallBefore {
+		t.Errorf("wall rose by %v and turnaround by %v over %d attempts; want the measured attempt's wall "+
+			"time inside both attempts' turnaround", wall-wallBefore, turnaround-turnaroundBefore, turned-turnedBefore)
+	}
+}
+
 // receiptOf reads the receipt an entry of the log holds.
 func receiptOf(t *testing.T, e authz.Entry) Receipt {
 	t.Helper()
-	if e.PredicateType != authz.PredicateIngestionReceipt {
-		t.Fatalf("entry %d is %s, not a receipt", e.Seq, e.PredicateType)
-	}
-	var env authz.Envelope
-	if err := json.Unmarshal(e.Envelope, &env); err != nil {
-		t.Fatal(err)
-	}
-	payload, err := base64.StdEncoding.DecodeString(env.Payload)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var st struct {
-		Predicate Receipt `json:"predicate"`
-	}
-	if err := json.Unmarshal(payload, &st); err != nil {
-		t.Fatal(err)
-	}
-	return st.Predicate
+	return unsigned[Receipt](t, e.Envelope, authz.PredicateIngestionReceipt)
 }
 
-// A grant names the identity it was issued to; a worker running as any other refuses it and does
-// nothing, and the coordinator reports the attempt failed rather than waiting for a result.
-func TestAGrantIssuedToAnotherIdentityIsRefused(t *testing.T) {
-	ran := false
-	f := newFixture(t, func(ctx context.Context, tk expand.RemoteTask, dir string) (expand.RemoteOutput, error) {
-		ran = true
-		return analysis(ctx, tk, dir)
-	})
-	f.runner.Identity = "spiffe://abom.local/ns/abom/sa/abom-worker-tests"
-
-	if _, err := f.runner.Run(context.Background(), task(), t.TempDir()); err == nil {
-		t.Error("a grant for another identity produced a result")
-	}
-	if ran {
-		t.Error("the worker analyzed under a grant that was not its own")
+// A grant names the identity it was issued to and the key its attempt signs with, so a worker running
+// as any other identity, or lent another key, refuses it and does nothing: what it signed would be
+// refused anyway. The coordinator reports the attempt failed rather than waiting for a result.
+func TestAWorkerRefusesAGrantNotItsOwn(t *testing.T) {
+	for name, wrong := range map[string]func(f *fixture){
+		"issued to another identity": func(f *fixture) { f.runner.Identity = "spiffe://abom.local/ns/abom/sa/abom-worker-tests" },
+		"naming another key than the worker was lent": func(f *fixture) {
+			worker := f.launch.Worker
+			f.launch.Worker = func(lent map[string]string) (Secrets, *Worker, error) {
+				s, w, err := worker(lent)
+				if err == nil {
+					s.AttemptKey, err = authz.NewECDSAKey(attemptKeyPrefix)
+				}
+				return s, w, err
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ran := false
+			f := newFixture(t, func(ctx context.Context, tk expand.RemoteTask, dir string) (expand.RemoteOutput, error) {
+				ran = true
+				return analysis(ctx, tk, dir)
+			})
+			wrong(f)
+			if _, err := f.runner.Run(context.Background(), task(), t.TempDir()); err == nil || ran {
+				t.Errorf("a grant %s answered %v, and the worker ran: %v", name, err, ran)
+			}
+		})
 	}
 }
 
@@ -260,7 +334,7 @@ func TestAResultIsAcceptedOnlyAsSignedByThePoolsIdentity(t *testing.T) {
 			_ = objects.Put(context.Background(), key, append(body, make([]byte, 1<<20)...))
 		}
 		// Read no further than the length signed, which is all a coordinator holds room for.
-		if _, err := f.runner.Run(context.Background(), task(), t.TempDir()); !errors.Is(err, ErrTooLarge) {
+		if _, err := f.runner.Run(context.Background(), task(), t.TempDir()); !errors.Is(err, errTooLarge) {
 			t.Errorf("an output longer than signed answered %v; want it refused at the length signed", err)
 		}
 	})
@@ -280,18 +354,47 @@ func TestAResultIsAcceptedOnlyAsSignedByThePoolsIdentity(t *testing.T) {
 	})
 }
 
+// A pool's identity is a workload's certificate for client authentication naming one SPIFFE ID, as
+// SPIFFE requires: a CA's certificate, one for another use, or one naming a second ID vouches for none.
+func TestOnlyAWorkloadsCertificateVouchesForAnIdentity(t *testing.T) {
+	ca, err := newLocalCA("abom.local")
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, _ := url.Parse("spiffe://abom.local/ns/abom/sa/abom-worker-authoring")
+	for name, shape := range map[string]func(*x509.Certificate){
+		"as issued, as a control": func(*x509.Certificate) {},
+		"a CA's": func(c *x509.Certificate) {
+			c.IsCA, c.BasicConstraintsValid, c.KeyUsage = true, true, c.KeyUsage|x509.KeyUsageCertSign
+		},
+		"for serving rather than as a client": func(c *x509.Certificate) {
+			c.ExtKeyUsage = []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}
+		},
+		"naming a second SPIFFE ID": func(c *x509.Certificate) { c.URIs = append(c.URIs, second) },
+	} {
+		chain, _, err := ca.certificate(discovery, time.Hour, shape)
+		if err != nil {
+			t.Fatal(err)
+		}
+		id, _, err := verifyChain(string(chain), ca.Pool(), time.Now())
+		if control := name == "as issued, as a control"; control != (err == nil && id == discovery) {
+			t.Errorf("a certificate %s vouches for %q: %v", name, id, err)
+		}
+	}
+}
+
 // Every worker of a pool signs as the pool's one identity, and every result names its grant where any
 // of them can read it, so each attempt is lent a key of its own, named in its grant: a result is
 // accepted only signed by both the pool's identity and that key, and never by another attempt's.
 func TestAResultIsAcceptedOnlySignedByItsPoolAndItsAttemptsOwnKey(t *testing.T) {
-	other, _, err := NewAttemptKey()
+	other, err := authz.NewECDSAKey(attemptKeyPrefix)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, signers := range map[string]func(f *fixture, attempt string) *AttemptKey{
-		"its own key, as a control":     func(f *fixture, attempt string) *AttemptKey { return f.keyOf(t, attempt) },
-		"the pool's identity alone":     func(*fixture, string) *AttemptKey { return nil },
-		"another attempt's key instead": func(*fixture, string) *AttemptKey { return other },
+	for name, signers := range map[string]func(f *fixture, attempt string) *authz.ECDSAKey{
+		"its own key, as a control":     func(f *fixture, attempt string) *authz.ECDSAKey { return f.keyOf(t, attempt) },
+		"the pool's identity alone":     func(*fixture, string) *authz.ECDSAKey { return nil },
+		"another attempt's key instead": func(*fixture, string) *authz.ECDSAKey { return other },
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t, analysis)
@@ -333,40 +436,13 @@ func TestEveryAttemptIsLentAKeyOfItsOwn(t *testing.T) {
 			t.Errorf("attempt %d was lent a key its grant does not name: %v", i, err)
 		}
 	}
-	if err := filepath.WalkDir(string(f.objects), func(p string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return err
-		}
-		body, err := os.ReadFile(p)
+	for _, key := range objectsUnder(t, f.objects, "") {
+		body := mustGet(t, f.objects, key)
 		for _, secrets := range f.lent {
-			if err == nil && strings.Contains(string(body), strings.TrimSpace(secrets[AttemptKeySecret])) {
-				t.Errorf("%s holds an attempt's private key", p)
+			if strings.Contains(string(body), strings.TrimSpace(secrets[AttemptKeySecret])) {
+				t.Errorf("%s holds an attempt's private key", key)
 			}
 		}
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-}
-
-// A grant names the key its attempt signs with, so a worker lent another refuses it and does nothing:
-// what it signed would be refused anyway.
-func TestAWorkerLentAnotherKeyThanItsGrantNamesDoesNothing(t *testing.T) {
-	ran := false
-	f := newFixture(t, func(ctx context.Context, tk expand.RemoteTask, dir string) (expand.RemoteOutput, error) {
-		ran = true
-		return analysis(ctx, tk, dir)
-	})
-	worker := f.launch.Worker
-	f.launch.Worker = func(secrets map[string]string) (*Worker, error) {
-		w, err := worker(secrets)
-		if w != nil {
-			w.AttemptKey, _, err = NewAttemptKey()
-		}
-		return w, err
-	}
-	if _, err := f.runner.Run(context.Background(), task(), t.TempDir()); err == nil || ran {
-		t.Errorf("a worker lent another key answered %v, ran: %v", err, ran)
 	}
 }
 
@@ -422,6 +498,78 @@ func TestAWorkersFailureSettlesExactlyAsTheSameFailureHere(t *testing.T) {
 	}
 }
 
+// A worker's failure settles only in a class there is, and what it says lands clipped to what a
+// receipt holds, keeping its end: CodeQL says why it failed last, after pages of what it was doing.
+func TestAWorkersFailureKeepsItsLastWordsInAClassThereIs(t *testing.T) {
+	const last = "A fatal error occurred: Evaluator heap must be at least 384.00 MiB"
+	stderr := strings.Repeat("[2026-11-28 21:19:28] [PROGRESS] database create> Extracting workflows\n", 40)
+	stderr = stderr[:2048-len(last)] + last
+	failing := func(context.Context, expand.RemoteTask, string) (expand.RemoteOutput, error) {
+		return expand.RemoteOutput{}, fmt.Errorf("creating the database: %s", stderr)
+	}
+	for name, c := range map[string]struct {
+		change  func(*Result)
+		verdict string
+	}{
+		"as the worker said it": {func(*Result) {}, ReceiptAccepted},
+		"claiming a commit no longer than the ledger holds": {func(r *Result) {
+			r.Commit = strings.Repeat("e1", 1<<19)
+		}, ReceiptAccepted},
+		"in a class there is not": {func(r *Result) { r.Failure.Kind = "nothing to see" }, ReceiptRefused},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t, failing)
+			f.launch.After = func(objects ObjectStore, attempt string) { resign(t, f, objects, attempt, c.change) }
+			_, err := f.runner.Run(context.Background(), task(), t.TempDir())
+			r := receiptOf(t, f.ledger.entries[len(f.ledger.entries)-1])
+			if r.Verdict != c.verdict || len(r.Reason) > maxReason || len(r.Commit) > maxReason {
+				t.Errorf("receipt is %s with a %d-byte reason and a %d-byte commit; want %s, each within %d",
+					r.Verdict, len(r.Reason), len(r.Commit), c.verdict, maxReason)
+			}
+			if c.verdict == ReceiptRefused {
+				if err == nil || r.Outcome != "" {
+					t.Errorf("a failure in no class answered %v, settled as %q", err, r.Outcome)
+				}
+				return
+			}
+			if err == nil || !strings.HasSuffix(err.Error(), last) || !strings.HasSuffix(r.Reason, last) ||
+				r.Outcome != FailedRetryable {
+				t.Errorf("the failure came back as %q, recorded %s for %q; want it to end %q", err, r.Outcome, r.Reason, last)
+			}
+		})
+	}
+}
+
+// A worker reads what a repository wrote, so what it signs it spent is checked as its stages are: a
+// cost no attempt could have counts as unmeasured, rather than skewing what a pool is sized from. JSON
+// has no NaN or infinity to sign.
+func TestACostNoAttemptCouldHaveIsUnmeasured(t *testing.T) {
+	for name, cost := range map[string]Cost{
+		"as a worker measures, as a control": {WallSeconds: 30, CPUSeconds: 12, PeakRSSBytes: 1 << 30},
+		"a wall time running backwards":      {WallSeconds: -1, CPUSeconds: 1, PeakRSSBytes: 1 << 30},
+		"longer than any attempt may run":    {WallSeconds: 2 * 3600, CPUSeconds: 1, PeakRSSBytes: 1 << 30},
+		"more CPU than any node has":         {WallSeconds: 30, CPUSeconds: 30 * 1000, PeakRSSBytes: 1 << 30},
+		"memory below nothing":               {WallSeconds: 30, CPUSeconds: 12, PeakRSSBytes: -1},
+		"more memory than any node has":      {WallSeconds: 30, CPUSeconds: 12, PeakRSSBytes: 1 << 50},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t, analysis)
+			f.runner.Pool = "cost-" + strings.ReplaceAll(name, " ", "-")
+			f.runner.Costs = &Costs{}
+			f.launch.After = func(objects ObjectStore, attempt string) {
+				resign(t, f, objects, attempt, func(r *Result) { r.Cost = &cost })
+			}
+			if _, err := f.runner.Run(context.Background(), task(), t.TempDir()); err != nil {
+				t.Fatal(err)
+			}
+			control := name == "as a worker measures, as a control"
+			if measured := counted(t, attemptsVerified, f.runner.Pool, "true") == 1; measured != control {
+				t.Errorf("a cost %s counted as measured: %v", name, measured)
+			}
+		})
+	}
+}
+
 // A worker the App lent nothing to reads anonymously, so a refusal it meets says why, as a local
 // read without the App's own installation does: it may be a private repository the App cannot see.
 func TestAWorkerLentNothingSaysTheAppIsNotInstalledThere(t *testing.T) {
@@ -470,17 +618,10 @@ func TestAWorkerIsLentATokenForItsOwnRepositoryOrNone(t *testing.T) {
 // object store's credentials can confine each pool to its own attempts.
 func TestAnAttemptsObjectsLiveUnderItsPoolsPrefix(t *testing.T) {
 	f := newFixture(t, analysis)
-	if _, err := f.runner.Run(context.Background(), task(), t.TempDir()); err != nil {
-		t.Fatal(err)
-	}
+	// Read as the worker leaves them: a landed attempt is cleared once its result is in.
 	var keys []string
-	if err := filepath.WalkDir(string(f.objects), func(p string, d fs.DirEntry, err error) error {
-		if err == nil && !d.IsDir() {
-			rel, _ := filepath.Rel(string(f.objects), p)
-			keys = append(keys, filepath.ToSlash(rel))
-		}
-		return err
-	}); err != nil {
+	f.launch.After = func(ObjectStore, string) { keys = objectsUnder(t, f.objects, "") }
+	if _, err := f.runner.Run(context.Background(), task(), t.TempDir()); err != nil {
 		t.Fatal(err)
 	}
 	if len(keys) == 0 {
@@ -493,11 +634,13 @@ func TestAnAttemptsObjectsLiveUnderItsPoolsPrefix(t *testing.T) {
 	}
 }
 
-// reads counts what a coordinator reads of the outputs results name.
+// reads counts what a coordinator reads of the outputs results name, and tells attested once it has
+// read an attestation.
 type reads struct {
 	ObjectStore
-	mu      sync.Mutex
-	outputs []string
+	attested func()
+	mu       sync.Mutex
+	outputs  []string
 }
 
 func (r *reads) Get(ctx context.Context, key string, limit int64) ([]byte, error) {
@@ -505,6 +648,9 @@ func (r *reads) Get(ctx context.Context, key string, limit int64) ([]byte, error
 		r.mu.Lock()
 		r.outputs = append(r.outputs, name)
 		r.mu.Unlock()
+	}
+	if r.attested != nil && strings.HasSuffix(key, "/attestation.json") {
+		r.attested()
 	}
 	return r.ObjectStore.Get(ctx, key, limit)
 }
@@ -554,7 +700,10 @@ func TestAResultNamingMoreThanMayBeHeldIsRefusedBeforeAnyOfItIsRead(t *testing.T
 // room, and nothing of it is read until there is.
 func TestResultsSettlingTogetherHoldNoMoreThanMayBeHeld(t *testing.T) {
 	f := newFixture(t, analysis)
-	counted := &reads{ObjectStore: f.objects}
+	// Given up on once its attestation is read, the result is waiting for room or has been read.
+	waiting, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	counted := &reads{ObjectStore: f.objects, attested: cancel}
 	f.runner.Objects = counted
 	if err := holding.Acquire(context.Background(), maxHeld); err != nil {
 		t.Fatal(err)
@@ -565,19 +714,18 @@ func TestResultsSettlingTogetherHoldNoMoreThanMayBeHeld(t *testing.T) {
 			holding.Release(maxHeld)
 		}
 	})
-	waiting, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
 	if _, err := f.runner.Run(waiting, task(), t.TempDir()); err == nil {
 		t.Fatal("a result was read while there was no room to hold it")
 	}
 	if read := counted.read(); len(read) != 0 {
 		t.Errorf("read %v while there was no room", read)
 	}
-	if r := receiptOf(t, f.ledger.entries[len(f.ledger.entries)-1]); !strings.Contains(r.Reason, "deadline") {
+	if r := receiptOf(t, f.ledger.entries[len(f.ledger.entries)-1]); !strings.Contains(r.Reason, "canceled") {
 		t.Errorf("receipt = %+v; want the result given up while it waited for room", r)
 	}
 	holding.Release(maxHeld)
 	held = false
+	counted.attested = nil
 	if _, err := f.runner.Run(context.Background(), task(), t.TempDir()); err != nil {
 		t.Errorf("once there was room the result answered %v", err)
 	}

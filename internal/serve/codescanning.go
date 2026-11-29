@@ -59,15 +59,14 @@ func (s *Server) writeRemedy() string {
 // createPreview classifies a view's repositories as a batch from it would write, asking GitHub
 // nothing. A view the repositories unit cannot apply whole is refused rather than widened.
 func (s *Server) createPreview(w http.ResponseWriter, r *http.Request) {
-	if !s.allowControl(w, r) || !s.writesOffered(w) {
+	if !s.writesOffered(w) {
 		return
 	}
 	var body struct {
 		View    string   `json:"view"`
 		Exclude []string `json:"exclude"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeError(w, http.StatusBadRequest, "a preview is an object naming a view and the repositories it leaves out")
+	if !decodeBody(w, r, &body, "a preview is an object naming a view and the repositories it leaves out") {
 		return
 	}
 	req := setup.PreviewRequest{ViewName: body.View, Exclude: body.Exclude, CreatedBy: store.DeclaredByInterface}
@@ -133,7 +132,7 @@ func (s *Server) previews(w http.ResponseWriter, _ *http.Request) {
 // preview answers a preview's counts without its rows, which are paged: one per repository in
 // scope is every repository an organization declares.
 func (s *Server) preview(w http.ResponseWriter, r *http.Request) {
-	id, ok := pathID(w, r)
+	id, ok := pathID(w, r, "a preview")
 	if !ok {
 		return
 	}
@@ -148,7 +147,7 @@ func (s *Server) preview(w http.ResponseWriter, r *http.Request) {
 
 // previewRows pages a preview's rows, the ones a batch would write first.
 func (s *Server) previewRows(w http.ResponseWriter, r *http.Request) {
-	id, ok := pathID(w, r)
+	id, ok := pathID(w, r, "a preview")
 	if !ok {
 		return
 	}
@@ -166,8 +165,8 @@ func (s *Server) previewRows(w http.ResponseWriter, r *http.Request) {
 // approvePreview records the write token's owner as approving: the identity GitHub will record
 // for every write the batch makes.
 func (s *Server) approvePreview(w http.ResponseWriter, r *http.Request) {
-	id, ok := pathID(w, r)
-	if !ok || !s.allowControl(w, r) || !s.writesOffered(w) {
+	id, ok := pathID(w, r, "a preview")
+	if !ok || !s.writesOffered(w) {
 		return
 	}
 	if !s.CodeScanningWrites.Writes() {
@@ -187,7 +186,7 @@ func (s *Server) batches(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (s *Server) batch(w http.ResponseWriter, r *http.Request) {
-	id, ok := pathID(w, r)
+	id, ok := pathID(w, r, "a batch")
 	if !ok {
 		return
 	}
@@ -200,7 +199,7 @@ func (s *Server) batch(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) startBatch(w http.ResponseWriter, r *http.Request) {
-	if !s.allowControl(w, r) || !s.writesOffered(w) {
+	if !s.writesOffered(w) {
 		return
 	}
 	var body struct {
@@ -220,8 +219,8 @@ func (s *Server) startBatch(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) actOnBatch(w http.ResponseWriter, r *http.Request) {
-	id, ok := pathID(w, r)
-	if !ok || !s.allowControl(w, r) || !s.writesOffered(w) {
+	id, ok := pathID(w, r, "a batch")
+	if !ok || !s.writesOffered(w) {
 		return
 	}
 	if err := s.CodeScanningWrites.Act(id, r.PathValue("action")); err != nil {
@@ -245,13 +244,4 @@ func (s *Server) ledger(w http.ResponseWriter, r *http.Request) {
 	out, err := s.Store.SetupLedgerNewest(r.URL.Query().Get("repository"), batch,
 		min(max(intParam(r, "top", 50), 1), 500))
 	writeJSON(w, out, err)
-}
-
-func pathID(w http.ResponseWriter, r *http.Request) (int64, bool) {
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err != nil || id <= 0 {
-		writeError(w, http.StatusBadRequest, "not a number: "+strconv.Quote(r.PathValue("id")))
-		return 0, false
-	}
-	return id, true
 }

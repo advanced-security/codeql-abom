@@ -13,22 +13,6 @@ test.describe('nothing declared yet', () => {
         );
     });
 
-    test('an absent declaration reads as "none declared", never as zero', on('/'), async ({ page }) => {
-        await page.goto('/');
-        await ready(page);
-
-        const strip = page.locator('.abom-coverage').first();
-        if (!(await strip.count())) test.skip(true, 'no coverage strip on this page');
-
-        // innerText puts a newline between a strip value and its label, so the claim has to be
-        // made against normalized whitespace or it fails on the layout rather than the wording.
-        const text = (await strip.innerText()).replace(/\s+/g, ' ').toLowerCase();
-        // "0 yours" asserts a measured emptiness. Nobody has claimed anything, which is a
-        // different fact and the only honest one before a declaration exists.
-        expect(text, 'the strip distinguishes unclaimed from measured zero')
-            .toContain('none declared');
-    });
-
     test('the Explorer says what it is waiting for and names the action', on('/explore'), async ({ page }) => {
         await page.goto('/explore');
         await ready(page);

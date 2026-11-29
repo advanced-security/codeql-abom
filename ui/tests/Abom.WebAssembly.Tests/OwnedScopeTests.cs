@@ -73,8 +73,8 @@ public class OwnedScopeTests : AbomTestContext
         var release = Withhold("api/owned-scope");
         var accounts = Services.GetRequiredService<Services.AccountService>();
 
-        var first = accounts.EnsureLoadedAsync(Xunit.TestContext.Current.CancellationToken);
-        var second = accounts.EnsureLoadedAsync(Xunit.TestContext.Current.CancellationToken);
+        var first = accounts.EnsureLoadedAsync();
+        var second = accounts.EnsureLoadedAsync();
         Assert.False(second.IsCompleted, "the second reader finished before the declaration was read");
 
         release();
@@ -89,7 +89,7 @@ public class OwnedScopeTests : AbomTestContext
     {
         Serve("[]");
 
-        var cut = Render<Pages.Settings>();
+        var cut = Render<Shared.SettingsAccounts>();
 
         cut.WaitForAssertion(() => Assert.Contains("acme", cut.Markup));
         Assert.DoesNotContain("abom-owned-mark", cut.Markup);
@@ -100,7 +100,7 @@ public class OwnedScopeTests : AbomTestContext
     {
         Serve(DeclaresAcme);
 
-        var cut = Render<Pages.Settings>();
+        var cut = Render<Shared.SettingsAccounts>();
 
         cut.WaitForAssertion(() => Assert.Contains("abom-owned-mark", cut.Markup));
     }
@@ -112,7 +112,7 @@ public class OwnedScopeTests : AbomTestContext
     {
         Serve(DeclaresAcme.Replace("\"includesOnly\":false,\"includes\":[]", "\"includesOnly\":true,\"includes\":[\"tooling\"]"));
 
-        var cut = Render<Pages.Settings>();
+        var cut = Render<Shared.SettingsAccounts>();
 
         cut.WaitForAssertion(() => Assert.NotEmpty(cut.FindAll("[data-abom-candidate-declared='acme']")));
         Assert.Equal("part", cut.Find("[data-abom-candidate-declared='acme']").GetAttribute("data-abom-extent"));
@@ -123,7 +123,7 @@ public class OwnedScopeTests : AbomTestContext
     {
         Serve(DeclaresAcme);
 
-        var cut = Render<Pages.Settings>();
+        var cut = Render<Shared.SettingsAccounts>();
 
         cut.WaitForAssertion(() => Assert.NotEmpty(cut.FindAll("[data-abom-candidate-declared='acme']")));
         Assert.Equal("whole", cut.Find("[data-abom-candidate-declared='acme']").GetAttribute("data-abom-extent"));
@@ -136,7 +136,7 @@ public class OwnedScopeTests : AbomTestContext
     {
         Serve("[]");
 
-        var cut = Render<Pages.Settings>();
+        var cut = Render<Shared.SettingsAccounts>();
 
         cut.WaitForAssertion(() => Assert.Contains("will not start", cut.Markup));
     }
@@ -146,7 +146,7 @@ public class OwnedScopeTests : AbomTestContext
     {
         Serve(DeclaresAcme);
 
-        var cut = Render<Pages.Settings>();
+        var cut = Render<Shared.SettingsAccounts>();
 
         cut.WaitForAssertion(() => Assert.Contains("acme", cut.Markup));
         Assert.DoesNotContain("will not start", cut.Markup);
@@ -159,7 +159,7 @@ public class OwnedScopeTests : AbomTestContext
     {
         Serve(DeclaresRestricted);
 
-        var cut = Render<Pages.Settings>();
+        var cut = Render<Shared.SettingsAccounts>();
 
         cut.WaitForAssertion(() => Assert.Contains("tooling", cut.Markup));
     }
@@ -171,7 +171,7 @@ public class OwnedScopeTests : AbomTestContext
     {
         Serve(DeclaresAcme);
 
-        var cut = Render<Pages.Settings>();
+        var cut = Render<Shared.SettingsAccounts>();
 
         cut.WaitForAssertion(() => Assert.Contains("acme", cut.Markup));
         Assert.Contains("not confirmed", cut.Markup);
@@ -186,7 +186,7 @@ public class OwnedScopeTests : AbomTestContext
         Answer("api/accounts", Identity);
         Withhold("api/owned-scope");
 
-        var cut = Render<Pages.Settings>();
+        var cut = Render<Shared.SettingsAccounts>();
 
         Assert.DoesNotContain("will not start", cut.Markup);
     }
@@ -209,7 +209,7 @@ public class OwnedScopeTests : AbomTestContext
     {
         ServeEditable(DeclaresContradicted);
 
-        var cut = Render<Pages.Settings>();
+        var cut = Render<Shared.SettingsAccounts>();
 
         cut.WaitForAssertion(
             () => Assert.NotNull(cut.Find("[data-abom-declared='facebook']")));
@@ -224,7 +224,7 @@ public class OwnedScopeTests : AbomTestContext
     {
         ServeEditable(DeclaresAcme);
 
-        var cut = Render<Pages.Settings>();
+        var cut = Render<Shared.SettingsAccounts>();
 
         cut.WaitForAssertion(() => Assert.NotNull(cut.Find("[data-abom-declared='acme']")));
         Assert.Contains(
@@ -236,7 +236,7 @@ public class OwnedScopeTests : AbomTestContext
     {
         ServeEditable(DeclaresContradicted);
 
-        var cut = Render<Pages.Settings>();
+        var cut = Render<Shared.SettingsAccounts>();
 
         cut.WaitForAssertion(
             () => Assert.Contains("does not list",
@@ -251,7 +251,7 @@ public class OwnedScopeTests : AbomTestContext
     {
         ServeEditable(DeclaresContradicted);
 
-        var cut = Render<Pages.Settings>();
+        var cut = Render<Shared.SettingsAccounts>();
 
         cut.WaitForAssertion(() => Assert.NotNull(cut.Find("[data-abom-held]")));
         Assert.Contains("facebook", cut.Find("[data-abom-held]").TextContent);
@@ -263,7 +263,7 @@ public class OwnedScopeTests : AbomTestContext
     {
         ServeEditable(DeclaresAcme);
 
-        var cut = Render<Pages.Settings>();
+        var cut = Render<Shared.SettingsAccounts>();
 
         cut.WaitForAssertion(() => Assert.NotNull(cut.Find("[data-abom-declared='acme']")));
         Assert.Empty(cut.FindAll("[data-abom-held]"));
@@ -283,7 +283,7 @@ public class OwnedScopeTests : AbomTestContext
         Answer("api/owner-candidates", Candidates);
         Answer("api/accounts", BlindIdentity);
 
-        var cut = Render<Pages.Settings>();
+        var cut = Render<Shared.SettingsAccounts>();
 
         cut.WaitForAssertion(() => Assert.NotNull(cut.Find("[data-abom-uncheckable]")));
     }
@@ -295,7 +295,7 @@ public class OwnedScopeTests : AbomTestContext
     {
         ServeEditable(DeclaresUnaccounted);
 
-        var cut = Render<Pages.Settings>();
+        var cut = Render<Shared.SettingsAccounts>();
 
         cut.WaitForAssertion(
             () => Assert.NotNull(cut.Find("[data-abom-unaccounted='acme']")));
@@ -307,7 +307,7 @@ public class OwnedScopeTests : AbomTestContext
     public void AnUnsavedDeclarationIsNotMarkedUnaccountedFor()
     {
         ServeEditable("[]");
-        var cut = Render<Pages.Settings>();
+        var cut = Render<Shared.SettingsAccounts>();
         cut.WaitForAssertion(() => Assert.NotNull(cut.Find("[data-abom-memberships]")));
         OpenMemberships(cut);
 
@@ -317,7 +317,7 @@ public class OwnedScopeTests : AbomTestContext
     }
 
     // Both folds start closed, so anything reaching into either opens them first, stated once here.
-    private static void OpenMemberships(IRenderedComponent<Pages.Settings> cut)
+    private static void OpenMemberships(IRenderedComponent<Shared.SettingsAccounts> cut)
     {
         cut.WaitForAssertion(() => Assert.NotNull(cut.Find("[data-abom-declarable-toggle]")));
         cut.Find("[data-abom-declarable-toggle]").Click();
@@ -348,7 +348,7 @@ public class OwnedScopeTests : AbomTestContext
     public void AnAccountYouBelongToCanBeDeclaredInOneClick()
     {
         ServeEditable("[]");
-        var cut = Render<Pages.Settings>();
+        var cut = Render<Shared.SettingsAccounts>();
         cut.WaitForAssertion(() => Assert.NotNull(cut.Find("[data-abom-memberships]")));
         OpenMemberships(cut);
 
@@ -366,7 +366,7 @@ public class OwnedScopeTests : AbomTestContext
     public void AnAccountYouAreOnlyAMemberOfIsNotOfferedForDeclaring()
     {
         ServeEditable("[]");
-        var cut = Render<Pages.Settings>();
+        var cut = Render<Shared.SettingsAccounts>();
         cut.WaitForAssertion(() => Assert.NotNull(cut.Find("[data-abom-memberships]")));
         OpenMemberships(cut);
 
@@ -382,7 +382,7 @@ public class OwnedScopeTests : AbomTestContext
     public void NoMembershipIsListedUntilTheSectionIsOpened()
     {
         ServeEditable("[]");
-        var cut = Render<Pages.Settings>();
+        var cut = Render<Shared.SettingsAccounts>();
         cut.WaitForAssertion(() => Assert.NotNull(cut.Find("[data-abom-memberships]")));
 
         Assert.Empty(cut.FindAll("[data-abom-membership='ops-team']"));
@@ -396,7 +396,7 @@ public class OwnedScopeTests : AbomTestContext
     public void OpeningTheSectionListsEveryAccountOnRecord()
     {
         ServeEditable("[]");
-        var cut = Render<Pages.Settings>();
+        var cut = Render<Shared.SettingsAccounts>();
         cut.WaitForAssertion(() => Assert.NotNull(cut.Find("[data-abom-memberships]")));
         OpenMemberships(cut);
 
@@ -414,7 +414,7 @@ public class OwnedScopeTests : AbomTestContext
               "includesOnly":false,"includes":[],"declaredAt":"2026-09-07T00:00:00Z"}]
             """);
 
-        var cut = Render<Pages.Settings>();
+        var cut = Render<Shared.SettingsAccounts>();
 
         cut.WaitForAssertion(
             () => Assert.Equal("admin", cut.Find("[data-abom-role='ops-team']").TextContent.Trim()));
@@ -427,7 +427,7 @@ public class OwnedScopeTests : AbomTestContext
     {
         ServeEditable(DeclaresAcme);
 
-        var cut = Render<Pages.Settings>();
+        var cut = Render<Shared.SettingsAccounts>();
 
         cut.WaitForAssertion(
             () => Assert.Contains("not reported", cut.Find("[data-abom-role='acme']").TextContent));
@@ -447,7 +447,7 @@ public class OwnedScopeTests : AbomTestContext
         cut.WaitForAssertion(() => Assert.NotNull(cut.Find("[data-abom-declared='private-org']")));
 
         cut.Find("[data-abom-tab='discovery']").Click();
-        cut.WaitForAssertion(() => Assert.Contains("data-abom-settings-panel=\"discovery\"", cut.Markup));
+        cut.WaitForElement("[data-abom-settings-panel='discovery']");
         cut.Find("[data-abom-tab='accounts']").Click();
 
         cut.WaitForAssertion(() => Assert.NotNull(cut.Find("[data-abom-declared='private-org']")));
@@ -462,7 +462,7 @@ public class OwnedScopeTests : AbomTestContext
     public void AnAccountGhDoesNotReportCanStillBeDeclared()
     {
         ServeEditable("[]");
-        var cut = Render<Pages.Settings>();
+        var cut = Render<Shared.SettingsAccounts>();
         cut.WaitForAssertion(() => Assert.NotNull(cut.Find("[data-abom-memberships]")));
 
         cut.Find("[data-abom-new-owner] input").Change("private-org");
@@ -480,7 +480,7 @@ public class OwnedScopeTests : AbomTestContext
     public void ClearingTheLastIncludeDoesNotWidenTheAccount()
     {
         ServeEditable(DeclaresRestricted);
-        var cut = Render<Pages.Settings>();
+        var cut = Render<Shared.SettingsAccounts>();
         cut.WaitForAssertion(() => Assert.Contains("tooling", cut.Markup));
 
         cut.Find("[data-abom-include='tooling'] button").Click();
@@ -504,7 +504,7 @@ public class OwnedScopeTests : AbomTestContext
              "queuedNow":41,"queuedNext":0}
             """);
         Serve(DeclaresAcme);
-        var cut = Render<Pages.Settings>();
+        var cut = Render<Shared.SettingsAccounts>();
         cut.WaitForAssertion(() => Assert.Contains("abom-owned-mark", cut.Markup));
 
         cut.Find("[data-abom-undeclare='acme']").Click();
@@ -519,7 +519,7 @@ public class OwnedScopeTests : AbomTestContext
     public void NothingIsWrittenUntilTheSaveIsPressed()
     {
         ServeEditable("[]");
-        var cut = Render<Pages.Settings>();
+        var cut = Render<Shared.SettingsAccounts>();
         cut.WaitForAssertion(() => Assert.NotNull(cut.Find("[data-abom-memberships]")));
         OpenMemberships(cut);
 
@@ -528,13 +528,12 @@ public class OwnedScopeTests : AbomTestContext
         Assert.Empty(Writes);
     }
 
-    // A save changes everything downstream and used to say nothing about it, leaving the operator
-    // on a page that looked the same as before they acted.
+    // A save changes everything downstream, so the page says what to do next rather than looking unchanged.
     [Fact]
     public void AfterASaveThePageNamesTheNextAction()
     {
         ServeEditable("[]");
-        var cut = Render<Pages.Settings>();
+        var cut = Render<Shared.SettingsAccounts>();
         cut.WaitForAssertion(() => Assert.NotNull(cut.Find("[data-abom-memberships]")));
         OpenMemberships(cut);
 
@@ -550,7 +549,7 @@ public class OwnedScopeTests : AbomTestContext
     public void DeclaringSomethingThatReachesNothingSaysSo()
     {
         ServeEditable("[]");
-        var cut = Render<Pages.Settings>();
+        var cut = Render<Shared.SettingsAccounts>();
         cut.WaitForAssertion(() => Assert.NotNull(cut.Find("[data-abom-memberships]")));
         OpenMemberships(cut);
 

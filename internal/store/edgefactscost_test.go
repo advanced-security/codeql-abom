@@ -1,6 +1,8 @@
 package store
 
 import (
+	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -57,4 +59,45 @@ func TestSQLiteEdgeFactClosuresReachAUnitsNodesByIndex(t *testing.T) {
 	if steps != 2 {
 		t.Fatalf("found %d recursive steps, want the finding and ownership closures' 2", steps)
 	}
+}
+
+// Each edge's route to a finding and its depth from an owned repository are joined from the sets the
+// closures build, each read once: looked up per edge, PostgreSQL scanned both closures for every edge.
+func TestPostgresReadsEachEdgeFactClosureOnceRatherThanPerEdge(t *testing.T) {
+	s := newTestStore(t)
+	if !s.db.postgres {
+		t.Skip("SQLite builds an index for a CTE it searches per row")
+	}
+	query, args := edgeFactsQuery()
+	tx, err := s.db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	var explained string
+	if err := tx.QueryRow("EXPLAIN (FORMAT JSON) "+query, args...).Scan(&explained); err != nil {
+		t.Fatalf("explaining the edge facts: %v", err)
+	}
+	var plans []struct{ Plan map[string]any }
+	if err := json.Unmarshal([]byte(explained), &plans); err != nil || len(plans) != 1 {
+		t.Fatalf("reading the plan: %v", err)
+	}
+	var walk func(node map[string]any, under string)
+	walk = func(node map[string]any, under string) {
+		// A hashed subplan or an init plan runs once; any other subplan runs for each row it filters.
+		if name := fmt.Sprint(node["Subplan Name"]); node["Parent Relationship"] == "SubPlan" &&
+			!strings.HasPrefix(name, "hashed") {
+			under = name
+		}
+		if name := node["CTE Name"]; under != "" && node["Node Type"] == "CTE Scan" && (name == "flagged" || name == "owned") {
+			t.Errorf("the %s closure is scanned again for each edge, under %s", name, under)
+		}
+		children, _ := node["Plans"].([]any)
+		for _, c := range children {
+			if child, ok := c.(map[string]any); ok {
+				walk(child, under)
+			}
+		}
+	}
+	walk(plans[0].Plan, "")
 }

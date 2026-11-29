@@ -1,21 +1,14 @@
-// Package publish opens pull requests in the one repository ABOM's publisher App may write to. It
-// is the only writer ABOM holds, and it is shaped so that it cannot become a broader one: anything
-// beyond one repository's contents and pull requests is refused before a byte is written.
+// Package publish opens pull requests in the one repository ABOM's publisher App may write to, and
+// refuses anything broader before a byte is written.
 package publish
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"maps"
 	"net/http"
 	neturl "net/url"
-	"slices"
 	"strings"
-	"time"
 	"unicode/utf8"
 
 	"github.com/advanced-security/codeql-abom/internal/ghapp"
@@ -51,8 +44,7 @@ type Export struct {
 
 // Publisher acts as the publisher App.
 type Publisher struct {
-	App  *ghapp.App
-	HTTP *http.Client
+	App *ghapp.App
 }
 
 // Target reads where the publisher is installed and refuses unless it is exactly one repository with
@@ -87,33 +79,15 @@ func (p *Publisher) Target(ctx context.Context) (Target, error) {
 		return Target{}, &Misinstalled{fmt.Sprintf("the publisher App is installed on %d repositories of %s; it may write to one only",
 			len(inst.Repositories), inst.Owner)}
 	}
-	if wrong := differ(inst.Permissions); len(wrong) > 0 {
-		return Target{}, &Misinstalled{fmt.Sprintf("the publisher App holds %s; it may hold contents and pull requests write "+
-			"and metadata read, and nothing else", strings.Join(wrong, ", "))}
+	if wrong := permissions.Diff(inst.Permissions); len(wrong) > 0 {
+		return Target{}, &Misinstalled{fmt.Sprintf("the publisher App's permissions differ: %s; it may hold contents and "+
+			"pull requests write and metadata read, and nothing else", strings.Join(wrong, "; "))}
 	}
 	return Target{Owner: inst.Owner, Repo: inst.Repositories[0]}, nil
 }
 
-// differ names every permission granted beyond permissions, short of it, or at another level.
-func differ(granted map[string]string) []string {
-	var out []string
-	for _, name := range slices.Sorted(maps.Keys(granted)) {
-		if want, ok := permissions[name]; !ok || want != granted[name] {
-			out = append(out, name+": "+granted[name])
-		}
-	}
-	for _, name := range slices.Sorted(maps.Keys(permissions)) {
-		if _, ok := granted[name]; !ok {
-			out = append(out, name+": not granted")
-		}
-	}
-	return out
-}
-
-// Open writes the export's files as one commit on the bundle's branch, made off the default branch
-// or moved forward where an earlier export left it, and opens a pull request from it; reused is a
-// pull request already open from that branch, which answers for the same bundle without writing
-// anything. Nothing is merged: you do that, in that repository.
+// Open commits the export's files on the bundle's branch and opens a pull request from it; reused is
+// one already open from that branch, which answers without writing. Merging is yours to do.
 func (p *Publisher) Open(ctx context.Context, t Target, e Export) (url string, reused bool, err error) {
 	for _, f := range e.Files {
 		if !utf8.Valid(f.Content) {
@@ -124,14 +98,16 @@ func (p *Publisher) Open(ctx context.Context, t Target, e Export) (url string, r
 	if err != nil {
 		return "", false, fmt.Errorf("minting the publisher's token: %w", err)
 	}
-	c := client{base: p.base(), token: token, http: p.client()}
+	c := func(method, path string, body, into any) error {
+		return p.App.Do(ctx, method, path, token, body, into)
+	}
 	repo := "/repos/" + neturl.PathEscape(t.Owner) + "/" + neturl.PathEscape(t.Repo)
 
 	var open []struct {
 		HTMLURL string `json:"html_url"`
 	}
 	query := neturl.Values{"head": {t.Owner + ":" + e.Branch}, "state": {"open"}}
-	if err := c.do(ctx, http.MethodGet, repo+"/pulls?"+query.Encode(), nil, &open); err != nil {
+	if err := c(http.MethodGet, repo+"/pulls?"+query.Encode(), nil, &open); err != nil {
 		return "", false, err
 	}
 	if len(open) > 0 {
@@ -140,18 +116,18 @@ func (p *Publisher) Open(ctx context.Context, t Target, e Export) (url string, r
 	var meta struct {
 		DefaultBranch string `json:"default_branch"`
 	}
-	if err := c.do(ctx, http.MethodGet, repo, nil, &meta); err != nil {
+	if err := c(http.MethodGet, repo, nil, &meta); err != nil {
 		return "", false, err
 	}
-	switch err := c.do(ctx, http.MethodGet, repo+"/git/ref/heads/"+e.Branch, nil, nil); {
+	switch err := c(http.MethodGet, repo+"/git/ref/heads/"+ref(e.Branch), nil, nil); {
 	case err == nil:
 		// Named after the bundle, the branch holds these files from an export whose pull request
 		// closed; its record names that export's decision, so this one's is committed on top.
-		if err := p.commit(ctx, c, repo, e.Branch, e); err != nil {
+		if err := commit(c, repo, e.Branch, e); err != nil {
 			return "", false, err
 		}
-	case errors.Is(err, errNotFound):
-		if err := p.commit(ctx, c, repo, meta.DefaultBranch, e); err != nil {
+	case errors.Is(err, ghapp.ErrNotFound):
+		if err := commit(c, repo, meta.DefaultBranch, e); err != nil {
 			return "", false, err
 		}
 	default:
@@ -160,7 +136,7 @@ func (p *Publisher) Open(ctx context.Context, t Target, e Export) (url string, r
 	var pull struct {
 		HTMLURL string `json:"html_url"`
 	}
-	if err := c.do(ctx, http.MethodPost, repo+"/pulls",
+	if err := c(http.MethodPost, repo+"/pulls",
 		map[string]any{"title": e.Title, "head": e.Branch, "base": meta.DefaultBranch, "body": e.Body}, &pull); err != nil {
 		return "", false, err
 	}
@@ -169,13 +145,13 @@ func (p *Publisher) Open(ctx context.Context, t Target, e Export) (url string, r
 
 // commit writes the export's files as one commit on top of base, and points the export's branch at
 // it: made from base when base is another branch, moved forward when base is the branch itself.
-func (p *Publisher) commit(ctx context.Context, c client, repo, base string, e Export) error {
+func commit(c func(method, path string, body, into any) error, repo, base string, e Export) error {
 	var head struct {
 		Object struct {
 			SHA string `json:"sha"`
 		} `json:"object"`
 	}
-	if err := c.do(ctx, http.MethodGet, repo+"/git/ref/heads/"+base, nil, &head); err != nil {
+	if err := c(http.MethodGet, repo+"/git/ref/heads/"+ref(base), nil, &head); err != nil {
 		return err
 	}
 	var commit struct {
@@ -183,7 +159,7 @@ func (p *Publisher) commit(ctx context.Context, c client, repo, base string, e E
 			SHA string `json:"sha"`
 		} `json:"tree"`
 	}
-	if err := c.do(ctx, http.MethodGet, repo+"/git/commits/"+head.Object.SHA, nil, &commit); err != nil {
+	if err := c(http.MethodGet, repo+"/git/commits/"+neturl.PathEscape(head.Object.SHA), nil, &commit); err != nil {
 		return err
 	}
 	entries := make([]map[string]string, 0, len(e.Files))
@@ -193,78 +169,27 @@ func (p *Publisher) commit(ctx context.Context, c client, repo, base string, e E
 	var tree, made struct {
 		SHA string `json:"sha"`
 	}
-	if err := c.do(ctx, http.MethodPost, repo+"/git/trees",
+	if err := c(http.MethodPost, repo+"/git/trees",
 		map[string]any{"base_tree": commit.Tree.SHA, "tree": entries}, &tree); err != nil {
 		return err
 	}
-	if err := c.do(ctx, http.MethodPost, repo+"/git/commits",
+	if err := c(http.MethodPost, repo+"/git/commits",
 		map[string]any{"message": e.Title, "tree": tree.SHA, "parents": []string{head.Object.SHA}}, &made); err != nil {
 		return err
 	}
 	if base == e.Branch {
-		return c.do(ctx, http.MethodPatch, repo+"/git/refs/heads/"+e.Branch, map[string]any{"sha": made.SHA}, nil)
+		return c(http.MethodPatch, repo+"/git/refs/heads/"+ref(e.Branch), map[string]any{"sha": made.SHA}, nil)
 	}
-	return c.do(ctx, http.MethodPost, repo+"/git/refs",
+	return c(http.MethodPost, repo+"/git/refs",
 		map[string]any{"ref": "refs/heads/" + e.Branch, "sha": made.SHA}, nil)
 }
 
-func (p *Publisher) base() string {
-	if p.App.API != "" {
-		return strings.TrimSuffix(p.App.API, "/")
+// ref is branch as a path, each segment escaped: a branch is named after its query, and an unescaped
+// "#" or "?" would end the path at another export's branch.
+func ref(branch string) string {
+	segments := strings.Split(branch, "/")
+	for i, segment := range segments {
+		segments[i] = neturl.PathEscape(segment)
 	}
-	return ghapp.DefaultAPIURL
-}
-
-func (p *Publisher) client() *http.Client {
-	if p.HTTP != nil {
-		return p.HTTP
-	}
-	return &http.Client{Timeout: 30 * time.Second}
-}
-
-type client struct {
-	base, token string
-	http        *http.Client
-}
-
-var errNotFound = errors.New("not found")
-
-// do makes one request; a refusal carries GitHub's message and never the token.
-func (c client) do(ctx context.Context, method, path string, body, into any) error {
-	var payload io.Reader
-	if body != nil {
-		b, err := json.Marshal(body)
-		if err != nil {
-			return err
-		}
-		payload = bytes.NewReader(b)
-	}
-	req, err := http.NewRequestWithContext(ctx, method, c.base+path, payload)
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Authorization", "Bearer "+c.token)
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
-	resp, err := c.http.Do(req)
-	if err != nil {
-		return fmt.Errorf("%s %s: %s", method, path, strings.ReplaceAll(err.Error(), c.token, "[token]"))
-	}
-	defer resp.Body.Close()
-	answer, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-	if resp.StatusCode >= 300 {
-		var msg struct {
-			Message string `json:"message"`
-		}
-		_ = json.Unmarshal(answer, &msg)
-		err := fmt.Errorf("%s %s: GitHub answered %d: %s", method, path, resp.StatusCode, msg.Message)
-		if resp.StatusCode == http.StatusNotFound {
-			err = errors.Join(errNotFound, err)
-		}
-		return err
-	}
-	if into != nil {
-		return json.Unmarshal(answer, into)
-	}
-	return nil
+	return strings.Join(segments, "/")
 }

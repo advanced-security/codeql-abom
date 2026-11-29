@@ -16,8 +16,6 @@ import (
 	"io"
 	"io/fs"
 	"net/http"
-	"net/http/pprof"
-	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -26,6 +24,7 @@ import (
 
 	"github.com/advanced-security/codeql-abom/internal/authz"
 	"github.com/advanced-security/codeql-abom/internal/catalog"
+	"github.com/advanced-security/codeql-abom/internal/declare"
 	"github.com/advanced-security/codeql-abom/internal/enumerate"
 	"github.com/advanced-security/codeql-abom/internal/expand"
 	"github.com/advanced-security/codeql-abom/internal/ghauth"
@@ -40,158 +39,12 @@ import (
 
 // Server answers interface queries from an ABOM database.
 type Server struct {
-	Store         store.Backend
-	Replica       *Server
-	MaxReplicaLag time.Duration
-	ReadOnly      bool
-	// Graphviz is the version that places every layout and figure, which a figure's bytes depend on.
-	// Empty in a server nobody started through serve, which reads it itself.
-	Graphviz string
-	// UI serves the interface assets. Nil disables it, leaving only the API.
-	UI fs.FS
-	// Verify establishes which accounts are the operator's. Nil asks the gh CLI.
-	Verify func(context.Context) (ghauth.Identity, error)
-	// ListRepositories reads an account's repositories with the operator's token, for the
-	// declaration picker. Nil asks the gh CLI.
-	ListRepositories func(ctx context.Context, owner string, own bool) ([]ghauth.Repository, error)
-	// ReadProperties reads an organization's property schema and current values with the
-	// operator's token, for the property scope picker. Nil asks the gh CLI.
-	ReadProperties func(ctx context.Context, owner string) ([]ghauth.PropertyDefinition, []ghauth.RepositoryProperties, error)
-	// IdentityBy is what a refresh asks: IdentityByApp where an App is configured, else gh.
-	IdentityBy string
-	// ReadRepositoryRole reads the verified login's role on a repository a member declared, when the
-	// accounts are refreshed. Nil asks the gh CLI.
-	ReadRepositoryRole func(ctx context.Context, owner, repo, login string) (string, error)
-	// Discovery is the expansion loop. Nil answers that discovery is unavailable here.
-	Discovery Discovery
-	// InvalidateSources refreshes remote eligibility when the operator retries unavailable work.
-	InvalidateSources func()
-	// Enumerate reads one declared account, bounded by what a previous read established. Nil
-	// answers that this build cannot enumerate, which is not the same answer as an account
-	// holding nothing.
-	Enumerate enumerate.Read
-	// EnumerateSchema reads what an account declares its custom properties to be. Nil leaves the
-	// organization's defaults unknown, so no bucket is labeled as the one nobody chose.
-	EnumerateSchema enumerate.ReadSchema
-	// EnumerateBranches reads which branches a repository protects. Nil leaves what was recorded
-	// as it was, which is not the same answer as a repository protecting nothing.
-	EnumerateBranches enumerate.ReadBranches
-	// EnumerateRepository reads one repository an event named. Nil leaves it to the next listing.
-	EnumerateRepository enumerate.ReadRepository
-	// EnumerateSetup reads each owned repository's code scanning setup as listings name it, and
-	// EnumerateConfigurations an account's code security configurations on a full listing.
-	EnumerateSetup          enumerate.ReadSetup
-	EnumerateConfigurations enumerate.ReadConfigurations
-	// CodeScanningWrites previews, approves and runs the writes that add actions to default setup.
-	// Nil offers none; one with no targets previews and writes nothing.
-	CodeScanningWrites *setup.Service
-	// FindDatabase asks code scanning for a repository's database. Nil leaves the catalog to discover.
-	FindDatabase func(ctx context.Context, repository, language string) (catalog.Database, error)
-	// Files reads the lines a request's linked example names. Nil refuses a link and takes only
-	// pasted examples.
-	Files ExampleFiles
-	// FullListingEvery is how often every page of an account is read rather than a prefix of it.
-	// Zero takes enumerate.DefaultFullListingEvery.
-	FullListingEvery time.Duration
-	// GroupProperty names the custom property a screen opens on when grouping repositories. Empty
-	// means the operator named none, and nothing is guessed in its place. It is configuration and
-	// never a term of a predicate: what a filter means travels in the filter.
-	GroupProperty string
-	// QueueOwned puts the operator's own repositories in the analysis queue. Nil leaves them
-	// recorded and never analyzed, which is the state enumeration exists to end.
-	QueueOwned func() (int, error)
-	// QueueClosure is the bound the crawl claims inside, so the objective measures the work the
-	// crawl will do. Nil measures the whole queue.
-	QueueClosure func() ([]string, error)
-	// VerifyLock runs GitHub's lock verification of a repository's current commit, within its
-	// budget. Nil leaves the action unavailable.
-	VerifyLock func(ctx context.Context, repository, mode string) (store.LockVerification, error)
-	// SnapshotPreview reports what a submission would send. Nil answers that this build cannot
-	SnapshotPreview func(repository string) (SnapshotPreview, error)
-	// SnapshotSubmit writes a snapshot to GitHub. Nil leaves the endpoint unavailable, which is
-	// the right default: the write cannot be withdrawn and there is no delete endpoint.
-	SnapshotSubmit func(repository string) (SnapshotResult, error)
-	// ApprovedTargets names the repositories that may receive a snapshot. Renewal iterates this
-	// and nothing else, so a repository the operator never approved cannot be written to by a
-	// batch pass that was aimed at something else.
-	ApprovedTargets func() []string
-	// AllowRemoteControl permits non-loopback request Hosts, for reads as well as controls.
-	// It is not authentication; an exposed server needs its own trusted network boundary.
-	AllowRemoteControl bool
-	// AllowedHosts are names admitted beside loopback, exactly as listed, such as the one a
-	// Codespace forwards the interface under.
-	AllowedHosts []string
-	// Publisher opens export pull requests; nil when no publisher App is configured.
-	Publisher Publisher
-	// Access signs people in; nil is the single-user default, where whoever is at this machine
-	// is the only principal and the loopback boundary is what keeps everyone else out.
-	Access Access
-	// Instance is what this server is, fixed at startup; the zero value is an ordinary instance.
-	Instance Instance
-	// Served reports whether a run can fetch a repository. Nil fetches any; a Demo's names only
-	// the fictional repositories its simulated GitHub holds.
-	Served func(repository string) bool
-	// Log receives failed requests. Nil discards them, which leaves a 500 visible only to the
-	// client that hit it.
-	Log io.Writer
-	// Diagnostics exposes /api/metrics and /debug/pprof/. Off by default: route names with their
-	// latencies are a map of what exists and what is expensive, and pprof serves goroutine stacks
-	// and heap contents. One flag for both, because two invites the answer "metrics are the safe
-	// half" and the safe half is the one left running.
-	Diagnostics bool
+	Store store.Backend
+	// ReadPool answers the interface's reads when set, so none waits behind a write on Store.
+	ReadPool store.Backend
+	Config
 
-	// Pools are the token pools this process's work draws on. Nil reports the rates and spend the
-	// database records and enforces nothing, which is what a server running no work can offer.
-	Pools *work.TokenPools
-	// RecheckFloor is the shortest time between two probes of one reference. Zero leaves it unstated.
-	RecheckFloor time.Duration
-
-	// WorkDir is where checkouts are fetched, so a prune can take the working copies of what it
-	// removed. Empty means nothing is known about the disk, which is not the same as nothing
-	// being stale on it.
-	WorkDir string
-
-	// Executor carries out a recorded run. Nil records runs and refuses to start them, which is
-	// what a server built without a CodeQL runner can honestly offer.
-	Executor RunExecutor
-
-	// Comparer sets a run against the code scanning alerts GitHub holds. Nil refuses to record a
-	// comparison, which is what a server that cannot read alerts can honestly offer.
-	Comparer ComparisonExecutor
-
-	// Tester runs the tests of a query in QueryDir, the operator's pack. Both are empty unless the
-	// operator named one, and a server without one says so rather than reporting a query as
-	// untestable.
-	Tester   QueryTester
-	QueryDir string
-
-	// Toolchain checks what an authoring session needs. Nil answers that nothing is known, which is
-	// not the same as everything being ready.
-	Toolchain Toolchain
-
-	// Printer prints a query's tree over its test database, as a session's PrintAST does. Nil when
-	// there is no pack to print from.
-	Printer ASTPrinter
-
-	// Authoring runs agent sessions on requests, in QueryDir. Nil answers that this server has no
-	// pack to author in.
-	Authoring Authoring
-	// SessionsElsewhere says Authoring runs each session in its own Job, taking none of this
-	// process's CodeQL, so discovery working is no reason to refuse one.
-	SessionsElsewhere bool
-
-	// ReadDeclarations records what catalog versions declare, read from the files on disk that are
-	// them, and answers why for each it could not. Nil says nothing here can read one.
-	ReadDeclarations func(ctx context.Context, unread []store.CatalogQuery) (map[string]string, error)
-
-	// Events receives GitHub webhook deliveries. Nil, or one without a secret, refuses every one.
-	Events *EventReceiver
-
-	// declarations is what reading them has learned, written off the request path.
-	declarations declarationState
-
-	// running holds how to stop each run this process started. Only those: a run left `running`
-	// by a server that died is not one this server can stop.
+	// running holds how to stop each run this process started, which are the only ones it can stop.
 	runsMu  sync.Mutex
 	running map[int64]context.CancelFunc
 
@@ -199,89 +52,109 @@ type Server struct {
 	comparingMu sync.Mutex
 	comparing   map[int64]bool
 
-	// metrics is built by Handler, so a zero Server stays usable and every request is counted
-	// whether or not Log is set.
-	metrics *metrics
+	// declarations is what reading them has learned, written off the request path.
+	declarations declarationState
 
-	// pruneReviews holds what each recent removal preview kept, so a removal is applied only to a
-	// preview somebody read and never takes what that preview showed as kept.
+	// coverage is what /metrics last read of the queue, and served the instruments it adds.
+	coverage coverageCache
+	served   served
+
+	// refusals bounds how many of one person's refusals are signed, set up on first use.
+	refusalsOnce sync.Once
+	refusals     authz.Limiter
+
+	// pruneReviews holds each recent removal preview, so a removal applies only to one somebody read.
 	pruneMu      sync.Mutex
 	pruneReviews []pruneReview
 
 	// figures holds drawn figures until the graph or the Graphviz that drew them changes.
 	figures figureCache
-	// models is the graph the node page's uses and versions walks share until the database
-	// changes. Its zero value is ready, so a Server built without it still shares one.
+	// models is the graph the node page's walks share until the database changes; its zero value is ready.
 	models graph.Models
 }
 
-// Handler builds the routing tree.
-func (s *Server) Handler() http.Handler {
-	routes := s.routes()
-	var handler http.Handler = routes
-	if s.Replica != nil {
-		handler = s.routeReplica(handler, s.Replica.routes())
-	}
-	handler = s.guardRequests(routes, s.demoPolicy(routes, handler))
-	if s.ReadOnly {
-		read := handler
-		handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.Method != http.MethodGet && r.Method != http.MethodHead {
-				writeProblem(w, problemReadOnlyInstance, "This instance only serves reads; send controls to the coordinator.")
-				return
-			}
-			read.ServeHTTP(w, r)
-		})
-	}
-	return gzipped(s.observe(handler))
-}
-
-func (s *Server) guardRequests(routes *http.ServeMux, next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, pattern := routes.Handler(r)
-		// Only this exact route authenticates the raw body instead of the browser request.
-		if pattern == "POST /api/events/github" {
-			next.ServeHTTP(w, r)
-			return
-		}
-		// A probe addresses the pod, so no host check could admit it; it reads nothing.
-		if pattern == "GET /healthz" {
-			next.ServeHTTP(w, r)
-			return
-		}
-		if !s.allowHost(w, r) {
-			return
-		}
-		if s.Access != nil && !public(pattern) {
-			u, ok := s.Access.User(r)
-			if !ok {
-				if pattern == "/" && (r.Method == http.MethodGet || r.Method == http.MethodHead) && s.entry(r.URL.Path) {
-					w.Header().Set("Cache-Control", "no-store")
-					http.Redirect(w, r, "/auth/login?return="+url.QueryEscape(r.URL.RequestURI()), http.StatusFound)
-					return
-				}
-				writeProblem(w, problemSignInRequired, "sign in to use ABOM", withLogin("/auth/login"))
-				return
-			}
-			// Who you are is answered without a role, so the interface can say why nothing else is.
-			if u.Role == "" && pattern != "GET /api/me" {
-				writeProblem(w, problemNoRole, u.Called()+" holds no ABOM app role; ask an administrator to assign one")
-				return
-			}
-			r = r.WithContext(withUser(r.Context(), u))
-		}
-		if controlled(pattern) {
-			if !s.allowControl(w, r) {
-				return
-			}
-			route, ok := s.recordControl(w, r, pattern)
-			if !ok {
-				return
-			}
-			r = r.WithContext(authz.WithRequester(r.Context(), authz.Requester{Principal: route.Principal(), Route: route.Digest()}))
-		}
-		next.ServeHTTP(w, r)
-	})
+// Config is what a server is built with, which the copy answering from the read pool shares.
+type Config struct {
+	// Graphviz is the version every layout and figure is drawn with; empty reads it on first use.
+	Graphviz string
+	// UI serves the interface assets; nil serves only the API.
+	UI fs.FS
+	// Verify establishes which accounts may be declared: gh's, or the App's installations. Required.
+	Verify func(context.Context) (ghauth.Identity, error)
+	// ListRepositories reads an account's repositories, for the declaration picker. Required.
+	ListRepositories func(ctx context.Context, owner string, own bool) ([]ghauth.Repository, error)
+	// ReadProperties reads an organization's property schema and values, for the scope picker. Required.
+	ReadProperties func(ctx context.Context, owner string) ([]ghauth.PropertyDefinition, []ghauth.RepositoryProperties, error)
+	// IdentityBy is what a refresh asks: IdentityByApp where an App is configured, else gh.
+	IdentityBy string
+	// ReadRepositoryRole reads the verified login's role on a repository a member declares. Required.
+	ReadRepositoryRole func(ctx context.Context, owner, repo, login string) (string, error)
+	// Discovery is the expansion loop; nil answers that discovery is unavailable here.
+	Discovery Discovery
+	// InvalidateSources refreshes remote eligibility when you retry unavailable work.
+	InvalidateSources func()
+	// Enumeration is what the declared accounts are read with for an ask, the options the loop reads
+	// them with; nil says this build cannot enumerate, which is not an account holding nothing.
+	Enumeration func(enumerate.Ask) enumerate.Options
+	// CodeScanningWrites previews, approves and runs the writes adding actions to default setup.
+	CodeScanningWrites *setup.Service
+	// FindDatabase asks code scanning for a repository's database; nil leaves the catalog to discover.
+	FindDatabase func(ctx context.Context, repository, language string) (catalog.Database, error)
+	// Files reads the lines a request's linked example names; nil takes only pasted examples.
+	Files ExampleFiles
+	// GroupProperty is the custom property a screen groups by, which labels and never narrows.
+	GroupProperty string
+	// QueueClosure is the bound the crawl claims inside; nil measures the whole queue.
+	QueueClosure func() ([]string, error)
+	// VerifyLock runs GitHub's lock verification of a repository's current commit; nil offers none.
+	VerifyLock func(ctx context.Context, repository, mode string) (store.LockVerification, error)
+	// SnapshotPreview reports what a submission would send; nil offers none.
+	SnapshotPreview func(repository string) (SnapshotPreview, error)
+	// SnapshotSubmit writes a snapshot to GitHub, which cannot be withdrawn; nil offers none.
+	SnapshotSubmit func(repository string) (SnapshotResult, error)
+	// ApprovedTargets are the only repositories a snapshot or its renewal may be written to.
+	ApprovedTargets func() []string
+	// AllowRemoteControl admits non-loopback request hosts, which is not authentication.
+	AllowRemoteControl bool
+	// AllowedHosts are names admitted beside loopback, exactly as listed.
+	AllowedHosts []string
+	// Publisher opens export pull requests; nil where no publisher App is configured.
+	Publisher Publisher
+	// Access signs people in; nil leaves whoever is at this machine the only principal.
+	Access Access
+	// Instance is what this server is, fixed at startup; the zero value is an ordinary instance.
+	Instance Instance
+	// Served reports whether a run can fetch a repository; nil fetches any.
+	Served func(repository string) bool
+	// Log receives failed and slow requests; nil leaves a failure visible only to its client.
+	Log io.Writer
+	// Diagnostics exposes /debug/pprof/, which serves goroutine stacks and heap contents.
+	Diagnostics bool
+	// Pools are the token pools this process draws on; nil reports what the database records.
+	Pools *work.TokenPools
+	// RecheckFloor is the shortest time between two probes of one reference; zero leaves it unstated.
+	RecheckFloor time.Duration
+	// WorkDir is where checkouts are fetched, so a prune can take what it removed; empty knows no disk.
+	WorkDir string
+	// Executor carries out a recorded run; nil records runs and refuses to start them.
+	Executor RunExecutor
+	// Comparer sets a run against GitHub's code scanning alerts; nil records no comparison.
+	Comparer ComparisonExecutor
+	// Tester runs the tests of a query in QueryDir, your pack; both are empty unless you named one.
+	Tester   QueryTester
+	QueryDir string
+	// Toolchain checks what an authoring session needs; nil says nothing is known.
+	Toolchain Toolchain
+	// Printer prints a query's tree over its test database; nil where there is no pack.
+	Printer ASTPrinter
+	// Authoring runs agent sessions on requests, in QueryDir; nil has no pack to author in.
+	Authoring Authoring
+	// SessionsElsewhere says each session runs in its own Job, taking none of this process's CodeQL.
+	SessionsElsewhere bool
+	// ReadDeclarations records what catalog versions declare, and why each it could not; nil reads none.
+	ReadDeclarations func(ctx context.Context, unread []store.CatalogQuery) (map[string]string, error)
+	// Events receives GitHub webhook deliveries; nil, or one without a secret, refuses every one.
+	Events *EventReceiver
 }
 
 func healthy(w http.ResponseWriter, _ *http.Request) {
@@ -294,248 +167,26 @@ func healthy(w http.ResponseWriter, _ *http.Request) {
 func (s *Server) ProbeHandler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", healthy)
-	mux.HandleFunc("GET /metrics", reading(s.coverageMetrics))
+	mux.HandleFunc("GET /metrics", reading(s.serveMetrics))
 	return mux
 }
 
-// public reports whether a route serves nothing ABOM holds: the sign-in exchange that no session
-// can exist before, and the page saying how it went. Everything else needs one when sign-in is on,
-// the interface's own files included: drawn for nobody, it reads as an instance somebody is signed
-// in to, with every figure refused and shown as none.
-func public(pattern string) bool {
-	switch pattern {
-	case "GET /auth/{$}", "GET /auth/login", "GET /auth/callback", "POST /auth/logout":
-		return true
-	}
-	return false
-}
-
-// routes is the tree itself, before the middleware that wraps it. Separate so a test can ask what
-// is served without going through a request: the catalog names endpoints in another package, and
-// nothing else would notice one of them being withdrawn.
-func (s *Server) routes() *http.ServeMux {
-	mux := http.NewServeMux()
-	if s.metrics == nil {
-		s.metrics = newMetrics()
-	}
-
-	mux.HandleFunc("GET /api/summary", s.summary)
-	mux.HandleFunc("GET /api/instance", s.instance)
-	mux.HandleFunc("GET /api/remediation", reading(s.remediation,
-		"top", "offset", "sort", "desc", "view", "properties", "notProperties",
-		"advisorySeverity", "reached"))
-	mux.HandleFunc("GET /api/advisories", reading(s.advisories, "top", "properties", "notProperties"))
-	mux.HandleFunc("GET /api/exposure", reading(s.exposure, "by", "top", "properties", "notProperties"))
-	// The focus walk refuses the property terms rather than applying them: it is one node's
-	// neighborhood under a hop and node budget, no interface calls it, and "what this node reaches
-	// within my unit" is answered by /api/graph/full with properties and a focus drawn over it.
-	mux.HandleFunc("GET /api/graph", reading(s.graph,
-		"focus", "hops", "max", "direction", "granularity", "expand", "mode"))
-	mux.HandleFunc("GET /api/graph/full", s.fullGraph)
-	mux.HandleFunc("GET /api/graph/export", s.graphExport)
-	mux.HandleFunc("GET /api/graph/layout", s.graphLayout)
-	mux.HandleFunc("GET /api/graph/version", s.graphVersion)
-	mux.HandleFunc("GET /api/graph/delta", s.graphDelta)
-	mux.HandleFunc("GET /api/bom", s.bom)
-	mux.HandleFunc("GET /api/discovery/status", s.discoveryStatus)
-	mux.HandleFunc("POST /api/discovery/start", s.discoveryStart)
-	mux.HandleFunc("POST /api/discovery/pause", s.discoveryPause)
-	mux.HandleFunc("POST /api/discovery/resume-on-start", s.discoveryResumeOnStart)
-	mux.HandleFunc("POST /api/discovery/requeue/{tier}", s.discoveryRequeue)
-	mux.HandleFunc("POST /api/discovery/requeue-stale", s.discoveryRequeueStale)
-	mux.HandleFunc("POST /api/discovery/requeue-repository", s.discoveryRequeueRepository)
-	mux.HandleFunc("POST /api/discovery/resync", s.discoveryResync)
-	mux.HandleFunc("POST /api/discovery/retry-unavailable", s.discoveryRetryUnavailable)
-	mux.HandleFunc("POST /api/locks/verify", s.verifyLock)
-	mux.HandleFunc("GET /api/locks/verifications", s.lockVerifications)
-	mux.HandleFunc("GET /api/discovery/suites", s.tierSuites)
-	mux.HandleFunc("GET /api/discovery/objective", s.objective)
-	mux.HandleFunc("GET /api/checks", reading(s.checks, "offset", "top"))
-	mux.HandleFunc("GET /api/code-scanning/readings", reading(s.codeScanningReadings, "class", "summary"))
-	mux.HandleFunc("GET /api/code-scanning/writes", s.codeScanningWrites)
-	mux.HandleFunc("GET /api/code-scanning/previews", s.previews)
-	mux.HandleFunc("POST /api/code-scanning/previews", s.createPreview)
-	mux.HandleFunc("GET /api/code-scanning/previews/{id}", s.preview)
-	mux.HandleFunc("GET /api/code-scanning/previews/{id}/rows", reading(s.previewRows, "top", "offset"))
-	mux.HandleFunc("POST /api/code-scanning/previews/{id}/approve", s.approvePreview)
-	mux.HandleFunc("GET /api/code-scanning/batches", s.batches)
-	mux.HandleFunc("POST /api/code-scanning/batches", s.startBatch)
-	mux.HandleFunc("GET /api/code-scanning/batches/{id}", s.batch)
-	mux.HandleFunc("POST /api/code-scanning/batches/{id}/{action}", s.actOnBatch)
-	mux.HandleFunc("GET /api/code-scanning/ledger", reading(s.ledger, "repository", "batch", "top"))
-	mux.HandleFunc("GET /api/pools", reading(s.poolsReport))
-	mux.HandleFunc("PUT /api/pools", s.setPoolRate)
-	mux.HandleFunc("PUT /api/discovery/suites/{tier}", s.setTierSuites)
-	mux.HandleFunc("GET /api/nodes", reading(s.nodes, "q", "top", "properties", "notProperties"))
-	mux.HandleFunc("GET /api/node/{key...}", s.node)
-	mux.HandleFunc("GET /api/pinning", reading(s.pinning,
-		"scope", "parent", "q", "style", "flagged", "top", "properties", "notProperties"))
-	mux.HandleFunc("GET /api/pinning/totals", reading(s.pinningTotals,
-		"q", "style", "flagged", "properties", "notProperties"))
-	mux.HandleFunc("GET /api/accounts", s.accounts)
-	mux.HandleFunc("GET /api/owned-scope", s.ownedScope)
-	mux.HandleFunc("GET /api/owned-scope/decision", reading(s.ownedScopeDecision))
-	mux.HandleFunc("GET /api/properties", reading(s.properties, "property"))
-	mux.HandleFunc("GET /api/policies", s.policies)
-	mux.HandleFunc("PUT /api/policies", s.savePolicy)
-	mux.HandleFunc("POST /api/policies/{name}/simulate", s.simulatePolicy)
-	mux.HandleFunc("POST /api/policies/{name}/adopt", s.adoptPolicy)
-	mux.HandleFunc("POST /api/policies/{name}/waivers", s.grantWaiver)
-	mux.HandleFunc("GET /api/policy-waivers", s.policyWaivers)
-	mux.HandleFunc("GET /api/match", s.match)
-	mux.HandleFunc("GET /api/databases", s.databases)
-	mux.HandleFunc("GET /api/queries", s.queries)
-	mux.HandleFunc("POST /api/queries/stage", s.advanceQuery)
-	mux.HandleFunc("POST /api/queries/test", s.testQuery)
-	mux.HandleFunc("POST /api/queries/ast", s.printQueryAST)
-	mux.HandleFunc("GET /api/queries/asts", reading(s.queryASTs, "query"))
-	mux.HandleFunc("GET /api/queries/step", reading(s.queryStep, "query", "step"))
-	mux.HandleFunc("GET /api/audit/authz", reading(s.authzLog, "after", "limit"))
-	mux.HandleFunc("GET /api/queries/components", reading(s.queryComponentsList, "query"))
-	mux.HandleFunc("GET /api/queries/component", reading(s.queryComponent, "query", "path"))
-	mux.HandleFunc("GET /api/queries/bundle", reading(s.queryBundle, "query"))
-	mux.HandleFunc("POST /api/queries/export", reading(s.exportQuery, "query", "bundle"))
-	mux.HandleFunc("GET /api/query-requests", s.queryRequests)
-	mux.HandleFunc("POST /api/query-requests", s.saveQueryRequest)
-	mux.HandleFunc("PUT /api/query-requests/{id}", s.editQueryRequest)
-	mux.HandleFunc("DELETE /api/query-requests/{id}", s.deleteQueryRequest)
-	mux.HandleFunc("GET /api/authoring/readiness", reading(s.authoringReadiness, "fresh"))
-	mux.HandleFunc("PUT /api/authoring/tools/{tool}", s.setTool)
-	mux.HandleFunc("POST /api/query-requests/example", s.readRequestExample)
-	mux.HandleFunc("GET /api/query-requests/{id}/sessions", s.requestSessions)
-	mux.HandleFunc("POST /api/query-requests/{id}/sessions", s.startSession)
-	mux.HandleFunc("POST /api/query-requests/{id}/sessions/stop", s.stopSession)
-	mux.HandleFunc("GET /api/authoring-events", reading(s.auditEvents, auditTerms...))
-	mux.HandleFunc("GET /api/authoring-events/export", reading(s.auditExport, auditTerms...))
-	mux.HandleFunc("GET /api/authoring-sessions", reading(s.auditSessions, "request", "run"))
-	mux.HandleFunc("GET /api/authoring-sessions/{id}", reading(s.auditSession))
-	mux.HandleFunc("GET /api/authoring-sessions/{id}/events", reading(s.auditEvents, auditTerms...))
-	mux.HandleFunc("GET /api/authoring-sessions/{id}/reproduction", reading(s.auditReproduction, append(slices.Clone(auditTerms), "download")...))
-	mux.HandleFunc("GET /api/query-requests/{id}/asts", s.requestASTs)
-	mux.HandleFunc("GET /api/runs/{id}/drafts", s.runDrafts)
-	mux.HandleFunc("POST /api/runs/{id}/drafts", s.startDraft)
-	mux.HandleFunc("POST /api/runs/{id}/drafts/stop", s.stopDraft)
-	mux.HandleFunc("GET /api/authoring-asts/{id}", s.authoringAST)
-	mux.HandleFunc("GET /api/authoring-sessions/{id}/asts/{digest}", reading(s.authoringASTByDigest))
-	mux.HandleFunc("GET /api/runs", s.runs)
-	mux.HandleFunc("POST /api/runs", s.startRun)
-	mux.HandleFunc("GET /api/runs/suggestion", reading(s.runSuggestion, "query"))
-	mux.HandleFunc("GET /api/runs/{id}", s.run)
-	mux.HandleFunc("GET /api/runs/{id}/results", reading(s.runResults, "repository", "query"))
-	mux.HandleFunc("POST /api/runs/{id}/convert", s.convertHeld)
-	mux.HandleFunc("GET /api/runs/{id}/comparisons", s.comparisons)
-	mux.HandleFunc("POST /api/runs/{id}/comparisons", s.startComparison)
-	mux.HandleFunc("GET /api/comparisons/{id}", s.comparison)
-	mux.HandleFunc("GET /api/comparisons/{id}/results", reading(s.comparisonResults, "repository"))
-	mux.HandleFunc("GET /api/findings/{id}", s.findingTrace)
-	mux.HandleFunc("POST /api/runs/{id}/start", s.executeRun)
-	mux.HandleFunc("POST /api/runs/{id}/cancel", s.cancelRun)
-	mux.HandleFunc("GET /api/views", s.views)
-	mux.HandleFunc("GET /api/filters", s.filters)
-	mux.HandleFunc("GET /api/filters/counts", s.filterCounts)
-	mux.HandleFunc("GET /api/filters/{term}/values", s.filterValues)
-	mux.HandleFunc("PUT /api/views/{name}", s.saveView)
-	mux.HandleFunc("DELETE /api/views/{name}", s.deleteView)
-	mux.HandleFunc("PUT /api/owned-scope", s.setOwnedScope)
-	mux.HandleFunc("POST /api/owned-scope/preview", s.previewOwnedScope)
-	mux.HandleFunc("POST /api/owned-scope/enumerate", s.enumerate)
-	mux.HandleFunc("GET /api/prune", s.prune)
-	mux.HandleFunc("POST /api/prune/apply", s.pruneApply)
-	mux.HandleFunc("POST /api/prune/compact", s.pruneCompact)
-	mux.HandleFunc("POST /api/accounts/refresh", s.refreshAccounts)
-	mux.HandleFunc("POST /api/accounts/{owner}/repositories", s.accountRepositories)
-	mux.HandleFunc("POST /api/accounts/{owner}/properties", s.accountProperties)
-	mux.HandleFunc("GET /api/owner-candidates", s.ownerCandidates)
-	mux.HandleFunc("GET /api/frontier", reading(s.frontier, "status", "top"))
-	// Prometheus scrapes this path by convention, outside /api/, in its own text format.
-	mux.HandleFunc("GET /metrics", reading(s.coverageMetrics))
-	mux.HandleFunc("GET /api/findings", reading(s.findings, findingReviewParameters...))
-	mux.HandleFunc("GET /api/findings/{id}/review", reading(s.findingReview,
-		append(append([]string{}, findingReviewParameters...), "evaluation")...))
-	mux.HandleFunc("GET /api/actions", reading(s.actions,
-		"q", "top", "offset", "sort", "desc", "view",
-		"kinds", "origins", "minReach", "scope", "flags", "ref", "at",
-		"rules", "notRules", "tags", "notTags", "provider", "severity", "securitySeverity", "source",
-		"repositories", "mode",
-		"properties", "notProperties"))
-	mux.HandleFunc("GET /api/workflows", reading(s.workflows,
-		"q", "top", "offset", "sort", "desc", "view",
-		"scope", "flags", "properties", "notProperties"))
-	mux.HandleFunc("GET /api/jobs", reading(s.jobs,
-		"q", "top", "offset", "sort", "desc", "view",
-		"scope", "flags", "properties", "notProperties"))
-	mux.HandleFunc("GET /api/relationships", reading(s.relationships,
-		"q", "top", "offset", "sort", "desc", "view",
-		"scope", "boundary", "edgeKinds", "ref", "rules", "notRules", "mode",
-		"properties", "notProperties"))
-	mux.HandleFunc("GET /api/repositories",
-		reading(s.repositories, "q", "top", "offset", "sort", "desc", "view",
-			"scope", "flags", "properties", "notProperties", "codeScanning"))
-	mux.HandleFunc("GET /api/repositories/{owner}/{name}", s.repository)
-	mux.HandleFunc("POST /api/repositories/{owner}/{name}/snapshot/preview", s.snapshotPreview)
-	mux.HandleFunc("POST /api/repositories/{owner}/{name}/snapshot/submit", s.snapshotSubmit)
-	mux.HandleFunc("GET /api/submissions", s.submissions)
-	mux.HandleFunc("POST /api/submissions/renew", s.renew)
-	mux.HandleFunc("POST /api/events/github", s.receiveGitHubEvent)
-	mux.HandleFunc("GET /api/events/github", s.gitHubEventStatus)
-	mux.HandleFunc("GET /healthz", healthy)
-	mux.HandleFunc("GET /api/me", reading(s.me))
-
-	if s.Access != nil {
-		mux.HandleFunc("GET /auth/{$}", s.Access.Page)
-		mux.HandleFunc("GET /auth/login", s.Access.Login)
-		mux.HandleFunc("GET /auth/callback", s.Access.Callback)
-		mux.HandleFunc("POST /auth/logout", s.Access.Logout)
-	}
-
-	if s.UI != nil {
-		// Registered for every method rather than GET alone: a method-restricted catch-all
-		// cannot coexist with the /api/ pattern below, which ServeMux rejects outright.
-		mux.Handle("/", s.ui())
-	}
-	if s.Diagnostics {
-		s.diagnostics(mux)
-	}
-	// Anything under /api/ that no route claimed is absent, whatever the method. Without this a
-	// withdrawn route answers a PUT with 405, which says the resource is still there.
-	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
-		writeProblem(w, problemNotFound, "nothing answers "+r.Method+" "+r.URL.Path)
-	})
-	return mux
-}
-
-// diagnostics registers the surfaces an operator has to ask for by name.
-func (s *Server) diagnostics(mux *http.ServeMux) {
-	mux.HandleFunc("GET /api/metrics", func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, s.metrics.report(), nil)
-	})
-	// The whole /debug/pprof/ tree, not only the index: the profiles are separate handlers.
-	mux.HandleFunc("GET /debug/pprof/", pprof.Index)
-	mux.HandleFunc("GET /debug/pprof/cmdline", pprof.Cmdline)
-	mux.HandleFunc("GET /debug/pprof/profile", pprof.Profile)
-	mux.HandleFunc("GET /debug/pprof/symbol", pprof.Symbol)
-	mux.HandleFunc("GET /debug/pprof/trace", pprof.Trace)
-}
-
-// observe records every request and logs failures or visibly slow responses.
-func (s *Server) observe(next http.Handler) http.Handler {
+// observe times every request and logs failures or visibly slow responses.
+func (s *Server) observe(t routing, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// No handler here composes markup, so a browser that re-reads a body as markup can only
 		// be wrong. Set before the handler runs: a header added after WriteHeader never leaves,
 		// and the error path writes its status first.
 		w.Header().Set("X-Content-Type-Options", "nosniff")
-		rec := &recorder{ResponseWriter: w, status: http.StatusOK, marshalNanos: -1}
+		// Framed by another site, a click on a control here would be that site's.
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Content-Security-Policy", "frame-ancestors 'none'")
+		rec := &recorder{ResponseWriter: w, status: http.StatusOK}
 		start := time.Now()
 		next.ServeHTTP(rec, r)
 		took := time.Since(start)
-
-		marshalMillis := int64(-1)
-		if rec.marshalNanos >= 0 {
-			marshalMillis = rec.marshalNanos / int64(time.Millisecond)
-		}
-		// ServeMux sets Pattern on this request while matching, so the route is available here
-		// without parsing the URL — which is what keeps the key bounded as the corpus grows.
-		s.metrics.record(r.Pattern, rec.status, took.Milliseconds(), rec.written, marshalMillis)
+		// guardRequests names the pattern on this request, which keeps the class bounded as the corpus grows.
+		s.timeRequest(t.class(r.Pattern), rec.status, took)
 
 		if s.Log == nil {
 			return
@@ -557,16 +208,11 @@ func (s *Server) observe(next http.Handler) http.Handler {
 // slowRequest is the point past which a reader notices waiting.
 const slowRequest = 2 * time.Second
 
-// recorder keeps the status, the bytes written, the time spent encoding, and for a failure the
-// body that explains it.
+// recorder keeps the status, and for a failure the body that explains it.
 type recorder struct {
 	http.ResponseWriter
-	status  int
-	written int64
-	// marshalNanos stays negative until something encodes, so a handler that never marshaled is
-	// distinguishable from one that marshaled instantly.
-	marshalNanos int64
-	body         bytes.Buffer
+	status int
+	body   bytes.Buffer
 }
 
 func (r *recorder) WriteHeader(status int) {
@@ -585,9 +231,7 @@ func (r *recorder) Write(b []byte) (int, error) {
 	if r.status >= http.StatusBadRequest && r.body.Len() < 2048 {
 		r.body.Write(b)
 	}
-	n, err := r.ResponseWriter.Write(b)
-	r.written += int64(n)
-	return n, err
+	return r.ResponseWriter.Write(b)
 }
 
 // assetRoots hold real files. A miss under one of them is a broken build, not a client route.
@@ -814,9 +458,6 @@ func (s *Server) graphDelta(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	delta, err := s.Store.GraphDelta(int64(intParam(r, "since", 0)), opts)
-	if err == nil && s.metrics != nil {
-		s.metrics.recordDelta(delta.Reset)
-	}
 	writeJSON(w, delta, err)
 }
 
@@ -1105,15 +746,11 @@ func (s *Server) ownedScopeDecision(w http.ResponseWriter, _ *http.Request) {
 // setOwnedScope replaces the declaration. An empty list is a real instruction — it stops
 // discovery — so it is accepted rather than treated as a malformed body.
 func (s *Server) setOwnedScope(w http.ResponseWriter, r *http.Request) {
-	if !s.allowControl(w, r) {
-		return
-	}
 	var accounts []store.DeclaredAccount
-	if err := json.NewDecoder(r.Body).Decode(&accounts); err != nil {
-		writeError(w, http.StatusBadRequest, "the declared scope must be a list of accounts")
+	if !decodeBody(w, r, &accounts, "the declared scope must be a list of accounts") {
 		return
 	}
-	if err := ReadClaimedRoles(r.Context(), s.Store, accounts, s.roleReader()); err != nil {
+	if err := declare.ReadClaimedRoles(r.Context(), s.Store, accounts, s.ReadRepositoryRole); err != nil {
 		writeJSON(w, nil, err)
 		return
 	}
@@ -1186,8 +823,7 @@ type PreviewHold struct {
 // guarding a read would tell the next reader that it does.
 func (s *Server) previewOwnedScope(w http.ResponseWriter, r *http.Request) {
 	var candidate []store.DeclaredAccount
-	if err := json.NewDecoder(r.Body).Decode(&candidate); err != nil {
-		writeError(w, http.StatusBadRequest, "the declared scope must be a list of accounts")
+	if !decodeBody(w, r, &candidate, "the declared scope must be a list of accounts") {
 		return
 	}
 
@@ -1316,14 +952,7 @@ func (out *ScopePreview) countQueuedScope(now, next *graph.Closure, queued map[s
 // would let a moment without a network silently redraw every figure the split appears in, and
 // the operator would have no way to tell that from having genuinely lost access.
 func (s *Server) refreshAccounts(w http.ResponseWriter, r *http.Request) {
-	verify := s.Verify
-	if verify == nil {
-		verify = func(ctx context.Context) (ghauth.Identity, error) {
-			return ghauth.Verify(ctx, ghauth.Exec)
-		}
-	}
-
-	id, err := verify(r.Context())
+	id, err := s.Verify(r.Context())
 	if err != nil {
 		var p *ghauth.Problem
 		if !errors.As(err, &p) {
@@ -1337,113 +966,16 @@ func (s *Server) refreshAccounts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := s.Store.ReplaceAccounts(verification(id)); err != nil {
+	if err := s.Store.ReplaceAccounts(declare.Verification(id)); err != nil {
 		writeJSON(w, nil, err)
 		return
 	}
-	if err := ReadDeclaredRoles(r.Context(), s.Store, s.roleReader()); err != nil {
+	if err := declare.ReadDeclaredRoles(r.Context(), s.Store, s.ReadRepositoryRole); err != nil {
 		writeJSON(w, nil, err)
 		return
 	}
 	stored, err := s.Store.Accounts()
 	writeJSON(w, s.view(stored, nil), err)
-}
-
-// roleReader reads the verified login's role on a repository: ReadRepositoryRole, or gh.
-func (s *Server) roleReader() func(ctx context.Context, owner, repo, login string) (string, error) {
-	if s.ReadRepositoryRole != nil {
-		return s.ReadRepositoryRole
-	}
-	return func(ctx context.Context, owner, repo, login string) (string, error) {
-		return ghauth.ReadRepositoryRole(ctx, ghauth.Exec, owner, repo, login)
-	}
-}
-
-// ReadDeclaredRoles reads the verified login's role on each repository declared in an organization
-// it may not declare whole, and records every answer, a failed read as unread rather than as no role.
-func ReadDeclaredRoles(ctx context.Context, s store.Backend,
-	read func(ctx context.Context, owner, repo, login string) (string, error)) error {
-	verified, err := s.Accounts()
-	if err != nil || verified.Login == "" {
-		return err
-	}
-	declared, err := s.OwnedScope()
-	if err != nil {
-		return err
-	}
-	return s.RecordRepositoryRoles(verified.Login, time.Now(), readIncludeRoles(ctx, verified, declared, nil, read))
-}
-
-// ReadClaimedRoles reads the verified login's role on each repository a declaration newly includes in
-// an organization it may not declare whole, and adds the answers before the declaration is written,
-// so the store judges a member's include on what GitHub says, as the picker does before offering it.
-func ReadClaimedRoles(ctx context.Context, s store.Backend, accounts []store.DeclaredAccount,
-	read func(ctx context.Context, owner, repo, login string) (string, error)) error {
-	verified, err := s.Accounts()
-	if err != nil || verified.Login == "" {
-		return err
-	}
-	declared, err := s.OwnedScope()
-	if err != nil {
-		return err
-	}
-	already := map[string]bool{}
-	for _, a := range declared {
-		for _, repo := range a.Includes {
-			already[strings.ToLower(a.Owner+"/"+repo)] = true
-		}
-	}
-	roles := readIncludeRoles(ctx, verified, accounts, already, read)
-	if len(roles) == 0 {
-		return nil
-	}
-	return s.AddRepositoryRoles(verified.Login, time.Now(), roles)
-}
-
-// readIncludeRoles reads the role on each include of an account verified may only include from,
-// skipping what skip names by lowercased owner/repo; a failed read is kept as unread.
-func readIncludeRoles(ctx context.Context, verified store.Verification, accounts []store.DeclaredAccount,
-	skip map[string]bool, read func(ctx context.Context, owner, repo, login string) (string, error)) []store.RepositoryRole {
-	includable := map[string]bool{}
-	for _, a := range verified.Accounts {
-		includable[strings.ToLower(a.Owner)] = a.CanInclude()
-	}
-	roles := []store.RepositoryRole{}
-	for _, a := range accounts {
-		if !a.IncludesOnly || !includable[strings.ToLower(a.Owner)] {
-			continue
-		}
-		for _, repo := range a.Includes {
-			if skip[strings.ToLower(a.Owner+"/"+repo)] {
-				continue
-			}
-			role, err := read(ctx, a.Owner, repo, verified.Login)
-			r := store.RepositoryRole{Owner: a.Owner, Repo: repo, Role: role}
-			if err != nil {
-				r.Role, r.Unread = "", err.Error()
-			}
-			roles = append(roles, r)
-		}
-	}
-	return roles
-}
-
-// verification maps what gh established onto what the store records. The two types are kept
-// apart so the store never depends on how the identity was obtained.
-func verification(id ghauth.Identity) store.Verification {
-	v := store.Verification{
-		Login: id.Login, Host: id.Host, VerifiedAt: id.VerifiedAt, Scopes: id.Scopes,
-	}
-	for _, a := range id.Accounts {
-		v.Accounts = append(v.Accounts, StoreAccount(a))
-	}
-	return v
-}
-
-// StoreAccount is what one verified account establishes, as the store records it.
-func StoreAccount(a ghauth.Account) store.Account {
-	return store.Account{Owner: a.Owner, Kind: a.Kind, Role: a.Role,
-		SecurityManager: a.SecurityManager, SecurityManagerReason: a.SecurityManagerReason}
 }
 
 func (s *Server) ownerCandidates(w http.ResponseWriter, r *http.Request) {
@@ -1506,15 +1038,8 @@ func misdirected(name string) string {
 }
 
 func (s *Server) frontier(w http.ResponseWriter, r *http.Request) {
-	items, err := s.Store.FrontierSnapshot(
-		r.URL.Query().Get("status"), intParam(r, "top", 500))
-	stuckAfter := s.queue().StuckAfterAttempts()
-	for i, it := range items {
-		items[i].Stuck = it.Status == store.StatusPending && it.AwaitingCodeScanning == "" && it.Attempts >= stuckAfter
-		if it.Status == store.StatusUnavailable {
-			items[i].Cause = expand.Cause(it.Reason)
-		}
-	}
+	items, err := s.Store.FrontierSnapshot(r.URL.Query().Get("status"), intParam(r, "top", 500),
+		s.queue().StuckAfterAttempts(), expand.Cause)
 	writeJSON(w, items, err)
 }
 
@@ -1729,6 +1254,27 @@ func (s *Server) repository(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, detail, nil)
 }
 
+// decodeBody reads a request's JSON body into v, answering what the body should have been when it
+// cannot.
+func decodeBody(w http.ResponseWriter, r *http.Request, v any, want string) bool {
+	if err := json.NewDecoder(r.Body).Decode(v); err != nil {
+		writeError(w, http.StatusBadRequest, want)
+		return false
+	}
+	return true
+}
+
+// pathID reads the {id} a route names, refusing anything but a whole number above zero, which is
+// what every row ABOM numbers is named by.
+func pathID(w http.ResponseWriter, r *http.Request, what string) (int64, bool) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		writeError(w, http.StatusBadRequest, what+" is named by a whole number, not "+strconv.Quote(r.PathValue("id")))
+		return 0, false
+	}
+	return id, true
+}
+
 func intParam(r *http.Request, name string, fallback int) int {
 	raw := r.URL.Query().Get(name)
 	if raw == "" {
@@ -1750,11 +1296,7 @@ func writeJSON(w http.ResponseWriter, payload any, err error) {
 		writeProblem(w, problemInternal, internalDetail(err))
 		return
 	}
-	started := time.Now()
 	body, err := json.Marshal(payload)
-	if rec, ok := w.(*recorder); ok {
-		rec.marshalNanos = time.Since(started).Nanoseconds()
-	}
 	if err != nil {
 		writeProblem(w, problemInternal, fmt.Sprintf("encoding the answer: %v", err))
 		return

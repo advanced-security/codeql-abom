@@ -135,9 +135,7 @@ test.describe('geometry', () => {
         });
     }
 
-    // White on the dark bar and black on the light one, square, and with nothing layered on it,
-    // under the pointer as much as at rest. The link's hover used to fade it to 85%, which turns
-    // the mark into a grey the guidelines do not offer and is an effect they rule out.
+    // Drawn plainly at rest and under the pointer: a faded mark is a grey the brand guidelines rule out.
     for (const scheme of ['dark', 'light']) {
         test(`the Invertocat is drawn plainly in ${scheme}, at rest and under the pointer`, on('/inventory'), async ({
             page,

@@ -20,9 +20,13 @@ CREATE TABLE IF NOT EXISTS abom_authz_log (
     chain          TEXT NOT NULL UNIQUE,
     envelope       TEXT NOT NULL,
     recorded_at    TEXT NOT NULL
-);`
+);
+-- Every ownership read asks the log for a declaration's decision by digest.
+CREATE INDEX IF NOT EXISTS idx_authz_log_digest ON abom_authz_log (digest);`
 
-const authzLogIndexDDL = `CREATE INDEX IF NOT EXISTS idx_authz_log_digest ON abom_authz_log (digest)`
+// authzHead is the log's newest entry. Asked as ORDER BY seq DESC, PostgreSQL orders nulls as SQLite
+// does, which no index on the key serves, and sorted the whole log for every decision.
+const authzHead = `seq = (SELECT MAX(seq) FROM abom_authz_log)`
 
 // authzDecisionDDL indexes what each logged decision says it decided, so SQL can honor only an allow
 // of the operation it gates. Read from the envelope unverified: it narrows what SQL honors, and the
@@ -69,7 +73,7 @@ func (s *Store) AppendAssertion(predicateType, digest string, envelope []byte, a
 	}
 	defer func() { _ = tx.Rollback() }()
 	prev, seq := authz.Genesis, int64(0)
-	err = tx.QueryRow(`SELECT seq, chain FROM abom_authz_log ORDER BY seq DESC LIMIT 1`).Scan(&seq, &prev)
+	err = tx.QueryRow(`SELECT seq, chain FROM abom_authz_log WHERE `+authzHead).Scan(&seq, &prev)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return authz.Entry{}, fmt.Errorf("reading the authorization log's head: %w", err)
 	}
@@ -100,30 +104,6 @@ func indexDecision(tx *transaction, e authz.Entry) error {
 	return nil
 }
 
-// indexLoggedDecisions indexes decisions logged before the index existed, so a database from before
-// it keeps honoring what it decided.
-func (s *Store) indexLoggedDecisions() error {
-	entries, err := queryAll(s, "reading decisions not yet indexed",
-		func(r *sql.Rows) (authz.Entry, error) { return scanAuthzEntry(r) },
-		`SELECT `+authzEntryColumns+` FROM abom_authz_log l
-		  WHERE l.predicate_type = ? AND NOT EXISTS (SELECT 1 FROM abom_authz_decision d WHERE d.digest = l.digest)
-		  ORDER BY l.seq`, authz.PredicateDecision)
-	if err != nil || len(entries) == 0 {
-		return err
-	}
-	tx, err := s.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-	for _, e := range entries {
-		if err := indexDecision(tx, e); err != nil {
-			return err
-		}
-	}
-	return tx.Commit()
-}
-
 // Assertions reads the log after a sequence number, oldest first; a limit of zero reads all of it.
 func (s *Store) Assertions(after int64, limit int) ([]authz.Entry, error) {
 	query := `SELECT ` + authzEntryColumns + ` FROM abom_authz_log WHERE seq > ? ORDER BY seq`
@@ -139,7 +119,7 @@ func (s *Store) Assertions(after int64, limit int) ([]authz.Entry, error) {
 
 // Head is the newest entry of the log, and false when it is empty.
 func (s *Store) Head() (authz.Entry, bool, error) {
-	e, err := scanAuthzEntry(s.db.QueryRow(`SELECT ` + authzEntryColumns + ` FROM abom_authz_log ORDER BY seq DESC LIMIT 1`))
+	e, err := scanAuthzEntry(s.db.QueryRow(`SELECT ` + authzEntryColumns + ` FROM abom_authz_log WHERE ` + authzHead))
 	if errors.Is(err, sql.ErrNoRows) {
 		return authz.Entry{}, false, nil
 	}

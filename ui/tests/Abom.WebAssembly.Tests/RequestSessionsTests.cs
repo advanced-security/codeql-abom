@@ -9,9 +9,6 @@ namespace Abom.WebAssembly.Tests;
 /// </summary>
 public class RequestSessionsTests : AbomTestContext
 {
-    private const string SignedIn = """{"authenticated":true,"login":"operator","accounts":[]}""";
-    private const string SignedOut = """{"authenticated":false,"login":"","accounts":[]}""";
-
     private static readonly Models.QueryRequest Request = new()
     {
         RowId = 7, Description = "report checkout pinned to a tag", Compliant = "c", NonCompliant = "n",
@@ -63,11 +60,10 @@ public class RequestSessionsTests : AbomTestContext
         """;
 
     private IRenderedComponent<Shared.RequestSessions> Render(string sessions, string trees = NoTrees,
-        string identity = SignedIn, Models.AuthoringReadiness? readiness = null)
+        Models.AuthoringReadiness? readiness = null)
     {
         Answer("api/query-requests/7/sessions", sessions);
         Answer("api/query-requests/7/asts", trees);
-        Answer("api/accounts", identity);
         var cut = Render<Shared.RequestSessions>(p => p
             .Add(c => c.Request, Request)
             .Add(c => c.Readiness, readiness));
@@ -91,13 +87,21 @@ public class RequestSessionsTests : AbomTestContext
         Assert.DoesNotContain("accepted", empty);
     }
 
-    /// <summary>A session records who started it, so nobody signed out can start one.</summary>
+    // A session records who started it; with sign-in off and no identity, the server refuses and the page says where to fix it.
     [Fact]
-    public void NobodySignedOutCanStartASession()
+    public void ASessionTheServerCannotAttributeIsRefusedWithWhereToSayWhoYouAre()
     {
-        var cut = Render(NoSessions, identity: SignedOut);
+        RespondWrite("api/query-requests/7/sessions", System.Net.HttpStatusCode.Forbidden,
+            """{"status":403,"code":"identity-required","detail":"ABOM does not know who you are, so it cannot record who started this."}""");
+        var cut = Render(NoSessions);
+        cut.WaitForAssertion(() => Assert.False(cut.Find("[data-abom-session-start]").HasAttribute("disabled")));
 
-        cut.WaitForAssertion(() => Assert.True(cut.Find("[data-abom-session-start]").HasAttribute("disabled")));
+        cut.Find("[data-abom-session-start]").Click();
+
+        var refusal = cut.WaitForElement("[data-abom-session-refusal]");
+        Assert.Equal("identity-required", refusal.GetAttribute("data-abom-alert"));
+        Assert.Contains("cannot record who started this", refusal.TextContent);
+        Assert.Equal("/settings?tab=accounts", refusal.QuerySelector("[data-abom-alert-next]")?.GetAttribute("href"));
     }
 
     /// <summary>
@@ -137,7 +141,7 @@ public class RequestSessionsTests : AbomTestContext
     }
 
     [Fact]
-    public void StartingASessionAsksTheServerAsWhoeverIsSignedIn()
+    public void StartingASessionLeavesWhoStartedItToTheServer()
     {
         var cut = Render(NoSessions);
         cut.WaitForAssertion(() => Assert.False(cut.Find("[data-abom-session-start]").HasAttribute("disabled")));
@@ -146,7 +150,7 @@ public class RequestSessionsTests : AbomTestContext
 
         cut.WaitForAssertion(() => Assert.Contains(Sent, r => r.Method == "POST"
             && r.Url.EndsWith("api/query-requests/7/sessions", StringComparison.Ordinal)
-            && r.Body.Contains("\"by\":\"operator\"", StringComparison.Ordinal)));
+            && !r.Body.Contains("\"by\"", StringComparison.Ordinal)));
     }
 
     /// <summary>

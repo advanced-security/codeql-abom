@@ -1,147 +1,167 @@
 using System.Net;
+using System.Reflection;
 using System.Text.Json;
 using Abom.WebAssembly.Models;
 using Abom.WebAssembly.Services;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace Abom.WebAssembly.Tests;
 
-public sealed class ApiControlTests
+/// <summary>Every AbomApi call, found by reflection and sent through Program.cs's handlers, goes through one pipeline.</summary>
+public sealed class ApiControlTests : AbomTestContext
 {
-    [Theory]
-    [InlineData("test", "POST", "/api/queries/test", "this test run")]
-    [InlineData("cancel", "POST", "/api/runs/7/cancel", "to stop this run")]
-    [InlineData("pool", "PUT", "/api/pools", "it")]
-    [InlineData("scanning", "POST", "/api/code-scanning/previews", "it")]
-    public async Task GuardedRequestsKeepTheirMethodBodyAndRefusal(
-        string action, string method, string path, string refused)
+    private AbomApi Api => Services.GetRequiredService<AbomApi>();
+
+    private static IEnumerable<MethodInfo> Calls => ApiCalls.All;
+
+    private static Task<object?> Call(AbomApi api, MethodInfo method) => ApiCalls.Call(api, method);
+
+    private static (object? Answer, ApiProblem? Problem) Outcome(object? result) =>
+        result?.GetType() is { IsGenericType: true } t && t.GetGenericTypeDefinition() == typeof(ApiResult<>)
+            ? (t.GetProperty(nameof(ApiResult<object>.Answer))!.GetValue(result),
+               (ApiProblem?)t.GetProperty(nameof(ApiResult<object>.Problem))!.GetValue(result))
+            : (result, null);
+
+    private static bool IsResult(MethodInfo m) =>
+        m.ReturnType.GetGenericArguments() is [{ IsGenericType: true } r] && r.GetGenericTypeDefinition() == typeof(ApiResult<>);
+
+    // The header is what keeps a cross-site form from controlling ABOM; a read carrying it would hide a write that lacks it.
+    [Fact]
+    public async Task EveryCallThatChangesSomethingCarriesTheControlHeaderAndNoReadDoes()
     {
-        using var handler = new Handler(async request =>
+        foreach (var method in Calls)
         {
-            Assert.Equal(method, request.Method.Method);
-            Assert.Equal(path, request.RequestUri!.AbsolutePath);
-            Assert.Equal("1", Assert.Single(request.Headers.GetValues("X-Abom-Control")));
-            if (action == "test")
+            await Call(Api, method);
+        }
+
+        Assert.Contains(Sent, r => r.Method == "PUT");
+        Assert.Contains(Sent, r => r.Method == "DELETE");
+        Assert.All(Sent, r => Assert.True(r.Control == (r.Method != "GET"), $"{r.Method} {r.Url}"));
+    }
+
+    // The server attributes every action to the identity it verified, so nothing the interface sends names one.
+    [Fact]
+    public async Task NoCallNamesWhoIsActing()
+    {
+        foreach (var method in Calls)
+        {
+            await Call(Api, method);
+        }
+
+        Assert.All(Sent.Where(r => r.Body.Length > 0), r =>
+        {
+            using var body = JsonDocument.Parse(r.Body);
+            if (body.RootElement.ValueKind != JsonValueKind.Object) return;
+            Assert.DoesNotContain(body.RootElement.EnumerateObject(), p => p.Name is "by" or "grantedBy"
+                || p.Name == "requestedBy" && p.Value.GetString() is { Length: > 0 });
+        });
+    }
+
+    [Fact]
+    public async Task ARefusalNeverBecomesAnAnswer()
+    {
+        Refuse("api/", HttpStatusCode.Forbidden, "held");
+        Refuse("auth/", HttpStatusCode.Forbidden, "held");
+
+        foreach (var method in Calls.Where(m => m.Name != nameof(AbomApi.GetFindingsSuggestionAsync)))
+        {
+            var (answer, problem) = Outcome(await Call(Api, method));
+            Assert.True(answer is null, $"{method.Name} answered a refusal");
+            if (IsResult(method))
             {
-                using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(TestContext.Current.CancellationToken));
-                Assert.Equal("acme/test", body.RootElement.GetProperty("queryId").GetString());
-                Assert.Equal("v1", body.RootElement.GetProperty("queryVersion").GetString());
+                Assert.Equal(("refused", "held", 403), (problem?.Code, problem?.Detail, problem?.Status));
             }
-            if (action == "cancel") Assert.Null(request.Content);
-            if (action == "scanning") Assert.Equal("{}", await request.Content!.ReadAsStringAsync(TestContext.Current.CancellationToken));
-            return Response(HttpStatusCode.Conflict, "{\"status\":409,\"code\":\"conflict\",\"detail\":null}");
-        });
-        using var http = new HttpClient(handler) { BaseAddress = new Uri("http://localhost/") };
-        var api = new AbomApi(http);
-        Assert.Equal($"the server refused {refused} (409)", await Call(api, action));
-        Assert.Null(api.LastError);
+            Assert.EndsWith(": held", Api.LastError);
+        }
     }
 
-    // The reader is told ABOM did not answer, in words; the address it asked stays in LastError.
-    [Theory]
-    [InlineData("test", "api/queries/test")]
-    [InlineData("cancel", "api/runs/7/cancel")]
-    [InlineData("pool", "api/pools")]
-    [InlineData("scanning", "api/code-scanning/previews")]
-    public async Task ATransportFailureSaysABOMCouldNotBeReached(string action, string path)
+    [Fact]
+    public async Task AnUnansweredCallSaysABOMCouldNotBeReachedAndKeepsTheAddress()
     {
-        using var handler = new Handler(_ => throw new HttpRequestException("offline"));
-        using var http = new HttpClient(handler) { BaseAddress = new Uri("http://localhost/") };
-        var api = new AbomApi(http);
-        Assert.Equal("ABOM could not be reached: offline", await Call(api, action));
-        Assert.Equal($"{path}: offline", api.LastError);
-    }
+        TimeOut("api/");
+        TimeOut("auth/");
 
-    [Theory]
-    [InlineData("start", "/api/discovery/start", "POST")]
-    [InlineData("pause", "/api/discovery/pause", "POST")]
-    [InlineData("resume", "/api/discovery/resume-on-start", "POST")]
-    [InlineData("suites", "/api/discovery/suites/owned", "PUT")]
-    [InlineData("requeue", "/api/discovery/requeue/owned", "POST")]
-    [InlineData("retry", "/api/discovery/retry-unavailable", "POST")]
-    [InlineData("prune", "/api/prune/apply", "POST")]
-    [InlineData("compact", "/api/prune/compact", "POST")]
-    [InlineData("enumerate", "/api/owned-scope/enumerate", "POST")]
-    [InlineData("refresh", "/api/accounts/refresh", "POST")]
-    public async Task ThrowingControlsNeverTurnARefusalIntoSuccess(string action, string path, string method)
-    {
-        using var handler = new Handler(request =>
+        foreach (var method in Calls.Where(m => m.Name != nameof(AbomApi.GetFindingsSuggestionAsync)))
         {
-            Assert.Equal(path, request.RequestUri!.AbsolutePath);
-            Assert.Equal(method, request.Method.Method);
-            Assert.Equal("1", Assert.Single(request.Headers.GetValues("X-Abom-Control")));
-            return Task.FromResult(Response(HttpStatusCode.Forbidden, "{\"status\":403,\"code\":\"forbidden\",\"detail\":\"held\"}"));
-        });
-        using var http = new HttpClient(handler) { BaseAddress = new Uri("http://localhost/") };
-        var api = new AbomApi(http);
+            var (answer, problem) = Outcome(await Call(Api, method));
+            Assert.Null(answer);
+            if (IsResult(method))
+            {
+                Assert.Equal((ApiProblem.UnreachableCode, "ABOM could not be reached"), (problem?.Code, problem?.Title));
+            }
+            Assert.Equal(Sent[^1].Url.Replace("http://localhost/", ""), Api.LastError?.Split(": ")[0]);
+        }
+    }
+
+    // A refusal whose body is not the server's problem still says it was refused, and with what status.
+    [Fact]
+    public async Task ARefusalWithoutAProblemBodyStillCarriesItsStatus()
+    {
+        RespondWrite("api/queries/test", HttpStatusCode.Conflict, "{\"status\":409,\"code\":\"conflict\",\"detail\":null}");
+
+        var (answer, problem) = await Api.TestQueryAsync("acme/test", "v1", TestContext.Current.CancellationToken);
+
+        Assert.Null(answer);
+        Assert.Equal(409, problem?.Status);
+        Assert.Contains("409", problem?.Detail);
+    }
+
+    [Theory]
+    [InlineData("test", "POST", "api/queries/test", """{"queryId":"acme/test","queryVersion":"v1"}""")]
+    [InlineData("cancel", "POST", "api/runs/7/cancel", "")]
+    [InlineData("pool", "PUT", "api/pools", """{"pool":"git","unit":"requests","perHour":42,"burst":2}""")]
+    [InlineData("scanning", "POST", "api/code-scanning/previews", "{}")]
+    [InlineData("edit-request", "PUT", "api/query-requests/7", null)]
+    [InlineData("forget", "DELETE", "api/views/mine", "")]
+    public async Task AControlKeepsItsMethodPathAndBody(string action, string method, string path, string? body)
+    {
         var ct = TestContext.Current.CancellationToken;
-        var refusal = await Assert.ThrowsAsync<ApiRefusal>(() => action switch
+        object? answered = action switch
         {
-            "start" => api.SetDiscoveryAsync(true, ct),
-            "pause" => api.SetDiscoveryAsync(false, ct),
-            "resume" => api.SetResumeOnStartAsync(true, ct),
-            "suites" => api.SetTierSuitesAsync("owned", ["suite"], ct),
-            "requeue" => api.RequeueTierAsync("owned", ct),
-            "retry" => api.RetryUnavailableAsync(ct),
-            "prune" => api.ApplyPruneAsync("P1", false, ct),
-            "compact" => api.CompactPruneAsync(ct),
-            "enumerate" => api.EnumerateOwnedScopeAsync(ct),
-            "refresh" => api.RefreshAccountsAsync(ct),
-            _ => throw new InvalidOperationException(action),
-        });
-        Assert.Equal(("forbidden", "held"), (refusal.Problem.Code, refusal.Message));
-    }
-
-    private static async Task<string?> Call(AbomApi api, string action) => action switch
-    {
-        "test" => (await api.TestQueryAsync("acme/test", "v1", TestContext.Current.CancellationToken)).Refusal,
-        "cancel" => (await api.CancelAnalysisRunAsync(7, TestContext.Current.CancellationToken)).Refusal,
-        "pool" => (await api.SetPoolRateAsync("git", "requests", 42, 2, TestContext.Current.CancellationToken)).Refusal,
-        "scanning" => (await api.SendCodeScanningAsync<SetupPreview>("api/code-scanning/previews", null, TestContext.Current.CancellationToken)).Refusal,
-        _ => throw new InvalidOperationException(action),
-    };
-
-    [Theory]
-    [InlineData("run", "api/runs", "POST", true)]
-    [InlineData("execute", "api/runs/7/start", "POST", true)]
-    [InlineData("advance", "api/queries/stage", "POST", true)]
-    [InlineData("request", "api/query-requests", "POST", true)]
-    [InlineData("edit-request", "api/query-requests/7", "PUT", true)]
-    [InlineData("databases", "api/databases?scope=owned", "GET", false)]
-    [InlineData("page", "api/actions?top=1&offset=0", "GET", false)]
-    public async Task RefusableRequestsCarryTheirGuardWithoutLosingTransportErrors(
-        string action, string path, string method, bool guarded)
-    {
-        using var handler = new Handler(request =>
-        {
-            Assert.Equal(guarded, request.Headers.Contains("X-Abom-Control"));
-            Assert.Equal(method, request.Method.Method);
-            throw new HttpRequestException("offline");
-        });
-        using var http = new HttpClient(handler) { BaseAddress = new Uri("http://localhost/") };
-        var api = new AbomApi(http);
-        var ct = TestContext.Current.CancellationToken;
-        string? refusal = action switch
-        {
-            "run" => (await api.StartAnalysisRunAsync("scope=owned", [], "operator", false, ct)).Refusal,
-            "execute" => (await api.ExecuteAnalysisRunAsync(7, ct)).Refusal,
-            "advance" => (await api.AdvanceQueryStageAsync("acme/test", "v1", "test", "operator", ct)).Refusal,
-            "request" => (await api.SaveQueryRequestAsync(new QueryRequest(), ct)).Refusal,
-            "edit-request" => (await api.SaveQueryRequestAsync(new QueryRequest { RowId = 7 }, ct)).Refusal,
-            "databases" => (await api.GetDatabasesAsync("scope=owned", ct)).Refusal,
-            "page" => (await api.GetPageAsync<object>("api/actions", "", 1, 0, null, false, ct)).Refusal,
+            "test" => await Api.TestQueryAsync("acme/test", "v1", ct),
+            "cancel" => await Api.CancelAnalysisRunAsync(7, ct),
+            "pool" => await Api.SetPoolRateAsync("git", "requests", 42, 2, ct),
+            "scanning" => await Api.SendCodeScanningAsync<SetupPreview>("api/code-scanning/previews", null, ct),
+            "edit-request" => await Api.SaveQueryRequestAsync(new QueryRequest { RowId = 7 }, ct),
+            "forget" => await Api.ForgetViewAsync("mine", ct),
             _ => throw new InvalidOperationException(action),
         };
-        Assert.Null(refusal);
-        Assert.Equal($"{path}: offline", api.LastError);
+
+        Assert.NotNull(answered);
+        var sent = Assert.Single(Sent);
+        Assert.Equal((method, "http://localhost/" + path, true), (sent.Method, sent.Url, sent.Control));
+        if (body is not null) Assert.Equal(body, sent.Body);
     }
+}
 
-    private static HttpResponseMessage Response(HttpStatusCode status, string body) =>
-        new(status) { Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json") };
+/// <summary>Every public call AbomApi makes, invoked with stand-in arguments, so a call added later is covered without being listed.</summary>
+internal static class ApiCalls
+{
+    public static IEnumerable<MethodInfo> All => typeof(AbomApi)
+        .GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
+        .Where(m => typeof(Task).IsAssignableFrom(m.ReturnType));
 
-    private sealed class Handler(Func<HttpRequestMessage, Task<HttpResponseMessage>> send) : HttpMessageHandler
+    public static async Task<object?> Call(AbomApi api, MethodInfo method)
     {
-        protected override Task<HttpResponseMessage> SendAsync(
-            HttpRequestMessage request, CancellationToken cancellationToken) => send(request);
+        var call = method.IsGenericMethodDefinition ? method.MakeGenericMethod(typeof(object)) : method;
+        var task = (Task)call.Invoke(api, [.. call.GetParameters().Select(p => StandIn(p.ParameterType))])!;
+        await task;
+        return task.GetType().GetProperty(nameof(Task<int>.Result))?.GetValue(task);
     }
+
+    private static object? StandIn(Type type) => type switch
+    {
+        _ when type == typeof(string) => "api/x",
+        _ when type == typeof(int) => 7,
+        _ when type == typeof(long) => 7L,
+        _ when type == typeof(bool) => false,
+        _ when type == typeof(object) => new { },
+        _ when type == typeof(CancellationToken) => TestContext.Current.CancellationToken,
+        _ when Nullable.GetUnderlyingType(type) is { } inner => StandIn(inner),
+        _ when type.IsGenericType && type.GetGenericTypeDefinition() is var shape
+            && (shape == typeof(IReadOnlyList<>) || shape == typeof(IEnumerable<>)) =>
+            Array.CreateInstance(type.GetGenericArguments()[0], 0),
+        _ => Activator.CreateInstance(type),
+    };
 }

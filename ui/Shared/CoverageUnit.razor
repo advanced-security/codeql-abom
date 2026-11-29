@@ -1,0 +1,457 @@
+@using Abom.WebAssembly.Models
+@using Abom.WebAssembly.Services
+@inject AbomApi Api
+@inject DeclarationService Declaration
+@inject ThemeService Theme
+
+@* What the crawl has reached and what it has not, in the queue's own columns, with resync on what you choose. *@
+<div class="d-flex align-center flex-wrap gap-2 mb-3">
+    <TabStrip Tabs="States" Selected="@_state" Chosen="ChooseState" KeyAttribute="data-abom-coverage-state" Class="mb-0" />
+    <MudSpacer />
+    <Guarded Operation="abom/discovery-control" Context="denied"
+             Tip="Put the chosen rows back ahead of the ranking, read the owned repositories among them again, and list the chosen accounts again in full.">
+        <MudButton Size="Size.Small" DropShadow="false" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Refresh"
+                   Disabled="@(_resyncing || PickedCount == 0 || denied is not null)" OnClick="Resync"
+                   data-abom-coverage-resync>Resync @(PickedCount > 0 ? $"{PickedCount:N0} chosen" : "chosen")</MudButton>
+    </Guarded>
+    @if (PickedCount > 0)
+    {
+        <MudButton Size="Size.Small" Variant="Variant.Text" OnClick="ClearPicks"
+                   title="Choose nothing: no row and no account."
+                   data-abom-coverage-clear>Clear</MudButton>
+    }
+</div>
+
+@* An account discovery could not list holds no rows, so the grid alone says nothing about it. *@
+@if (_accounts is null)
+{
+    <MudText Typo="Typo.caption" Class="mud-text-secondary d-block mb-2" data-abom-coverage-accounts-unread>
+        The declared accounts could not be read, so whether discovery listed them is not shown.
+    </MudText>
+}
+else if (UnlistedAccounts.Any())
+{
+    <div class="mb-3" data-abom-coverage-accounts>
+        <MudText Typo="Typo.subtitle2" Class="mb-1">Declared accounts discovery has not acted on</MudText>
+        <MudSimpleTable Dense="true" Hover="true" Elevation="0" Outlined="true" Class="abom-coverage-accounts">
+            <thead>
+                <tr>
+                    <th></th>
+                    <th><HeaderTip Tip="The declared account discovery has not listed in full.">Account</HeaderTip></th>
+                    <th><HeaderTip Tip="Why discovery has not listed it: never tried, refused by GitHub, or rooting nothing.">Why</HeaderTip></th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var account in UnlistedAccounts)
+                {
+                    <tr data-abom-coverage-account="@account.Owner">
+                        <td>
+                            <MudCheckBox T="bool" Size="Size.Small" Dense="true"
+                                         Value="@_pickedAccounts.Contains(account.Owner)"
+                                         ValueChanged="@(v => PickAccount(account.Owner, v))"
+                                         aria-label="@($"Choose {account.Owner} to list again")"
+                                         title="Choose this account to list again in full when you resync."
+                                         data-abom-coverage-account-pick="@account.Owner" />
+                        </td>
+                        <td class="abom-path">@account.Owner</td>
+                        <td class="mud-text-secondary">@ListingWords(account)</td>
+                    </tr>
+                }
+            </tbody>
+        </MudSimpleTable>
+    </div>
+}
+
+@if (_resyncNote is { } note)
+{
+    <MudAlert Severity="Severity.Success" Dense="true" Class="mb-2" data-abom-coverage-resync-note>@note</MudAlert>
+}
+@if (_resyncRefused is not null)
+{
+    <div data-abom-coverage-resync-note data-abom-coverage-resync-refused>
+        <AbomAlert Problem="@_resyncRefused" Class="mb-2" />
+    </div>
+}
+
+@if (_loading)
+{
+    <MudProgressLinear Indeterminate="true" Class="my-4" />
+    <MudText Typo="Typo.caption" Class="mud-text-secondary d-block mt-2" data-abom-unit-count>Loading…</MudText>
+}
+else if (_rows is null)
+{
+    <MudAlert Severity="Severity.Warning" Dense="true" Class="my-2" data-abom-coverage-unread>
+        The queue could not be read, which says nothing about what has been analyzed: @_unread
+    </MudAlert>
+}
+else
+{
+    <MudDataGrid T="FrontierItem" Items="_rows" Dense="true" Hover="true" Bordered="false"
+                 SortMode="SortMode.Single" Filterable="false" RowsPerPage="30"
+                 ShowColumnOptions="false" FixedHeader="true" Class="abom-grid abom-grid-windowed abom-grid-captioned">
+        <Columns>
+            @* Picked by dependency and reference, so a choice survives a reload building new row objects. *@
+            <TemplateColumn T="FrontierItem" Sortable="false" CellClass="abom-coverage-pick" HeaderClass="abom-coverage-pick">
+                <HeaderTemplate>
+                    <MudCheckBox T="bool" Size="Size.Small" Dense="true" Value="@AllShownPicked"
+                                 ValueChanged="PickAllShown" aria-label="Choose every row listed"
+                                 title="Choose every row listed here, on every page, to resync."
+                                 data-abom-coverage-pick-all />
+                </HeaderTemplate>
+                <CellTemplate>
+                    <MudCheckBox T="bool" Size="Size.Small" Dense="true"
+                                 Value="@_picked.ContainsKey(PickKey(context.Item))"
+                                 ValueChanged="@(v => Pick(context.Item, v))"
+                                 aria-label="@($"Choose {context.Item.NodeKey} {CoverageVersion(context.Item)} to resync")"
+                                 title="Choose this dependency at this version to resync; its other versions are not chosen."
+                                 data-abom-coverage-pick="@PickKey(context.Item)" />
+                </CellTemplate>
+            </TemplateColumn>
+            <PropertyColumn Property="x => x.NodeKey" Title="Dependency">
+                <HeaderTemplate><HeaderTip Tip="The dependency and version the crawl is trying to analyze.">Dependency</HeaderTip></HeaderTemplate>
+                <CellTemplate>
+                    @* A declared ref and a locked commit are two rows, told apart by version and by whose lock chose it. *@
+                    <div class="abom-coverage-dependency">
+                        <IdentityCell Reference="@context.Item.NodeKey"
+                                      Href="@($"/node/{Uri.EscapeDataString(context.Item.NodeKey)}")" />
+                        <span class="abom-coverage-version" data-abom-coverage-version="@context.Item.Ref">
+                            <span title="@context.Item.Ref">@CoverageVersion(context.Item)</span>
+                            @if (context.Item.LockedByCount > 0)
+                            {
+                                <span class="abom-coverage-locked mud-text-secondary"
+                                      title="@string.Join(", ", context.Item.LockedBy)">@LockedByText(context.Item)</span>
+                            }
+                        </span>
+                    </div>
+                </CellTemplate>
+            </PropertyColumn>
+            <PropertyColumn Property="x => x.State" Title="State">
+                <HeaderTemplate><HeaderTip Tip="Where this dependency stands in the analysis queue.">State</HeaderTip></HeaderTemplate>
+                <CellTemplate>
+                    @* A stuck row is still retried, so it keeps retrying's colour; only its name says it stopped helping. *@
+                    @if (context.Item.Stuck)
+                    {
+                        <Tip Text="@($"Failed {context.Item.Attempts:N0} times. ABOM still retries it, waiting longer each time up to a day, and it no longer holds its depth open.")">
+                            <span class="abom-status-cell" data-abom-coverage-row-state="@PickKey(context.Item)">
+                                <span class="abom-state-dot mr-1"
+                                      style="--abom-state-color:@Theme.DiscoveryColor(context.Item.State)"></span>stuck
+                            </span>
+                        </Tip>
+                    }
+                    else
+                    {
+                        <span class="abom-status-cell" data-abom-coverage-row-state="@PickKey(context.Item)">
+                            <span class="abom-state-dot mr-1"
+                                  style="--abom-state-color:@Theme.DiscoveryColor(context.Item.State)"></span>@CoverageStateLabel(context.Item.State)
+                        </span>
+                    }
+                </CellTemplate>
+            </PropertyColumn>
+            <PropertyColumn Property="x => x.Tier" Title="Tier">
+                <HeaderTemplate><HeaderTip Tip="The analysis tier that determines which CodeQL suites ran or will run.">Tier</HeaderTip></HeaderTemplate>
+                <CellTemplate>
+                    <MudText Typo="Typo.caption">
+                        @(string.IsNullOrEmpty(context.Item.Tier) ? "—" : context.Item.Tier)
+                    </MudText>
+                </CellTemplate>
+            </PropertyColumn>
+            <PropertyColumn Property="x => x.Attempts" Title="Attempts">
+                <HeaderTemplate><HeaderTip Tip="How many times ABOM has tried to analyze this dependency.">Attempts</HeaderTip></HeaderTemplate>
+                <CellTemplate>
+                    @if (context.Item.Attempts > 0)
+                    {
+                        <span class="abom-num">@context.Item.Attempts</span>
+                    }
+                    else
+                    {
+                        <span class="abom-faint">0</span>
+                    }
+                </CellTemplate>
+            </PropertyColumn>
+            @* Both are unavailable; only the reason says which one fixing access would heal. *@
+            <PropertyColumn Property="x => x.Reason" Title="Reason" Sortable="false"
+                            Hidden="@(_state is not ("unavailable" or "retrying"))">
+                <HeaderTemplate><HeaderTip Tip="Why this dependency is unavailable or waiting to be retried, when ABOM recorded one.">Reason</HeaderTip></HeaderTemplate>
+                <CellTemplate>
+                    @if (CauseWords.TryGetValue(context.Item.Cause, out var cause))
+                    {
+                        <Tip Text="@cause.Tip" Class="d-block">
+                            <MudText Typo="Typo.caption" Class="abom-strong"
+                                     data-abom-coverage-cause="@PickKey(context.Item)">@cause.Label</MudText>
+                        </Tip>
+                    }
+                    @if (context.Item.Reason is { Length: > 0 } reason)
+                    {
+                        <MudText Typo="Typo.caption" data-abom-coverage-reason>@reason</MudText>
+                    }
+                    else
+                    {
+                        <span class="abom-faint">—</span>
+                    }
+                </CellTemplate>
+            </PropertyColumn>
+            <PropertyColumn Property="x => x.LastAttemptAt" Title="Last attempt"
+                            Hidden="@(_state is not ("unavailable" or "retrying"))">
+                <HeaderTemplate><HeaderTip Tip="When this dependency last failed, or was found unavailable, where ABOM recorded it.">Last attempt</HeaderTip></HeaderTemplate>
+                <CellTemplate>
+                    <span data-abom-coverage-last-attempt="@PickKey(context.Item)">
+                        @if (context.Item.LastAttemptAt is { Length: > 0 } at)
+                        {
+                            <MudText Typo="Typo.caption">@TimeText.DayAndTime(at)</MudText>
+                        }
+                        else
+                        {
+                            <span class="abom-faint">—</span>
+                        }
+                    </span>
+                </CellTemplate>
+            </PropertyColumn>
+            <PropertyColumn Property="x => x.NextAttemptAt" Title="Next attempt" Sortable="false"
+                            Hidden="@(_state is not ("unavailable" or "retrying"))">
+                <HeaderTemplate><HeaderTip Tip="When a failed dependency is tried again. An unavailable one is not retried; ABOM probes its reference daily, and as soon as an installation names its owner, and puts it back once it answers.">Next attempt</HeaderTip></HeaderTemplate>
+                <CellTemplate>
+                    <span data-abom-coverage-next="@PickKey(context.Item)">
+                        @if (context.Item.Status == "pending" && context.Item.NextAttemptAt is { Length: > 0 } next)
+                        {
+                            <MudText Typo="Typo.caption">@(TimeText.Passed(next) ? "due since " : "")@TimeText.DayAndTime(next)</MudText>
+                        }
+                        else if (context.Item.ProbedAt is { Length: > 0 } probed)
+                        {
+                            <MudText Typo="Typo.caption">last probed @TimeText.DayAndTime(probed)</MudText>
+                        }
+                        else
+                        {
+                            <span class="abom-faint">—</span>
+                        }
+                    </span>
+                </CellTemplate>
+            </PropertyColumn>
+            <PropertyColumn Property="x => x.AnalyzedAt" Title="Last analyzed">
+                <HeaderTemplate><HeaderTip Tip="When ABOM last analyzed this dependency version, if it has.">Last analyzed</HeaderTip></HeaderTemplate>
+                <CellTemplate>
+                    @if (context.Item.AnalyzedAt is { Length: > 0 } at)
+                    {
+                        <MudText Typo="Typo.caption">@TimeText.DayAndTime(at)</MudText>
+                    }
+                    else
+                    {
+                        @* Nothing has analyzed it, so it has no date, and no stand-in for one. *@
+                        <span class="abom-faint">—</span>
+                    }
+                </CellTemplate>
+            </PropertyColumn>
+            <PropertyColumn Property="x => x.Suites" Title="Analyzed with" Sortable="false">
+                <HeaderTemplate><HeaderTip Tip="The CodeQL suites recorded for this analysis, where ABOM knows them.">Analyzed with</HeaderTip></HeaderTemplate>
+                <CellTemplate>
+                    @if (context.Item.SuitesKnown)
+                    {
+                        <MudTooltip Text="@string.Join("\n", context.Item.Suites)">
+                            @* Wraps between packs, never inside one. *@
+                            <span data-abom-coverage-suites>@foreach (var (pack, i) in CoverageSuites(context.Item).Select((p, i) => (p, i)))
+                            {@(i > 0 ? ", " : "")<span class="abom-rule">@pack</span>}</span>
+                        </MudTooltip>
+                    }
+                    else
+                    {
+                        @* Analyzed before the suites that ran were recorded: unknown, not none. *@
+                        <MudTooltip Text="This row was analyzed before the suites that ran were recorded, so what looked at it is unknown. Re-analyzing it records them.">
+                            <span class="abom-coverage-unknown">not recorded</span>
+                        </MudTooltip>
+                    }
+                </CellTemplate>
+            </PropertyColumn>
+        </Columns>
+        <PagerContent>
+            <MudDataGridPager T="FrontierItem" />
+        </PagerContent>
+    </MudDataGrid>
+    @* The frontier answers with a capped list and no total, so the cap is stated rather than a figure never given. *@
+    <MudText Typo="Typo.caption" Class="mud-text-secondary d-block mt-2" data-abom-unit-count>
+        Showing @_rows.Count.ToString("N0")@(_rows.Count >= Cap
+            ? $" — the first {Cap:N0} the crawl will analyze, not the whole queue"
+            : ", which is all of them"), ordered by what the crawl will analyze next.
+    </MudText>
+}
+
+@code {
+    private const int Cap = 500;
+
+    private IReadOnlyList<FrontierItem>? _rows = [];
+    private string? _unread;
+    private string _state = "";
+    private bool _loading;
+
+    private static readonly TabStrip.Tab[] States =
+    [
+        .. new[]
+        {
+            ("", "All"), ("done", "Analyzed"), ("queued", "Queued"), ("running", "Discovering"),
+            ("retrying", "Retrying"), ("waiting", "Waiting for code scanning"), ("unavailable", "Unavailable"),
+            ("nothing", "Nothing to analyze"),
+        }.Select(s => new TabStrip.Tab(s.Item1, s.Item2, s.Item1.Length == 0
+            ? "Show coverage rows for every queue state."
+            : $"Show coverage rows whose state is {s.Item2.ToLowerInvariant()}.")),
+    ];
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    /// <summary>Reads the queue again, as the page asks when its scope changes.</summary>
+    public async Task LoadAsync()
+    {
+        _loading = true;
+        StateHasChanged();
+        _rows = await Api.GetFrontierAsync(_state, top: Cap);
+        _unread = _rows is null ? Api.LastError : null;
+        _accounts = await Api.ReadOwnedScopeAsync();
+        _unconfirmed = await Declaration.UnconfirmedAsync();
+        _loading = false;
+        StateHasChanged();
+    }
+
+    private async Task ChooseState(string state)
+    {
+        _state = state;
+        _picked.Clear();
+        await LoadAsync();
+    }
+
+    private IReadOnlyList<DeclaredAccount>? _accounts = [];
+    private bool _unconfirmed;
+    private readonly Dictionary<string, FrontierItem> _picked = [];
+    private readonly HashSet<string> _pickedAccounts = new(StringComparer.OrdinalIgnoreCase);
+    private bool _resyncing;
+    private string? _resyncNote;
+    private ApiProblem? _resyncRefused;
+
+    private int PickedCount => _picked.Count + _pickedAccounts.Count;
+
+    private static string PickKey(FrontierItem item) => $"{item.NodeKey}@{item.Ref}";
+
+    private bool AllShownPicked => _rows is { Count: > 0 } rows && rows.All(i => _picked.ContainsKey(PickKey(i)));
+
+    private void Pick(FrontierItem item, bool picked)
+    {
+        if (picked) _picked[PickKey(item)] = item;
+        else _picked.Remove(PickKey(item));
+    }
+
+    private void PickAllShown(bool picked)
+    {
+        _picked.Clear();
+        if (!picked) return;
+        foreach (var item in _rows ?? []) _picked[PickKey(item)] = item;
+    }
+
+    private void PickAccount(string owner, bool picked)
+    {
+        if (picked) _pickedAccounts.Add(owner);
+        else _pickedAccounts.Remove(owner);
+    }
+
+    private void ClearPicks()
+    {
+        _picked.Clear();
+        _pickedAccounts.Clear();
+    }
+
+    // Switched off is an intention nobody acts on, so only enabled accounts can be waiting on discovery.
+    private IEnumerable<DeclaredAccount> UnlistedAccounts => (_accounts ?? []).Where(a => a.Enabled &&
+        (a.Contradicted || a.Enumeration is not { } marks || marks.Failures.Count > 0 ||
+         (string.IsNullOrEmpty(marks.ListedAt) && string.IsNullOrEmpty(marks.SweptAt))));
+
+    private string ListingWords(DeclaredAccount account)
+    {
+        var words = new List<string>();
+        if (account.Contradicted)
+        {
+            words.Add("roots nothing: the organizations GitHub lists for you do not include it");
+        }
+        var failures = account.Enumeration?.Failures ?? [];
+        words.AddRange(failures.Select(f =>
+            (string.Equals(f.Subject, account.Owner, StringComparison.OrdinalIgnoreCase)
+                ? "could not be listed"
+                : $"{f.Subject} could not be read") +
+            (f.FailedAt.Length > 0 ? $" {TimeText.DayAndTime(f.FailedAt)}" : "") + $": {f.Reason}"));
+        if (words.Count == 0)
+        {
+            return _unconfirmed
+                ? $"not listed: your declaration is {DeclarationWords.NotConfirmed}, so discovery does not act on it until it is."
+                : "not listed yet; discovery lists it when it next runs.";
+        }
+        return string.Join("; ", words);
+    }
+
+    private async Task Resync()
+    {
+        _resyncing = true;
+        _resyncNote = null;
+        _resyncRefused = null;
+        var (got, refusal) = await Api.ResyncAsync(_picked.Values.ToList(), _pickedAccounts.ToList());
+        _resyncing = false;
+        _resyncRefused = refusal;
+        if (got is null)
+        {
+            return;
+        }
+        _resyncNote = ResyncWords(got);
+        ClearPicks();
+        await LoadAsync();
+    }
+
+    private static string ResyncWords(ResyncResult got)
+    {
+        var parts = new List<string>();
+        if (got.Requeued > 0) parts.Add(RequeueText.PutBack(got.Requeued));
+        if (got.Queued > 0) parts.Add($"{got.Queued:N0} already queued, left in place");
+        if (got.Expedited > 0) parts.Add(RequeueText.Expedited(got.Expedited));
+        if (got.Running > 0) parts.Add($"{got.Running:N0} already running, left to finish");
+        if (got.Waiting > 0) parts.Add($"{got.Waiting:N0} left waiting for code scanning");
+        if (got.NamesNoRepository > 0) parts.Add(RequeueText.NamesNoRepository(got.NamesNoRepository));
+        if (got.NotFound > 0) parts.Add($"{got.NotFound:N0} no longer in the queue");
+        if (got.Reread.Count > 0) parts.Add($"{string.Join(", ", got.Reread)} read again from GitHub first");
+        if (got.Relisted.Count > 0) parts.Add($"{string.Join(", ", got.Relisted)} listed again in full");
+        var said = parts.Count == 0
+            ? "Nothing chosen could be resynced."
+            : "Resynced: " + string.Join("; ", parts) + ".";
+        return got.State.Status.IsRunning ? said : said + " Discovery is not running, so this happens once it starts.";
+    }
+
+    // Only these two causes are ever named, and only from what Git or a probe said.
+    private static readonly Dictionary<string, (string Label, string Tip)> CauseWords = new()
+    {
+        ["access"] = ("needs access", "GitHub refused to show this repository to ABOM. Installing the GitHub App on its owner, or adding the repository to the installation, heals it; ABOM probes again as soon as an installation names the owner."),
+        ["absent"] = ("reference gone", "The repository answered and holds no such branch or tag. Nothing ABOM does brings it back; ABOM still probes it daily in case it reappears."),
+    };
+
+    private static string CoverageStateLabel(string state) => state switch
+    {
+        "done" => "analyzed",
+        "running" => "discovering",
+        "waiting" => "waiting for code scanning",
+        _ => state,
+    };
+
+    // The version as the queue checks it out: a ref as written, a commit shortened, or the default branch.
+    private static string CoverageVersion(FrontierItem item) =>
+        item.Ref.Length == 0 ? "default branch"
+        : item.Ref.Length == 40 && item.Ref.All(Uri.IsHexDigit) ? "@" + item.Ref[..12]
+        : "@" + item.Ref;
+
+    private static string LockedByText(FrontierItem item)
+    {
+        var first = item.LockedBy.Count > 0 ? item.LockedBy[0] : "";
+        var more = item.LockedByCount - (first.Length > 0 ? 1 : 0);
+        return more > 0 ? $"locked by {first} and {more:N0} more" : $"locked by {first}";
+    }
+
+    // Each pack once: its versions are in the tooltip, and one pack at three versions read as three.
+    private static IEnumerable<string> CoverageSuites(FrontierItem item) =>
+        item.Suites
+            .SelectMany(s => s.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+            .Select(s =>
+            {
+                var name = s.Split('@')[0].Split('/').LastOrDefault() ?? s;
+                return name.EndsWith(".qls", StringComparison.Ordinal) ? name[..^4] : name;
+            })
+            .Distinct();
+}

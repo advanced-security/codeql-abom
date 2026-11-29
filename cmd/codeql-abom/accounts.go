@@ -8,8 +8,8 @@ import (
 	"io"
 	"time"
 
+	"github.com/advanced-security/codeql-abom/internal/declare"
 	"github.com/advanced-security/codeql-abom/internal/ghauth"
-	"github.com/advanced-security/codeql-abom/internal/serve"
 	"github.com/advanced-security/codeql-abom/internal/store"
 )
 
@@ -60,7 +60,7 @@ func runAccounts(ctx context.Context, args []string, stdout, stderr io.Writer) e
 		if err := verifyIdentity(ctx, s, verify); err != nil {
 			return fmt.Errorf("accounts: %w", err)
 		}
-		if err := serve.ReadDeclaredRoles(ctx, s, read); err != nil {
+		if err := declare.ReadDeclaredRoles(ctx, s, read); err != nil {
 			return fmt.Errorf("accounts: %w", err)
 		}
 	}
@@ -101,17 +101,7 @@ func verifyIdentity(ctx context.Context, s store.Backend, verify func(context.Co
 	if err != nil {
 		return err
 	}
-	accounts := make([]store.Account, 0, len(id.Accounts))
-	for _, a := range id.Accounts {
-		accounts = append(accounts, serve.StoreAccount(a))
-	}
-	return s.ReplaceAccounts(store.Verification{
-		Login:      id.Login,
-		Host:       id.Host,
-		VerifiedAt: id.VerifiedAt,
-		Accounts:   accounts,
-		Scopes:     id.Scopes,
-	})
+	return s.ReplaceAccounts(declare.Verification(id))
 }
 
 func writeAccounts(w io.Writer, v store.Verification) {

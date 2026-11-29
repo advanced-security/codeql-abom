@@ -26,7 +26,7 @@ func codeScanningDB(t *testing.T) string {
 	if err := s.Migrate(); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetOwnedScope([]store.DeclaredAccount{
+	if err := s.DeclareOwnedScope(context.Background(), []store.DeclaredAccount{
 		{Owner: "octo", Kind: store.AccountOrganization, Enabled: true},
 	}, store.DeclaredByCLI); err != nil {
 		t.Fatal(err)
@@ -114,8 +114,12 @@ func TestTheWriteCommandsReadWhatTheServerSends(t *testing.T) {
 	if err := s.ReplaceSecurityConfigurations("octo", at, nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	srv := &serve.Server{Store: s, CodeScanningWrites: &setup.Service{Store: s, Targets: []string{"octo/unread"},
-		Runner: &setup.Runner{Store: s}, Login: func(context.Context) (string, error) { return "data-douser", nil }}}
+	srv := &serve.Server{
+		Store: s,
+		Config: serve.Config{CodeScanningWrites: &setup.Service{Store: s, Targets: []string{"octo/unread"},
+			Runner: &setup.Runner{Store: s}, Login: func(context.Context) (string, error) { return "data-douser", nil }},
+		},
+	}
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
 

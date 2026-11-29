@@ -4,8 +4,6 @@
 @inject AbomApi Api
 @inject NavigationManager Nav
 @inject RequestDraft Draft
-@inject AccountService Accounts
-@inject RoleService Roles
 
 @* Repositories with results by default: a page of zeros hides the rows a query's author wants. *@
 @if (_run is null)
@@ -76,7 +74,7 @@ else
                     @(" ")@(QueryId is null ? "Its queries" : "This query") reported
                     @CountText.Of(Found, "result", "results") in
                     @CountText.Of(WithResults.Count(m => !Unsplit(m)), "repository", "repositories"),
-                    held until somebody converts them to findings.
+                    held until you convert them to findings.
                 </span>
             }
         }
@@ -127,12 +125,13 @@ else
             @if (_run.Held && Found > 0)
             {
                 <span data-abom-held-convert-all-reason>
-                    <Tip Text="@ConvertAllReason">
+                    <Guarded Operation="abom/requested-run" Context="denied"
+                             Tip="Store every result this run held as a finding, attributed to the evaluation that reported it.">
                         <MudButton Size="Size.Small" Variant="Variant.Outlined" DropShadow="false"
                                    StartIcon="@Icons.Material.Outlined.PlaylistAddCheck"
-                                   Disabled="@(!CanConvert)" OnClick="@(() => Convert(string.Empty, []))"
+                                   Disabled="@(_converting || denied is not null)" OnClick="@(() => Convert(string.Empty, []))"
                                    data-abom-held-convert-all>Convert all to findings</MudButton>
-                    </Tip>
+                    </Guarded>
                 </span>
             }
             <Tip Text="Ask for the query to be changed, using results you pick from this run.">
@@ -150,10 +149,7 @@ else
     {
         <MudAlert Severity="Severity.Success" Dense="true" Class="mb-2" data-abom-held-converted>@converted</MudAlert>
     }
-    @if (_conversionRefusal is { Length: > 0 } refused)
-    {
-        <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-2" data-abom-held-refused>@refused</MudAlert>
-    }
+    <AbomAlert Problem="@_conversionRefusal" Class="mb-2" data-abom-held-refused />
 
     @if (_picking)
     {
@@ -391,23 +387,8 @@ else
     private readonly Dictionary<string, MemberFindings?> _held = new(StringComparer.Ordinal);
     private readonly HashSet<(string Repository, long Held)> _toConvert = [];
     private string? _converted;
-    private string? _conversionRefusal;
+    private ApiProblem? _conversionRefusal;
     private bool _converting;
-
-    private bool CanConvert => !_converting && Accounts.Identity.Login.Length > 0 && _mayNotRun is null;
-
-    private string ConvertAllReason => _mayNotRun ?? (Accounts.Identity.Login.Length == 0
-        ? "Sign in with gh: a conversion records who made it."
-        : "Store every result this run held as a finding, attributed to the evaluation that reported it.");
-
-    // What the signed-in role does not allow, offered disabled with the role it needs.
-    private string? _mayNotRun;
-
-    protected override async Task OnInitializedAsync()
-    {
-        _mayNotRun = await Roles.RefusalAsync("abom/requested-run");
-        await Accounts.EnsureLoadedAsync();
-    }
 
     private async Task ToggleHeld(string repository)
     {
@@ -432,15 +413,14 @@ else
     /// <summary>The whole run with no repository, the member with no results named, else those.</summary>
     private async Task Convert(string repository, IReadOnlyList<long> results)
     {
-        if (!CanConvert)
+        if (_converting)
         {
             return;
         }
         _converting = true;
         try
         {
-            var (done, refusal) = await Api.ConvertHeldAsync(RunId, repository, results, Accounts.Identity.Actor);
-            _conversionRefusal = refusal;
+            (var done, _conversionRefusal) = await Api.ConvertHeldAsync(RunId, repository, results);
             _converted = done is null ? null
                 : $"{CountText.Of(done.Converted, "result", "results")} converted to findings" +
                   (done.Already > 0 ? $"; {CountText.Of(done.Already, "was", "were")} already." : ".");
@@ -568,23 +548,23 @@ else
             @if (listed.Findings.Any(f => f.FindingRowId == 0))
             {
                 <div class="d-flex align-center gap-2 mt-2">
-                    <Tip Text="Make findings of the results ticked above.">
+                    <Guarded Operation="abom/requested-run" Context="denied" Tip="Make findings of the results ticked above.">
                         <MudButton Size="Size.Small" Variant="Variant.Outlined" DropShadow="false"
-                                   Disabled="@(!CanConvert || chosen.Count == 0)"
+                                   Disabled="@(_converting || denied is not null || chosen.Count == 0)"
                                    OnClick="@(() => Convert(repository, chosen))"
                                    data-abom-held-convert-chosen="@repository">
                             @(chosen.Count == 0 ? "Convert chosen" : $"Convert {CountText.Of(chosen.Count, "chosen result", "chosen results")}")
                         </MudButton>
-                    </Tip>
-                    @* Named where a reader hears it: button text is uppercased, and a repository's name is not. *@
-                    <Tip Text="Make a finding of every result held here.">
+                    </Guarded>
+                    @* Named where you hear it: button text is uppercased, and a repository's name is not. *@
+                    <Guarded Operation="abom/requested-run" Context="denied" Tip="Make a finding of every result held here.">
                         <MudButton Size="Size.Small" Variant="Variant.Outlined" DropShadow="false"
-                                   Disabled="@(!CanConvert)" OnClick="@(() => Convert(repository, []))"
+                                   Disabled="@(_converting || denied is not null)" OnClick="@(() => Convert(repository, []))"
                                    aria-label="@($"Convert everything {repository} held to findings")"
                                    data-abom-held-convert-member="@repository">
                             Convert all in this repository
                         </MudButton>
-                    </Tip>
+                    </Guarded>
                 </div>
             }
         }
@@ -872,10 +852,8 @@ else
         }
     }
 
-    private static string Short(string hash) => hash.Length <= 12 ? hash : hash[..12];
-
     private static string VersionText(string version) =>
-        version.Length == 0 ? "version not recorded" : $"version {Short(version)}";
+        version.Length == 0 ? "version not recorded" : $"version {CommitText.Short(version)}";
 
     /// <summary>What the member's evaluation recorded about the rule's query, never the run's.</summary>
     private static string ProvenanceText(RunFinding f) => f.Source.Length == 0
@@ -929,7 +907,7 @@ else
                 {
                     <li data-abom-trace-evaluation="@e.QueryRunId">
                         <MudText Typo="Typo.caption" Class="d-block">
-                            @RecorderText(e) · @e.Invoked · @e.Mode database at @Short(e.Commit)
+                            @RecorderText(e) · @e.Invoked · @e.Mode database at @CommitText.Short(e.Commit)
                             · CodeQL @(e.CliVersion.Length == 0 ? "not recorded" : e.CliVersion) · @TimeText.DayAndTime(e.RanAt)
                         </MudText>
                         <MudText Typo="Typo.caption" Class="d-block mud-text-secondary">@RuleText(e)</MudText>

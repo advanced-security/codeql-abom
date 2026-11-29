@@ -1,14 +1,10 @@
 package serve
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
-	"strconv"
-	"strings"
 
-	"github.com/advanced-security/codeql-abom/internal/authz"
 	"github.com/advanced-security/codeql-abom/internal/harness"
 	"github.com/advanced-security/codeql-abom/internal/store"
 )
@@ -16,10 +12,7 @@ import (
 // startDraft begins a session drafting a request from results an operator picked out of a run.
 // Nothing is filed: the operator files the draft, edits it or discards it.
 func (s *Server) startDraft(w http.ResponseWriter, r *http.Request) {
-	if !s.allowControl(w, r) {
-		return
-	}
-	run, ok := runNamed(w, r)
+	run, ok := pathID(w, r, "a run")
 	if !ok {
 		return
 	}
@@ -33,16 +26,11 @@ func (s *Server) startDraft(w http.ResponseWriter, r *http.Request) {
 		By       string                  `json:"by"`
 		Evidence []store.RequestEvidence `json:"evidence"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeError(w, http.StatusBadRequest, "the request body is not the expected JSON")
+	if !decodeBody(w, r, &body, "the request body is not the expected JSON") {
 		return
 	}
-	body.By = s.actor(r, body.By)
-	switch {
-	case strings.TrimSpace(body.By) == "":
-		writeError(w, http.StatusBadRequest, "a draft records who asked for it; sign in with gh")
-		return
-	case len(body.Evidence) == 0:
+	body.By = s.actor(r)
+	if len(body.Evidence) == 0 {
 		writeError(w, http.StatusBadRequest, "a draft is written from picked results; pick one")
 		return
 	}
@@ -58,11 +46,7 @@ func (s *Server) startDraft(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, nil, err)
 		return
 	}
-	var decision string
-	if who, ok := authz.RequesterOf(r.Context()); ok {
-		decision = who.Route
-	}
-	session, err := s.Authoring.Draft(run, body.QueryID, picked, body.By, decision)
+	session, err := s.Authoring.Draft(run, body.QueryID, picked, body.By, requester(r).Route)
 	switch {
 	case errors.Is(err, store.ErrSessionUnderWay):
 		writeError(w, http.StatusConflict, err.Error())
@@ -98,7 +82,7 @@ func (s *Server) picked(run int64, queryID string, evidence []store.RequestEvide
 
 // runDrafts lists the sessions drafting from a run, each with the newest draft it proposed.
 func (s *Server) runDrafts(w http.ResponseWriter, r *http.Request) {
-	run, ok := runNamed(w, r)
+	run, ok := pathID(w, r, "a run")
 	if !ok {
 		return
 	}
@@ -112,10 +96,7 @@ func (s *Server) runDrafts(w http.ResponseWriter, r *http.Request) {
 
 // stopDraft ends the session drafting from a run.
 func (s *Server) stopDraft(w http.ResponseWriter, r *http.Request) {
-	if !s.allowControl(w, r) {
-		return
-	}
-	run, ok := runNamed(w, r)
+	run, ok := pathID(w, r, "a run")
 	if !ok {
 		return
 	}
@@ -124,13 +105,4 @@ func (s *Server) stopDraft(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.runDrafts(w, r)
-}
-
-func runNamed(w http.ResponseWriter, r *http.Request) (int64, bool) {
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err != nil || id <= 0 {
-		writeError(w, http.StatusBadRequest, "a run is named by a number")
-		return 0, false
-	}
-	return id, true
 }

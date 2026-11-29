@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -29,7 +30,7 @@ func TestEachDeclarationIsCheckedAgainstTheRoleItClaims(t *testing.T) {
 		{Owner: "member-org", Repo: "maintained", Role: "maintain"},
 		{Owner: "member-org", Repo: "written", Role: "write"},
 		{Owner: "member-org", Repo: "hidden", Unread: "gh cannot see member-org/hidden"},
-	}); err != nil {
+	}, true); err != nil {
 		t.Fatalf("RecordRepositoryRoles: %v", err)
 	}
 	roles, err := s.RepositoryRoles()
@@ -131,7 +132,7 @@ func verifiedAsMember(t *testing.T, s *Store) {
 		{Owner: "member-org", Repo: "maintained", Role: "maintain"},
 		{Owner: "member-org", Repo: "written", Role: "write"},
 		{Owner: "member-org", Repo: "hidden", Unread: "gh cannot see member-org/hidden"},
-	}); err != nil {
+	}, true); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -175,7 +176,7 @@ func TestADeclarationTheRecordedRoleCannotSupportIsRefusedHoweverItArrives(t *te
 		s := newTestStore(t)
 		verifiedAsMember(t, s)
 		for name, c := range refused {
-			err := s.SetOwnedScope([]DeclaredAccount{c.claim}, by)
+			err := s.DeclareOwnedScope(context.Background(), []DeclaredAccount{c.claim}, by)
 			var refusal *DeclarationRefused
 			if !errors.As(err, &refusal) || !strings.Contains(refusal.Reason, strings.TrimSpace(c.claim.Owner)) ||
 				!strings.Contains(refusal.Reason, c.reason) {
@@ -186,10 +187,10 @@ func TestADeclarationTheRecordedRoleCannotSupportIsRefusedHoweverItArrives(t *te
 			}
 		}
 		for name, account := range accepted {
-			if err := s.SetOwnedScope([]DeclaredAccount{account}, by); err != nil {
+			if err := s.DeclareOwnedScope(context.Background(), []DeclaredAccount{account}, by); err != nil {
 				t.Errorf("%s, by %s: refused: %v", name, by, err)
 			}
-			if err := s.SetOwnedScope(nil, by); err != nil {
+			if err := s.DeclareOwnedScope(context.Background(), nil, by); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -203,7 +204,7 @@ func TestAClaimAlreadyDeclaredIsKeptAndOnlyWhatItAddsIsJudged(t *testing.T) {
 	s := newTestStore(t)
 	whole := DeclaredAccount{Owner: "member-org", Kind: AccountOrganization, Enabled: true}
 	admin := DeclaredAccount{Owner: "admin-org", Kind: AccountOrganization, Enabled: true}
-	if err := s.SetOwnedScope([]DeclaredAccount{whole}, DeclaredByCLI); err != nil {
+	if err := s.DeclareOwnedScope(context.Background(), []DeclaredAccount{whole}, DeclaredByCLI); err != nil {
 		t.Fatalf("with nothing verified, nothing refutes a claim: %v", err)
 	}
 	verifiedAsMember(t, s)
@@ -217,14 +218,14 @@ func TestAClaimAlreadyDeclaredIsKeptAndOnlyWhatItAddsIsJudged(t *testing.T) {
 		"switched off":                       {off},
 		"switched on again":                  {whole},
 	} {
-		if err := s.SetOwnedScope(declaration, DeclaredByInterface); err != nil {
+		if err := s.DeclareOwnedScope(context.Background(), declaration, DeclaredByInterface); err != nil {
 			t.Errorf("%s: %v, want the declared claim kept", name, err)
 		}
 	}
-	if err := s.SetOwnedScope([]DeclaredAccount{narrowed}, DeclaredByInterface); err != nil {
+	if err := s.DeclareOwnedScope(context.Background(), []DeclaredAccount{narrowed}, DeclaredByInterface); err != nil {
 		t.Errorf("narrowed to a repository it already covered: %v, want it kept", err)
 	}
-	if err := s.SetOwnedScope([]DeclaredAccount{narrowed}, DeclaredByCLI); err != nil {
+	if err := s.DeclareOwnedScope(context.Background(), []DeclaredAccount{narrowed}, DeclaredByCLI); err != nil {
 		t.Errorf("an include declared before its role was read, saved again: %v", err)
 	}
 	for name, declaration := range map[string]DeclaredAccount{
@@ -236,12 +237,12 @@ func TestAClaimAlreadyDeclaredIsKeptAndOnlyWhatItAddsIsJudged(t *testing.T) {
 			if err := s.RecordRepositoryRoles("octocat", time.Now(), []RepositoryRole{
 				{Owner: "member-org", Repo: "written", Role: "write"},
 				{Owner: "member-org", Repo: "written-too", Role: "write"},
-			}); err != nil {
+			}, true); err != nil {
 				t.Fatal(err)
 			}
 		}
 		var refusal *DeclarationRefused
-		if err := s.SetOwnedScope([]DeclaredAccount{declaration}, DeclaredByCLI); !errors.As(err, &refusal) {
+		if err := s.DeclareOwnedScope(context.Background(), []DeclaredAccount{declaration}, DeclaredByCLI); !errors.As(err, &refusal) {
 			t.Errorf("%s: %v, want it refused", name, err)
 		}
 	}
@@ -258,13 +259,13 @@ func TestAddingRolesKeepsTheRestOnRecord(t *testing.T) {
 	if err := s.RecordRepositoryRoles("octocat", at, []RepositoryRole{
 		{Owner: "member-org", Repo: "maintained", Role: "maintain"},
 		{Owner: "member-org", Repo: "written", Role: "write"},
-	}); err != nil {
+	}, true); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.AddRepositoryRoles("octocat", at.Add(time.Hour), []RepositoryRole{
+	if err := s.RecordRepositoryRoles("octocat", at.Add(time.Hour), []RepositoryRole{
 		{Owner: "member-org", Repo: "written", Role: "maintain"},
 		{Owner: "member-org", Repo: "hidden", Unread: "gh cannot see member-org/hidden"},
-	}); err != nil {
+	}, false); err != nil {
 		t.Fatal(err)
 	}
 	roles, err := s.RepositoryRoles()
@@ -287,7 +288,7 @@ func TestConfirmingARowWrittenAroundTheDecisionPointIsJudgedAsANewClaim(t *testi
 		t.Fatal(err)
 	}
 
-	err := s.SetOwnedScope([]DeclaredAccount{{Owner: "member-org", Kind: AccountOrganization, Enabled: true}}, DeclaredByCLI)
+	err := s.DeclareOwnedScope(context.Background(), []DeclaredAccount{{Owner: "member-org", Kind: AccountOrganization, Enabled: true}}, DeclaredByCLI)
 
 	var refusal *DeclarationRefused
 	if !errors.As(err, &refusal) || !strings.Contains(refusal.Reason, "repositories they administer or maintain") {

@@ -58,3 +58,13 @@ ingress:
 
 githubApp:
   secretName: abom-github-app
+
+# The node groups the runbook makes: the coordinator and the egress proxy on the system group, and
+# every Job on the analysis group, which is tainted so nothing else lands there.
+placement:
+  control:
+    nodeSelector: {abom.github.com/nodes: system}
+  workers:
+    nodeSelector: {abom.github.com/nodes: analysis}
+    tolerations:
+      - {key: abom.github.com/analysis, operator: Exists, effect: NoSchedule}

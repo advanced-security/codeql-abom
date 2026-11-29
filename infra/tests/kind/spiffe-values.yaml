@@ -1,0 +1,7 @@
+# csi-driver-spiffe alone approves workload certificates, issued by the CA up.sh makes, and its driver
+# runs where the analysis Jobs that mount their identity through it do.
+app:
+  trustDomain: cluster.local
+  approver: {signerName: clusterissuers.cert-manager.io/csi-driver-spiffe-ca}
+  issuer: {name: csi-driver-spiffe-ca, kind: ClusterIssuer, group: cert-manager.io}
+tolerations: [{key: abom.github.com/analysis, operator: Exists, effect: NoSchedule}]

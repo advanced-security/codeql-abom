@@ -38,6 +38,7 @@ export default defineConfig({
         {
             // One person per ABOM role the suite needs, each with the Entra app role that grants it.
             command: `${issuerBin} --addr 127.0.0.1:${issuerPort} --issuer ${issuer} --client-id abom ` +
+                `--redirect http://127.0.0.1:${port}/auth/callback ` +
                 '--person vera=ABOM.Viewer --person otto=ABOM.Operator --person ada=ABOM.Admin',
             url: `${issuer}/.well-known/openid-configuration`,
             reuseExistingServer: false,

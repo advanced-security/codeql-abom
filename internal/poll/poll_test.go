@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/advanced-security/codeql-abom/internal/catalog"
-	"github.com/advanced-security/codeql-abom/internal/frontier"
 	"github.com/advanced-security/codeql-abom/internal/store"
 	"github.com/advanced-security/codeql-abom/internal/work"
 )
@@ -61,7 +60,7 @@ func (f *fakeResolver) ResolveRefs(_ context.Context, qs []catalog.RefQuestion) 
 type fixture struct {
 	t        *testing.T
 	store    *store.Store
-	queue    *frontier.Queue
+	queue    *store.Queue
 	resolver *fakeResolver
 	poller   *Poller
 }
@@ -76,7 +75,7 @@ func newFixture(t *testing.T) *fixture {
 	if err := s.Migrate(); err != nil {
 		t.Fatalf("Migrate: %v", err)
 	}
-	q := &frontier.Queue{Store: s, Now: func() time.Time { return analyzedAt }}
+	q := &store.Queue{Store: s, FrontierOptions: store.FrontierOptions{Now: func() time.Time { return analyzedAt }}}
 	r := &fakeResolver{answers: map[string]string{}, unread: map[string]string{}}
 	return &fixture{t: t, store: s, queue: q, resolver: r,
 		poller: &Poller{Store: s, Queue: q, Resolve: r, Now: func() time.Time { return polledAt }}}
@@ -94,10 +93,10 @@ func (f *fixture) analyzed(key, ref, sha string) {
 	f.t.Helper()
 	owner, rest, _ := strings.Cut(key, "/")
 	repo, _, _ := strings.Cut(rest, "/")
-	if _, err := f.queue.Enqueue([]frontier.Item{{NodeKey: key, Ref: ref, Owner: owner, Repo: repo, Depth: 1}}); err != nil {
+	if _, err := f.queue.Enqueue([]store.Item{{NodeKey: key, Ref: ref, Owner: owner, Repo: repo, Depth: 1}}); err != nil {
 		f.t.Fatalf("Enqueue: %v", err)
 	}
-	if err := f.queue.Complete(frontier.Key{NodeKey: key, Ref: ref}, frontier.Resolution{Ref: ref, SHA: sha}); err != nil {
+	if err := f.queue.Complete(store.Key{NodeKey: key, Ref: ref}, store.Resolution{Ref: ref, SHA: sha}); err != nil {
 		f.t.Fatalf("Complete: %v", err)
 	}
 }
@@ -237,7 +236,7 @@ func TestAMovedReferenceIsRequeuedAndAnUnmovedOneOnlyRecordsTheProbe(t *testing.
 		t.Errorf("one moved and one did not; got %+v", pass)
 	}
 	moved := f.row("vendor/moved", "v1")
-	if moved.Status != frontier.StatusPending || moved.Reason != "ref moved to "+shaB || moved.ResolvedSHA != shaA {
+	if moved.Status != store.StatusPending || moved.Reason != "ref moved to "+shaB || moved.ResolvedSHA != shaA {
 		t.Errorf("a moved reference is requeued, still naming the commit its graph came from; got %+v", moved)
 	}
 	after := f.everything("vendor/still", "v1")
@@ -313,7 +312,7 @@ func TestARowClaimedWhileItsQueryWasOutIsLeftToTheCrawl(t *testing.T) {
 
 	f.pass()
 
-	if got := f.row("vendor/tool", "v1"); got.Status != frontier.StatusRunning || got.CheckedAt != "" {
+	if got := f.row("vendor/tool", "v1"); got.Status != store.StatusRunning || got.CheckedAt != "" {
 		t.Errorf("a row the crawl claimed meanwhile is the crawl's; got %+v", got)
 	}
 }

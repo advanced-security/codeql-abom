@@ -6,8 +6,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/advanced-security/codeql-abom/internal/failure"
-	"github.com/advanced-security/codeql-abom/internal/frontier"
 	"github.com/advanced-security/codeql-abom/internal/store"
 	"github.com/advanced-security/codeql-abom/internal/work"
 )
@@ -34,14 +32,21 @@ func (c *Checkout) Resolve(ctx context.Context, owner, repo, ref string) (string
 	if ref == "" {
 		ref = "HEAD"
 	}
-	ctx, err := c.as(ctx, owner)
-	if err != nil {
-		return "", err
-	}
 	names := exactRefs(ref)
-	out, err := c.run(ctx, "", append([]string{"ls-remote", c.cloneURL(owner, repo)}, names...)...)
-	if err != nil {
-		return "", unavailable(ctx, out, opResolve+" %s/%s@%s: %s", owner, repo, ref, out)
+	var out string
+	for attempt := 0; ; attempt++ {
+		ctx, err := c.as(ctx, owner)
+		if err != nil {
+			return "", err
+		}
+		if out, err = c.run(ctx, "", append([]string{"ls-remote", c.cloneURL(owner, repo)}, names...)...); err == nil {
+			break
+		}
+		err = unavailable(ctx, out, opResolve+" %s/%s@%s: %s", owner, repo, ref, out)
+		if attempt == 0 && c.rejected(ctx, err) {
+			continue
+		}
+		return "", err
 	}
 	sha, ok := named(out, names)
 	if !ok {
@@ -93,66 +98,67 @@ type RecheckStats struct {
 	Back int
 }
 
-// Rechecker finds analyzes whose ref has moved and returns them to the queue.
+// Rechecker probes references whose analysis may be out of date, and those a read refused.
 type Rechecker struct {
-	Queue *frontier.Queue
-	Probe RefProbe
+	// Expander is the crawl whose queue is probed, and what a reference that answers again goes back through.
+	Expander *Expander
+	Probe    RefProbe
 	// Pace is the probing pool the sweep draws on, so its cost is metered like any other work.
-	Pace    *work.TokenPool
-	OnEvent func(nodeKey, outcome string)
+	Pace *work.TokenPool
 }
 
 // Run probes dependencies whose ref may have moved since they were analyzed.
 func (r *Rechecker) Run(ctx context.Context, ttl time.Duration, limit int) (RecheckStats, error) {
-	due, err := r.Queue.DueForRecheck(ttl, limit)
+	q := r.Expander.Queue
+	due, err := q.DueForRecheck(ttl, limit)
 	if err != nil {
 		return RecheckStats{}, err
 	}
-
 	var stats RecheckStats
+	err = r.probe(ctx, due, &stats,
+		func(item store.Recheck, err error) error { return q.Unavailable(item.Key(), reasonOf(err)) },
+		func(item store.Recheck, sha string) error {
+			moved, err := q.Observed(item.Key(), sha, store.Cause{Via: store.ViaSweep})
+			if moved {
+				stats.Drifted++
+			} else {
+				stats.Unchanged++
+			}
+			return err
+		})
+	return stats, err
+}
+
+// probe asks each due row where its reference points now, at the pool's pace, and hands what was
+// refused and what answered on. A probe that failed otherwise leaves the row as it was: the stored
+// analysis is still valid, and only knowledge of its freshness is missing.
+func (r *Rechecker) probe(ctx context.Context, due []store.Recheck, stats *RecheckStats,
+	refused func(store.Recheck, error) error, answered func(store.Recheck, string) error,
+) error {
 	for _, item := range due {
 		if err := ctx.Err(); err != nil {
-			return stats, err
+			return err
 		}
 		if err := r.Pace.Take(ctx); err != nil {
-			return stats, err
+			return err
 		}
-
 		stats.Checked++
 		sha, err := r.Probe.Resolve(ctx, item.Owner, item.Repo, item.Requested)
 		switch {
 		case IsUnavailable(err):
 			stats.Unavailable++
-			r.emit(item.NodeKey, "unavailable")
-			if err := r.Queue.Unavailable(item.Key(), reasonOf(err)); err != nil {
-				return stats, err
-			}
+			err = refused(item, err)
 		case err != nil:
-			// The stored analysis is still valid; only knowledge of its freshness is missing,
-			// so the item stays done and is probed again next pass.
 			stats.Failed++
-			r.emit(item.NodeKey, "failed")
-		case sha == item.SHA:
-			stats.Unchanged++
-			r.emit(item.NodeKey, "unchanged")
-			if err := r.Queue.Touch(item.Key()); err != nil {
-				return stats, err
-			}
+			err = nil
 		default:
-			stats.Drifted++
-			r.emit(item.NodeKey, "drifted")
-			if err := r.Queue.MarkStale(item.Key(), sha); err != nil {
-				return stats, err
-			}
+			err = answered(item, sha)
+		}
+		if err != nil {
+			return err
 		}
 	}
-	return stats, nil
-}
-
-func (r *Rechecker) emit(nodeKey, outcome string) {
-	if r.OnEvent != nil {
-		r.OnEvent(nodeKey, outcome)
-	}
+	return nil
 }
 
 // probeable reports whether an unavailable row's reason is one a probe of its reference could
@@ -167,43 +173,24 @@ func probeable(reason string) bool {
 }
 
 // Reprobe probes unavailable references, those not probed for every and every one owners hold, so
-// one that answers again goes back as a resync would. No event names a dependency, so without this
-// nothing would ever look at one again. Still refused, it keeps the reason its read recorded and is
-// probed again after every; unanswered, it stays as it was and is probed again next pass.
+// one that answers again is put back. No event names a dependency, so without this nothing would
+// ever look at one again. Still refused, it keeps the reason its read recorded and is probed again
+// after every; unanswered, it stays as it was and is probed again next pass.
 func (r *Rechecker) Reprobe(ctx context.Context, every time.Duration, owners []string, limit int) (RecheckStats, error) {
-	due, err := r.Queue.DueForReprobe(every, owners, limit, probeable)
+	q := r.Expander.Queue
+	due, err := q.DueForReprobe(every, owners, limit, probeable)
 	if err != nil {
 		return RecheckStats{}, err
 	}
 	var stats RecheckStats
-	for _, item := range due {
-		if err := ctx.Err(); err != nil {
-			return stats, err
-		}
-		if err := r.Pace.Take(ctx); err != nil {
-			return stats, err
-		}
-		stats.Checked++
-		_, err := r.Probe.Resolve(ctx, item.Owner, item.Repo, item.Requested)
-		switch {
-		case IsUnavailable(err):
-			stats.Unavailable++
-			r.emit(item.NodeKey, "unavailable")
-			if err := r.Queue.Touch(item.Key()); err != nil {
-				return stats, err
-			}
-		case err != nil:
-			stats.Failed++
-			r.emit(item.NodeKey, "failed")
-		default:
+	err = r.probe(ctx, due, &stats,
+		func(item store.Recheck, _ error) error { return q.Touch(item.Key()) },
+		func(item store.Recheck, _ string) error {
 			stats.Back++
-			r.emit(item.NodeKey, "back")
-			if _, err := r.Queue.Store.ResyncRows([]store.NodeRef{{NodeKey: item.NodeKey, Ref: item.Requested}}); err != nil {
-				return stats, err
-			}
-		}
-	}
-	return stats, nil
+			_, _, err := r.Expander.PutBack([]store.NodeRef{{NodeKey: item.NodeKey, Ref: item.Requested}})
+			return err
+		})
+	return stats, err
 }
 
 // The causes an unavailable row can be named with: only a change of access heals the first, and
@@ -221,10 +208,10 @@ func Cause(reason string) string {
 	case opMissing:
 		return CauseAbsent
 	case opClone, opFetch, opResolve:
-		switch failure.Classify(reason) {
-		case failure.Access:
+		switch classifyFailure(reason) {
+		case failAccess:
 			return CauseAccess
-		case failure.Absent:
+		case failAbsent:
 			return CauseAbsent
 		}
 	}

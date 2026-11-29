@@ -247,6 +247,16 @@ func (f *fakeGitHub) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"id": p.ID, "login": p.Login, "name": p.Name})
 	})
+	mux.HandleFunc("GET /user/{id}", func(w http.ResponseWriter, r *http.Request) {
+		bearer, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		for _, p := range f.people {
+			if _, ok := f.tokens[bearer]; ok && strconv.FormatInt(p.ID, 10) == r.PathValue("id") {
+				_ = json.NewEncoder(w).Encode(map[string]any{"id": p.ID, "login": p.Login})
+				return
+			}
+		}
+		f.fail(w, r, http.StatusNotFound, "Not Found")
+	})
 	mux.HandleFunc("DELETE /installation/token", func(w http.ResponseWriter, r *http.Request) {
 		bearer, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 		if _, ok := f.tokens[bearer]; !ok {

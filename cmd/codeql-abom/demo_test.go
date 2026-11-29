@@ -90,8 +90,7 @@ func TestDemoServerIsComposedOnlyFromLocalBackends(t *testing.T) {
 	}
 	for name, absent := range map[string]bool{
 		"Discovery":          srv.Discovery == nil,
-		"Enumerate":          srv.Enumerate == nil,
-		"EnumerateSetup":     srv.EnumerateSetup == nil,
+		"Enumeration":        srv.Enumeration == nil,
 		"CodeScanningWrites": srv.CodeScanningWrites == nil,
 		"FindDatabase":       srv.FindDatabase == nil,
 		"Files":              srv.Files == nil,
@@ -99,7 +98,6 @@ func TestDemoServerIsComposedOnlyFromLocalBackends(t *testing.T) {
 		"VerifyLock":         srv.VerifyLock == nil,
 		"SnapshotSubmit":     srv.SnapshotSubmit == nil,
 		"Events":             srv.Events == nil,
-		"QueueOwned":         srv.QueueOwned == nil,
 	} {
 		if !absent {
 			t.Errorf("a Demo server was given %s", name)
@@ -128,6 +126,9 @@ func TestDemoServerIsComposedOnlyFromLocalBackends(t *testing.T) {
 	if !ok || checkout.BaseURL != "http://127.0.0.1:1/git" || checkout.Tokens != nil {
 		t.Fatalf("runs fetch through %#v", executor.Crawl.Fetcher)
 	}
+	if executor.Crawl.SourcePolicy == nil {
+		t.Error("runs fetch with no source policy to admit what they fetch")
+	}
 }
 
 // No credential the container holds reaches Demo or anything it starts.
@@ -135,6 +136,7 @@ func TestDemoConfinesItsEnvironment(t *testing.T) {
 	env := map[string]string{
 		"PATH": "/usr/bin", "GITHUB_TOKEN": "ghu_x", "GH_TOKEN": "gho_x", "COPILOT_GITHUB_TOKEN": "x",
 		"GH_ENTERPRISE_TOKEN": "x", "GITHUB_CODESPACE_TOKEN": "x", "MY_SECRET": "x", "HTTPS_PROXY": "http://elsewhere",
+		"PGPASSFILE": "x", "OTEL_EXPORTER_OTLP_HEADERS": "x", "ABOM_EVENTS_RELAY": "x", "DATABASE_URL": "x",
 	}
 	var environ []string
 	for k, v := range env {
@@ -146,7 +148,7 @@ func TestDemoConfinesItsEnvironment(t *testing.T) {
 		t.Fatal(err)
 	}
 	for k := range env {
-		if strings.Contains(k, "TOKEN") || strings.Contains(k, "SECRET") || strings.Contains(k, "PROXY") {
+		if k != "PATH" && !strings.HasPrefix(k, "GIT_") && !strings.HasPrefix(k, "GH_") {
 			t.Errorf("%s survived", k)
 		}
 	}

@@ -1,15 +1,12 @@
 package store
 
 import (
+	"cmp"
 	"errors"
-	"fmt"
-	"net/url"
-	"os"
 	"path/filepath"
-	"strings"
-	"sync"
-	"sync/atomic"
 	"testing"
+
+	"github.com/advanced-security/codeql-abom/internal/store/postgrestest"
 )
 
 func newTestStore(t *testing.T) *Store {
@@ -26,60 +23,18 @@ func newTestStore(t *testing.T) *Store {
 	return s
 }
 
-var postgresTestSchema atomic.Uint64
-var postgresTestTargets sync.Map
-
+// openTestStore opens the store at path, or the PostgreSQL schema the harness gives it.
 func openTestStore(t *testing.T, path string, opts Options) (*Store, error) {
 	t.Helper()
-	dsn := os.Getenv("ABOM_TEST_POSTGRES_DSN")
-	backend := os.Getenv("ABOM_TEST_STORE_BACKEND")
-	if backend != "" && backend != "sqlite" && backend != "postgres" {
-		t.Fatalf("unknown ABOM_TEST_STORE_BACKEND %q", backend)
-	}
-	if strings.HasPrefix(t.Name(), "TestSQLite") || backend == "sqlite" {
-		return Open(path, opts)
-	}
-	// Beside the path the test named, as SQLite would put it, so a reopened target keeps its key.
-	if opts.AuthzDir == "" {
-		opts.AuthzDir = DefaultAuthzDir(path)
-	}
+	dsn := postgrestest.Target(t, path)
 	if dsn == "" {
-		if backend == "postgres" {
-			t.Fatal("ABOM_TEST_STORE_BACKEND=postgres requires ABOM_TEST_POSTGRES_DSN")
-		}
 		return Open(path, opts)
 	}
-	if prior, ok := postgresTestTargets.Load(path); ok {
-		return openPostgres(prior.(string), opts)
-	}
-	u, err := url.Parse(dsn)
+	// Beside the path, as SQLite would put it, so a reopened target keeps its key.
+	opts.AuthzDir = cmp.Or(opts.AuthzDir, DefaultAuthzDir(path))
+	s, err := openPostgres(dsn, opts)
 	if err != nil {
-		t.Fatal(err)
-	}
-	schema := fmt.Sprintf("store_test_%d_%d", os.Getpid(), postgresTestSchema.Add(1))
-	admin, err := openPostgres(dsn, Options{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := admin.db.DB.Exec(`CREATE SCHEMA "` + schema + `"`); err != nil {
-		_ = admin.Close()
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		postgresTestTargets.Delete(path)
-		_, err := admin.db.DB.Exec(`DROP SCHEMA "` + schema + `" CASCADE`)
-		if err != nil {
-			t.Error(err)
-		}
-		_ = admin.Close()
-	})
-	q := u.Query()
-	q.Set("search_path", schema)
-	u.RawQuery = q.Encode()
-	postgresTestTargets.Store(path, u.String())
-	s, err := openPostgres(u.String(), opts)
-	if err != nil {
-		t.Fatal(err)
+		return nil, err
 	}
 	t.Cleanup(func() { _ = s.Close() })
 	return s, nil

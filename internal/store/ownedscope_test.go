@@ -1,6 +1,9 @@
 package store
 
-import "testing"
+import (
+	"context"
+	"testing"
+)
 
 // Membership alone is not ownership; the operator must declare responsibility.
 func TestADeclaredAccountIsOwnedAndAnUndeclaredOneIsNot(t *testing.T) {
@@ -130,7 +133,7 @@ func TestTheDeclarationReadsBackWithItsIncludes(t *testing.T) {
 
 func TestAnUnknownAccountKindIsRefused(t *testing.T) {
 	s := newTestStore(t)
-	err := s.SetOwnedScope([]DeclaredAccount{{Owner: "acme", Kind: "team", Enabled: true}}, DeclaredByCLI)
+	err := s.DeclareOwnedScope(context.Background(), []DeclaredAccount{{Owner: "acme", Kind: "team", Enabled: true}}, DeclaredByCLI)
 	if err == nil {
 		t.Error("a kind that is neither a user nor an organization is a caller mistake")
 	}
@@ -229,8 +232,8 @@ func TestCoveredByAgreesWithTheStoredScopePredicate(t *testing.T) {
 
 func declare(t *testing.T, s *Store, accounts ...DeclaredAccount) {
 	t.Helper()
-	if err := s.SetOwnedScope(accounts, DeclaredByCLI); err != nil {
-		t.Fatalf("SetOwnedScope: %v", err)
+	if err := s.DeclareOwnedScope(context.Background(), accounts, DeclaredByCLI); err != nil {
+		t.Fatalf("DeclareOwnedScope: %v", err)
 	}
 }
 
@@ -258,7 +261,7 @@ func TestAConfigFileIsADeclarationSourceTheStoreRecords(t *testing.T) {
 	s := newTestStore(t)
 	acct := DeclaredAccount{Owner: "has-ghas", Kind: AccountOrganization, Enabled: true}
 
-	if err := s.SetOwnedScope([]DeclaredAccount{acct}, DeclaredByConfig); err != nil {
+	if err := s.DeclareOwnedScope(context.Background(), []DeclaredAccount{acct}, DeclaredByConfig); err != nil {
 		t.Fatalf("a local file must be able to declare: %v", err)
 	}
 
@@ -276,7 +279,7 @@ func TestAnInventedDeclarationSourceIsRefused(t *testing.T) {
 	s := newTestStore(t)
 	acct := DeclaredAccount{Owner: "acme", Kind: AccountOrganization, Enabled: true}
 
-	if err := s.SetOwnedScope([]DeclaredAccount{acct}, "webhook"); err == nil {
+	if err := s.DeclareOwnedScope(context.Background(), []DeclaredAccount{acct}, "webhook"); err == nil {
 		t.Error("a source the store does not define must be refused")
 	}
 }

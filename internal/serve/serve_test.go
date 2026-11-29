@@ -361,6 +361,27 @@ func TestUnknownAPIPathIsNotAnsweredWithHTML(t *testing.T) {
 	}
 }
 
+// No page of ABOM may be drawn inside another site's frame, where a click on a control is the
+// framing page's: every response, a refusal and the interface included, forbids it.
+func TestNoResponseCanBeFramed(t *testing.T) {
+	srv, _ := newServer(t)
+	srv.UI = fstest.MapFS{"index.html": &fstest.MapFile{Data: []byte("<html>abom</html>")}}
+	for _, r := range []*http.Request{
+		localRequest(http.MethodGet, "/", nil),
+		localRequest(http.MethodGet, "/api/summary", nil),
+		localRequest(http.MethodPost, "/api/discovery/start", nil),
+	} {
+		header := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(header, r)
+		if got := header.Result().Header.Get("X-Frame-Options"); got != "DENY" {
+			t.Errorf("%s %s: X-Frame-Options = %q, want DENY", r.Method, r.URL, got)
+		}
+		if got := header.Result().Header.Get("Content-Security-Policy"); !strings.Contains(got, "frame-ancestors 'none'") {
+			t.Errorf("%s %s: Content-Security-Policy = %q, want frame-ancestors 'none'", r.Method, r.URL, got)
+		}
+	}
+}
+
 // Every response says what it is and says not to guess. The export carries corpus names and the
 // caller's own query string, and a document a browser re-reads as markup runs on this origin.
 func TestEveryResponseNamesItsTypeAndRefusesSniffing(t *testing.T) {
@@ -388,7 +409,7 @@ func TestEveryResponseNamesItsTypeAndRefusesSniffing(t *testing.T) {
 // The last writer before the wire is the only place that knows the handler is finished deciding.
 func TestAnUndeclaredBodyIsTypedRatherThanSniffed(t *testing.T) {
 	inner := httptest.NewRecorder()
-	rec := &recorder{ResponseWriter: inner, status: http.StatusOK, marshalNanos: -1}
+	rec := &recorder{ResponseWriter: inner, status: http.StatusOK}
 
 	if _, err := rec.Write([]byte("<html>whatever a handler forgot to name</html>")); err != nil {
 		t.Fatalf("Write: %v", err)

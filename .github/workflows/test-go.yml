@@ -65,6 +65,14 @@ jobs:
       - name: Test - Setup Graphviz
         run: scripts/setup-graphviz.sh
 
+      # The pinned linters, for `make workflows`, `make shellcheck` and `make lint`.
+      - name: Test - Setup the linters
+        if: >-
+          contains(format(' {0} ', inputs.targets), ' workflows ') ||
+          contains(format(' {0} ', inputs.targets), ' shellcheck ') ||
+          contains(format(' {0} ', inputs.targets), ' lint ')
+        uses: $/.github/actions/setup-verify-tools
+
       # The pinned Helm, for `make chart`, rather than whatever the runner image ships.
       - name: Test - Setup Helm
         if: contains(format(' {0} ', inputs.targets), ' chart ')

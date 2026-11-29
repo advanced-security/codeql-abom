@@ -93,11 +93,7 @@ func runCheck(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 // checkReader reads GitHub for the checker, charging every request to the checker's own pools. It
 // keeps no response cache, which would be a table outside the checker's own.
 func checkReader(ctx context.Context, apiURL string, tokens ghapp.TokenSource, pools *work.TokenPools) *catalog.Client {
-	c := newReader(ctx, apiURL, tokens)
-	c.Pace = githubPace
-	c.REST = pools.Pool(work.PoolConsistency, work.UnitREST)
-	c.GraphQL = pools.Pool(work.PoolConsistency, work.UnitGraphQL)
-	return c
+	return githubReader(ctx, apiURL, nil, tokens, pools, consistencyReads)
 }
 
 // lazyGitHub builds the checker's client on its first question, so a run with nothing to sample asks

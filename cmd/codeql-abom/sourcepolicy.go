@@ -11,7 +11,6 @@ import (
 	"github.com/advanced-security/codeql-abom/internal/ghapp"
 	"github.com/advanced-security/codeql-abom/internal/sourcepolicy"
 	"github.com/advanced-security/codeql-abom/internal/store"
-	"github.com/advanced-security/codeql-abom/internal/work"
 )
 
 func protectSources(s store.Backend, reader *catalog.Client) *sourcepolicy.Policy {
@@ -43,11 +42,7 @@ func protectSources(s store.Backend, reader *catalog.Client) *sourcepolicy.Polic
 func wireSourcePolicy(
 	ctx context.Context, e *expand.Expander, s store.Backend, apiURL string, tokens ghapp.TokenSource,
 ) {
-	reader := newReader(ctx, apiURL, tokens)
-	reader.Pace = githubPace
-	reader.REST = processPools.Pool(work.PoolFetching, work.UnitREST)
-	reader.MaxRetries = 0
-	p := protectSources(s, reader)
+	p := protectSources(s, githubReader(ctx, apiURL, s, tokens, processPools, sourcePolicyReads))
 	e.SourcePolicy = p
 	if checkout, ok := e.Fetcher.(*expand.Checkout); ok {
 		bindSourcePolicy(checkout, apiURL, p.Check)

@@ -74,19 +74,21 @@ func TestListRepositoriesStopsWithoutNextLink(t *testing.T) {
 	}
 }
 
-func TestParseNextLink(t *testing.T) {
-	tests := []struct {
-		header string
-		want   string
-	}{
-		{`<https://api.github.com/x?page=2>; rel="next", <https://api.github.com/x?page=9>; rel="last"`,
-			"https://api.github.com/x?page=2"},
-		{`<https://api.github.com/x?page=1>; rel="prev"`, ""},
-		{"", ""},
-	}
-	for _, tt := range tests {
-		if got := nextLink(tt.header); got != tt.want {
-			t.Errorf("nextLink(%q) = %q, want %q", tt.header, got, tt.want)
-		}
+// A next page is asked for with the account's token, so a link to anywhere but the API is refused
+// rather than followed: a proxy or a hostile server would otherwise learn the token.
+func TestANextPageOnAnotherHostIsRefusedAndNeverSentTheToken(t *testing.T) {
+	elsewhere := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("the next page was asked of another host with %q", r.Header.Get("Authorization"))
+	}))
+	defer elsewhere.Close()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Link", fmt.Sprintf(`<%s/organizations/1/repos?page=2>; rel="next"`, elsewhere.URL))
+		fmt.Fprint(w, `[{"full_name":"octo-org/a"}]`)
+	}))
+	defer srv.Close()
+
+	c := New(srv.URL, "ghs_secret", srv.Client())
+	if _, err := c.ListRepositories(context.Background(), "octo-org"); err == nil {
+		t.Error("a next page on another host was followed, or taken as the last page")
 	}
 }

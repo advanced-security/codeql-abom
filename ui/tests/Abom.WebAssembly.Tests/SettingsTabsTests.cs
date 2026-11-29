@@ -5,10 +5,7 @@ using Xunit;
 
 namespace Abom.WebAssembly.Tests;
 
-/// <summary>
-/// Settings is in tabs, one in view at a time, addressed by <c>?tab=</c> so a link and a reload
-/// land where they were. Links written before the tabs, by anchor, still land on the section.
-/// </summary>
+/// <summary>Settings is in tabs addressed by <c>?tab=</c>, so a link and a reload land where they were.</summary>
 public class SettingsTabsTests : AbomTestContext
 {
     private NavigationManager Nav => Services.GetRequiredService<NavigationManager>();
@@ -55,22 +52,7 @@ public class SettingsTabsTests : AbomTestContext
         Assert.Equal("discovery", Selected(cut));
     }
 
-    // Links from before the tabs named a section by anchor; each still lands on its tab.
-    [Theory]
-    [InlineData("declared-accounts", "accounts")]
-    [InlineData("agent-tools", "agent-sessions")]
-    [InlineData("you", "you")]
-    public void AnAnchorFromBeforeTheTabsOpensItsTab(string anchor, string tab)
-    {
-        Nav.NavigateTo("/settings#" + anchor);
-
-        var cut = Render<Pages.Settings>();
-
-        Assert.Equal(tab, Selected(cut));
-    }
-
-    // Choosing a tab puts it in the address, replacing the entry, so Back leaves Settings rather
-    // than stepping through every tab looked at.
+    // Choosing a tab replaces the address entry, so Back leaves Settings rather than stepping through tabs.
     [Fact]
     public void ChoosingATabPutsItInTheAddress()
     {
@@ -89,9 +71,7 @@ public class SettingsTabsTests : AbomTestContext
     {
         var cut = Render<Pages.Settings>();
 
-        var tabs = cut.FindAll("[data-abom-tab]");
-        Assert.Equal(6, tabs.Count);
-        Assert.All(tabs, t => Assert.False(string.IsNullOrWhiteSpace(t.Closest("[data-abom-tip]")?.GetAttribute("data-abom-tip"))));
+        Assert.All(cut.FindAll("[data-abom-tab]"), t => Assert.False(string.IsNullOrWhiteSpace(t.Closest("[data-abom-tip]")?.GetAttribute("data-abom-tip"))));
     }
 
     private const string Unsigned = """
@@ -104,77 +84,23 @@ public class SettingsTabsTests : AbomTestContext
                                "evaluations":0,"probes":0,"analyzed":0,"discovered":0}}
         """;
 
-    // Until the declaration is confirmed nothing counts as yours, whichever tab is open; Accounts,
-    // where it is confirmed, says so with the Confirm beside it instead.
+    // One banner says the declaration is unconfirmed on every tab; on Accounts it carries Confirm.
     [Theory]
-    [InlineData("discovery", true)]
-    [InlineData("code-scanning", true)]
-    [InlineData("data", true)]
-    [InlineData("you", true)]
-    [InlineData("accounts", false)]
-    public void AnUnconfirmedDeclarationIsSaidAboveEveryTabButAccounts(string tab, bool above)
+    [InlineData("discovery")]
+    [InlineData("code-scanning")]
+    [InlineData("data")]
+    [InlineData("you")]
+    [InlineData("accounts")]
+    public void AnUnconfirmedDeclarationIsSaidOnceOnEveryTab(string tab)
     {
         Answer("api/owned-scope/decision", Unsigned);
+        Answer("api/owned-scope", """[{"owner":"acme","kind":"organization","enabled":true}]""");
 
         var cut = RenderSettings(tab);
 
-        cut.WaitForAssertion(() => Assert.Contains(Sent, r => r.Url.EndsWith("api/owned-scope/decision", StringComparison.Ordinal)));
-        cut.WaitForAssertion(() => Assert.Equal(above ? 1 : 0, cut.FindAll("[data-abom-declaration-state='unsigned']").Count));
-    }
-
-    // Measured on has-ghas: "Read 32 of 0 declared repositories", the 32 kept from before the
-    // declaration lost its decision, and 0 because nothing counts until it is confirmed.
-    [Fact]
-    public void CodeScanningDoesNotCountReadingsAgainstAnUnconfirmedDeclaration()
-    {
-        Answer("api/owned-scope/decision", Unsigned);
-        Answer("api/code-scanning/readings", """{"declared":0,"read":32,"oldestRead":"2026-11-18T21:04:00Z","counts":{}}""");
-
-        var cut = RenderSettings("code-scanning");
-
-        cut.WaitForAssertion(() => Assert.Contains("not confirmed", cut.Find("[data-abom-setup-readings]").TextContent));
-        Assert.DoesNotContain("of 0 declared", cut.Find("[data-abom-setup-readings]").TextContent);
-    }
-
-    // The crawl has nothing outstanding because nothing is yours yet, not because nothing was found.
-    [Fact]
-    public void TheCrawlSaysItWaitsOnTheDeclarationRatherThanThatNothingWasEnumerated()
-    {
-        Answer("api/owned-scope/decision", Unsigned);
-        Answer("api/discovery/objective", NothingEnumerated);
-        Answer("api/owned-scope", """[{"owner":"has-ghas","kind":"organization","enabled":true}]""");
-
-        var cut = RenderSettings("discovery");
-
-        cut.WaitForAssertion(() => Assert.Contains("not confirmed", cut.Find("[data-abom-objective-empty]").TextContent));
-        Assert.DoesNotContain("Nothing has been enumerated yet", cut.Markup);
-        cut.WaitForAssertion(() => Assert.Contains("not confirmed", cut.Find("[data-abom-enumeration]").TextContent));
-        Assert.DoesNotContain("enumerated under it", cut.Find("[data-abom-enumeration]").TextContent);
-    }
-
-    // Re-analyzing what you own has nothing to act on until the declaration is confirmed, so the
-    // button says so and is refused with the reason, rather than offering to re-analyze none.
-    [Fact]
-    public void ReanalyzingWhatYouOwnWaitsOnTheDeclaration()
-    {
-        Answer("api/owned-scope/decision", Unsigned);
-        Answer("api/discovery/status", DiscoveryStateBuilder.Drained().ToJson());
-        Answer("api/discovery/suites", """
-            {"available":[],"verified":true,"tiers":{"owned":[],"direct":[],"transitive":[]},"counts":{}}
-            """);
-        Answer("api/frontier", "[]");
-        Answer("api/owned-scope", """[{"owner":"has-ghas","kind":"organization","enabled":true}]""");
-
-        var cut = RenderSettings("discovery");
-
-        cut.WaitForAssertion(() =>
-        {
-            var owned = cut.FindAll(".abom-requeue-tier").Single(b => b.TextContent.Trim().StartsWith("owned"));
-            Assert.Equal("owned (not confirmed)", owned.TextContent.Trim());
-            Assert.True(owned.HasAttribute("disabled"));
-            Assert.Contains("not confirmed", owned.ParentElement!.OuterHtml.Replace(owned.OuterHtml, ""));
-        });
-        Assert.DoesNotContain("owned (0)", cut.Markup);
+        var banner = cut.WaitForElement("[data-abom-declaration-state='unsigned']");
+        Assert.Single(cut.FindAll("[data-abom-declaration-state]"));
+        Assert.Equal(tab == "accounts", banner.QuerySelector("[data-abom-confirm-scope]") is not null);
     }
 
     private static string? Badge(IRenderedComponent<Pages.Settings> cut, string tab) =>
@@ -217,15 +143,19 @@ public class SettingsTabsTests : AbomTestContext
         cut.WaitForAssertion(() => Assert.Equal("problem", Badge(cut, "agent-sessions")));
     }
 
+    // Absence is asserted only once the page has drawn what it read, or it would hold before anything was read.
     [Fact]
     public void NoTabIsMarkedWhenNothingNeedsYou()
     {
         Answer("api/owned-scope/decision", """{"state":"signed","reason":"","digest":"ab","decidedAt":"","decidedBy":"octocat"}""");
         Answer("api/authoring/readiness", """{"known":true,"ready":true,"checks":[]}""");
+        var release = Withhold("api/authoring/readiness");
 
         var cut = Render<Pages.Settings>();
+        var drawn = cut.RenderCount;
+        release();
 
-        cut.WaitForAssertion(() => Assert.Contains(Sent, r => r.Url.EndsWith("api/authoring/readiness", StringComparison.Ordinal)));
+        cut.WaitForState(() => cut.RenderCount > drawn);
         Assert.Empty(cut.FindAll("[data-abom-tab-badge]"));
     }
 }

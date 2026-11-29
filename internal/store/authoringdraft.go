@@ -65,42 +65,7 @@ type DraftSession struct {
 
 // StartDraftSession records a session beginning to draft a request about a query from a run.
 func (s *Store) StartDraftSession(run int64, queryID, startedBy, model string) (int64, error) {
-	if strings.TrimSpace(queryID) == "" || strings.TrimSpace(startedBy) == "" || strings.TrimSpace(model) == "" {
-		return 0, errors.New("a drafting session records the query, who started it and the model it runs")
-	}
-	tx, err := s.db.Begin()
-	if err != nil {
-		return 0, fmt.Errorf("beginning transaction: %w", err)
-	}
-	defer tx.Rollback()
-
-	var exists, running int
-	if err := tx.QueryRow(`
-		SELECT (SELECT COUNT(*) FROM abom_analysis_run WHERE row_id = ?),
-		       (SELECT COUNT(*) FROM abom_authoring_session
-		        WHERE run_id = ? AND request_id IS NULL AND state IN (?, ?))`,
-		run, run, SessionRunning, SessionQueued).Scan(&exists, &running); err != nil {
-		return 0, fmt.Errorf("reading run %d: %w", run, err)
-	}
-	switch {
-	case exists == 0:
-		return 0, fmt.Errorf("drafting from run %d: there is no such run", run)
-	case running > 0:
-		return 0, fmt.Errorf("drafting from run %d: %w", run, ErrSessionUnderWay)
-	}
-	res, err := tx.Exec(`
-		INSERT INTO abom_authoring_session (run_id, query_id, state, started_by, model, started_at)
-		VALUES (?, ?, ?, ?, ?, ?)`,
-		run, queryID, SessionRunning, startedBy, model, time.Now().UTC().Format(time.RFC3339))
-	if err != nil {
-		return 0, fmt.Errorf("starting a draft from run %d: %w", run, err)
-	}
-	// A plain INSERT, so LastInsertId is the row it just wrote.
-	id, err := res.LastInsertId()
-	if err != nil {
-		return 0, fmt.Errorf("reading back a session: %w", err)
-	}
-	return id, tx.Commit()
+	return s.insertSession(newSession{run: run, queryID: queryID, startedBy: startedBy, model: model})
 }
 
 // RecordRequestDraft keeps a draft a session proposed.
@@ -118,7 +83,7 @@ func CheckRequestDraft(d RequestDraft) error {
 	return nil
 }
 
-func recordRequestDraft(w authoringWriter, d RequestDraft) (int64, error) {
+func recordRequestDraft(w execer, d RequestDraft) (int64, error) {
 	if err := CheckRequestDraft(d); err != nil {
 		return 0, err
 	}

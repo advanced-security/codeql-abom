@@ -18,7 +18,7 @@ import (
 
 // attested is an attestor holding f's secrets for a grant signed for g, served on a socket, and the
 // worker's side of that socket.
-func attested(t *testing.T, f *fixture, g Grant, key *AttemptKey) Attestor {
+func attested(t *testing.T, f *fixture, g Grant, key *authz.ECDSAKey) Attestor {
 	t.Helper()
 	env, _, err := f.runner.grant(context.Background(), g, "a test")
 	if err != nil {
@@ -38,34 +38,18 @@ func attested(t *testing.T, f *fixture, g Grant, key *AttemptKey) Attestor {
 // served is a, across a socket.
 func served(t *testing.T, a Attestor) Attestor {
 	t.Helper()
-	dir, err := os.MkdirTemp("", "abom-attest")
+	remote, stop, err := serveApart(a)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	socket := filepath.Join(dir, "a.sock")
-	ln, err := net.Listen("unix", socket)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() { done <- ServeAttestor(ctx, ln, a) }()
-	t.Cleanup(func() {
-		cancel()
-		<-done
-	})
-	return DialAttestor(socket)
+	t.Cleanup(stop)
+	return remote
 }
 
 // grantFor is a grant of f's pool for a new attempt, and the key it names.
-func grantFor(t *testing.T, f *fixture) (Grant, *AttemptKey) {
+func grantFor(t *testing.T, f *fixture) (Grant, *authz.ECDSAKey) {
 	t.Helper()
-	attempt, err := newAttempt()
-	if err != nil {
-		t.Fatal(err)
-	}
-	g, private, err := f.runner.newGrant(attempt)
+	g, private, err := f.runner.newGrant()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,8 +131,10 @@ func (k *keeping) Get(_ context.Context, key string, _ int64) ([]byte, error) {
 	if body, ok := k.kept[key]; ok {
 		return body, nil
 	}
-	return nil, ErrNotFound
+	return nil, errNotFound
 }
+
+func (k *keeping) Delete(context.Context, []string) error { return nil }
 
 // What a worker says it wrote is not what the result lists: the attestor lists what was written
 // through it, each by the digest of what it wrote, under the attempt, and nothing once it has attested.
@@ -190,7 +176,7 @@ func TestAnAttestorListsWhatWasWrittenThroughIt(t *testing.T) {
 	if err := a.Attest(ctx, claimed); err != nil {
 		t.Fatal(err)
 	}
-	result, err := f.runner.verify(ctx, g.Attempt, grantDigest, mustGet(t, store, attestationKey(g.Prefix, g.Attempt)))
+	result, err := f.runner.accept(ctx, g.Attempt, grantDigest)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -215,7 +201,7 @@ func TestAnAttestorRefusesAGrantItCannotHoldTo(t *testing.T) {
 	f := newFixture(t, analysis)
 	ctx := context.Background()
 	g, key := grantFor(t, f)
-	other, _, err := NewAttemptKey()
+	other, err := authz.NewECDSAKey(attemptKeyPrefix)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -275,10 +261,10 @@ func TestAWorkerWaitsForItsAttestorAndHearsItsRefusals(t *testing.T) {
 	if _, _, err := a.Grant(ctx); err != nil {
 		t.Fatalf("a worker started before its attestor: %v", err)
 	}
-	if _, err := a.Input(ctx, Input{InputPack, digest([]byte("a pack"))}); !errors.Is(err, ErrNotFound) {
+	if _, err := a.Input(ctx, Input{InputPack, digest([]byte("a pack"))}); !errors.Is(err, errNotFound) {
 		t.Errorf("a pack that is not there reached the worker as %v", err)
 	}
-	if _, _, err := a.Report(ctx, make([]byte, maxReport+1)); !errors.Is(err, ErrTooLarge) ||
+	if _, _, err := a.Report(ctx, make([]byte, maxReport+1)); !errors.Is(err, errTooLarge) ||
 		strings.Contains(err.Error(), "connection") {
 		t.Errorf("a report past what one may be reached the worker as %v", err)
 	}
@@ -310,8 +296,9 @@ func TestAnAttestorWritesNoMoreOutputsThanAResultMayList(t *testing.T) {
 type discard struct{}
 
 func (discard) Put(context.Context, string, []byte) error { return nil }
+func (discard) Delete(context.Context, []string) error    { return nil }
 func (discard) Get(context.Context, string, int64) ([]byte, error) {
-	return nil, ErrNotFound
+	return nil, errNotFound
 }
 
 // A worker that is taken over does not use DialAttestor: it writes the socket itself. A body declaring

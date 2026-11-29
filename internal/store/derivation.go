@@ -4,21 +4,21 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
 )
 
 // DerivationWriter atomically persists a derivation; rollback is required unless commit succeeds.
 type DerivationWriter interface {
-	ClearReachMark() error
+	// ReplaceReach makes each node's stored reach what reach says, nil being none, and writes only what
+	// differs. Whole replaces all of it: a node reach does not name has none, and nothing stored is read.
+	ReplaceReach(reach map[int64]*ReachWrite, whole bool) (int, error)
+	// ReplaceExposure makes each node's stored exposure its routes to each advisory, none where it names
+	// none. Whole replaces all of it.
+	ReplaceExposure(exposure map[int64]map[string][]ExposureRoute, whole bool) (int, error)
+	// DeriveEdgeFacts derives every edge fact when whole, else only the one read from exposure.
+	DeriveEdgeFacts(whole bool) (int, error)
 	MarkReach(version string, inputs map[int64]ReachInput, whole bool) error
-	ClearReach() (int, error)
-	DeleteReach(node int64) (int, error)
-	PrepareReach() error
-	WriteReach(node int64, reach ReachWrite) (int, error)
-	ClearExposure() (int, error)
-	DeleteExposure(node int64) (int, error)
-	PrepareExposure() error
-	WriteExposure(node int64, ghsa string, routes []ExposureRoute) (int, error)
-	DeriveAdvisoryRoutes() (int, error)
 	Commit() error
 	Rollback() error
 }
@@ -32,15 +32,25 @@ type ReachWrite struct {
 	MaxDepth, RefsInUse int
 }
 
+// rollup is what abom_blast_radius holds for r: repositories, steps, jobs, workflows, depth and refs.
+func (r ReachWrite) rollup() [6]int {
+	out := [6]int{len(r.Repositories), 0, 0, 0, r.MaxDepth, r.RefsInUse}
+	for _, c := range r.Repositories {
+		out[1], out[2], out[3] = out[1]+c.Steps, out[2]+c.Jobs, out[3]+c.Workflows
+	}
+	return out
+}
+
 type ExposureRoute struct {
 	RepositoryID int64
 	Hops         int
 	Path         []string
 }
 
+var reachTables = []string{"abom_blast_radius", "abom_node_reach", "abom_node_version_reach"}
+
 type derivationWriter struct {
-	tx                                       *transaction
-	rollup, repositories, versions, exposure *statement
+	tx *transaction
 }
 
 func (s *Store) BeginDerivation() (DerivationWriter, error) {
@@ -51,23 +61,14 @@ func (s *Store) BeginDerivation() (DerivationWriter, error) {
 	return &derivationWriter{tx: tx}, nil
 }
 
-func (w *derivationWriter) ClearReachMark() error { return ClearReachMark(w.tx) }
 func (w *derivationWriter) MarkReach(version string, inputs map[int64]ReachInput, whole bool) error {
-	return MarkReach(w.tx, version, inputs, whole)
+	return markReach(w.tx, version, inputs, whole)
 }
-func (w *derivationWriter) DeriveAdvisoryRoutes() (int, error) { return DeriveAdvisoryRoutes(w.tx) }
-func (w *derivationWriter) Commit() error                      { w.close(); return w.tx.Commit() }
-func (w *derivationWriter) Rollback() error                    { w.close(); return w.tx.Rollback() }
-
-func (w *derivationWriter) close() {
-	for _, stmt := range []*statement{w.rollup, w.repositories, w.versions, w.exposure} {
-		if stmt != nil {
-			_ = stmt.Close()
-		}
-	}
+func (w *derivationWriter) DeriveEdgeFacts(whole bool) (int, error) {
+	return deriveEdgeFacts(w.tx, whole)
 }
-
-var reachTables = []string{"abom_blast_radius", "abom_node_reach", "abom_node_version_reach"}
+func (w *derivationWriter) Commit() error   { return w.tx.Commit() }
+func (w *derivationWriter) Rollback() error { return w.tx.Rollback() }
 
 func affectedRows(res sql.Result) int {
 	n, err := res.RowsAffected()
@@ -77,130 +78,245 @@ func affectedRows(res sql.Result) int {
 	return int(n)
 }
 
-func (w *derivationWriter) ClearReach() (int, error) {
+// reachVersion is one row of abom_node_version_reach.
+type reachVersion struct {
+	node   int64
+	commit string
+	repo   int64
+}
+
+// storedReach is what abom_node_reach, abom_node_version_reach and abom_blast_radius hold for some
+// nodes; any count may never have been measured.
+type storedReach struct {
+	repositories map[[2]int64][4]sql.NullInt64
+	versions     map[reachVersion]int
+	rollups      map[int64][6]sql.NullInt64
+}
+
+func (w *derivationWriter) ReplaceReach(reach map[int64]*ReachWrite, whole bool) (int, error) {
 	n := 0
-	for _, table := range reachTables {
-		res, err := w.tx.Exec(`DELETE FROM ` + table)
-		if err != nil {
-			return n, fmt.Errorf("clearing %s: %w", table, err)
-		}
-		n += affectedRows(res)
-	}
-	return n, nil
-}
-
-func (w *derivationWriter) DeleteReach(node int64) (int, error) {
-	n := 0
-	for _, table := range reachTables {
-		res, err := w.tx.Exec(`DELETE FROM `+table+` WHERE node_row_id = ?`, node)
-		if err != nil {
-			return n, fmt.Errorf("retracting %s for node %d: %w", table, node, err)
-		}
-		n += affectedRows(res)
-	}
-	return n, nil
-}
-
-func (w *derivationWriter) PrepareReach() error {
-	if w.rollup != nil {
-		return nil
-	}
-	var err error
-	if w.rollup, err = w.tx.Prepare(`
-		INSERT INTO abom_blast_radius (node_row_id, dependent_repos, dependent_steps, dependent_jobs,
-			dependent_workflows, max_depth, refs_in_use)
-		VALUES (?, ?, ?, ?, ?, ?, ?)`); err != nil {
-		return fmt.Errorf("preparing the blast radius insert: %w", err)
-	}
-	if w.repositories, err = w.tx.Prepare(
-		`INSERT INTO abom_node_reach (node_row_id, repository_row_id, hops, steps, jobs, workflows)
-		 VALUES (?, ?, ?, ?, ?, ?)`); err != nil {
-		return fmt.Errorf("preparing the reach insert: %w", err)
-	}
-	if w.versions, err = w.tx.Prepare(`INSERT INTO abom_node_version_reach
-		(node_row_id, commit_sha, repository_row_id, hops) VALUES (?, ?, ?, ?)`); err != nil {
-		return fmt.Errorf("preparing the reach-by-version insert: %w", err)
-	}
-	return nil
-}
-
-func (w *derivationWriter) WriteReach(target int64, r ReachWrite) (int, error) {
-	if err := w.PrepareReach(); err != nil {
-		return 0, err
-	}
-	var steps, jobs, workflows int
-	rows := 0
-	for repo, d := range r.Repositories {
-		steps, jobs, workflows = steps+d.Steps, jobs+d.Jobs, workflows+d.Workflows
-		if _, err := w.repositories.Exec(target, repo, d.Hops, d.Steps, d.Jobs, d.Workflows); err != nil {
-			return rows, fmt.Errorf("writing reach for node %d: %w", target, err)
-		}
-		rows++
-	}
-	if _, err := w.rollup.Exec(target, len(r.Repositories), steps, jobs, workflows,
-		r.MaxDepth, r.RefsInUse); err != nil {
-		return rows, fmt.Errorf("writing blast radius for node %d: %w", target, err)
-	}
-	rows++
-	for commit, repos := range r.Versions {
-		for repo, hops := range repos {
-			if _, err := w.versions.Exec(target, commit, repo, hops); err != nil {
-				return rows, fmt.Errorf("writing reach for node %d at %q: %w", target, commit, err)
+	have := storedReach{repositories: map[[2]int64][4]sql.NullInt64{}, versions: map[reachVersion]int{},
+		rollups: map[int64][6]sql.NullInt64{}}
+	if whole {
+		for _, table := range reachTables {
+			res, err := w.tx.Exec(`DELETE FROM ` + table)
+			if err != nil {
+				return n, fmt.Errorf("clearing %s: %w", table, err)
 			}
-			rows++
+			n += affectedRows(res)
+		}
+	} else if err := w.readReach(slices.Sorted(maps.Keys(reach)), &have); err != nil {
+		return 0, err
+	}
+
+	var repositories, versions, rollups [][]any
+	var goneRepositories, goneVersions [][]any
+	var goneRollups []int64
+	for node, r := range reach {
+		var want ReachWrite
+		if r != nil {
+			want = *r
+		}
+		for repo, c := range want.Repositories {
+			if h, ok := have.repositories[[2]int64{node, repo}]; !ok || !sameCounts(h[:], c.Hops, c.Steps, c.Jobs, c.Workflows) {
+				repositories = append(repositories, []any{node, repo, c.Hops, c.Steps, c.Jobs, c.Workflows})
+			}
+		}
+		for commit, repos := range want.Versions {
+			for repo, hops := range repos {
+				if h, ok := have.versions[reachVersion{node, commit, repo}]; !ok || h != hops {
+					versions = append(versions, []any{node, commit, repo, hops})
+				}
+			}
+		}
+		stored, ok := have.rollups[node]
+		switch {
+		case r == nil && ok:
+			goneRollups = append(goneRollups, node)
+		case r != nil:
+			if c := r.rollup(); !ok || !sameCounts(stored[:], c[:]...) {
+				rollups = append(rollups, []any{node, c[0], c[1], c[2], c[3], c[4], c[5]})
+			}
 		}
 	}
-	return rows, nil
-}
-
-func (w *derivationWriter) ClearExposure() (int, error) {
-	res, err := w.tx.Exec(`DELETE FROM abom_exposure`)
-	if err != nil {
-		return 0, fmt.Errorf("clearing exposure: %w", err)
+	for k := range have.repositories {
+		if _, ok := reach[k[0]].repositoryOf(k[1]); !ok {
+			goneRepositories = append(goneRepositories, []any{k[0], k[1]})
+		}
 	}
-	return affectedRows(res), nil
-}
-
-func (w *derivationWriter) DeleteExposure(node int64) (int, error) {
-	res, err := w.tx.Exec(`DELETE FROM abom_exposure WHERE node_row_id = ?`, node)
-	if err != nil {
-		return 0, fmt.Errorf("retracting exposure through node %d: %w", node, err)
+	for v := range have.versions {
+		if _, ok := reach[v.node].versionOf(v.commit, v.repo); !ok {
+			goneVersions = append(goneVersions, []any{v.node, v.commit, v.repo})
+		}
 	}
-	return affectedRows(res), nil
+
+	for _, write := range []struct {
+		what  string
+		count func() (int, error)
+	}{
+		{"retracting reach", func() (int, error) {
+			return execIn(w.tx, `DELETE FROM abom_node_reach WHERE (node_row_id, repository_row_id) IN `, nil, goneRepositories)
+		}},
+		{"retracting reach by version", func() (int, error) {
+			return execIn(w.tx, `DELETE FROM abom_node_version_reach
+				WHERE (node_row_id, commit_sha, repository_row_id) IN `, nil, goneVersions)
+		}},
+		{"retracting blast radius", func() (int, error) {
+			return execIn(w.tx, `DELETE FROM abom_blast_radius WHERE node_row_id IN `, nil, goneRollups)
+		}},
+		{"writing reach", func() (int, error) {
+			return len(repositories), insertRows(w.tx, `INSERT INTO abom_node_reach
+				(node_row_id, repository_row_id, hops, steps, jobs, workflows)`, repositories, `
+				ON CONFLICT(node_row_id, repository_row_id) DO UPDATE SET
+					hops = excluded.hops, steps = excluded.steps, jobs = excluded.jobs, workflows = excluded.workflows`)
+		}},
+		{"writing reach by version", func() (int, error) {
+			return len(versions), insertRows(w.tx, `INSERT INTO abom_node_version_reach
+				(node_row_id, commit_sha, repository_row_id, hops)`, versions, `
+				ON CONFLICT(node_row_id, commit_sha, repository_row_id) DO UPDATE SET hops = excluded.hops`)
+		}},
+		{"writing blast radius", func() (int, error) {
+			return len(rollups), insertRows(w.tx, `INSERT INTO abom_blast_radius (node_row_id, dependent_repos,
+				dependent_steps, dependent_jobs, dependent_workflows, max_depth, refs_in_use)`, rollups, `
+				ON CONFLICT(node_row_id) DO UPDATE SET
+					dependent_repos = excluded.dependent_repos, dependent_steps = excluded.dependent_steps,
+					dependent_jobs = excluded.dependent_jobs, dependent_workflows = excluded.dependent_workflows,
+					max_depth = excluded.max_depth, refs_in_use = excluded.refs_in_use`)
+		}},
+	} {
+		changed, err := write.count()
+		if err != nil {
+			return n, fmt.Errorf("%s: %w", write.what, err)
+		}
+		n += changed
+	}
+	return n, nil
 }
 
-func (w *derivationWriter) PrepareExposure() error {
-	if w.exposure != nil {
+func (r *ReachWrite) repositoryOf(repo int64) (ReachCounts, bool) {
+	if r == nil {
+		return ReachCounts{}, false
+	}
+	c, ok := r.Repositories[repo]
+	return c, ok
+}
+
+func (r *ReachWrite) versionOf(commit string, repo int64) (int, bool) {
+	if r == nil {
+		return 0, false
+	}
+	hops, ok := r.Versions[commit][repo]
+	return hops, ok
+}
+
+// readReach reads what is stored for nodes, once for all of them.
+func (w *derivationWriter) readReach(nodes []int64, into *storedReach) error {
+	if len(nodes) == 0 {
 		return nil
 	}
-	var err error
-	w.exposure, err = w.tx.Prepare(`
-		INSERT INTO abom_exposure (repository_row_id, node_row_id, ghsa_id, hops, path)
-		VALUES (?, ?, ?, ?, ?)
-		ON CONFLICT(repository_row_id, node_row_id, ghsa_id) DO UPDATE SET
-			hops = excluded.hops, path = excluded.path`)
-	if err != nil {
-		return fmt.Errorf("preparing exposure insert: %w", err)
+	list, args := inValues(nodes)
+	if err := w.scan(`SELECT node_row_id, repository_row_id, hops, steps, jobs, workflows FROM abom_node_reach
+		WHERE node_row_id IN `+list, args, func(r *sql.Rows) error {
+		var k [2]int64
+		var c [4]sql.NullInt64
+		if err := r.Scan(&k[0], &k[1], &c[0], &c[1], &c[2], &c[3]); err != nil {
+			return err
+		}
+		into.repositories[k] = c
+		return nil
+	}); err != nil {
+		return fmt.Errorf("reading stored reach: %w", err)
+	}
+	if err := w.scan(`SELECT node_row_id, commit_sha, repository_row_id, hops FROM abom_node_version_reach
+		WHERE node_row_id IN `+list, args, func(r *sql.Rows) error {
+		var v reachVersion
+		var hops int
+		if err := r.Scan(&v.node, &v.commit, &v.repo, &hops); err != nil {
+			return err
+		}
+		into.versions[v] = hops
+		return nil
+	}); err != nil {
+		return fmt.Errorf("reading stored reach by version: %w", err)
+	}
+	if err := w.scan(`SELECT node_row_id, dependent_repos, dependent_steps, dependent_jobs, dependent_workflows,
+		max_depth, refs_in_use FROM abom_blast_radius WHERE node_row_id IN `+list, args, func(r *sql.Rows) error {
+		var node int64
+		var c [6]sql.NullInt64
+		if err := r.Scan(&node, &c[0], &c[1], &c[2], &c[3], &c[4], &c[5]); err != nil {
+			return err
+		}
+		into.rollups[node] = c
+		return nil
+	}); err != nil {
+		return fmt.Errorf("reading stored blast radius: %w", err)
 	}
 	return nil
 }
 
-func (w *derivationWriter) WriteExposure(node int64, ghsa string, routes []ExposureRoute) (int, error) {
-	if err := w.PrepareExposure(); err != nil {
-		return 0, err
-	}
-	rows := 0
-	for _, e := range routes {
-		path, err := json.Marshal(e.Path)
-		if err != nil {
-			return rows, fmt.Errorf("encoding path: %w", err)
+// sameCounts reports whether stored counts, any of which may never have been measured, are want.
+func sameCounts(stored []sql.NullInt64, want ...int) bool {
+	for i, w := range want {
+		if !stored[i].Valid || stored[i].Int64 != int64(w) {
+			return false
 		}
-		if _, err := w.exposure.Exec(e.RepositoryID, node, ghsa, e.Hops, string(path)); err != nil {
-			return rows, fmt.Errorf("recording exposure of %d to %s: %w", e.RepositoryID, ghsa, err)
-		}
-		rows++
 	}
-	return rows, nil
+	return true
+}
+
+func (w *derivationWriter) scan(query string, args []any, each func(*sql.Rows) error) error {
+	rows, err := w.tx.Query(query, args...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		if err := each(rows); err != nil {
+			return err
+		}
+	}
+	return rows.Err()
+}
+
+func (w *derivationWriter) ReplaceExposure(exposure map[int64]map[string][]ExposureRoute, whole bool) (int, error) {
+	var n int
+	var err error
+	if whole {
+		var res sql.Result
+		if res, err = w.tx.Exec(`DELETE FROM abom_exposure`); err == nil {
+			n = affectedRows(res)
+		}
+	} else {
+		n, err = execIn(w.tx, `DELETE FROM abom_exposure WHERE node_row_id IN `, nil, slices.Sorted(maps.Keys(exposure)))
+	}
+	if err != nil {
+		return 0, fmt.Errorf("retracting exposure: %w", err)
+	}
+	type key struct {
+		repo, node int64
+		ghsa       string
+	}
+	var rows [][]any
+	written := 0
+	for node, byAdvisory := range exposure {
+		for ghsa, routes := range byAdvisory {
+			written += len(routes)
+			// The last route naming a repository stands, as one upsert each would leave it.
+			for _, r := range lastByKey(routes, func(r ExposureRoute) key { return key{r.RepositoryID, node, ghsa} }) {
+				path, err := json.Marshal(r.Path)
+				if err != nil {
+					return 0, fmt.Errorf("encoding path: %w", err)
+				}
+				rows = append(rows, []any{r.RepositoryID, node, ghsa, r.Hops, string(path)})
+			}
+		}
+	}
+	if err := insertRows(w.tx, `INSERT INTO abom_exposure (repository_row_id, node_row_id, ghsa_id, hops, path)`,
+		rows, `ON CONFLICT(repository_row_id, node_row_id, ghsa_id) DO UPDATE SET
+			hops = excluded.hops, path = excluded.path`); err != nil {
+		return 0, fmt.Errorf("recording exposure: %w", err)
+	}
+	return n + written, nil
 }
 
 var _ DerivationWriter = (*derivationWriter)(nil)

@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/advanced-security/codeql-abom/internal/frontier"
+	"github.com/advanced-security/codeql-abom/internal/store"
 	"github.com/advanced-security/codeql-abom/internal/work"
 )
 
@@ -23,8 +23,8 @@ func spentIn(pools *work.TokenPools) map[string]work.Spend {
 // The sweep is a pool like any other, so what it costs is on a meter rather than inside the crawl's.
 func TestTheRecheckSweepSpendsFromTheProbingPool(t *testing.T) {
 	r, q, p, _ := newRechecker(t)
-	analyzed(t, q, "actions", "checkout", frontier.HeadRef, "sha-1")
-	analyzed(t, q, "actions", "cache", frontier.HeadRef, "sha-2")
+	analyzed(t, q, "actions", "checkout", store.HeadRef, "sha-1")
+	analyzed(t, q, "actions", "cache", store.HeadRef, "sha-2")
 	p.answers["actions/checkout@HEAD"] = "sha-1"
 	p.answers["actions/cache@HEAD"] = "sha-3"
 	stale(q, 48*time.Hour)

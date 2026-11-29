@@ -14,6 +14,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"slices"
+	"strconv"
 	"sync"
 	"time"
 
@@ -30,11 +31,11 @@ type Workers interface {
 		secrets map[string]string, calls execution.SessionCalls) error
 }
 
-// The paths a press of Start on a request, and of Draft on a run, is decided on: a waiting session
+// The routes a press of Start on a request, and of Draft on a run, is decided on: a waiting session
 // begins only on a decision that allowed a session on its own request or run.
 const (
-	startPath = "/api/query-requests/%d/sessions"
-	draftPath = "/api/runs/%d/drafts"
+	startRoute = "POST /api/query-requests/{id}/sessions"
+	draftRoute = "POST /api/runs/{id}/drafts"
 )
 
 // Pool runs the sessions people start in a cluster.
@@ -51,14 +52,14 @@ type Pool struct {
 	Concurrency int
 	// Mint mints the token one session's agent works with, and says when it expires.
 	Mint func(ctx context.Context) (string, time.Time, error)
-	// Revoke ends a session's token once its worker is done, rather than leaving it to expire; nil
-	// leaves it to expire.
+	// Revoke ends a session's token once its worker is done; nil leaves it to expire.
 	Revoke func(ctx context.Context, token string) error
 	Now    func() time.Time
 
-	mu sync.Mutex
-	// running is the sessions working, by session.
+	mu      sync.Mutex
 	running map[int64]*work
+	// scheduling lets one pass at a time begin sessions, reading and writing the store outside mu.
+	scheduling sync.Mutex
 	// landing lands one session at a time, each checked against the pack as the last left it.
 	landing sync.Mutex
 }
@@ -87,12 +88,31 @@ func (p *Pool) now() time.Time {
 // Start asks for a session on a request, kept with the digest of the signed decision that asked for
 // it. It begins now if fewer than the limit are working, and otherwise waits its turn.
 func (p *Pool) Start(request int64, by, decision string) (store.AuthoringSession, error) {
-	id, err := p.Store.QueueAuthoringSession(request, by, p.Model, decision)
+	return p.queue(func() (int64, error) { return p.Store.QueueAuthoringSession(request, by, p.Model, decision) },
+		func() ([]store.AuthoringSession, error) { return p.Store.AuthoringSessions(request) })
+}
+
+// Draft asks for a session drafting a request about queryID from the results picked out of run, kept
+// with the picks and the digest of the signed decision that asked for it. It waits its turn with the
+// sessions on requests.
+func (p *Pool) Draft(run int64, queryID string, picked []harness.Picked, by, decision string) (store.AuthoringSession, error) {
+	picks := make([]store.DraftPick, 0, len(picked))
+	for _, pick := range picked {
+		picks = append(picks, store.DraftPick(pick))
+	}
+	return p.queue(func() (int64, error) {
+		return p.Store.QueueDraftSession(run, queryID, by, p.Model, decision, picks)
+	}, func() ([]store.AuthoringSession, error) { return p.drafts(run) })
+}
+
+// queue asks for a session, begins it if there is room, and reads it back as it stands.
+func (p *Pool) queue(ask func() (int64, error), read func() ([]store.AuthoringSession, error)) (store.AuthoringSession, error) {
+	id, err := ask()
 	if err != nil {
 		return store.AuthoringSession{}, err
 	}
 	p.schedule()
-	sessions, err := p.Store.AuthoringSessions(request)
+	sessions, err := read()
 	if err != nil {
 		return store.AuthoringSession{}, err
 	}
@@ -104,44 +124,76 @@ func (p *Pool) Start(request int64, by, decision string) (store.AuthoringSession
 	return store.AuthoringSession{}, fmt.Errorf("session %d is not on record", id)
 }
 
+// drafts are the sessions drafting from run.
+func (p *Pool) drafts(run int64) ([]store.AuthoringSession, error) {
+	drafts, err := p.Store.DraftSessions(run)
+	sessions := make([]store.AuthoringSession, 0, len(drafts))
+	for _, d := range drafts {
+		sessions = append(sessions, d.AuthoringSession)
+	}
+	return sessions, err
+}
+
 // Resume takes up the sessions that were waiting when the coordinator last stopped.
 func (p *Pool) Resume() { p.schedule() }
 
 // schedule begins waiting sessions, the longest waiting first, while fewer than the limit work.
 func (p *Pool) schedule() {
+	p.scheduling.Lock()
+	defer p.scheduling.Unlock()
+	for p.room() {
+		w, more := p.next()
+		if w == nil {
+			if !more {
+				return
+			}
+			continue
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		w.cancel = cancel
+		p.mu.Lock()
+		p.running[w.session] = w
+		p.mu.Unlock()
+		go p.work(ctx, w)
+	}
+}
+
+// room reports whether fewer than the limit work.
+func (p *Pool) room() bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.running == nil {
 		p.running = map[int64]*work{}
 	}
-	for len(p.running) < max(1, p.Concurrency) {
-		waiting, err := p.Store.QueuedAuthoringSessions()
-		if err != nil {
-			slog.Error("authoring: reading the sessions waiting", "error", err)
-			return
-		}
-		if len(waiting) == 0 {
-			return
-		}
-		next := waiting[0]
-		decision, state, why := p.recheck(next)
-		if why != "" {
-			if err := p.Store.EndAuthoringSession(next.RowID, state, why); err != nil {
-				slog.Error("authoring: ending a session that may not begin", "session", next.RowID, "error", err)
-				return
-			}
-			continue
-		}
-		if err := p.Store.BeginQueuedSession(next.RowID); err != nil {
-			slog.Error("authoring: beginning a session", "session", next.RowID, "error", err)
-			return
-		}
-		ctx, cancel := context.WithCancel(context.Background())
-		w := &work{session: next.RowID, request: next.RequestID, run: next.RunID, by: next.StartedBy,
-			decision: decision, cancel: cancel, stop: make(chan struct{})}
-		p.running[w.session] = w
-		go p.work(ctx, w)
+	return len(p.running) < max(1, p.Concurrency)
+}
+
+// next begins the session waiting longest, or ends it unstarted, saying why it may not begin. It
+// answers the session begun, if one was, and whether another may be waiting.
+func (p *Pool) next() (*work, bool) {
+	waiting, err := p.Store.QueuedAuthoringSessions()
+	if err != nil {
+		slog.Error("authoring: reading the sessions waiting", "error", err)
+		return nil, false
 	}
+	if len(waiting) == 0 {
+		return nil, false
+	}
+	q := waiting[0]
+	decision, state, why := p.recheck(q)
+	if why != "" {
+		if err := p.Store.EndAuthoringSession(q.RowID, state, why); err != nil {
+			slog.Error("authoring: ending a session that may not begin", "session", q.RowID, "error", err)
+			return nil, false
+		}
+		return nil, true
+	}
+	if err := p.Store.BeginQueuedSession(q.RowID); err != nil {
+		slog.Error("authoring: beginning a session", "session", q.RowID, "error", err)
+		return nil, false
+	}
+	return &work{session: q.RowID, request: q.RequestID, run: q.RunID, by: q.StartedBy, decision: decision,
+		stop: make(chan struct{})}, true
 }
 
 // recheck reads a waiting session's request or run, and its decision, as it is about to begin,
@@ -151,33 +203,36 @@ func (p *Pool) recheck(q store.QueuedSession) (decision, state, why string) {
 		if _, err := p.Store.AnalysisRun(q.RunID); err != nil {
 			return "", store.SessionFailed, fmt.Sprintf("run %d is no longer on record", q.RunID)
 		}
-		return p.decided(q.RowID, fmt.Sprintf(draftPath, q.RunID), "run")
+		return p.decided(q.RowID, draftRoute, q.RunID, "run")
 	}
-	a := q.AuthoringSession
-	requests, err := p.Store.QueryRequests()
-	if err != nil {
-		return "", store.SessionFailed, "reading its request: " + err.Error()
+	r, err := p.request(q.RequestID)
+	switch {
+	case err != nil:
+		return "", store.SessionFailed, err.Error()
+	case r.Status == store.RequestDone || r.Status == store.RequestDeclined:
+		return "", store.SessionStopped, fmt.Sprintf("request %d is %s, so the session waiting on it did not begin",
+			r.RowID, r.Status)
 	}
-	open := false
-	for _, r := range requests {
-		if r.RowID != a.RequestID {
-			continue
-		}
-		if r.Status == store.RequestDone || r.Status == store.RequestDeclined {
-			return "", store.SessionStopped, fmt.Sprintf("request %d is %s, so the session waiting on it did not begin",
-				r.RowID, r.Status)
-		}
-		open = true
-	}
-	if !open {
-		return "", store.SessionFailed, fmt.Sprintf("request %d is no longer on record", a.RequestID)
-	}
-	return p.decided(a.RowID, fmt.Sprintf(startPath, a.RequestID), "request")
+	return p.decided(q.RowID, startRoute, q.RequestID, "request")
 }
 
-// decided verifies the signed decision that asked for a waiting session as one allowing it on path,
-// answering its digest, or how the session ends instead and why; what names what path is about.
-func (p *Pool) decided(session int64, path, what string) (decision, state, why string) {
+// request is a request as it stands now.
+func (p *Pool) request(id int64) (store.QueryRequest, error) {
+	requests, err := p.Store.QueryRequests()
+	if err != nil {
+		return store.QueryRequest{}, fmt.Errorf("reading request %d: %w", id, err)
+	}
+	for _, r := range requests {
+		if r.RowID == id {
+			return r, nil
+		}
+	}
+	return store.QueryRequest{}, fmt.Errorf("request %d is no longer on record", id)
+}
+
+// decided verifies the signed decision that asked for a waiting session as one allowing it on route
+// for the request or run id, what names, answering its digest, or how the session ends instead and why.
+func (p *Pool) decided(session int64, route string, id int64, what string) (decision, state, why string) {
 	decision, err := p.Store.SessionDecision(session)
 	if err != nil {
 		return "", store.SessionFailed, err.Error()
@@ -186,15 +241,13 @@ func (p *Pool) decided(session int64, path, what string) (decision, state, why s
 	if err != nil {
 		return "", store.SessionFailed, "the decision that asked for it does not verify: " + err.Error()
 	}
-	var asked struct {
-		Path string `json:"path"`
-	}
-	_ = json.Unmarshal(d.Evidence(), &asked)
-	switch {
-	case d.Operation() != authz.OpAuthoring || !d.Allowed():
-		return "", store.SessionFailed, "the decision that asked for it did not allow a session"
-	case asked.Path != path:
-		return "", store.SessionFailed, "the decision that asked for it allowed a session on another " + what
+	if err := d.Allows(authz.OpAuthoring, func(d authz.Decision) error {
+		if !d.OnRoute(route, strconv.FormatInt(id, 10)) {
+			return errors.New("it allowed a session on another " + what)
+		}
+		return nil
+	}); err != nil {
+		return "", store.SessionFailed, "the decision that asked for it does not allow this session: " + err.Error()
 	}
 	return decision, "", ""
 }
@@ -277,7 +330,7 @@ func (p *Pool) run(ctx context.Context, w *work) (string, string) {
 // keep keeps one report of a session as its worker made it: what the session did, the calls it had
 // under way, and how it ended once it says.
 func (p *Pool) keep(w *work, r execution.Reported) error {
-	end, inflight, err := Keep(p.Store, w.session, r)
+	end, inflight, err := keepReport(p.Store, w.session, r)
 	if err != nil {
 		return err
 	}
@@ -290,9 +343,9 @@ func (p *Pool) keep(w *work, r execution.Reported) error {
 	return nil
 }
 
-// Keep replays one verified report of a worker's session into the store, answering how it says the
-// session ended, if it does, and the calls it had under way.
-func Keep(st store.Backend, session int64, r execution.Reported) (*store.SessionEnd, []harness.Flight, error) {
+// keepReport replays one verified report of a worker's session into the store, answering how it says
+// the session ended, if it does, and the calls it had under way.
+func keepReport(st store.Backend, session int64, r execution.Reported) (*store.SessionEnd, []harness.Flight, error) {
 	var body harness.Reported
 	if err := json.Unmarshal(r.Body, &body); err != nil {
 		return nil, nil, fmt.Errorf("reading report %d: %w", r.Seq, err)
@@ -332,7 +385,8 @@ func draftDatabases(snap store.AuthoringSnapshot) (map[string][]byte, string, st
 }
 
 // land lands what a session changed, every change checked again against the gate's rules and the pack
-// as the last landing left it. A draft changes nothing: what it drafted came in its reports.
+// as the last landing left it, and what its tests left beside the test it is bound to; nothing is
+// written unless all of it may be. A draft changes nothing: what it drafted came in its reports.
 func (p *Pool) land(w *work, l execution.SessionLanding) error {
 	if w.run != 0 {
 		if n := len(l.Manifest.Changed); n > 0 {
@@ -340,7 +394,7 @@ func (p *Pool) land(w *work, l execution.SessionLanding) error {
 		}
 		return nil
 	}
-	target, err := p.target(w.request)
+	r, err := p.request(w.request)
 	if err != nil {
 		return err
 	}
@@ -350,7 +404,9 @@ func (p *Pool) land(w *work, l execution.SessionLanding) error {
 	}
 	p.landing.Lock()
 	defer p.landing.Unlock()
-	tests, err := harness.Land(p.Workspace, target, changes)
+	tests, err := harness.Land(p.Workspace, r.QueryID, changes, func(tests string) error {
+		return execution.CheckBeside(tests, l.Actuals, l.Databases)
+	})
 	if err != nil {
 		return fmt.Errorf("landing what the session changed: %w", err)
 	}
@@ -376,20 +432,6 @@ func (p *Pool) revoke(ctx context.Context, session int64, token string) {
 	}
 }
 
-// target is the query a request is about now.
-func (p *Pool) target(request int64) (string, error) {
-	requests, err := p.Store.QueryRequests()
-	if err != nil {
-		return "", err
-	}
-	for _, r := range requests {
-		if r.RowID == request {
-			return r.QueryID, nil
-		}
-	}
-	return "", fmt.Errorf("request %d is no longer on record", request)
-}
-
 // Stop ends the session on a request: one waiting ends unstarted, and one working is asked to stop,
 // which its worker reports, landing what it changed, as a session stopped in the single binary keeps
 // what it wrote. It reports whether there was one.
@@ -398,16 +440,7 @@ func (p *Pool) Stop(request int64) bool {
 		return true
 	}
 	sessions, err := p.Store.AuthoringSessions(request)
-	if err != nil {
-		return false
-	}
-	return p.stopWaiting(func(yield func(store.AuthoringSession) bool) {
-		for _, a := range sessions {
-			if !yield(a) {
-				return
-			}
-		}
-	})
+	return err == nil && p.stopWaiting(sessions)
 }
 
 // StopDraft ends the session drafting from a run as Stop ends one on a request.
@@ -415,17 +448,8 @@ func (p *Pool) StopDraft(run int64) bool {
 	if p.stopWorking(func(w *work) bool { return w.run == run }) {
 		return true
 	}
-	drafts, err := p.Store.DraftSessions(run)
-	if err != nil {
-		return false
-	}
-	return p.stopWaiting(func(yield func(store.AuthoringSession) bool) {
-		for _, d := range drafts {
-			if !yield(d.AuthoringSession) {
-				return
-			}
-		}
-	})
+	sessions, err := p.drafts(run)
+	return err == nil && p.stopWaiting(sessions)
 }
 
 // stopWorking asks the working session that is, if one is, to stop, and reports whether there was one.
@@ -445,8 +469,8 @@ func (p *Pool) stopWorking(is func(*work) bool) bool {
 }
 
 // stopWaiting ends the first of sessions that is waiting, unstarted, and reports whether there was one.
-func (p *Pool) stopWaiting(sessions func(yield func(store.AuthoringSession) bool)) bool {
-	for a := range sessions {
+func (p *Pool) stopWaiting(sessions []store.AuthoringSession) bool {
+	for _, a := range sessions {
 		if a.State == store.SessionQueued {
 			return p.Store.EndAuthoringSession(a.RowID, store.SessionStopped, "stopped while it waited, so it never began") == nil
 		}
@@ -473,9 +497,8 @@ type Reader interface {
 }
 
 // Recover keeps what workers reported for the sessions a coordinator was running when it stopped,
-// before a restart marks them interrupted, so their record is as whole as their workers made it. It
-// answers how many reports it kept; a session whose reports cannot be read or verified keeps those
-// before, and the rest are left.
+// before a restart marks them interrupted. It answers how many reports it kept; a session whose
+// reports cannot be read or verified keeps those before.
 func Recover(ctx context.Context, st store.Backend, r Reader) (int, error) {
 	sessions, err := st.RunningRemoteSessions()
 	if err != nil {
@@ -485,7 +508,7 @@ func Recover(ctx context.Context, st store.Backend, r Reader) (int, error) {
 	var errs []error
 	for _, s := range sessions {
 		err := r.Reports(ctx, s.Attempt, s.Grant, s.JournalSeq, s.JournalHead, func(rep execution.Reported) error {
-			if _, _, err := Keep(st, s.Session, rep); err != nil {
+			if _, _, err := keepReport(st, s.Session, rep); err != nil {
 				return err
 			}
 			kept++
@@ -496,29 +519,4 @@ func Recover(ctx context.Context, st store.Backend, r Reader) (int, error) {
 		}
 	}
 	return kept, errors.Join(errs...)
-}
-
-// Draft asks for a session drafting a request about queryID from the results picked out of run, kept
-// with the picks and the digest of the signed decision that asked for it. It begins now if fewer than
-// the limit are working, and otherwise waits its turn with the sessions on requests.
-func (p *Pool) Draft(run int64, queryID string, picked []harness.Picked, by, decision string) (store.AuthoringSession, error) {
-	picks := make([]store.DraftPick, 0, len(picked))
-	for _, pick := range picked {
-		picks = append(picks, store.DraftPick(pick))
-	}
-	id, err := p.Store.QueueDraftSession(run, queryID, by, p.Model, decision, picks)
-	if err != nil {
-		return store.AuthoringSession{}, err
-	}
-	p.schedule()
-	drafts, err := p.Store.DraftSessions(run)
-	if err != nil {
-		return store.AuthoringSession{}, err
-	}
-	for _, d := range drafts {
-		if d.RowID == id {
-			return d.AuthoringSession, nil
-		}
-	}
-	return store.AuthoringSession{}, fmt.Errorf("session %d is not on record", id)
 }

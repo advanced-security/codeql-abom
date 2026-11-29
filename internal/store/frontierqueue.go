@@ -12,12 +12,16 @@
 package store
 
 import (
+	"cmp"
 	"crypto/rand"
 	"database/sql"
+	"errors"
 	"fmt"
 	"math"
-	"strings"
+	"slices"
 	"time"
+
+	"github.com/advanced-security/codeql-abom/internal/telemetry"
 )
 
 // Queue states.
@@ -84,8 +88,6 @@ type Queue struct {
 // FrontierOptions controls discovery without exposing a database connection.
 type FrontierOptions struct {
 	MaxDepth int
-	// ContainerWeight scales dependencies known to hold steps. One disables the preference.
-	ContainerWeight float64
 	// StuckAfter is the failed-attempt ceiling for completeness; zero means DefaultStuckAfter.
 	StuckAfter int
 	// Now is overridable in tests.
@@ -93,13 +95,9 @@ type FrontierOptions struct {
 	// Closure names the repositories the owned closure holds. The queue claims, probes and
 	// measures completeness inside it only; nil leaves it unbounded.
 	Closure func() ([]string, error)
-}
-
-func (q *Queue) containerWeight() float64 {
-	if q.ContainerWeight <= 0 {
-		return DefaultContainerWeight
-	}
-	return q.ContainerWeight
+	// ClosureVersion changes whenever Closure would answer differently, so a claim reads it only then;
+	// nil reads it for every claim.
+	ClosureVersion func() uint64
 }
 
 func (q *Queue) now() time.Time {
@@ -121,7 +119,8 @@ func (q *Queue) maxDepth() int {
 // Re-discovery is the normal case in a recursive crawl, so an existing entry is never reset:
 // only its depth is lowered if a shorter path has been found.
 func (q *Queue) Enqueue(items []Item) (int, error) {
-	if len(items) == 0 {
+	rows := q.enqueueRows(items)
+	if len(rows) == 0 {
 		return 0, nil
 	}
 
@@ -131,11 +130,126 @@ func (q *Queue) Enqueue(items []Item) (int, error) {
 	}
 	defer tx.Rollback()
 
-	insert, err := tx.Prepare(`
+	added, began := 0, 0
+	for batch := range slices.Chunk(rows, listLimit) {
+		known, err := queuedAlready(tx, batch)
+		if err != nil {
+			return 0, err
+		}
+		if err := writeQueued(tx, batch); err != nil {
+			return 0, err
+		}
+		for _, r := range batch {
+			if !known[r.key] {
+				added++
+				if r.status == StatusPending {
+					began++
+				}
+			}
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	telemetry.Began(ViaNew, began)
+	return added, nil
+}
+
+// enqueued is one row Enqueue writes.
+type enqueued struct {
+	key                  Key
+	owner, repo, subpath string
+	depth                int
+	status               string
+	cost                 float64
+	from, at             string
+	reason, completed    string
+	chain, since, via    string
+}
+
+func (r enqueued) values() []any {
+	return []any{r.key.NodeKey, r.key.Ref, nullable(r.owner), nullable(r.repo), nullable(r.subpath), r.depth,
+		r.status, r.cost, nullable(r.from), r.at, nullable(r.reason), nullable(r.completed), r.chain,
+		nullable(r.since), nullable(r.via)}
+}
+
+// enqueueRows are the rows items ask for, one a dependency in the order first named, with every later
+// naming merged in as writeQueued merges one into a row already queued. PostgreSQL refuses a
+// statement that names one row twice.
+func (q *Queue) enqueueRows(items []Item) []enqueued {
+	rows := []enqueued{}
+	index := map[Key]int{}
+	for _, it := range items {
+		if it.NodeKey == "" || it.Depth > q.maxDepth() {
+			continue
+		}
+		chain := cmp.Or(it.SupplyChain, SupplyChainRuntime)
+		if i, ok := index[it.Key()]; ok {
+			r := &rows[i]
+			r.depth = min(r.depth, it.Depth)
+			r.from = cmp.Or(r.from, it.DiscoveredFrom)
+			if r.chain != SupplyChainRuntime {
+				r.chain = chain
+			}
+			continue
+		}
+		cost := it.CostEstimate
+		if cost <= 0 {
+			cost = 1
+		}
+		at := q.now().Format(time.RFC3339Nano)
+		r := enqueued{key: it.Key(), owner: it.Owner, repo: it.Repo, subpath: it.Subpath, depth: it.Depth,
+			status: StatusPending, cost: cost, from: it.DiscoveredFrom, at: at, chain: chain,
+			since: at, via: ViaNew}
+		if !NamesARepository(it.Owner, it.Repo) {
+			// Terminal on arrival, so it is dated on arrival: every other settled row carries the
+			// time it stopped moving, and a view that shows one cannot leave these blank.
+			r.status = StatusUnavailable
+			r.reason = "the reference names no repository, so nothing can be fetched for it"
+			r.completed, r.since, r.via = at, "", ""
+		}
+		index[it.Key()] = len(rows)
+		rows = append(rows, r)
+	}
+	return rows
+}
+
+// queuedAlready names which of batch's rows the queue holds already.
+func queuedAlready(tx *transaction, batch []enqueued) (map[Key]bool, error) {
+	keys, seen := []string{}, map[string]bool{}
+	for _, r := range batch {
+		if !seen[r.key.NodeKey] {
+			seen[r.key.NodeKey] = true
+			keys = append(keys, r.key.NodeKey)
+		}
+	}
+	list, args := inValues(keys)
+	rows, err := tx.Query(`SELECT node_key, ref FROM abom_frontier WHERE node_key IN `+list, args...)
+	if err != nil {
+		return nil, fmt.Errorf("reading which dependencies are queued already: %w", err)
+	}
+	defer rows.Close()
+	known := map[Key]bool{}
+	for rows.Next() {
+		var k Key
+		if err := rows.Scan(&k.NodeKey, &k.Ref); err != nil {
+			return nil, err
+		}
+		known[k] = true
+	}
+	return known, rows.Err()
+}
+
+// writeQueued writes batch, which fits one statement.
+func writeQueued(tx *transaction, batch []enqueued) error {
+	rows := make([][]any, 0, len(batch))
+	for _, r := range batch {
+		rows = append(rows, r.values())
+	}
+	if err := insertRows(tx, `
 		INSERT INTO abom_frontier
 			(node_key, ref, owner, repo, subpath, depth, status, cost_estimate,
-			 discovered_from, enqueued_at, reason, completed_at, supply_chain)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			 discovered_from, enqueued_at, reason, completed_at, supply_chain, pending_since, pending_via)`, rows, `
 		ON CONFLICT(node_key, ref) DO UPDATE SET
 			depth = MIN(abom_frontier.depth, excluded.depth),
 			-- Provenance is only ever filled in, never replaced: the first repository to name a
@@ -145,63 +259,13 @@ func (q *Queue) Enqueue(items []Item) (int, error) {
 			-- Runtime is the stronger claim and wins, so the order repositories happen to be
 			-- analyzed in cannot decide how a dependency is reported.
 			supply_chain = CASE
-				WHEN abom_frontier.supply_chain = ? OR excluded.supply_chain = ? THEN ?
+				WHEN abom_frontier.supply_chain = '`+SupplyChainRuntime+`' OR excluded.supply_chain = '`+SupplyChainRuntime+`'
+				THEN '`+SupplyChainRuntime+`'
 				ELSE excluded.supply_chain
-			END`)
-	if err != nil {
-		return 0, fmt.Errorf("preparing enqueue: %w", err)
+			END`); err != nil {
+		return fmt.Errorf("enqueueing %d dependencies from %q: %w", len(batch), batch[0].key.NodeKey, err)
 	}
-	defer insert.Close()
-
-	added := 0
-	for _, it := range items {
-		if it.NodeKey == "" || it.Depth > q.maxDepth() {
-			continue
-		}
-		cost := it.CostEstimate
-		if cost <= 0 {
-			cost = 1
-		}
-
-		var existed bool
-		if err := tx.QueryRow(`SELECT 1 FROM abom_frontier WHERE node_key = ? AND ref = ?`,
-			it.NodeKey, it.Ref).
-			Scan(new(int)); err == nil {
-			existed = true
-		} else if err != sql.ErrNoRows {
-			return added, fmt.Errorf("checking %q: %w", it.NodeKey, err)
-		}
-
-		status, reason := StatusPending, ""
-		// Terminal on arrival, so it is dated on arrival: every other settled row carries the
-		// time it stopped moving, and a view that shows one cannot leave these blank.
-		completed := ""
-		if !NamesARepository(it.Owner, it.Repo) {
-			status = StatusUnavailable
-			reason = "the reference names no repository, so nothing can be fetched for it"
-			completed = q.now().Format(time.RFC3339Nano)
-		}
-
-		chain := it.SupplyChain
-		if chain == "" {
-			chain = SupplyChainRuntime
-		}
-
-		if _, err := insert.Exec(it.NodeKey, it.Ref, nullable(it.Owner), nullable(it.Repo),
-			nullable(it.Subpath), it.Depth, status, cost,
-			nullable(it.DiscoveredFrom), q.now().Format(time.RFC3339Nano),
-			nullable(reason), nullable(completed), chain,
-			SupplyChainRuntime, SupplyChainRuntime, SupplyChainRuntime); err != nil {
-			return added, fmt.Errorf("enqueueing %q: %w", it.NodeKey, err)
-		}
-		if !existed {
-			added++
-		}
-	}
-	if err := tx.Commit(); err != nil {
-		return 0, err
-	}
-	return added, nil
+	return nil
 }
 
 // Rescore recomputes priorities from current commonality.
@@ -223,7 +287,7 @@ func (q *Queue) Rescore() error {
 			FROM abom_node_live n
 			JOIN abom_blast_radius b ON b.node_row_id = n.row_id
 			WHERE n.node_key = abom_frontier.node_key
-		), 0)`, q.containerWeight(), q.containerWeight())
+		), 0)`, DefaultContainerWeight, DefaultContainerWeight)
 	if err != nil {
 		return fmt.Errorf("rescoring frontier: %w", err)
 	}
@@ -231,7 +295,7 @@ func (q *Queue) Rescore() error {
 }
 
 // Claim takes up to limit of the highest-value pending items inside the closure and marks them
-// running, in the order store.FrontierClaimOrder states.
+// running, in the order store.frontierClaimOrder states.
 //
 // Depth outranks score, which is the objective: finish the depth already being worked before
 // spending anything deeper. Ordering by score first meant the crawl did whatever looked cheapest
@@ -246,29 +310,41 @@ func (q *Queue) Claim(limit int) ([]Item, error) {
 	if limit <= 0 {
 		return nil, nil
 	}
-	now := q.now().Format(time.RFC3339Nano)
-
-	inside, bound, err := q.bound()
-	if err != nil {
-		return nil, err
+	claimed, err := q.claim(limit, false)
+	if errors.Is(err, errClosureReplaced) {
+		claimed, err = q.claim(limit, true)
 	}
+	return claimed, err
+}
+
+func (q *Queue) claim(limit int, reread bool) ([]Item, error) {
+	now := q.now().Format(time.RFC3339Nano)
+	inside := "true"
+	var closure *closureWrite
+	if q.Closure != nil {
+		var err error
+		if closure, err = q.mirrorClosure(reread); err != nil {
+			return nil, err
+		}
+		inside = insideMirroredClosure
+	}
+	committed := false
+	defer func() {
+		if closure != nil {
+			closure.done(committed)
+		}
+	}()
 	tx, err := q.Store.db.Begin()
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback()
-	query := `
-		SELECT node_key, ref, owner, repo, subpath, depth, cost_estimate, discovered_from
-		FROM abom_frontier
-		WHERE status = ?
-		  AND (next_attempt_at IS NULL OR next_attempt_at <= ?)
-		  AND ` + inside + `
-		ORDER BY ` + FrontierClaimOrder + `
-		LIMIT ?`
-	if q.Store.db.postgres {
-		query += ` FOR UPDATE SKIP LOCKED`
+	if closure != nil {
+		if err := closure.write(tx); err != nil {
+			return nil, err
+		}
 	}
-	rows, err := tx.Query(query, append(append([]any{StatusPending, now}, bound...), limit)...)
+	rows, err := tx.Query(claimQuery(inside, q.Store.db.postgres), now, limit)
 	if err != nil {
 		return nil, fmt.Errorf("claiming frontier items: %w", err)
 	}
@@ -292,18 +368,47 @@ func (q *Queue) Claim(limit int) ([]Item, error) {
 		return nil, err
 	}
 
-	for _, it := range claimed {
-		if _, err := tx.Exec(
-			`UPDATE abom_frontier SET status = ?, claimed_at = ?, claim_id = ?, awaiting_code_scanning = NULL
-			 WHERE node_key = ? AND ref = ?`,
-			StatusRunning, now, it.ClaimID, it.NodeKey, it.Ref); err != nil {
-			return nil, fmt.Errorf("marking %q running: %w", it.NodeKey, err)
+	// Each claim has its own id, so the rows are joined to theirs rather than set alike.
+	for batch := range slices.Chunk(claimed, listLimit) {
+		rows := make([][]any, len(batch))
+		for i, it := range batch {
+			rows[i] = []any{it.NodeKey, it.Ref, it.ClaimID}
+		}
+		values, args := valuesOf([]string{"TEXT", "TEXT", "TEXT"}, rows)
+		if _, err := tx.Exec(`UPDATE abom_frontier
+			SET status = ?, claimed_at = ?, claim_id = c.column3, awaiting_code_scanning = NULL
+			FROM (`+values+`) AS c
+			WHERE abom_frontier.node_key = c.column1 AND abom_frontier.ref = c.column2`,
+			append([]any{StatusRunning, now}, args...)...); err != nil {
+			return nil, fmt.Errorf("marking %d claims running: %w", len(batch), err)
 		}
 	}
-	return claimed, tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	committed = true
+	return claimed, nil
 }
 
-// ReclaimStale returns claims older than lease to the queue.
+// claimQuery reads the pending rows inside the bound in the order they are claimed, which
+// idx_frontier_claim_order serves without sorting.
+func claimQuery(inside string, postgres bool) string {
+	query := `
+		SELECT node_key, ref, owner, repo, subpath, depth, cost_estimate, discovered_from
+		FROM abom_frontier
+		WHERE status = '` + StatusPending + `'
+		  AND (next_attempt_at IS NULL OR next_attempt_at <= ?)
+		  AND ` + inside + `
+		ORDER BY ` + frontierClaimOrder + `
+		LIMIT ?`
+	if postgres {
+		query += ` FOR UPDATE SKIP LOCKED`
+	}
+	return query
+}
+
+// ReclaimStale returns claims older than lease to the queue, except the held ones, named by claim:
+// a claim still held is in flight however old it is.
 //
 // Nothing else ever moves a running item: Claim only looks at pending, so an interrupted run
 // strands its whole batch permanently. A claim with no recorded time predates the lease and is
@@ -311,13 +416,19 @@ func (q *Queue) Claim(limit int) ([]Item, error) {
 //
 // No attempt is counted. An interrupted attempt taught us nothing about the dependency, and
 // charging it would let a few restarts exhaust the retry budget of work never actually tried.
-func (q *Queue) ReclaimStale(lease time.Duration) (int, error) {
+func (q *Queue) ReclaimStale(lease time.Duration, held ...string) (int, error) {
 	cutoff := q.now().Add(-lease).Format(time.RFC3339Nano)
+	keep, args := "", []any{StatusPending, StatusRunning, cutoff}
+	if len(held) > 0 {
+		list, claims := inValues(held)
+		keep = ` AND (claim_id IS NULL OR claim_id NOT IN ` + list + `)`
+		args = append(args, claims...)
+	}
 	res, err := q.Store.DB().Exec(`
 		UPDATE abom_frontier
 		SET status = ?, claimed_at = NULL, next_attempt_at = NULL
-		WHERE status = ? AND (claimed_at IS NULL OR julianday(claimed_at) <= julianday(?))`,
-		StatusPending, StatusRunning, cutoff)
+		WHERE status = ? AND (claimed_at IS NULL OR julianday(claimed_at) <= julianday(?))`+keep,
+		args...)
 	if err != nil {
 		return 0, fmt.Errorf("reclaiming stale claims: %w", err)
 	}
@@ -424,17 +535,43 @@ func (q *Queue) Complete(k Key, res Resolution) error {
 	if res.Ref == "" {
 		res.Ref = HeadRef
 	}
-	now := q.now().Format(time.RFC3339Nano)
-	_, err := q.Store.DB().Exec(`
+	at := q.now()
+	now := at.Format(time.RFC3339Nano)
+	if err := q.settle(k, OutcomeAnalyzed, at, `
 		UPDATE abom_frontier
 		SET status = ?, completed_at = ?, next_attempt_at = NULL, reason = NULL,
 		    claimed_at = NULL, expedited_at = NULL, requeued_for = NULL, dependencies_moved = NULL,
 		    awaiting_code_scanning = NULL, analyzed_ref = ?, resolved_sha = ?, analyzed_at = ?,
 		    analysis_count = analysis_count + 1
 		WHERE node_key = ? AND ref = ?`,
-		StatusDone, now, res.Ref, nullable(res.SHA), now, k.NodeKey, k.Ref)
-	if err != nil {
+		StatusDone, now, res.Ref, nullable(res.SHA), now, k.NodeKey, k.Ref); err != nil {
 		return fmt.Errorf("completing %q: %w", k.NodeKey, err)
+	}
+	return nil
+}
+
+// settle runs update, which moves the row at k to a settled status, and reports the spell it ended
+// when the row was waiting in one. The spell is read in the same transaction, so a change that
+// begins a new spell meanwhile cannot be reported as this one ending.
+func (q *Queue) settle(k Key, outcome string, at time.Time, update string, args ...any) error {
+	tx, err := q.Store.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var spell spellRow
+	err = spell.scan(tx.QueryRow(spellRead+` WHERE node_key = ? AND ref = ?`, k.NodeKey, k.Ref))
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("reading the spell it ends: %w", err)
+	}
+	if _, err := tx.Exec(update, args...); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if waiting(spell.status) {
+		telemetry.Settled(spell.ended(outcome, at))
 	}
 	return nil
 }
@@ -512,10 +649,9 @@ func (q *Queue) DueForReprobe(every time.Duration, owners []string, limit int, p
 	due := `((checked_at IS NULL OR checked_at <= ?) AND COALESCE(completed_at, '') <= ?)`
 	args := []any{StatusUnavailable, cutoff, cutoff}
 	if len(owners) > 0 {
-		due = `(` + due + ` OR lower(owner) IN (` + strings.TrimSuffix(strings.Repeat("?,", len(owners)), ",") + `))`
-		for _, o := range owners {
-			args = append(args, strings.ToLower(o))
-		}
+		list, lowered := inList(owners)
+		due = `(` + due + ` OR lower(owner) IN ` + list + `)`
+		args = append(args, lowered...)
 	}
 	rows, err := queryAll(q.Store, "finding unavailable rows to probe", func(r *sql.Rows) (Recheck, error) {
 		var it Recheck
@@ -560,17 +696,33 @@ func (q *Queue) Touch(k Key) error {
 // resolved_sha is deliberately left alone: it names the commit the stored graph came from, and
 // stays accurate until re-analysis actually replaces that data. Only a row read at a commit is a
 // refresh; one never read is still the first stage's work.
-func (q *Queue) MarkStale(k Key, newSHA string) error {
-	_, err := q.Store.DB().Exec(`
+func (q *Queue) MarkStale(k Key, newSHA string, cause Cause) error {
+	now := q.now()
+	tx, err := q.Store.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var status string
+	if err := tx.QueryRow(`SELECT status FROM abom_frontier WHERE node_key = ? AND ref = ?`,
+		k.NodeKey, k.Ref).Scan(&status); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("marking %q stale: %w", k.NodeKey, err)
+	}
+	if _, err := tx.Exec(`
 		UPDATE abom_frontier
-		SET status = ?, reason = ?, checked_at = ?,
+		SET `+beginSpell+`, status = ?, reason = ?, checked_at = ?,
 		    requeued_for = CASE WHEN COALESCE(resolved_sha, '') <> '' THEN 'moved' END,
 		    completed_at = NULL, next_attempt_at = NULL, attempts = 0
 		WHERE node_key = ? AND ref = ?`,
-		StatusPending, fmt.Sprintf("ref moved to %s", newSHA),
-		q.now().Format(time.RFC3339Nano), k.NodeKey, k.Ref)
-	if err != nil {
+		append(cause.args(now), StatusPending, fmt.Sprintf("ref moved to %s", newSHA),
+			now.Format(time.RFC3339Nano), k.NodeKey, k.Ref)...); err != nil {
 		return fmt.Errorf("marking %q stale: %w", k.NodeKey, err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("marking %q stale: %w", k.NodeKey, err)
+	}
+	if status != "" && !waiting(status) {
+		telemetry.Began(cause.Via, 1)
 	}
 	return nil
 }
@@ -594,22 +746,25 @@ func (q *Queue) Release(k Key) error {
 
 // Fail records a transient failure and schedules a retry.
 func (q *Queue) Fail(k Key, reason string) error {
-	var attempts int
-	if err := q.Store.DB().QueryRow(
-		`SELECT attempts FROM abom_frontier WHERE node_key = ? AND ref = ?`,
-		k.NodeKey, k.Ref).Scan(&attempts); err != nil {
-		return fmt.Errorf("reading attempts for %q: %w", k.NodeKey, err)
-	}
-	attempts++
-
 	failed := q.now()
-	_, err := q.Store.DB().Exec(`
+	// The retry is dated by the attempt the same statement counts, one backoff step a case until the cap.
+	next, args := `CASE attempts + 1`, []any{StatusPending, nullable(reason)}
+	attempts := 1
+	for ; backoff(attempts) < backoffCap; attempts++ {
+		next += ` WHEN ? THEN ?`
+		args = append(args, attempts, failed.Add(backoff(attempts)).Format(time.RFC3339Nano))
+	}
+	next += ` ELSE ? END`
+	args = append(args, failed.Add(backoffCap).Format(time.RFC3339Nano), failed.UTC().Format(time.RFC3339Nano),
+		k.NodeKey, k.Ref)
+	res, err := q.Store.db.Exec(`
 		UPDATE abom_frontier
-		SET status = ?, attempts = ?, reason = ?, next_attempt_at = ?, failed_at = ?, claimed_at = NULL,
-		    awaiting_code_scanning = NULL
-		WHERE node_key = ? AND ref = ?`,
-		StatusPending, attempts, nullable(reason), failed.Add(backoff(attempts)).Format(time.RFC3339Nano),
-		failed.UTC().Format(time.RFC3339Nano), k.NodeKey, k.Ref)
+		SET status = ?, attempts = attempts + 1, reason = ?, next_attempt_at = `+next+`, failed_at = ?,
+		    claimed_at = NULL, awaiting_code_scanning = NULL
+		WHERE node_key = ? AND ref = ?`, args...)
+	if err == nil && affectedRows(res) == 0 {
+		err = sql.ErrNoRows
+	}
 	if err != nil {
 		return fmt.Errorf("failing %q: %w", k.NodeKey, err)
 	}
@@ -619,7 +774,12 @@ func (q *Queue) Fail(k Key, reason string) error {
 // Unavailable records a permanent answer, such as a repository with no workflows and no action
 // manifest. It is terminal so the crawler does not re-check it every run.
 func (q *Queue) Unavailable(k Key, reason string) error {
-	return q.setStatus(k, StatusUnavailable, reason, q.now().Format(time.RFC3339Nano))
+	at := q.now()
+	query, args := setStatus(k, StatusUnavailable, reason, at.Format(time.RFC3339Nano))
+	if err := q.settle(k, OutcomeUnavailable, at, query, args...); err != nil {
+		return fmt.Errorf("setting %q to %s: %w", k.NodeKey, StatusUnavailable, err)
+	}
+	return nil
 }
 
 // Nothing settles a starting point read in full that declares nothing, at the commit it was read
@@ -628,37 +788,43 @@ func (q *Queue) Nothing(k Key, ref, sha, reason string) error {
 	if ref == "" {
 		ref = HeadRef
 	}
-	_, err := q.Store.DB().Exec(`
+	at := q.now()
+	if err := q.settle(k, OutcomeNothing, at, `
 		UPDATE abom_frontier
 		SET status = ?, reason = ?, completed_at = ?, next_attempt_at = NULL, claimed_at = NULL,
 		    expedited_at = NULL, requeued_for = NULL, dependencies_moved = NULL,
 		    awaiting_code_scanning = NULL, analyzed_ref = ?, resolved_sha = ?
 		WHERE node_key = ? AND ref = ?`,
-		StatusNothing, nullable(reason), q.now().Format(time.RFC3339Nano), ref, nullable(sha),
-		k.NodeKey, k.Ref)
-	if err != nil {
+		StatusNothing, nullable(reason), at.Format(time.RFC3339Nano), ref, nullable(sha),
+		k.NodeKey, k.Ref); err != nil {
 		return fmt.Errorf("settling %q with nothing to analyze: %w", k.NodeKey, err)
 	}
 	return nil
 }
 
 func (q *Queue) setStatus(k Key, status, reason, completedAt string) error {
+	query, args := setStatus(k, status, reason, completedAt)
+	if _, err := q.Store.DB().Exec(query, args...); err != nil {
+		return fmt.Errorf("setting %q to %s: %w", k.NodeKey, status, err)
+	}
+	return nil
+}
+
+// setStatus is the statement moving the row at k to status, keeping a requeue's stage only while
+// the row stays pending.
+func setStatus(k Key, status, reason, completedAt string) (string, []any) {
 	var completed any
 	if completedAt != "" {
 		completed = completedAt
 	}
-	_, err := q.Store.DB().Exec(`
+	return `
 		UPDATE abom_frontier
 		SET status = ?, reason = COALESCE(?, reason), completed_at = ?, next_attempt_at = NULL,
 		    claimed_at = NULL, awaiting_code_scanning = NULL,
 		    requeued_for = CASE WHEN ? = 'pending' THEN requeued_for END,
 		    dependencies_moved = CASE WHEN ? = 'pending' THEN dependencies_moved END
 		WHERE node_key = ? AND ref = ?`,
-		status, nullable(reason), completed, status, status, k.NodeKey, k.Ref)
-	if err != nil {
-		return fmt.Errorf("setting %q to %s: %w", k.NodeKey, status, err)
-	}
-	return nil
+		[]any{status, nullable(reason), completed, status, status, k.NodeKey, k.Ref}
 }
 
 // Stats counts items by status.
@@ -682,12 +848,14 @@ func (q *Queue) Stats() (map[string]int, error) {
 	return counts, rows.Err()
 }
 
-// backoff grows exponentially and is capped so a long run never parks work indefinitely.
+// backoffCap bounds backoff, so a long run never parks work indefinitely.
+const backoffCap = 24 * time.Hour
+
+// backoff grows exponentially until backoffCap.
 func backoff(attempts int) time.Duration {
-	const cap = 24 * time.Hour
 	d := time.Duration(math.Pow(2, float64(attempts))) * time.Minute
-	if d > cap || d <= 0 {
-		return cap
+	if d > backoffCap || d <= 0 {
+		return backoffCap
 	}
 	return d
 }

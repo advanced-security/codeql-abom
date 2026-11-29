@@ -61,6 +61,7 @@ func (d *Discoverer) RunRepositories(ctx context.Context, repos []string) (work.
 	}
 
 	pool := &work.Pool{
+		Name:        "catalog",
 		Concurrency: d.Concurrency,
 		Prepare: func(ctx context.Context, job work.Job) (work.Prepared, error) {
 			db, err := d.Source.FindDatabase(ctx, job.Repository, d.Language)

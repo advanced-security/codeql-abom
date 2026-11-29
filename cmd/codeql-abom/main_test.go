@@ -12,7 +12,7 @@ import (
 // `own -h` printed DATABASE_URL whole. The environment still supplies the value a flag was not given.
 func TestHelpPrintsNoDefaultTheEnvironmentSupplies(t *testing.T) {
 	const password = "hunter2-in-the-environment"
-	for _, env := range []string{"ABOM_DB", "ABOM_READ_REPLICA"} {
+	for _, env := range []string{"ABOM_DB"} {
 		t.Setenv(env, "postgres://abom:"+password+"@127.0.0.1:1/abom")
 	}
 	commands := [][]string{{"audit", "verify"}, {"audit", "rotate-key"}}
@@ -34,6 +34,9 @@ func TestHelpPrintsNoDefaultTheEnvironmentSupplies(t *testing.T) {
 	db := databaseFlag(fs)
 	if err := fs.Parse(nil); err != nil || *db != os.Getenv("ABOM_DB") {
 		t.Errorf("--db = %q (%v), want ABOM_DB when the flag is not given", *db, err)
+	}
+	if err := fs.Parse([]string{"--db", "local.db"}); err != nil || *db != "local.db" {
+		t.Errorf("--db local.db = %q (%v), want the flag over the environment", *db, err)
 	}
 }
 

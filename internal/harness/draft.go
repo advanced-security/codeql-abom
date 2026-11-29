@@ -42,10 +42,9 @@ type Picked struct {
 // maxSourceLines bounds one file handed to a drafting agent; an example is a few lines of it.
 const maxSourceLines = 400
 
-// Draft starts a session drafting a request about a query from results an operator picked out of
-// a run. It reads nothing but what ABOM's tools hand it, runs no CodeQL, and files nothing. The single
-// binary acts on the decision that asked for it as that decision is made, so it keeps no digest of it.
-func (s *Sessions) Draft(run int64, queryID string, picked []Picked, by, _ string) (store.AuthoringSession, error) {
+// Draft starts a session drafting a request about a query from results picked out of a run. It reads
+// nothing but what ABOM's tools hand it, runs no CodeQL, and files nothing.
+func (s *Sessions) Draft(run int64, queryID string, picked []Picked, by string) (store.AuthoringSession, error) {
 	session, _, err := s.draft(run, queryID, picked, by)
 	return session, err
 }
@@ -309,7 +308,7 @@ func (d drafter) source(repository, rel string) (string, error) {
 		return "", fmt.Errorf("%s is not a repository the operator picked", repository)
 	}
 	clean := path.Clean(filepath.ToSlash(rel))
-	if rel == "" || path.IsAbs(clean) || clean == ".." || strings.HasPrefix(clean, "../") {
+	if !regular.Plain(clean) {
 		return "", fmt.Errorf("%q is not a path inside the repository", rel)
 	}
 	body, err := readSource(d.databases[repository], clean)

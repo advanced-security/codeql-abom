@@ -14,12 +14,17 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/advanced-security/codeql-abom/internal/regular"
 )
 
 const (
 	// packLimit bounds the operator's pack, which is source, and databaseLimit one test's database.
 	packLimit     = 64 << 20
 	databaseLimit = 512 << 20
+	// entryCost is what each entry of an archive costs against its bound beside its bytes: an archive of
+	// empty entries holds nothing, and costs a file each.
+	entryCost = 4 << 10
 )
 
 var epoch = time.Unix(0, 0).UTC()
@@ -27,42 +32,50 @@ var epoch = time.Unix(0, 0).UTC()
 // leaving is what a run writes beside a test, or a cache, which a run never reads as input.
 func leaving(d fs.DirEntry) bool {
 	if d.IsDir() {
-		return d.Name() == ".codeql" || d.Name() == ".git" || strings.HasSuffix(d.Name(), ".testproj")
+		return d.Name() == ".codeql" || d.Name() == ".git" || strings.HasSuffix(d.Name(), databaseSuffix)
 	}
-	return strings.HasSuffix(d.Name(), ".actual")
+	return strings.HasSuffix(d.Name(), actualSuffix)
+}
+
+// errNotRegular is an entry of a pack that is neither a directory nor a regular file, such as a link or
+// a pipe, which nothing here reads through.
+var errNotRegular = errors.New("is not a regular file, and a test run reads nothing else")
+
+// packFiles are the directories and regular files under dir within pack, by slash path, less what a
+// run leaves and the caches below dir. Anything else is refused where strict, and left out otherwise.
+func packFiles(pack *os.Root, dir string, strict bool) (dirs, files []string, err error) {
+	err = fs.WalkDir(pack.FS(), dir, func(p string, d fs.DirEntry, err error) error {
+		switch {
+		case err != nil:
+			return err
+		case p != dir && leaving(d) && d.IsDir():
+			return fs.SkipDir
+		case p != dir && leaving(d):
+		case d.IsDir():
+			dirs = append(dirs, p)
+		case d.Type().IsRegular():
+			files = append(files, p)
+		case strict:
+			return fmt.Errorf("%s %w", p, errNotRegular)
+		}
+		return nil
+	})
+	return dirs, files, err
 }
 
 // packBundle is the pack under root as a .tar.gz, in path order with fixed ownership and time, less
 // what a run leaves: the worker builds its own.
 func packBundle(root string) ([]byte, error) {
-	var files []string
-	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
-		switch {
-		case err != nil:
-			return err
-		case p != root && leaving(d) && d.IsDir():
-			return filepath.SkipDir
-		case d.Type().IsRegular() && !leaving(d):
-			files = append(files, p)
-		}
-		return nil
-	})
+	pack, err := os.OpenRoot(root)
 	if err != nil {
 		return nil, err
 	}
-	return tarGz(root, files, packLimit)
-}
-
-func tarGz(root string, files []string, limit int64) ([]byte, error) {
-	names := make([]string, len(files))
-	for i, p := range files {
-		rel, err := filepath.Rel(root, p)
-		if err != nil {
-			return nil, err
-		}
-		names[i] = filepath.ToSlash(rel)
+	defer func() { _ = pack.Close() }()
+	_, files, err := packFiles(pack, ".", false)
+	if err != nil {
+		return nil, err
 	}
-	return archive(root, names, func(i int, _ int64) ([]byte, error) { return os.ReadFile(files[i]) }, limit)
+	return archiveIn(pack, ".", files, packLimit)
 }
 
 // archiveIn is the files under dir within pack, slash paths, as a .tar.gz named relative to dir, each
@@ -72,7 +85,11 @@ func archiveIn(pack *os.Root, dir string, files []string, limit int64) ([]byte, 
 	for i, f := range files {
 		names[i] = strings.TrimPrefix(f, dir+"/")
 	}
-	return archive(dir, names, func(i int, left int64) ([]byte, error) { return readIn(pack, files[i], left) }, limit)
+	what := dir
+	if dir == "." {
+		what = filepath.Base(pack.Name())
+	}
+	return archive(what, names, func(i int, left int64) ([]byte, error) { return regular.ReadIn(pack, files[i], left) }, limit)
 }
 
 // archive is names, each read by read with what is left of limit, as a .tar.gz in that order with
@@ -83,7 +100,12 @@ func archive(what string, names []string, read func(i int, left int64) ([]byte, 
 	tw := tar.NewWriter(gz)
 	var size int64
 	for i, name := range names {
-		body, err := read(i, limit-size)
+		size += entryCost
+		var body []byte
+		var err error
+		if size <= limit {
+			body, err = read(i, limit-size)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -132,17 +154,17 @@ func untarGz(body []byte, dir string, limit int64) error {
 		if err != nil {
 			return err
 		}
+		if size += entryCost + max(h.Size, 0); size > limit {
+			return fmt.Errorf("the archive holds more than %d MB", limit>>20)
+		}
 		if h.Typeflag == tar.TypeDir {
 			continue
 		}
 		if h.Typeflag != tar.TypeReg {
 			return fmt.Errorf("%s is not a regular file", h.Name)
 		}
-		if !plain(h.Name) {
+		if !regular.Plain(h.Name) {
 			return fmt.Errorf("%q is not a plain relative name", h.Name)
-		}
-		if size += h.Size; size > limit {
-			return fmt.Errorf("the archive holds more than %d MB", limit>>20)
 		}
 		file := filepath.FromSlash(h.Name)
 		if err := root.MkdirAll(filepath.Dir(file), 0o755); err != nil {
@@ -172,9 +194,4 @@ func leftIn(root string, tests []string) []string {
 		}
 	}
 	return dirs
-}
-
-func plain(name string) bool {
-	clean := path.Clean(name)
-	return clean == name && clean != "." && !strings.HasPrefix(clean, "../") && clean != ".." && !path.IsAbs(clean)
 }

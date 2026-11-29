@@ -15,7 +15,7 @@ an unsupported lockfile, and a category left out reads as inconclusive.
    tool's own `go.mod`. `setup-go` exports `GOTOOLCHAIN=local` for this repository's older toolchain,
    which refuses to build a tool that needs a newer one. Every workflow that reads the lockfile uses
    that action, so this is the one place.
-2. **The parser.** `github.com/github/actions-lock` in `go.mod` and `parserVersion` in
+2. **The parser.** `github.com/github/actions-lockfile/go` in `go.mod` and `parserVersion` in
    `internal/lockfile/reader.go`, kept equal by a test. Changing either requeues every commit with a
    lockfile on the next start, which costs a re-read of each.
 3. **Categories.** `knownCategories` in `internal/lockverify/verify.go`, from the release's

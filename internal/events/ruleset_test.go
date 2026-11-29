@@ -1,6 +1,7 @@
 package events
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"strings"
@@ -78,7 +79,7 @@ func TestAnOrganizationRulesetReReadsOnlyTheRepositoriesItCanApplyTo(t *testing.
 // Every repository is what ~ALL means, in the organization the ruleset belongs to.
 func TestARulesetForEveryRepositoryReadsEachOnce(t *testing.T) {
 	f := threeOwned(t)
-	if err := f.store.SetOwnedScope([]store.DeclaredAccount{
+	if err := f.store.DeclareOwnedScope(context.Background(), []store.DeclaredAccount{
 		{Owner: "acme", Kind: store.AccountOrganization, Enabled: true},
 		{Owner: "other", Kind: store.AccountOrganization, Enabled: true},
 	}, store.DeclaredByCLI); err != nil {

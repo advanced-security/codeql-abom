@@ -9,6 +9,7 @@ import (
 	"github.com/advanced-security/codeql-abom/internal/authz"
 	"github.com/advanced-security/codeql-abom/internal/publish"
 	"github.com/advanced-security/codeql-abom/internal/querypack"
+	"github.com/advanced-security/codeql-abom/internal/regular"
 )
 
 // Publisher is the one writer ABOM holds: *publish.Publisher in production.
@@ -64,17 +65,15 @@ func (s *Server) exportQuery(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	evidence := publish.EvidenceOf(m, target, files)
-	principal := principalOf(r)
-	if asker, ok := authz.RequesterOf(r.Context()); ok {
-		principal, evidence.Route = asker.Principal, asker.Route
-	}
-	d, err := s.Store.Decide(r.Context(), authz.Request{Operation: authz.OpExportQuery, Principal: principal,
+	asker := requester(r)
+	evidence.Route = asker.Route
+	d, err := s.Store.Decide(r.Context(), authz.Request{Operation: authz.OpExportQuery, Principal: asker.Principal,
 		Subject: authz.ExportSubject(m.Query, m.Version), Evidence: evidence, Allow: true})
 	if err != nil {
 		undecided(w, "the decision to export could not be recorded, so nothing was written", err)
 		return
 	}
-	export, err := publish.Compose(m, evidence, files, d.Digest(), principal.Called(), s.testsOf(m))
+	export, err := publish.Compose(m, evidence, files, d.Digest(), asker.Principal.Called(), s.testsOf(m))
 	if err != nil {
 		writeJSON(w, nil, err)
 		return
@@ -93,7 +92,7 @@ func (s *Server) exportQuery(w http.ResponseWriter, r *http.Request) {
 func (s *Server) exportedFiles(w http.ResponseWriter, m querypack.Manifest) ([]querypack.File, bool) {
 	files, err := querypack.Files(s.QueryDir, m)
 	var bad *querypack.ComponentError
-	var refused *querypack.Refused
+	var refused *regular.Refused
 	switch {
 	case err == nil:
 		return files, true

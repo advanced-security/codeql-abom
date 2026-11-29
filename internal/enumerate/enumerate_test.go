@@ -3,6 +3,7 @@ package enumerate
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -23,7 +24,7 @@ func newStore(t *testing.T) *store.Store {
 	if err := s.Migrate(); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetOwnedScope([]store.DeclaredAccount{
+	if err := s.DeclareOwnedScope(context.Background(), []store.DeclaredAccount{
 		{Owner: "has-ghas", Kind: store.AccountOrganization, Enabled: true},
 	}, store.DeclaredByCLI); err != nil {
 		t.Fatal(err)
@@ -347,7 +348,7 @@ func TestTheRouteThatAnsweredIsCarriedToTheReport(t *testing.T) {
 // behalf would spend their budgets and move their marks for nothing.
 func TestARunNamingAnAccountReadsOnlyThatAccount(t *testing.T) {
 	s := newStore(t)
-	if err := s.SetOwnedScope([]store.DeclaredAccount{
+	if err := s.DeclareOwnedScope(context.Background(), []store.DeclaredAccount{
 		{Owner: "has-ghas", Kind: store.AccountOrganization, Enabled: true},
 		{Owner: "advanced-security", Kind: store.AccountOrganization, Enabled: true},
 	}, store.DeclaredByCLI); err != nil {
@@ -359,7 +360,7 @@ func TestARunNamingAnAccountReadsOnlyThatAccount(t *testing.T) {
 		return catalog.Listing{Route: catalog.RouteGraphQL, Full: since.Empty()}, nil
 	}
 
-	report, err := Run(context.Background(), Options{Store: s, Read: read, Owners: []string{"Has-GHAS"}})
+	report, err := Run(context.Background(), Options{Store: s, Read: read, Ask: Ask{Owners: []string{"Has-GHAS"}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -397,7 +398,7 @@ func TestARunNamingARepositoryReadsItAloneAndMovesNoMarks(t *testing.T) {
 	}
 
 	report, err := Run(context.Background(), Options{Store: s, Read: listed, ReadRepository: readOne,
-		Repositories: []string{"has-ghas/new", "someone-else/repo"}})
+		Ask: Ask{Repositories: []string{"has-ghas/new", "someone-else/repo"}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -441,7 +442,7 @@ func TestAnAccountAskedForInFullIsListedWholeDespiteItsMarks(t *testing.T) {
 	}
 	r := &reader{}
 
-	if _, err := Run(context.Background(), Options{Store: s, Read: r.read, Full: []string{"Has-GHAS"}}); err != nil {
+	if _, err := Run(context.Background(), Options{Store: s, Read: r.read, Ask: Ask{Full: []string{"Has-GHAS"}}}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -459,7 +460,7 @@ func TestARepositoryReadThatFailsIsReported(t *testing.T) {
 	}
 
 	report, err := Run(context.Background(), Options{Store: s, Read: (&reader{}).read,
-		ReadRepository: readOne, Repositories: []string{"has-ghas/new"}})
+		ReadRepository: readOne, Ask: Ask{Repositories: []string{"has-ghas/new"}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -500,7 +501,7 @@ func TestWhatCouldNotBeReadIsKeptUntilAReadAnswers(t *testing.T) {
 		return out
 	}
 
-	for _, ask := range []Options{{}, {Repositories: []string{"has-ghas/new"}}} {
+	for _, ask := range []Options{{}, {Ask: Ask{Repositories: []string{"has-ghas/new"}}}} {
 		ask.Store, ask.Read, ask.ReadRepository = s, read, readOne
 		if _, err := Run(context.Background(), ask); err != nil {
 			t.Fatal(err)
@@ -512,7 +513,7 @@ func TestWhatCouldNotBeReadIsKeptUntilAReadAnswers(t *testing.T) {
 	}
 
 	refuse = false
-	for _, ask := range []Options{{}, {Repositories: []string{"has-ghas/new"}}} {
+	for _, ask := range []Options{{}, {Ask: Ask{Repositories: []string{"has-ghas/new"}}}} {
 		ask.Store, ask.Read, ask.ReadRepository = s, read, readOne
 		if _, err := Run(context.Background(), ask); err != nil {
 			t.Fatal(err)
@@ -541,5 +542,57 @@ func TestADeclarationThatDoesNotVerifyIsNotListed(t *testing.T) {
 	}
 	if report.Scope.State != store.ScopeUnverified || report.Scope.Reason == "" {
 		t.Errorf("report.Scope = %+v; want the declaration named as not verifying", report.Scope)
+	}
+}
+
+// writes counts the store calls that record a listing, each of which is a transaction on the writer.
+type writes struct {
+	store.Backend
+	calls int
+}
+
+func (w *writes) InsertOwnedRepository(name string) (int64, error) {
+	w.calls++
+	return w.Backend.InsertOwnedRepository(name)
+}
+
+func (w *writes) SetDefaultBranch(name, branch string) error {
+	w.calls++
+	return w.Backend.SetDefaultBranch(name, branch)
+}
+
+func (w *writes) ReplacePropertyValues(name string, values []store.PropertyValue) error {
+	w.calls++
+	return w.Backend.ReplacePropertyValues(name, values)
+}
+
+func (w *writes) RecordListedRepositories(listed []store.ListedRepository) ([]string, error) {
+	w.calls++
+	return w.Backend.RecordListedRepositories(listed)
+}
+
+// Each transaction takes the single writer from the analyses waiting to be recorded, so a listing is
+// recorded a batch at a time.
+func TestAListingIsRecordedInBatchesNotARepositoryAtATime(t *testing.T) {
+	s := newStore(t)
+	listed := make([]catalog.Repository, 0, 1000)
+	for i := range 1000 {
+		r := withProperties(fmt.Sprintf("has-ghas/repository-%04d", i), catalog.PropertyValue{Name: "business_id", Value: "3"})
+		r.DefaultBranch = "main"
+		listed = append(listed, r)
+	}
+	r := &reader{listings: []catalog.Listing{{Route: catalog.RouteGraphQL, Full: true, PropertiesRead: true, Repositories: listed}}}
+	counted := &writes{Backend: s}
+
+	report, err := Run(context.Background(), Options{Store: counted, Read: r.read})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if report.Added != 1000 {
+		t.Fatalf("added %d; want all 1,000 repositories", report.Added)
+	}
+	if counted.calls > 10 {
+		t.Errorf("recorded a listing of 1,000 repositories in %d writes; want a few batches", counted.calls)
 	}
 }

@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/advanced-security/codeql-abom/internal/expand"
-	"github.com/advanced-security/codeql-abom/internal/frontier"
 	"github.com/advanced-security/codeql-abom/internal/store"
 )
 
@@ -34,7 +33,7 @@ func stuckAtDepthZero(t *testing.T, sup *Supervisor) {
 func TestTheSweepRunsWhenDepthZeroHoldsOnlyRowsPastTheCeiling(t *testing.T) {
 	sup, s := newSupervisor(t)
 	probe := &countingProbe{}
-	sup.Rechecker = &expand.Rechecker{Queue: sup.Queue, Probe: probe}
+	sup.Rechecker = &expand.Rechecker{Expander: sup.Expander, Probe: probe}
 	stuckAtDepthZero(t, sup)
 	if _, err := s.DB().Exec(`
 		INSERT INTO abom_frontier (node_key, ref, owner, repo, depth, status, enqueued_at,
@@ -106,7 +105,7 @@ func TestAnUnavailableDependencyThatAnswersAgainIsQueuedWhileTheCrawlIsIncomplet
 	var log bytes.Buffer
 	sup.Log = &log
 	probe := &countingProbe{}
-	sup.Rechecker = &expand.Rechecker{Queue: sup.Queue, Probe: probe}
+	sup.Rechecker = &expand.Rechecker{Expander: sup.Expander, Probe: probe}
 	queueOne(t, sup, "octo/untried", 0)
 	unavailableDependency(t, sup, nil)
 
@@ -116,7 +115,7 @@ func TestAnUnavailableDependencyThatAnswersAgainIsQueuedWhileTheCrawlIsIncomplet
 	if err := s.DB().QueryRow(`SELECT status FROM abom_frontier WHERE node_key = 'octo/lib'`).Scan(&status); err != nil {
 		t.Fatal(err)
 	}
-	if probe.asked != 1 || status != frontier.StatusPending {
+	if probe.asked != 1 || status != store.StatusPending {
 		t.Errorf("probed %d times and left octo/lib %q; want one probe putting it back", probe.asked, status)
 	}
 	if !strings.Contains(log.String(), "probed 1 unavailable references; 1 answered again") {
@@ -129,14 +128,14 @@ func TestAnUnavailableDependencyThatAnswersAgainIsQueuedWhileTheCrawlIsIncomplet
 func TestAnAccountAnInstallationNamesIsProbedBeforeItsDay(t *testing.T) {
 	sup, _ := newSupervisor(t)
 	probe := &countingProbe{}
-	sup.Rechecker = &expand.Rechecker{Queue: sup.Queue, Probe: probe}
+	sup.Rechecker = &expand.Rechecker{Expander: sup.Expander, Probe: probe}
 	unavailableDependency(t, sup, sup.now().Format("2006-01-02T15:04:05Z07:00"))
 
 	runOneCycle(sup)
 	if probe.asked != 0 {
 		t.Fatalf("a reference probed within the day was probed %d times", probe.asked)
 	}
-	sup.ReprobeSoon("Octo")
+	sup.Ask(Reprobe, "Octo")
 	runOneCycle(sup)
 	if probe.asked != 1 {
 		t.Errorf("probed %d times after an installation named octo, want 1", probe.asked)
@@ -148,10 +147,10 @@ func TestAnAccountAnInstallationNamesIsProbedBeforeItsDay(t *testing.T) {
 func TestAnAskedProbeThatStoppedPartWayIsAskedAgain(t *testing.T) {
 	sup, _ := newSupervisor(t)
 	probe := &countingProbe{}
-	sup.Rechecker = &expand.Rechecker{Queue: sup.Queue, Probe: probe}
+	sup.Rechecker = &expand.Rechecker{Expander: sup.Expander, Probe: probe}
 	unavailableDependency(t, sup, sup.now().Format("2006-01-02T15:04:05Z07:00"))
 
-	sup.ReprobeSoon("Octo")
+	sup.Ask(Reprobe, "Octo")
 	stopped, cancel := context.WithCancel(context.Background())
 	cancel()
 	if err := sup.reprobe(stopped); err == nil {

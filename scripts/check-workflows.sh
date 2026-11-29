@@ -28,8 +28,9 @@ actionlint -config-file "$config"
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 git init -q "$stage"
-mkdir -p "$stage/.github/workflows"
+mkdir -p "$stage/.github/workflows" "$stage/.github/actions"
 cp infra/qlaas-repo-template/workflows/*.yml "$stage/.github/workflows/"
+cp -R infra/qlaas-repo-template/actions/. "$stage/.github/actions/"
 if ! (cd "$stage" && actionlint -config-file "$config"); then
 	echo "workflows: the query repository template's, under infra/qlaas-repo-template/workflows"
 	exit 1

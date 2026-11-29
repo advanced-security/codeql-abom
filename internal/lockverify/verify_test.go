@@ -3,6 +3,7 @@ package lockverify
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,6 +15,12 @@ import (
 // fakeGh writes an executable standing in for `gh`, which prints body and exits with code. It
 // records the arguments it was called with and the directory it ran in, so a test can see both.
 // before runs first, for a fake that misbehaves.
+// toolReport is what the tool prints: its version, the schema it read the lock in, and its findings.
+func toolReport(cli string, valid bool, findings ...string) string {
+	return fmt.Sprintf(`{"cli_version":%q,"lockfile_version":"v0.0.3","valid":%t,"findings":[%s]}`,
+		cli, valid, strings.Join(findings, ","))
+}
+
 func fakeGh(t *testing.T, body string, code int, before string) (string, string) {
 	t.Helper()
 	dir := t.TempDir()
@@ -62,33 +69,32 @@ func TestEachReportedStateIsItsOwnOutcome(t *testing.T) {
 		code int
 		want string
 	}{
-		"nothing to report": {`{"cli_version":"v0.5.1","lockfile_version":"v0.0.3","valid":true,"findings":[]}`,
-			0, OutcomePassed},
-		"a moved ref": {`{"cli_version":"v0.5.1","lockfile_version":"v0.0.3","valid":true,"findings":[
-			{"workflow":".github/workflows/ci.yml","category":"ref-moved","severity":"warning",
-			 "dependency":"actions/checkout@v4","detail":"ref v4 now resolves to 11d5960a3267"}]}`,
+		"nothing to report": {toolReport("v0.5.1", true), 0, OutcomePassed},
+		"a moved ref": {toolReport("v0.5.1", true,
+			`{"workflow":".github/workflows/ci.yml","category":"ref-moved","severity":"warning",
+			 "dependency":"actions/checkout@v4","detail":"ref v4 now resolves to 11d5960a3267"}`),
 			0, OutcomeWarnings},
-		"not pinned": {`{"cli_version":"v0.5.1","lockfile_version":"v0.0.3","valid":false,"findings":[
-			{"workflow":".github/workflows/ci.yml","category":"not-pinned","severity":"error",
-			 "dependency":"actions/checkout@v4","detail":"no lockfile entry"}]}`,
+		"not pinned": {toolReport("v0.5.1", false,
+			`{"workflow":".github/workflows/ci.yml","category":"not-pinned","severity":"error",
+			 "dependency":"actions/checkout@v4","detail":"no lockfile entry"}`),
 			1, OutcomeFailed},
-		"could not tell": {`{"cli_version":"v0.5.1","lockfile_version":"v0.0.3","valid":true,"findings":[
-			{"workflow":".github/workflows/ci.yml","category":"reachability-unknown","severity":"warning",
-			 "detail":"could not confirm the pin is reachable"}]}`,
+		"could not tell": {toolReport("v0.5.1", true,
+			`{"workflow":".github/workflows/ci.yml","category":"reachability-unknown","severity":"warning",
+			 "detail":"could not confirm the pin is reachable"}`),
 			0, OutcomeInconclusive},
 		// GitHub not answering is an outage, not a verdict, whichever check it stopped: the tool
 		// calls the lock invalid until a re-run gets an answer, and recording that as a failure
 		// would say the lock is wrong.
-		"GitHub did not answer": {`{"cli_version":"v0.5.1","lockfile_version":"v0.0.3","valid":false,"findings":[
-			{"workflow":".github/workflows/ci.yml","category":"repo-unavailable","severity":"error",
-			 "dependency":"actions/checkout@v4","detail":"GitHub returned 503","retryable":true}]}`,
+		"GitHub did not answer": {toolReport("v0.5.1", false,
+			`{"workflow":".github/workflows/ci.yml","category":"repo-unavailable","severity":"error",
+			 "dependency":"actions/checkout@v4","detail":"GitHub returned 503","retryable":true}`),
 			1, OutcomeInconclusive},
-		"a container image the lock cannot pin": {`{"cli_version":"v0.5.1","lockfile_version":"v0.0.3","valid":true,"findings":[
-			{"workflow":".github/workflows/ci.yml","category":"container-image","severity":"warning",
-			 "detail":"node:20 runs by tag"}]}`,
+		"a container image the lock cannot pin": {toolReport("v0.5.1", true,
+			`{"workflow":".github/workflows/ci.yml","category":"container-image","severity":"warning",
+			 "detail":"node:20 runs by tag"}`),
 			0, OutcomeWarnings},
-		"a category this build does not know": {`{"cli_version":"v0.6.0","lockfile_version":"v0.0.3","valid":true,"findings":[
-			{"workflow":".github/workflows/ci.yml","category":"something-new","severity":"info","detail":"?"}]}`,
+		"a category this build does not know": {toolReport("v0.6.0", true,
+			`{"workflow":".github/workflows/ci.yml","category":"something-new","severity":"info","detail":"?"}`),
 			0, OutcomeInconclusive},
 	} {
 		gh, _ := fakeGh(t, c.body, c.code, "")
@@ -105,8 +111,8 @@ func TestEachReportedStateIsItsOwnOutcome(t *testing.T) {
 // A category this build does not know is kept as the tool said it and marked, never dropped: it
 // is the part of the answer nobody here can interpret yet.
 func TestAnUnknownCategoryIsKeptAndMarked(t *testing.T) {
-	gh, _ := fakeGh(t, `{"cli_version":"v0.6.0","lockfile_version":"v0.0.3","valid":true,"findings":[
-		{"workflow":".github/workflows/ci.yml","category":"something-new","severity":"info","detail":"?"}]}`, 0, "")
+	gh, _ := fakeGh(t, toolReport("v0.6.0", true,
+		`{"workflow":".github/workflows/ci.yml","category":"something-new","severity":"info","detail":"?"}`), 0, "")
 	got := run(t, gh, aTree(t), ModeLocal)
 	if len(got.Findings) != 1 || got.Findings[0].Category != "something-new" || got.Findings[0].Known {
 		t.Errorf("findings = %+v, want the unknown category kept and marked unknown", got.Findings)
@@ -119,9 +125,9 @@ func TestAnUnknownCategoryIsKeptAndMarked(t *testing.T) {
 // A check GitHub did not answer is kept as the tool marked it, so a reader can tell it from one
 // that found something.
 func TestACheckGitHubDidNotAnswerIsMarkedRetryable(t *testing.T) {
-	gh, _ := fakeGh(t, `{"cli_version":"v0.5.1","lockfile_version":"v0.0.3","valid":false,"findings":[
-		{"workflow":".github/workflows/ci.yml","category":"repo-unavailable","severity":"error",
-		 "detail":"GitHub returned 503","retryable":true}]}`, 1, "")
+	gh, _ := fakeGh(t, toolReport("v0.5.1", false,
+		`{"workflow":".github/workflows/ci.yml","category":"repo-unavailable","severity":"error",
+		 "detail":"GitHub returned 503","retryable":true}`), 1, "")
 	got := run(t, gh, aTree(t), ModeNetwork)
 	if len(got.Findings) != 1 || !got.Findings[0].Retryable || !got.Findings[0].Known {
 		t.Errorf("findings = %+v, want the known category kept and marked retryable", got.Findings)
@@ -160,7 +166,7 @@ func TestTheToolRunsOnACopyAndIsNotBelievedIfItWritesToIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	gh, calls := fakeGh(t, `{"cli_version":"v0.5.1","lockfile_version":"v0.0.3","valid":true,"findings":[]}`, 0,
+	gh, calls := fakeGh(t, toolReport("v0.5.1", true), 0,
 		"echo rewritten >> .github/workflows/actions.lock")
 
 	got := run(t, gh, tree, ModeLocal)
@@ -188,7 +194,7 @@ func TestTheToolRunsOnACopyAndIsNotBelievedIfItWritesToIt(t *testing.T) {
 // and neither is ABOM's to change.
 func TestTheToolIsAlwaysCalledNoFix(t *testing.T) {
 	for mode, flag := range map[string]string{ModeLocal: "--verify-local", ModeNetwork: "--verify"} {
-		gh, calls := fakeGh(t, `{"cli_version":"v0.5.1","lockfile_version":"v0.0.3","valid":true,"findings":[]}`, 0, "")
+		gh, calls := fakeGh(t, toolReport("v0.5.1", true), 0, "")
 		run(t, gh, aTree(t), mode)
 		recorded, err := os.ReadFile(calls)
 		if err != nil {
@@ -206,7 +212,7 @@ func TestTheToolIsAlwaysCalledNoFix(t *testing.T) {
 // The copy is a repository of its own, because the tool reads `$/` actions through git: run in a
 // bare directory it reports every `$/` step as unreadable, which is a finding about the copy.
 func TestTheCopyIsARepositoryAtOneCommit(t *testing.T) {
-	gh, _ := fakeGh(t, `{"cli_version":"v0.5.1","lockfile_version":"v0.0.3","valid":true,"findings":[]}`, 0,
+	gh, _ := fakeGh(t, toolReport("v0.5.1", true), 0,
 		"git rev-parse HEAD > /dev/null 2>&1 || { echo not a repository >&2; exit 3; }")
 	if got := run(t, gh, aTree(t), ModeLocal); got.Outcome != OutcomePassed {
 		t.Errorf("outcome %q (%q), want passed: the copy has to be a repository", got.Outcome, got.Error)
@@ -228,7 +234,7 @@ func TestThePinnedToolReadsALockItGenerated(t *testing.T) {
 		t.Errorf("outcome %q (%s), findings %+v; want the fixture's complete coverage to pass",
 			got.Outcome, got.Error, got.Findings)
 	}
-	// The fixture is v0.0.2 as v0.1.6 wrote it; the tool reports the schema it reads it in.
+	// The tool reports the schema it reads the fixture in, not the one the fixture declares.
 	if got.ToolVersion == "" || got.LockfileVersion == "" {
 		t.Errorf("versions %q, %q; want what the tool reported", got.ToolVersion, got.LockfileVersion)
 	}
@@ -236,12 +242,13 @@ func TestThePinnedToolReadsALockItGenerated(t *testing.T) {
 
 // With an App the tool reads GitHub as the installation on the repository's owner, and finds no
 // person's credential to fall back on; a token that cannot be minted is the outcome, and the tool
-// does not run. Without one, it reads as the operator's gh session, as before.
+// does not run. Without one, it reads as your gh session, and never with the server's credentials.
 func TestWithAnAppTheToolReadsAsTheInstallationAndNeverAsThePerson(t *testing.T) {
 	t.Setenv("GH_TOKEN", "ghp_a_persons_token")
 	t.Setenv("GITHUB_TOKEN", "ghp_a_persons_token")
+	t.Setenv("PGPASSWORD", "the-servers-database")
 	gh, calls := fakeGh(t, `{"cli_version":"v0.0.2","valid":true,"findings":[]}`, 0,
-		`echo "env GH_TOKEN=$GH_TOKEN GITHUB_TOKEN=$GITHUB_TOKEN" >> '`+"${CALLS}"+`'`)
+		`echo "env GH_TOKEN=$GH_TOKEN GITHUB_TOKEN=$GITHUB_TOKEN PGPASSWORD=$PGPASSWORD" >> '`+"${CALLS}"+`'`)
 	_ = os.Remove(calls)
 	script, _ := os.ReadFile(gh)
 	_ = os.WriteFile(gh, []byte(strings.ReplaceAll(string(script), "${CALLS}", calls)), 0o755)
@@ -255,7 +262,7 @@ func TestWithAnAppTheToolReadsAsTheInstallationAndNeverAsThePerson(t *testing.T)
 		t.Fatalf("outcome %s: %s", got.Outcome, got.Error)
 	}
 	seen, _ := os.ReadFile(calls)
-	if !strings.Contains(string(seen), "GH_TOKEN=ghs_installation_has-ghas GITHUB_TOKEN=\n") ||
+	if !strings.Contains(string(seen), "GH_TOKEN=ghs_installation_has-ghas GITHUB_TOKEN= PGPASSWORD=\n") ||
 		strings.Contains(string(seen), "ghp_a_persons_token") || len(asked) != 1 || asked[0] != "has-ghas" {
 		t.Errorf("the tool ran with %q after minting for %v; want the installation's token alone", seen, asked)
 	}
@@ -276,7 +283,8 @@ func TestWithAnAppTheToolReadsAsTheInstallationAndNeverAsThePerson(t *testing.T)
 	if got := r.Verify(context.Background(), "has-ghas", aTree(t), ModeNetwork); got.Outcome != OutcomePassed {
 		t.Fatalf("without an App: outcome %s: %s", got.Outcome, got.Error)
 	}
-	if seen, _ := os.ReadFile(calls); !strings.Contains(string(seen), "GH_TOKEN=ghp_a_persons_token") {
-		t.Errorf("without an App the tool ran with %q; want the operator's environment", seen)
+	if seen, _ := os.ReadFile(calls); !strings.Contains(string(seen), "GH_TOKEN=ghp_a_persons_token") ||
+		strings.Contains(string(seen), "the-servers-database") {
+		t.Errorf("without an App the tool ran with %q; want your gh credential and none of the server's", seen)
 	}
 }

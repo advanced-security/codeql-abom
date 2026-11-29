@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -60,20 +60,14 @@ func (r *Runner) PrintAST(ctx context.Context, database string, sourceFiles []st
 	}
 
 	bqrs := filepath.Join(work, "results.bqrs")
-	args := []string{"query", "run", "--database=" + database, "--output=" + bqrs,
-		"--additional-packs=" + sources, "--model-packs=" + printASTSources + "@0.0.0"}
-	if r.Threads > 0 {
-		args = append(args, fmt.Sprintf("--threads=%d", r.Threads))
-	}
-	if r.RAMMB > 0 {
-		args = append(args, fmt.Sprintf("--ram=%d", r.RAMMB))
-	}
-	if out, err := exec.CommandContext(ctx, r.codeql(), append(args, query)...).CombinedOutput(); err != nil {
+	args := slices.Concat([]string{"query", "run", "--database=" + database, "--output=" + bqrs,
+		"--additional-packs=" + sources, "--model-packs=" + printASTSources + "@0.0.0"}, r.limits(), []string{query})
+	if out, err := r.command(ctx, args...).CombinedOutput(); err != nil {
 		return PrintedTree{}, fmt.Errorf("codeql query run PrintAST over %s: %w: %s", database, err,
 			strings.TrimSpace(string(out)))
 	}
 	printed := filepath.Join(work, "printed")
-	if out, err := exec.CommandContext(ctx, r.codeql(), "bqrs", "interpret", "--format=graphtext",
+	if out, err := r.command(ctx, "bqrs", "interpret", "--format=graphtext",
 		"-t=kind=graph", "-t=id=actions/tools/print-ast", "--output="+printed, bqrs).CombinedOutput(); err != nil {
 		return PrintedTree{}, fmt.Errorf("codeql bqrs interpret of PrintAST: %w: %s", err,
 			strings.TrimSpace(string(out)))
@@ -85,7 +79,7 @@ func (r *Runner) PrintAST(ctx context.Context, database string, sourceFiles []st
 func (r *Runner) toolsQuery(ctx context.Context, path string) (string, error) {
 	spec := ToolsPack + ":" + path
 	resolve := func() (string, error) {
-		out, err := exec.CommandContext(ctx, r.codeql(), "resolve", "queries", spec, "--format=json").Output()
+		out, err := r.command(ctx, "resolve", "queries", spec, "--format=json").Output()
 		if err != nil {
 			return "", fmt.Errorf("codeql resolve queries %s: %w", spec, err)
 		}
@@ -98,7 +92,7 @@ func (r *Runner) toolsQuery(ctx context.Context, path string) (string, error) {
 	if query, err := resolve(); err == nil {
 		return query, nil
 	}
-	if out, err := exec.CommandContext(ctx, r.codeql(), "pack", "download", ToolsPack).CombinedOutput(); err != nil {
+	if out, err := r.command(ctx, "pack", "download", ToolsPack).CombinedOutput(); err != nil {
 		return "", fmt.Errorf("codeql pack download %s: %w: %s", ToolsPack, err, strings.TrimSpace(string(out)))
 	}
 	return resolve()

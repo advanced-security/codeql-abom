@@ -41,9 +41,7 @@ public class CoverageHealthTests : AbomTestContext
 
     private IRenderedComponent<Pages.Inventory> Coverage(string state)
     {
-        var page = Render<Pages.Inventory>();
-        page.WaitForAssertion(() => Assert.NotNull(page.Find("[data-abom-unit='coverage']")));
-        page.Find("[data-abom-unit='coverage']").Click();
+        var page = RenderInventory("coverage");
         page.WaitForAssertion(() => Assert.NotEmpty(page.FindAll("[data-abom-coverage-version]")));
         page.Find($"[data-abom-coverage-state='{state}']").Click();
         page.WaitForAssertion(() => Assert.NotEmpty(page.FindAll("[data-abom-coverage-reason]")));
@@ -112,9 +110,7 @@ public class CoverageHealthTests : AbomTestContext
     [Fact]
     public void TheWholeQueueCarriesNoAttemptColumns()
     {
-        var page = Render<Pages.Inventory>();
-        page.WaitForAssertion(() => Assert.NotNull(page.Find("[data-abom-unit='coverage']")));
-        page.Find("[data-abom-unit='coverage']").Click();
+        var page = RenderInventory("coverage");
         page.WaitForAssertion(() => Assert.NotEmpty(page.FindAll("[data-abom-coverage-version]")));
 
         Assert.Empty(page.FindAll("[data-abom-coverage-last-attempt]"));

@@ -6,13 +6,6 @@ import (
 	"fmt"
 )
 
-// authoringWriter is what an authoring write runs on: the database, or the transaction an ingest
-// holds, so what a worker's session kept is replayed through the statements a local one writes with.
-type authoringWriter interface {
-	Exec(q string, a ...any) (sql.Result, error)
-	QueryRow(q string, a ...any) *row
-}
-
 // What a worker's session keeps, by kind, in the order it kept them.
 const (
 	EntryEvent  = "event"

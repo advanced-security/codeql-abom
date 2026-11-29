@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/advanced-security/codeql-abom/internal/catalog"
+	"github.com/advanced-security/codeql-abom/internal/ghapp"
 	"github.com/advanced-security/codeql-abom/internal/runner"
 	"github.com/advanced-security/codeql-abom/internal/sarifin"
 	"github.com/advanced-security/codeql-abom/internal/store"
@@ -324,7 +325,7 @@ func TestAnAnalysisThatIsNotTheOneABOMWouldRunLeavesTheWholeLane(t *testing.T) {
 				cs.analysesErr = &catalog.NoAnalysisError{Repository: codeScanningRepo, Reason: "no analysis found"}
 			}},
 		{name: "its document is not readable", reason: "not readable",
-			arrange: func(cs *fakeCodeScanning) { cs.sarifErr = &catalog.StatusError{Code: 403} }},
+			arrange: func(cs *fakeCodeScanning) { cs.sarifErr = &ghapp.StatusError{Code: 403} }},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			h, cs, a := splitHarness(t, lanePacks(t, t.TempDir(), "0.6.36"))
@@ -351,10 +352,10 @@ func TestAnAnalysisThatIsNotTheOneABOMWouldRunLeavesTheWholeLane(t *testing.T) {
 // Analyses need code scanning read, held only where the App is installed, so only owned repositories are asked.
 func TestOnlyAnOwnedRepositorysAnalysisIsAskedFor(t *testing.T) {
 	h, cs, a := splitHarness(t, lanePacks(t, t.TempDir(), "0.6.36"))
-	if err := h.store.SetOwnedScope([]store.DeclaredAccount{{
+	if err := h.store.DeclareOwnedScope(context.Background(), []store.DeclaredAccount{{
 		Owner: "octo-org", Kind: store.AccountOrganization, Enabled: true,
 	}}, store.DeclaredByCLI); err != nil {
-		t.Fatalf("SetOwnedScope: %v", err)
+		t.Fatalf("DeclareOwnedScope: %v", err)
 	}
 
 	runBound(t, h)

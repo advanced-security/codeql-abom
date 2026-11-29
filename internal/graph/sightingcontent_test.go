@@ -1,11 +1,11 @@
 package graph
 
 import (
-	"path/filepath"
 	"slices"
 	"testing"
 
 	"github.com/advanced-security/codeql-abom/internal/store"
+	"github.com/advanced-security/codeql-abom/internal/store/storetest"
 )
 
 // releaseFixture is the defect per-sighting content exists for: two repositories pin different
@@ -20,15 +20,9 @@ type releaseFixture struct {
 
 func newReleaseFixture(t *testing.T) *releaseFixture {
 	t.Helper()
-	s, err := store.Open(filepath.Join(t.TempDir(), "abom.db"), store.Options{BulkLoad: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { s.Close() })
-	if err := s.Migrate(); err != nil {
-		t.Fatal(err)
-	}
+	s := storetest.Open(t)
 	f := &releaseFixture{s: s, w: store.NewWriter(s, 0), runs: map[string]int64{}}
+	var err error
 	if f.comp, err = s.InsertUpstreamRepository("vendor/comp"); err != nil {
 		t.Fatal(err)
 	}
@@ -161,11 +155,10 @@ func TestACommitNothingResolvesToAnyMoreIsNotWalked(t *testing.T) {
 	}
 	f.declare(t, "c3", "actions/setup-go", "v6")
 
-	dependents, err := (&Builder{Store: f.s}).Dependents("actions/cache")
-	if err != nil {
+	if _, err := (&Builder{Store: f.s}).Rebuild(); err != nil {
 		t.Fatal(err)
 	}
-	if slices.Contains(dependents, "octo/app") {
+	if dependents := reachedBy(t, f.s, "actions/cache"); slices.Contains(dependents, "octo/app") {
 		t.Errorf("octo/app reaches actions/cache through c1, which nothing resolves to: %v", dependents)
 	}
 	if app := exposedFrom(t, f.s, "octo/app"); app["actions/setup-go"] == 0 {

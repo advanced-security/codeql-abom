@@ -58,19 +58,10 @@ type IncludeCheck struct {
 	Detail     string `json:"detail"`
 }
 
-// RecordRepositoryRoles replaces the roles on record with one refresh's reads for login.
-func (s *Store) RecordRepositoryRoles(login string, at time.Time, roles []RepositoryRole) error {
-	return s.writeRepositoryRoles(login, at, roles, true)
-}
-
-// AddRepositoryRoles adds reads for login to the roles on record, replacing an earlier read of the
-// same repository and keeping the rest: what is read before a declaration is written covers only what
-// it newly includes.
-func (s *Store) AddRepositoryRoles(login string, at time.Time, roles []RepositoryRole) error {
-	return s.writeRepositoryRoles(login, at, roles, false)
-}
-
-func (s *Store) writeRepositoryRoles(login string, at time.Time, roles []RepositoryRole, replace bool) error {
+// RecordRepositoryRoles records login's reads of its roles: in place of every role on record when
+// replace, as one refresh reads them, and otherwise in place of earlier reads of the same repositories,
+// as what is read before a declaration is written covers only what it newly includes.
+func (s *Store) RecordRepositoryRoles(login string, at time.Time, roles []RepositoryRole, replace bool) error {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return fmt.Errorf("recording repository roles: %w", err)
@@ -82,14 +73,14 @@ func (s *Store) writeRepositoryRoles(login string, at time.Time, roles []Reposit
 		}
 	}
 	stamp := at.UTC().Format(time.RFC3339Nano)
-	for _, r := range roles {
-		if _, err := tx.Exec(`INSERT INTO abom_repository_role (owner, repo, login, role, unread, read_at)
-			VALUES (?, ?, ?, ?, ?, ?)
-			ON CONFLICT(owner, repo) DO UPDATE SET login = excluded.login, role = excluded.role,
-			  unread = excluded.unread, read_at = excluded.read_at`,
-			r.Owner, r.Repo, login, nullable(r.Role), r.Unread, stamp); err != nil {
-			return fmt.Errorf("recording the role on %s/%s: %w", r.Owner, r.Repo, err)
-		}
+	rows := make([][]any, 0, len(roles))
+	for _, r := range lastByKey(roles, func(r RepositoryRole) string { return strings.ToLower(r.Owner + "/" + r.Repo) }) {
+		rows = append(rows, []any{r.Owner, r.Repo, login, nullable(r.Role), r.Unread, stamp})
+	}
+	if err := insertRows(tx, `INSERT INTO abom_repository_role (owner, repo, login, role, unread, read_at)`, rows, `
+		ON CONFLICT(owner, repo) DO UPDATE SET login = excluded.login, role = excluded.role,
+		  unread = excluded.unread, read_at = excluded.read_at`); err != nil {
+		return fmt.Errorf("recording %d repository roles: %w", len(rows), err)
 	}
 	return tx.Commit()
 }

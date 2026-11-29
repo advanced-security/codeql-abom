@@ -150,8 +150,7 @@ public sealed class InventoryDocumentTests : AbomTestContext
         });
     }
 
-    /// Relationships and Coverage used to borrow the Actions unit's description, which told a
-    /// reader looking at lines in files or at the crawl queue that they were looking at actions.
+    /// A unit borrowing another's description tells you that you are looking at something else.
     [Theory]
     [InlineData("relationships", "declares")]
     [InlineData("coverage", "crawl")]

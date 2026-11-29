@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"github.com/advanced-security/codeql-abom/internal/expand"
-	"github.com/advanced-security/codeql-abom/internal/frontier"
+	"github.com/advanced-security/codeql-abom/internal/store"
 )
 
 // "Under budget" was a phrase because no cycle recorded what it cost. A loop that cannot say what
@@ -127,7 +127,7 @@ func TestFreshnessWaitsUntilCompletenessIsSatisfied(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Completeness: %v", err)
 	}
-	if _, outstanding := frontier.ShallowestIncomplete(progress); !outstanding {
+	if _, outstanding := store.ShallowestIncomplete(progress); !outstanding {
 		t.Fatal("the fixture has no outstanding work, so this proves nothing")
 	}
 	if freshnessDue(progress) {
@@ -150,7 +150,7 @@ func TestFreshnessRunsOnceNothingIsOutstanding(t *testing.T) {
 func queueOne(t *testing.T, sup *Supervisor, key string, depth int) {
 	t.Helper()
 	owner, repo, _ := strings.Cut(key, "/")
-	if _, err := sup.Queue.Enqueue([]frontier.Item{{
+	if _, err := sup.Queue.Enqueue([]store.Item{{
 		NodeKey: key, Owner: owner, Repo: repo, Depth: depth, Ref: "v1",
 	}}); err != nil {
 		t.Fatalf("Enqueue(%s): %v", key, err)

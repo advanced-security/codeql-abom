@@ -2,7 +2,10 @@ package main
 
 import (
 	"bytes"
+	"go/ast"
 	"os/exec"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -22,6 +25,11 @@ func TestEveryInternalPackageIsReachableFromABinary(t *testing.T) {
 	// through: binaries too, though no image ships them.
 	reachable := map[string]bool{}
 	for _, pkg := range goList(t, "-deps", module+"/cmd/...", module+"/infra/tests/...") {
+		reachable[pkg] = true
+	}
+
+	// A package named for tests, such as telemetrytest, is reached by the tests it exists for.
+	for pkg := range importedByTests(t, module) {
 		reachable[pkg] = true
 	}
 
@@ -48,4 +56,24 @@ func goList(t *testing.T, args ...string) []string {
 		t.Fatalf("go list %s: %v: %s", strings.Join(args, " "), err, stderr.String())
 	}
 	return strings.Fields(string(out))
+}
+
+// importedByTests are the packages named for tests that a test of this module imports.
+func importedByTests(t *testing.T, module string) map[string]bool {
+	t.Helper()
+	out := map[string]bool{}
+	for _, top := range []string{"internal", "cmd", "infra"} {
+		forEachGoFile(t, filepath.Join(repoRoot(t), top), func(path string, file *ast.File) {
+			if !strings.HasSuffix(path, "_test.go") {
+				return
+			}
+			for _, imp := range file.Imports {
+				p, _ := strconv.Unquote(imp.Path.Value)
+				if strings.HasPrefix(p, module+"/") && forTests(p) {
+					out[p] = true
+				}
+			}
+		})
+	}
+	return out
 }

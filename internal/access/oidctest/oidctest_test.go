@@ -25,7 +25,7 @@ func TestABrowserChoosesWhoSignsInAndGetsThatPersonsToken(t *testing.T) {
 	var i *Issuer
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { i.ServeHTTP(w, r) }))
 	t.Cleanup(srv.Close)
-	i = New(srv.URL, "abom", map[string]Person{
+	i = New(srv.URL, "abom", []string{"https://abom.example/auth/callback"}, map[string]Person{
 		"vera": {Name: "Vera Viewer", Roles: []string{"ABOM.Viewer"}},
 		"otto": {Name: "Otto Operator", Roles: []string{"ABOM.Operator"}},
 	})
@@ -90,5 +90,32 @@ func TestABrowserChoosesWhoSignsInAndGetsThatPersonsToken(t *testing.T) {
 	if claims["sub"] != "otto" || claims["name"] != "Otto Operator" || claims["nonce"] != "n1" || claims["iss"] != srv.URL ||
 		!strings.Contains(claims["preferred_username"].(string), "otto@") {
 		t.Errorf("claims = %v; want Otto's, for this sign-in", claims)
+	}
+}
+
+// A provider sends a code only to a redirect registered for its client, as every real one does: an
+// issuer that followed any redirect would hand a signed-in person's code to whoever asked.
+func TestACodeGoesOnlyToARegisteredRedirect(t *testing.T) {
+	var i *Issuer
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { i.ServeHTTP(w, r) }))
+	t.Cleanup(srv.Close)
+	i = New(srv.URL, "abom", []string{"https://abom.example/auth/callback"}, map[string]Person{"vera": {Name: "Vera"}})
+	client := noRedirects(srv.Client())
+	for redirect, want := range map[string]int{
+		"https://abom.example/auth/callback":       http.StatusFound,
+		"https://attacker.example/auth/callback":   http.StatusBadRequest,
+		"https://abom.example/auth/callback?x=1":   http.StatusBadRequest,
+		"https://abom.example.attacker.example/cb": http.StatusBadRequest,
+	} {
+		q := url.Values{"client_id": {"abom"}, "redirect_uri": {redirect}, "state": {"s1"}, "nonce": {"n1"},
+			"code_challenge": {"c"}, "code_challenge_method": {"S256"}}
+		resp, err := client.Get(srv.URL + "/authorize?" + q.Encode())
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != want {
+			t.Errorf("authorizing toward %s answered %d, want %d", redirect, resp.StatusCode, want)
+		}
 	}
 }

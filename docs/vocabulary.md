@@ -64,7 +64,8 @@ it, and the count of what has been read stays beside it as *coverage*. "N reposi
 a fact about how much has been looked at and claims nothing about who owns them; hiding it would
 make coverage unreadable, which is the same mistake in the other direction.
 
-**An absent claim is not a measured emptiness.** The strip reads "none declared", never "0".
+**An absent claim is not a measured emptiness.** The Dashboard reads "none", declared of every
+repository discovery started from, never "0".
 
 ## Boundaries
 

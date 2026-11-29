@@ -19,7 +19,7 @@ import (
 // sightings kept what each commit declared, so what v1's commit declares is not known.
 func unobservedClosure(t *testing.T) *store.Store {
 	t.Helper()
-	s := newTestStore(t)
+	s := openStore(t)
 	app, err := s.UpsertRepository("octo/app", "")
 	if err != nil {
 		t.Fatal(err)

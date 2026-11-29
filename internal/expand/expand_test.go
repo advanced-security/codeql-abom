@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/advanced-security/codeql-abom/internal/frontier"
 	"github.com/advanced-security/codeql-abom/internal/ingest"
 	"github.com/advanced-security/codeql-abom/internal/runner"
 	"github.com/advanced-security/codeql-abom/internal/store"
@@ -33,7 +32,7 @@ var errTransient = errors.New("connection reset")
 type harness struct {
 	t        *testing.T
 	store    *store.Store
-	queue    *frontier.Queue
+	queue    *store.Queue
 	expander *Expander
 	probe    *harnessProbe
 	// cli is the CodeQL the fake builder says built each database, empty for none.
@@ -45,6 +44,10 @@ type harness struct {
 	queried  []string
 	fetchErr map[string]error
 	buildErr map[string]error
+	// holdFirst, when set, holds the first fetch until it is closed: one repository taking long.
+	holdFirst chan struct{}
+	// workDir, once set, is the directory every round a test runs works in.
+	workDir string
 	// files are extra repository-relative files a repository's tree holds, such as its lock.
 	files    map[string]map[string]string
 	patterns []string
@@ -171,7 +174,11 @@ func (h *harness) Fetch(_ context.Context, dest, owner, repo, ref string) (Tree,
 	err := h.fetchErr[full]
 	sha, content := h.probe.state()
 	extra := h.files[full]
+	held := h.holdFirst != nil && len(h.fetched) == 1
 	h.mu.Unlock()
+	if held {
+		<-h.holdFirst
+	}
 	if err != nil {
 		return Tree{}, err
 	}
@@ -264,7 +271,7 @@ func newHarness(t *testing.T) *harness {
 
 	h := &harness{
 		t: t, store: s,
-		queue:    &frontier.Queue{Store: s, MaxDepth: 3},
+		queue:    &store.Queue{Store: s, FrontierOptions: store.FrontierOptions{MaxDepth: 3}},
 		probe:    &harnessProbe{},
 		fetchErr: map[string]error{},
 		buildErr: map[string]error{},
@@ -281,6 +288,8 @@ func newHarness(t *testing.T) *harness {
 		Builder:  h,
 		CodeQL:   h,
 		Decode:   h.decode,
+		// Production always admits through one; this one admits everything as public.
+		SourcePolicy: policyOf("public"),
 		// Job failures are otherwise silent, which hides consume-phase errors behind an
 		// unrelated-looking assertion.
 		OnEvent: func(ev work.Event) {
@@ -308,14 +317,14 @@ func (h *harness) run(limit int) Stats {
 //
 // A directly enqueued item is a root. Declaring here is what this helper means by "a repository
 // under review"; use enqueueUnowned to queue something deliberately outside it.
-func (h *harness) enqueue(items ...frontier.Item) {
+func (h *harness) enqueue(items ...store.Item) {
 	h.t.Helper()
 	h.own(items...)
 	h.enqueueUnowned(items...)
 }
 
 // own adds each item's account to the declaration without discarding what is already there.
-func (h *harness) own(items ...frontier.Item) {
+func (h *harness) own(items ...store.Item) {
 	h.t.Helper()
 	declared, err := h.store.OwnedScope()
 	if err != nil {
@@ -334,24 +343,41 @@ func (h *harness) own(items ...frontier.Item) {
 			Owner: it.Owner, Kind: store.AccountOrganization, Enabled: true,
 		})
 	}
-	if err := h.store.SetOwnedScope(declared, store.DeclaredByCLI); err != nil {
-		h.t.Fatalf("SetOwnedScope: %v", err)
+	if err := h.store.DeclareOwnedScope(context.Background(), declared, store.DeclaredByCLI); err != nil {
+		h.t.Fatalf("DeclareOwnedScope: %v", err)
+	}
+	// Recorded, as enumeration lists a seed and a settle records a dependency, before the crawl's walk
+	// takes each as a root.
+	for _, it := range items {
+		if it.Owner == "" || it.Repo == "" {
+			continue
+		}
+		name := it.Owner + "/" + it.Repo
+		var err error
+		if it.Depth == 0 {
+			_, err = h.store.RecordListedRepositories([]store.ListedRepository{{Repository: name}})
+		} else {
+			_, err = h.store.InsertUpstreamRepository(name)
+		}
+		if err != nil {
+			h.t.Fatalf("recording %s: %v", name, err)
+		}
 	}
 }
 
-func (h *harness) enqueueUnowned(items ...frontier.Item) {
+func (h *harness) enqueueUnowned(items ...store.Item) {
 	h.t.Helper()
 	if _, err := h.queue.Enqueue(items); err != nil {
 		h.t.Fatalf("Enqueue: %v", err)
 	}
 }
 
-func item(owner, repo, subpath string, depth int) frontier.Item {
+func item(owner, repo, subpath string, depth int) store.Item {
 	key := owner + "/" + repo
 	if subpath != "" {
 		key += "/" + subpath
 	}
-	return frontier.Item{NodeKey: key, Owner: owner, Repo: repo, Subpath: subpath, Depth: depth}
+	return store.Item{NodeKey: key, Owner: owner, Repo: repo, Subpath: subpath, Depth: depth}
 }
 
 func statusOf(t *testing.T, s *store.Store, key string) (status, sha string, attempts int) {
@@ -425,7 +451,7 @@ func TestExpandCompletesEveryItemWithTheResolvedSHA(t *testing.T) {
 		"gradle/actions/setup-gradle", "gradle/actions/dependency-submission",
 	} {
 		status, sha, _ := statusOf(t, h.store, key)
-		if status != frontier.StatusDone {
+		if status != store.StatusDone {
 			t.Errorf("%s status = %q, want done", key, status)
 		}
 		if sha != "sha-actions" {
@@ -538,9 +564,9 @@ func TestACompositeActionsStepsAreRuntimeOnceSomethingUnderReviewCallsIt(t *test
 	h.run(10)
 
 	for _, want := range []string{"actions/cache", "actions/setup-python"} {
-		if chain := queuedSupplyChain(t, h.store, want); chain != frontier.SupplyChainRuntime {
+		if chain := queuedSupplyChain(t, h.store, want); chain != store.SupplyChainRuntime {
 			t.Errorf("%s supply_chain = %q, want %q",
-				want, chain, frontier.SupplyChainRuntime)
+				want, chain, store.SupplyChainRuntime)
 		}
 	}
 }
@@ -554,9 +580,9 @@ func TestACompositeActionNothingUnderReviewCallsIsBuildTime(t *testing.T) {
 
 	h.run(10)
 
-	if chain := queuedSupplyChain(t, h.store, "actions/cache"); chain != frontier.SupplyChainBuild {
+	if chain := queuedSupplyChain(t, h.store, "actions/cache"); chain != store.SupplyChainBuild {
 		t.Errorf("supply_chain = %q, want %q while nothing under review calls the action",
-			chain, frontier.SupplyChainBuild)
+			chain, store.SupplyChainBuild)
 	}
 }
 
@@ -572,8 +598,8 @@ func TestExpandLabelsUpstreamCIAsBuildTime(t *testing.T) {
 	if _, ok := queuedDepth(t, h.store, "actions/setup-node"); !ok {
 		t.Fatal("actions/setup-node was not enqueued from the repository's own CI")
 	}
-	if chain := queuedSupplyChain(t, h.store, "actions/setup-node"); chain != frontier.SupplyChainBuild {
-		t.Errorf("supply_chain = %q, want %q", chain, frontier.SupplyChainBuild)
+	if chain := queuedSupplyChain(t, h.store, "actions/setup-node"); chain != store.SupplyChainBuild {
+		t.Errorf("supply_chain = %q, want %q", chain, store.SupplyChainBuild)
 	}
 }
 
@@ -587,9 +613,9 @@ func TestExpandUpgradesBuildTimeToRuntimeWhenSomethingCallsIt(t *testing.T) {
 
 	h.run(10)
 
-	if chain := queuedSupplyChain(t, h.store, "actions/setup-node"); chain != frontier.SupplyChainRuntime {
+	if chain := queuedSupplyChain(t, h.store, "actions/setup-node"); chain != store.SupplyChainRuntime {
 		t.Errorf("supply_chain = %q, want %q once a repository under review calls the workflow",
-			chain, frontier.SupplyChainRuntime)
+			chain, store.SupplyChainRuntime)
 	}
 }
 
@@ -623,8 +649,8 @@ func TestSweepEnqueuesWhatTheCurrentRuleNowAdmits(t *testing.T) {
 	if _, ok := queuedDepth(t, h.store, "actions/cache"); !ok {
 		t.Error("actions/cache was not recovered by the sweep")
 	}
-	if chain := queuedSupplyChain(t, h.store, "actions/cache"); chain != frontier.SupplyChainRuntime {
-		t.Errorf("supply_chain = %q, want %q", chain, frontier.SupplyChainRuntime)
+	if chain := queuedSupplyChain(t, h.store, "actions/cache"); chain != store.SupplyChainRuntime {
+		t.Errorf("supply_chain = %q, want %q", chain, store.SupplyChainRuntime)
 	}
 }
 
@@ -656,7 +682,7 @@ func TestReclassifyingCorrectsALabelAnOlderRuleLeftBehind(t *testing.T) {
 
 	if _, err := h.store.DB().Exec(
 		`UPDATE abom_frontier SET supply_chain = ? WHERE node_key = 'actions/cache'`,
-		frontier.SupplyChainRuntime); err != nil {
+		store.SupplyChainRuntime); err != nil {
 		t.Fatalf("staging a stale label: %v", err)
 	}
 
@@ -664,9 +690,9 @@ func TestReclassifyingCorrectsALabelAnOlderRuleLeftBehind(t *testing.T) {
 		t.Fatalf("ReclassifySupplyChain: %v", err)
 	}
 
-	if chain := queuedSupplyChain(t, h.store, "actions/cache"); chain != frontier.SupplyChainBuild {
+	if chain := queuedSupplyChain(t, h.store, "actions/cache"); chain != store.SupplyChainBuild {
 		t.Errorf("supply_chain = %q, want %q: nothing under review calls the action holding it",
-			chain, frontier.SupplyChainBuild)
+			chain, store.SupplyChainBuild)
 	}
 }
 
@@ -755,7 +781,7 @@ func TestExpandMarksUnreachableRepositoriesTerminal(t *testing.T) {
 	stats := h.run(10)
 
 	status, _, _ := statusOf(t, h.store, "octo/gone")
-	if status != frontier.StatusUnavailable {
+	if status != store.StatusUnavailable {
 		t.Errorf("status = %q, want unavailable", status)
 	}
 	if stats.Unavailable != 1 {
@@ -774,7 +800,7 @@ func TestExpandTreatsEmptyExtractionAsTerminal(t *testing.T) {
 
 	h.run(10)
 
-	if status, _, _ := statusOf(t, h.store, "octo/empty"); status != frontier.StatusUnavailable {
+	if status, _, _ := statusOf(t, h.store, "octo/empty"); status != store.StatusUnavailable {
 		t.Errorf("status = %q, want unavailable", status)
 	}
 }
@@ -789,7 +815,7 @@ func TestExpandRetriesTransientFailures(t *testing.T) {
 	stats := h.run(10)
 
 	status, _, attempts := statusOf(t, h.store, "octo/flaky")
-	if status != frontier.StatusPending {
+	if status != store.StatusPending {
 		t.Errorf("status = %q, want pending for a later retry", status)
 	}
 	if attempts != 1 {
@@ -831,7 +857,7 @@ func TestExpandRespectsTheClaimLimit(t *testing.T) {
 
 	done := 0
 	for _, key := range []string{"a/one", "b/two", "c/three"} {
-		if status, _, _ := statusOf(t, h.store, key); status == frontier.StatusDone {
+		if status, _, _ := statusOf(t, h.store, key); status == store.StatusDone {
 			done++
 		}
 	}

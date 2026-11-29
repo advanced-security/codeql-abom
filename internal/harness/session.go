@@ -43,11 +43,6 @@ type Sessions struct {
 	Lock *runner.Lock
 	// Limit is how long one session may run; zero takes DefaultLimit.
 	Limit time.Duration
-	// Wait is how long a start waits for CodeQL to be free before refusing.
-	Wait time.Duration
-	// ReportEvery is how often a worker's session reports what it kept between decisions; zero is
-	// every two seconds.
-	ReportEvery time.Duration
 	// Databases are where a worker unpacked what a draft reads of each picked repository's database,
 	// by repository; nil reads each where its run keeps it.
 	Databases map[string]string
@@ -111,11 +106,22 @@ type startedAuthoring struct {
 }
 
 // Start begins a session on a request and answers once it is under way; the agent works on in
-// the background, and its timeline is the store's. The single binary acts on the decision that asked
-// for it as that decision is made, so it keeps no digest of it.
-func (s *Sessions) Start(request int64, by, _ string) (store.AuthoringSession, error) {
+// the background, and its timeline is the store's.
+func (s *Sessions) Start(request int64, by string) (store.AuthoringSession, error) {
 	session, _, err := s.start(request, by)
 	return session, err
+}
+
+// Local is Sessions as a server asks for them: the single binary acts on the decision that asked for
+// a session as that decision is made, so it keeps no digest of it.
+type Local struct{ *Sessions }
+
+func (l Local) Start(request int64, by, _ string) (store.AuthoringSession, error) {
+	return l.Sessions.Start(request, by)
+}
+
+func (l Local) Draft(run int64, queryID string, picked []Picked, by, _ string) (store.AuthoringSession, error) {
+	return l.Sessions.Draft(run, queryID, picked, by)
 }
 
 func (s *Sessions) start(request int64, by string) (store.AuthoringSession, <-chan struct{}, error) {
@@ -349,12 +355,11 @@ func (s *Sessions) running(request int64) (*live, bool) {
 	return l, ok
 }
 
+// acquireWait is how long a start waits for CodeQL to be free before refusing.
+const acquireWait = 2 * time.Second
+
 func (s *Sessions) acquire() (func(), error) {
-	wait := s.Wait
-	if wait <= 0 {
-		wait = 2 * time.Second
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), wait)
+	ctx, cancel := context.WithTimeout(context.Background(), acquireWait)
 	defer cancel()
 	unlock, err := s.Lock.Acquire(ctx)
 	if err != nil {
@@ -447,11 +452,7 @@ func (s *Sessions) codeQL(ctx context.Context) (string, error) {
 }
 
 // firstChange keeps the target query as it is until everything it is judged by is on record: its
-// help, its .expected, its tests failing on a result the fixtures mark, and a tree printed from
-// the fixtures as they are.
-//
-// Once the query has changed there is nothing left to hold: the first change could only get past
-// this with all of them on record.
+// help, its .expected, its tests failing on a marked result, and a tree printed from its fixtures.
 func (s *Sessions) firstChange(request int64) func() string {
 	var mu sync.Mutex
 	var start string
@@ -647,11 +648,8 @@ func (s *Sessions) session(request, id int64) (store.AuthoringSession, error) {
 	return store.AuthoringSession{}, fmt.Errorf("session %d is not on record", id)
 }
 
-// sessionDir is where session state is kept: under --work-dir, which the operator names relative to
-// where the server started, never to the pack. Where that is inside the pack, a session could read
-// its own state there, so it is kept outside the pack instead, in a private directory made once for
-// the server's run, as its default scratch is. Never a fixed name under a directory the environment
-// names: a link planted ahead of it would carry every write and every cleanup somewhere else.
+// sessionDir is where session state is kept: under --work-dir, or, where that is inside the pack the
+// session could read, a private directory made once per run, never a fixed name a link could precede.
 func (s *Sessions) sessionDir() (string, error) {
 	if s.WorkDir == "" {
 		return "", errors.New("no directory is configured for session state")
@@ -1070,11 +1068,8 @@ func (s *Sessions) taken(id, name string) (string, error) {
 	return "", nil
 }
 
-// libraryText names the library sources a query is written against: each pack the pack's lock
-// resolves, where it is on disk, codeql/actions-all first. The package cache holds every language
-// at every version, so it is named only while nothing is locked; a search of all of it timed out.
-// The lock is a file in the pack, so each name in it is looked up through a root at the cache: one
-// that climbs out of it names nothing.
+// libraryText names the library sources a query is written against: each pack the lock resolves,
+// looked up through a root at the cache so no name climbs out, or the whole cache while nothing is locked.
 func libraryText(workspace string, roots []string) string {
 	packs, _ := authoring.Locked(filepath.Join(workspace, "codeql-pack.lock.yml"))
 	var found []string

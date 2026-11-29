@@ -47,13 +47,13 @@ func (s *Server) findingReview(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err != nil || id <= 0 {
-		writeError(w, http.StatusBadRequest, "A finding ID must be a positive integer.")
+	id, ok := pathID(w, r, "a finding")
+	if !ok {
 		return
 	}
 	var evaluation int64
 	if value := r.URL.Query().Get("evaluation"); value != "" {
+		var err error
 		evaluation, err = strconv.ParseInt(value, 10, 64)
 		if err != nil || evaluation <= 0 {
 			writeError(w, http.StatusBadRequest, "An evaluation ID must be a positive integer.")

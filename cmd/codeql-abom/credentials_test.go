@@ -21,20 +21,11 @@ import (
 
 	"github.com/advanced-security/codeql-abom/internal/expand"
 	"github.com/advanced-security/codeql-abom/internal/ghapp"
+	"github.com/advanced-security/codeql-abom/internal/ghapp/ghapptest"
 	"github.com/advanced-security/codeql-abom/internal/ghauth"
 	"github.com/advanced-security/codeql-abom/internal/store"
 	"github.com/advanced-security/codeql-abom/internal/toolchain"
 )
-
-type lendingTokens struct{}
-
-func (lendingTokens) Token(context.Context, string) (string, bool, error) {
-	return "lent-designated", true, nil
-}
-
-func (lendingTokens) AccountToken(context.Context, string) (string, error) {
-	return "", ghapp.ErrNotInstalled
-}
 
 func bearerSeen(t *testing.T) (*httptest.Server, func() string) {
 	var mu sync.Mutex
@@ -53,22 +44,9 @@ func bearerSeen(t *testing.T) (*httptest.Server, func() string) {
 	}
 }
 
-func servedStore(t *testing.T) *store.Store {
-	t.Helper()
-	s, err := store.Open(filepath.Join(t.TempDir(), "abom.db"), store.Options{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = s.Close() })
-	if err := s.Migrate(); err != nil {
-		t.Fatal(err)
-	}
-	return s
-}
-
 func checkoutsOf(t *testing.T, s *store.Store, tokens ghapp.TokenSource) (*expand.Checkout, *expand.Checkout) {
 	t.Helper()
-	loop, err := newSupervisor(s, discoveryOptions{workDir: t.TempDir()}, tokens, io.Discard)
+	loop, err := newSupervisor(s, discoveryOptions{workDir: t.TempDir()}, ghapp.DefaultAPIURL, tokens, io.Discard)
 	if err != nil {
 		t.Fatalf("newSupervisor: %v", err)
 	}
@@ -83,7 +61,7 @@ func checkoutsOf(t *testing.T, s *store.Store, tokens ghapp.TokenSource) (*expan
 	return fetcher, prober
 }
 
-// With no App beside the database, every reader keeps the operator's token and the receiver its configured secret, as before.
+// With no App beside the database, every reader keeps your token and the receiver its configured secret.
 func TestWithoutAnAppEveryReaderKeepsTheOperatorsToken(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "github-app")
 	app, err := readerApp(dir, "", ghapp.DefaultAPIURL)
@@ -99,11 +77,11 @@ func TestWithoutAnAppEveryReaderKeepsTheOperatorsToken(t *testing.T) {
 	if got, err := eventSecret(nil, dir, []byte("configured")); err != nil || string(got) != "configured" {
 		t.Errorf("without an App the receiver's secret = %q, %v; want the one configured", got, err)
 	}
-	fetcher, prober := checkoutsOf(t, servedStore(t), nil)
+	fetcher, prober := checkoutsOf(t, openStore(t), nil)
 	if fetcher.Tokens != nil || prober.Tokens != nil {
 		t.Error("git was given a token source with no App configured")
 	}
-	if lockVerifierWithPolicy(servedStore(t), nil, func(context.Context, string) error { return nil }, srv.URL).Runner.Token != nil {
+	if lockVerifierWithPolicy(openStore(t), nil, func(context.Context, string) error { return nil }, srv.URL).Runner.Token != nil {
 		t.Error("lock verification was given an installation token with no App configured")
 	}
 	if _, err := readerApp(dir, "advanced-security", ghapp.DefaultAPIURL); err == nil {
@@ -131,7 +109,7 @@ func TestWithAnAppEveryReaderReadsThroughItsInstallations(t *testing.T) {
 	}
 	t.Setenv("GITHUB_TOKEN", "person-token")
 	srv, seen := bearerSeen(t)
-	_, _ = newReader(context.Background(), srv.URL, lendingTokens{}).Tree(context.Background(), "actions/checkout", "abc")
+	_, _ = newReader(context.Background(), srv.URL, ghapptest.Installed{Lent: "lent-designated"}).Tree(context.Background(), "actions/checkout", "abc")
 	if seen() != "Bearer lent-designated" {
 		t.Errorf("a reader with an App sent %q, want the token source's", seen())
 	}
@@ -146,11 +124,11 @@ func TestWithAnAppEveryReaderReadsThroughItsInstallations(t *testing.T) {
 		}
 	}
 
-	fetcher, prober := checkoutsOf(t, servedStore(t), lendingTokens{})
+	fetcher, prober := checkoutsOf(t, openStore(t), ghapptest.Installed{Lent: "lent-designated"})
 	if fetcher.Tokens == nil || prober.Tokens == nil {
 		t.Error("the expander's clone or the recheck's probe runs without the App's token source")
 	}
-	verifier := lockVerifierWithPolicy(servedStore(t), lendingTokens{}, func(context.Context, string) error { return nil }, srv.URL)
+	verifier := lockVerifierWithPolicy(openStore(t), ghapptest.Installed{Lent: "lent-designated"}, func(context.Context, string) error { return nil }, srv.URL)
 	if verifier.Runner.Token == nil {
 		t.Fatal("lock verification reads GitHub as the person's gh session with an App configured")
 	}
@@ -188,8 +166,7 @@ func TestServeRelaysToItsOwnReceiver(t *testing.T) {
 	if cfg.eventsRelay != "https://smee.io/named" {
 		t.Errorf("a named relay = %q, want the flag over the environment", cfg.eventsRelay)
 	}
-	cfg.webhookSecret = nil
-	if err := startRelay(context.Background(), cfg, io.Discard); err == nil {
+	if err := startRelay(context.Background(), cfg, nil, io.Discard); err == nil {
 		t.Error("a relay with no webhook secret to verify its deliveries was started")
 	}
 }
@@ -278,8 +255,8 @@ func TestWithAnAppNoCallReadsThePersonsToken(t *testing.T) {
 // startup rather than carried out with somebody else's token.
 func TestWithAnAppTheServerWritesNothing(t *testing.T) {
 	app, _ := installationsOnly(t)
-	for _, cfg := range []serveConfig{{submitTargets: "has-ghas/test-repo-1"}, {enableTargets: "has-ghas/test-repo-1"},
-		{enableAccounts: "has-ghas"}} {
+	for _, cfg := range []serveConfig{{submitTargets: []string{"has-ghas/test-repo-1"}},
+		{enableTargets: []string{"has-ghas/test-repo-1"}}, {enableAccounts: []string{"has-ghas"}}} {
 		err := newCredentials(app, "").refuseWrites(cfg)
 		if err == nil || !strings.Contains(err.Error(), "App") {
 			t.Errorf("write targets %q %q %q beside an App = %v; want the server refused",
@@ -289,7 +266,7 @@ func TestWithAnAppTheServerWritesNothing(t *testing.T) {
 	if err := newCredentials(app, "").refuseWrites(serveConfig{}); err != nil {
 		t.Errorf("an App with no write targets was refused: %v", err)
 	}
-	if err := newCredentials(nil, "").refuseWrites(serveConfig{submitTargets: "x/y", enableTargets: "x/z"}); err != nil {
+	if err := newCredentials(nil, "").refuseWrites(serveConfig{submitTargets: []string{"x/y"}, enableTargets: []string{"x/z"}}); err != nil {
 		t.Errorf("without an App the operator's write targets were refused: %v", err)
 	}
 }
@@ -326,8 +303,8 @@ func TestWithoutAnAppEveryCallKeepsTheOperatorsToken(t *testing.T) {
 	if o.mint != nil || o.credential.Kind != "" {
 		t.Errorf("authoring without an App mints (%v) or names %+v; want gh, as before", o.mint != nil, o.credential)
 	}
-	if list, read := creds.picker(); list != nil || read != nil {
-		t.Error("without an App the picker does not list through gh")
+	if list, read := creds.picker(); list == nil || read == nil {
+		t.Error("without an App the picker lists nothing, where gh would list")
 	}
 	if reads == 0 {
 		t.Error("the operator's token was never read on the path that uses it")

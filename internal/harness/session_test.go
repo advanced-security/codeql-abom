@@ -58,7 +58,6 @@ func newBench(t *testing.T, agent Agent) bench {
 			Model:     "claude-opus-5",
 			Lock:      &runner.Lock{},
 			Limit:     time.Minute,
-			Wait:      20 * time.Millisecond,
 			Version:   func(context.Context) (string, error) { return benchCLI, nil },
 			RunTests: func(context.Context, []string) (runner.TestResult, error) {
 				if len(*next) == 0 {
@@ -133,7 +132,7 @@ func TestASessionIsRefusedWhereNoCopilotCLIIsConfigured(t *testing.T) {
 	b := newBench(t, nil)
 	b.sessions.Agent = nil
 	request := b.request(t, "")
-	if _, err := b.sessions.Start(request, "operator", ""); !errors.Is(err, ErrNoAgent) {
+	if _, err := b.sessions.Start(request, "operator"); !errors.Is(err, ErrNoAgent) {
 		t.Errorf("started without an agent: %v", err)
 	}
 	if got, _ := b.store.AuthoringSessions(request); len(got) != 0 {
@@ -156,7 +155,7 @@ func TestACopilotCLINamedWhileServingIsUsedByTheNextSession(t *testing.T) {
 		t.Fatal("the session did not run on the agent set after start-up")
 	}
 	b.sessions.SetAgent(nil)
-	if _, err := b.sessions.Start(b.request(t, ""), "operator", ""); !errors.Is(err, ErrNoAgent) {
+	if _, err := b.sessions.Start(b.request(t, ""), "operator"); !errors.Is(err, ErrNoAgent) {
 		t.Errorf("after the agent was taken away a start answered %v, want ErrNoAgent", err)
 	}
 }
@@ -166,7 +165,7 @@ func TestACopilotCLINamedWhileServingIsUsedByTheNextSession(t *testing.T) {
 func TestASessionWorksOnlyAQueryInThePack(t *testing.T) {
 	b := newBench(t, stand(func(context.Context, Setup) (string, error) { return "", nil }))
 	request := b.request(t, "actions/unpinned-tag")
-	_, err := b.sessions.Start(request, "operator", "")
+	_, err := b.sessions.Start(request, "operator")
 	if err == nil || !strings.Contains(err.Error(), "actions/unpinned-tag") {
 		t.Errorf("started on a query outside the pack: %v", err)
 	}
@@ -478,7 +477,7 @@ func TestAnOperatorsNewQueryIsRefusedWhereItCannotBeLaidOut(t *testing.T) {
 		r := asked()
 		r.QueryID, r.TargetSource, r.TargetDecision = id, store.TargetOperator, store.DecisionCreate
 		request := b.save(t, r)
-		if _, err := b.sessions.Start(request, "operator", ""); err == nil {
+		if _, err := b.sessions.Start(request, "operator"); err == nil {
 			t.Errorf("started a session laying out %s", id)
 		}
 		if got, _ := b.store.AuthoringSessions(request); len(got) != 0 {
@@ -605,7 +604,7 @@ func TestASessionIsRefusedWhileCodeQLIsBusy(t *testing.T) {
 	}
 	defer unlock()
 	request := b.request(t, "")
-	if _, err := b.sessions.Start(request, "operator", ""); !errors.Is(err, ErrBusy) {
+	if _, err := b.sessions.Start(request, "operator"); !errors.Is(err, ErrBusy) {
 		t.Errorf("started while CodeQL was busy: %v", err)
 	}
 	if got, _ := b.store.AuthoringSessions(request); len(got) != 0 {
@@ -624,7 +623,7 @@ func TestOneSessionAtATimeWorksARequest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := b.sessions.Start(request, "operator", ""); !errors.Is(err, store.ErrSessionUnderWay) {
+	if _, err := b.sessions.Start(request, "operator"); !errors.Is(err, store.ErrSessionUnderWay) {
 		t.Errorf("a second session: %v", err)
 	}
 	close(release)

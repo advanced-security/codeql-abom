@@ -114,7 +114,7 @@ func CheckQueryTest(t QueryTest) error {
 	return nil
 }
 
-func recordQueryTest(w authoringWriter, t QueryTest) error {
+func recordQueryTest(w execer, t QueryTest) error {
 	if err := CheckQueryTest(t); err != nil {
 		return err
 	}

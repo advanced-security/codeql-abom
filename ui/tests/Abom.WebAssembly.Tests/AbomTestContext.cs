@@ -18,8 +18,7 @@ public abstract class AbomTestContext : BunitContext
 {
     private readonly StubHandler _handler = new();
 
-    // A wait returns as soon as it holds, so a longer one costs a passing test nothing. One second
-    // failed on a loaded machine, where `make verify` runs the component tests beside the Go suite.
+    // A wait returns as soon as it holds, so the ceiling costs a passing test nothing.
     static AbomTestContext() => DefaultWaitTimeout = TimeSpan.FromSeconds(10);
 
     protected AbomTestContext()
@@ -33,7 +32,7 @@ public abstract class AbomTestContext : BunitContext
         // telling MudBlazor not to look for it is the supported way to render without a layout.
         Services.AddMudServices(options => options.PopoverOptions.CheckForPopoverProvider = false);
         Services.AddSingleton<TutorialService>();
-        Services.AddSingleton(sp => new HttpClient(new TutorialRequestHandler(sp.GetRequiredService<TutorialService>())
+        Services.AddSingleton(sp => new HttpClient(new ControlRequestHandler(sp.GetRequiredService<TutorialService>())
         {
             InnerHandler = _handler,
         }) { BaseAddress = new Uri("http://localhost/") });
@@ -43,6 +42,7 @@ public abstract class AbomTestContext : BunitContext
         Services.AddSingleton<AccountService>();
         Services.AddSingleton<RoleService>();
         Services.AddSingleton<DeclarationService>();
+        Services.AddSingleton<DeclarationDraft>();
         Services.AddSingleton<ScopeService>();
         Services.AddSingleton<FollowService>();
         Services.AddSingleton<RunDraft>();
@@ -107,6 +107,79 @@ public abstract class AbomTestContext : BunitContext
     {
         Services.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>().NavigateTo("/settings?tab=" + tab);
         return Render<Pages.Settings>();
+    }
+
+    /// <summary>Opens the Inventory at one of its units, as a link with <c>?unit=</c> does.</summary>
+    protected IRenderedComponent<Pages.Inventory> RenderInventory(string unit)
+    {
+        Services.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>().NavigateTo("/inventory?unit=" + unit);
+        return Render<Pages.Inventory>();
+    }
+
+    /// <summary>Answers <c>/api/me</c> as signed in with <paramref name="role"/>, allowed only <paramref name="may"/>.</summary>
+    protected void SignedInAs(string role, params string[] may)
+    {
+        var needs = new[]
+        {
+            "abom/declare-scope", "abom/discovery-control", "abom/verify-identity", "abom/lock-verify",
+            "abom/enable-code-scanning", "abom/policy", "abom/prune", "abom/submit-snapshot", "abom/export-query",
+            "abom/authoring", "abom/query-lifecycle", "abom/query-request", "abom/query-test",
+            "abom/requested-run", "abom/saved-view",
+        }.ToDictionary(op => op, _ => "operator");
+        needs["abom/configure"] = "admin";
+        Answer("api/me", System.Text.Json.JsonSerializer.Serialize(new
+        {
+            mode = "signed-in",
+            user = new { id = "https://idp.example#s1", name = "Ada Lovelace", username = "ada@example.com", role },
+            may,
+            needs,
+            words = OperationWords,
+            ranks = RoleRanks,
+        }));
+    }
+
+    /// <summary>What <c>/api/me</c> says each operation lets someone do, as the server's registry words it.</summary>
+    protected static readonly IReadOnlyDictionary<string, string> OperationWords = new Dictionary<string, string>
+    {
+        ["abom/declare-scope"] = "Declare the accounts ABOM covers",
+        ["abom/discovery-control"] = "Start, pause and steer discovery",
+        ["abom/configure"] = "Change how ABOM is configured",
+        ["abom/saved-view"] = "Save named views",
+    };
+
+    /// <summary>How <c>/api/me</c> orders the roles.</summary>
+    protected static readonly IReadOnlyDictionary<string, int> RoleRanks = new Dictionary<string, int>
+    {
+        ["viewer"] = 1, ["analyst"] = 2, ["operator"] = 3, ["admin"] = 4,
+    };
+
+    /// <summary>The <c>words</c> and <c>ranks</c> members of an <c>/api/me</c> answer, as JSON to splice into one.</summary>
+    protected static string MeWordsAndRanks => "\"words\":" + System.Text.Json.JsonSerializer.Serialize(OperationWords) +
+        ",\"ranks\":" + System.Text.Json.JsonSerializer.Serialize(RoleRanks);
+
+    /// <summary>The Explorer's graph module, answering every call; an answer a test registers afterwards wins.</summary>
+    private protected BunitJSModuleInterop StubGraphModule(
+        Pages.Explorer.Counts? counts = null, Pages.Explorer.LayoutState? layout = null)
+    {
+        var module = JSInterop.SetupModule("./js/graph.js");
+        module.Setup<bool>("create", _ => true).SetResult(true);
+        module.Setup<Pages.Explorer.LoadResult>("loadFull", _ => true)
+              .SetResult(new Pages.Explorer.LoadResult(0, 0, [], false, 0));
+        module.Setup<Pages.Explorer.Counts>("applyFilters", _ => true)
+              .SetResult(counts ?? new Pages.Explorer.Counts(0, 0, 0, 0));
+        module.Setup<Pages.Explorer.Counts>("approveLargeGraph", _ => true)
+              .SetResult(counts ?? new Pages.Explorer.Counts(0, 0, 0, 0));
+        module.Setup<Pages.Explorer.LayoutState>("applyServerLayout", _ => true)
+              .SetResult(layout ?? new Pages.Explorer.LayoutState(false, "Force layout", 0, 0));
+        foreach (var call in new[]
+                 {
+                     "clearServerLayout", "setPalette", "setAnimate", "setGroupBy", "setCollapsed", "setView",
+                     "setGeneration", "setSelection", "resize", "rebuildNodes", "setMode", "setPriorities", "fit", "focus",
+                 })
+        {
+            module.SetupVoid(call, _ => true).SetVoidResult();
+        }
+        return module;
     }
 
     /// <summary>
@@ -186,7 +259,7 @@ public abstract class AbomTestContext : BunitContext
     /// </summary>
     protected IReadOnlyList<SentRequest> Sent => _handler.Sent;
 
-    protected sealed record SentRequest(string Method, string Url, string Body);
+    protected sealed record SentRequest(string Method, string Url, string Body, bool Control = false);
 
     /// <summary>
     /// Holds every answer for <paramref name="path"/> until the returned action is called.
@@ -197,7 +270,8 @@ public abstract class AbomTestContext : BunitContext
     /// </summary>
     protected Action Withhold(string path)
     {
-        var gate = new TaskCompletionSource();
+        // Released continuations run on the pool, not inline on the thread that releases, which is the test's own.
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         _handler.Gates[path] = gate;
         return () => gate.TrySetResult();
     }
@@ -266,7 +340,7 @@ public abstract class AbomTestContext : BunitContext
             var body = request.Content is null
                 ? string.Empty
                 : await request.Content.ReadAsStringAsync(cancellationToken);
-            lock (_sent) _sent.Add(new SentRequest(request.Method.Method, url, body));
+            lock (_sent) _sent.Add(new SentRequest(request.Method.Method, url, body, request.Headers.Contains(ControlRequestHandler.Header)));
 
             foreach (var (path, gate) in Gates)
             {

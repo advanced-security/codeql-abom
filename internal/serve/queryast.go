@@ -2,7 +2,6 @@ package serve
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"path/filepath"
@@ -50,9 +49,6 @@ type queryASTPrintPlan struct {
 // naming who asked in place of a session. A query nobody drove a session over earns its AST step
 // this way.
 func (s *Server) printQueryAST(w http.ResponseWriter, r *http.Request) {
-	if !s.allowControl(w, r) {
-		return
-	}
 	body, ok := s.decodePrintQueryAST(w, r)
 	if !ok {
 		return
@@ -77,18 +73,14 @@ func (s *Server) printQueryAST(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) decodePrintQueryAST(w http.ResponseWriter, r *http.Request) (printQueryASTRequest, bool) {
 	var body printQueryASTRequest
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeError(w, http.StatusBadRequest, "the request body is not the expected JSON")
+	if !decodeBody(w, r, &body, "the request body is not the expected JSON") {
 		return printQueryASTRequest{}, false
 	}
-	body.By = s.actor(r, body.By)
+	body.By = s.actor(r)
 	switch {
 	case s.Printer == nil || s.QueryDir == "":
 		writeError(w, http.StatusServiceUnavailable, "this server has no query directory to print a tree "+
 			"from; start it with --custom-ql-dir")
-		return printQueryASTRequest{}, false
-	case strings.TrimSpace(body.By) == "":
-		writeError(w, http.StatusBadRequest, "a tree ABOM prints records who asked for it; sign in with gh")
 		return printQueryASTRequest{}, false
 	case body.QueryID == "" || body.Version == "":
 		writeError(w, http.StatusBadRequest, "a tree is printed for a query version")

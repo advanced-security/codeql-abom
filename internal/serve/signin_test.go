@@ -157,11 +157,23 @@ func TestMeSaysWhoIsSignedInAndWhatTheyMayDo(t *testing.T) {
 		User  *access.User      `json:"user"`
 		May   []string          `json:"may"`
 		Needs map[string]string `json:"needs"`
+		Words map[string]string `json:"words"`
+		Ranks map[string]int    `json:"ranks"`
 	}
 	s, _, _ := controlServer(t, "")
 	local := decode[me](t, get(t, s, "/api/me"))
 	if local.Mode != "local" || local.User != nil || !slices.Contains(local.May, authz.OpConfigure) {
 		t.Errorf("local /api/me = %+v", local)
+	}
+	// The interface words each operation and orders roles as the server does, holding no copy of either.
+	for _, op := range authz.Operations() {
+		if local.Words[op.Name] == "" || local.Words[op.Name] == op.Name {
+			t.Errorf("/api/me says %q for what %s lets you do", local.Words[op.Name], op.Name)
+		}
+	}
+	if r := local.Ranks; !(0 < r[authz.RoleViewer] && r[authz.RoleViewer] < r[authz.RoleAnalyst] &&
+		r[authz.RoleAnalyst] < r[authz.RoleOperator] && r[authz.RoleOperator] < r[authz.RoleAdmin]) {
+		t.Errorf("/api/me ranks roles %v, want viewer < analyst < operator < admin", r)
 	}
 
 	s.Access = signedIn
@@ -297,6 +309,7 @@ func TestTheProbePortServesHealthAndMetricsAndNothingElse(t *testing.T) {
 	}
 	r := httptest.NewRequest(http.MethodGet, "/metrics", nil)
 	r.Host = "10.0.42.7:9090"
+	read(t, s, func() { probes.ServeHTTP(httptest.NewRecorder(), r) })
 	w := httptest.NewRecorder()
 	probes.ServeHTTP(w, r)
 	if !strings.Contains(w.Body.String(), "# TYPE abom_frontier_rows gauge") {

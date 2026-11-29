@@ -1,7 +1,6 @@
 package serve
 
 import (
-	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
@@ -12,9 +11,6 @@ import (
 // verifyLock runs GitHub's lock verification of one repository's current commit, because
 // somebody asked. The only path that runs the tool: no read ever does.
 func (s *Server) verifyLock(w http.ResponseWriter, r *http.Request) {
-	if !s.allowControl(w, r) {
-		return
-	}
 	if s.VerifyLock == nil {
 		writeError(w, http.StatusServiceUnavailable, "lock verification is not available on this server")
 		return
@@ -23,9 +19,7 @@ func (s *Server) verifyLock(w http.ResponseWriter, r *http.Request) {
 		Repository string `json:"repository"`
 		Mode       string `json:"mode"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeError(w, http.StatusBadRequest,
-			`expected a JSON object naming a repository and a mode, "local" or "network"`)
+	if !decodeBody(w, r, &body, `expected a JSON object naming a repository and a mode, "local" or "network"`) {
 		return
 	}
 	if strings.TrimSpace(body.Repository) == "" {

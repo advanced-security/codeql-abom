@@ -178,10 +178,7 @@ func (s *Store) findingsOnLineCommits(states map[lineAt]lineState) (map[lineAt][
 			edges = append(edges, at.edge)
 		}
 	}
-	ids, err := json.Marshal(edges)
-	if err != nil {
-		return nil, err
-	}
+	list, args := inValues(edges)
 	rows, err := s.db.Query(`
 		SELECT DISTINCT e.row_id, LOWER(fq.repository), LOWER(fq.db_commit), f.row_id, `+
 		bandSQL("f.security_severity")+`
@@ -190,8 +187,7 @@ func (s *Store) findingsOnLineCommits(states map[lineAt]lineState) (map[lineAt][
 		   AND f.file_path = e.file_path AND f.start_line = e.start_line
 		  JOIN abom_finding_sighting fs ON fs.finding_row_id = f.row_id
 		  JOIN abom_query_run fq ON fq.row_id = fs.query_run_id AND fq.analysis_mode = 'regular'
-		 WHERE e.row_id IN (SELECT CAST(value AS BIGINT) FROM json_each(?)) AND COALESCE(fq.db_commit, '') <> ''`,
-		string(ids))
+		 WHERE e.row_id IN `+list+` AND COALESCE(fq.db_commit, '') <> ''`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("reading the findings on lines: %w", err)
 	}
@@ -218,18 +214,15 @@ func (s *Store) findingsRunCommits(states map[lineAt]lineState) (map[[2]string]b
 			repositories = append(repositories, at.repository)
 		}
 	}
-	names, err := json.Marshal(repositories)
-	if err != nil {
-		return nil, err
-	}
+	list, args := inValues(repositories)
 	rows, err := s.db.Query(`
 		SELECT DISTINCT LOWER(q.repository), LOWER(q.db_commit)
 		  FROM abom_query_run q
 		 WHERE q.analysis_mode = 'regular' AND COALESCE(q.db_commit, '') <> ''
-		   AND LOWER(q.repository) IN (SELECT value FROM json_each(?))
+		   AND LOWER(q.repository) IN `+list+`
 		   AND q.ran_at >= (SELECT MIN(fq.ran_at) FROM abom_finding_sighting fs
 		                      JOIN abom_query_run fq ON fq.row_id = fs.query_run_id)
-		   AND `+findingsRun("q"), string(names))
+		   AND `+findingsRun("q"), args...)
 	if err != nil {
 		return nil, fmt.Errorf("reading which commits a findings run reached: %w", err)
 	}

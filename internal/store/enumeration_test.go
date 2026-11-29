@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"testing"
 	"time"
 )
@@ -130,7 +131,7 @@ func TestMarksAreOneAccountRegardlessOfSpelling(t *testing.T) {
 
 func declareHasGhas(t *testing.T, s *Store, repositories ...string) {
 	t.Helper()
-	if err := s.SetOwnedScope([]DeclaredAccount{
+	if err := s.DeclareOwnedScope(context.Background(), []DeclaredAccount{
 		{Owner: "has-ghas", Kind: AccountOrganization, Enabled: true},
 	}, DeclaredByCLI); err != nil {
 		t.Fatal(err)
@@ -228,7 +229,7 @@ func TestARepositoryNoLongerDeclaredIsNotNamedMissing(t *testing.T) {
 	if _, err := s.RecordRepositoryListing("has-ghas", []string{"has-ghas/app"}, true); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetOwnedScope([]DeclaredAccount{{Owner: "has-ghas", Kind: AccountOrganization,
+	if err := s.DeclareOwnedScope(context.Background(), []DeclaredAccount{{Owner: "has-ghas", Kind: AccountOrganization,
 		Enabled: true, IncludesOnly: true, Includes: []string{"app"}}}, DeclaredByCLI); err != nil {
 		t.Fatal(err)
 	}

@@ -274,10 +274,8 @@ func TestOwnWithGitHubOutOfReachIsJudgedAgainstTheRecord(t *testing.T) {
 	}
 }
 
-// A declaration own accepts can still be one discovery cannot act on: an account a whole membership
-// list leaves out roots nothing, and one the App is not installed on cannot be listed. Both used to
-// print "enabled" and nothing else, so a scripted run declared an organization nothing would crawl.
-// Said on stderr, because scripts read the table on stdout.
+// A declaration own accepts can still be one discovery cannot act on, and own says so on stderr,
+// since scripts read the table on stdout: otherwise a scripted run declares what nothing will crawl.
 func TestOwnSaysWhichDeclarationsDiscoveryCannotActOn(t *testing.T) {
 	for _, c := range []struct {
 		name, args, cannot, can, why string

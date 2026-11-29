@@ -251,8 +251,8 @@ func TestSQLiteSessionsWaitingAreReadFromAnIndex(t *testing.T) {
 	if err := s.CreateIndexes(); err != nil {
 		t.Fatal(err)
 	}
-	plan := explain(t, s, `SELECT row_id FROM abom_authoring_session WHERE state = ? ORDER BY queued_at, row_id`,
-		SessionQueued)
+	plan := strings.Join(sqlitePlan(t, s, `SELECT row_id FROM abom_authoring_session WHERE state = ? ORDER BY queued_at, row_id`,
+		SessionQueued), "\n")
 	if !strings.Contains(plan, "idx_authoring_session_queue") || strings.Contains(plan, "TEMP B-TREE") {
 		t.Errorf("the sessions waiting are read by %s", plan)
 	}

@@ -10,7 +10,13 @@
     have been analyzed.
 </MudText>
 
-@if (_candidates is null)
+@if (_candidates is null && _unread is not null)
+{
+    <MudText Typo="Typo.body2" Class="abom-unconfirmed" data-abom-candidates-unread>
+        The accounts could not be read, which says nothing about whether discovery started from any: @_unread
+    </MudText>
+}
+else if (_candidates is null)
 {
     <MudProgressLinear Indeterminate="true" Class="my-8" />
 }
@@ -64,6 +70,7 @@ else
 
 @code {
     private IReadOnlyList<OwnerCandidate>? _candidates;
+    private string? _unread;
     private string _search = string.Empty;
     private AccountIdentity? _readFor;
 
@@ -84,7 +91,9 @@ else
     private async Task Read()
     {
         var identity = Accounts.Identity;
-        _candidates = await Api.GetOwnerCandidatesAsync();
+        var candidates = await Api.GetOwnerCandidatesAsync();
+        _unread = candidates is null ? Api.LastError : null;
+        _candidates = candidates ?? _candidates;
         _readFor = identity;
         if (!ReferenceEquals(identity, Accounts.Identity)) await Read();
     }

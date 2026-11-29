@@ -8,7 +8,7 @@
 @* Beside the pools, because each write spends the default setup pool. What was read comes first, so
    "nothing to add" is never mistaken for "nothing read". A preview asks GitHub nothing and is offered
    everywhere; approving and running a batch only where the server was started to write. *@
-<MudText Typo="Typo.subtitle2" Class="mt-8 mb-1">Actions code scanning</MudText>
+<MudText Typo="Typo.subtitle2" Class="mb-1">Actions code scanning</MudText>
 <MudText Typo="Typo.body2" Class="mb-3 mud-text-secondary">
     GitHub has no organization-wide way to choose default setup's languages, so ABOM reads each
     declared repository's setup and adds <code>actions</code> only where an approved preview
@@ -37,10 +37,7 @@
                    data-abom-setup-preview-button>Preview</MudButton>
     </Guarded>
 </div>
-@if (_refusal is { Length: > 0 })
-{
-    <MudText Typo="Typo.body2" Color="Color.Error" Class="mb-2" data-abom-setup-refusal>@_refusal</MudText>
-}
+<AbomAlert Problem="@_refusal" Class="mb-2" data-abom-setup-refusal />
 
 @if (_preview is { } p)
 {
@@ -159,7 +156,7 @@
     private SetupPreview? _preview;
     private string _view = string.Empty;
     private string _exclude = string.Empty;
-    private string? _refusal;
+    private ApiProblem? _refusal;
     private bool _busy;
     private Timer? _timer;
     private TimeSpan _beat;
@@ -185,9 +182,9 @@
     private async Task Load()
     {
         _readings = await Api.GetCodeScanningReadingsAsync() ?? _readings;
-        _unconfirmed = DeclarationService.Unconfirmed(await Declaration.ReadAsync());
+        _unconfirmed = await Declaration.UnconfirmedAsync();
         _mode = await Api.GetCodeScanningWriteModeAsync() ?? _mode;
-        _views = await Api.GetViewsAsync();
+        _views = await Api.GetViewsAsync() ?? _views;
         _batches = await Api.GetSetupBatchesAsync() ?? _batches;
         _ledger = await Api.GetSetupLedgerAsync(LedgerShown) ?? _ledger;
         ApplyFollow();
@@ -365,8 +362,7 @@
         _busy = true;
         try
         {
-            var (batch, refusal) = await Api.SendCodeScanningAsync<SetupBatch>("api/code-scanning/batches", new { preview = id });
-            _refusal = refusal;
+            (var batch, _refusal) = await Api.SendCodeScanningAsync<SetupBatch>("api/code-scanning/batches", new { preview = id });
             if (batch is not null && _preview is { } p)
             {
                 _preview = p with { BatchId = batch.Id };
@@ -384,8 +380,7 @@
         _busy = true;
         try
         {
-            var (_, refusal) = await Api.SendCodeScanningAsync<SetupBatch>($"api/code-scanning/batches/{batch}/{action}", null);
-            _refusal = refusal;
+            (_, _refusal) = await Api.SendCodeScanningAsync<SetupBatch>($"api/code-scanning/batches/{batch}/{action}", null);
             await Load();
         }
         finally
@@ -417,7 +412,7 @@
             }
             catch (Exception ex)
             {
-                _refusal = ex.Message;
+                _refusal = ApiProblem.Unreachable(ex.Message);
             }
             await InvokeAsync(StateHasChanged);
         }, null, _beat, _beat);

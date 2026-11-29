@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/advanced-security/codeql-abom/internal/authz"
+	"github.com/advanced-security/codeql-abom/internal/regular"
 )
 
 // Attestor holds what a worker must not hand to anything it runs: the identity its pool signs as, its
@@ -56,9 +57,8 @@ type Secrets struct {
 	Bundle     authz.Bundle
 	Identity   *Identity
 	Renew      func() (*Identity, error)
-	AttemptKey *AttemptKey
+	AttemptKey *authz.ECDSAKey
 	Objects    ObjectStore
-	Now        func() time.Time
 }
 
 // Hold is the attestor holding s for the grant in env, which it verifies before anything is read or
@@ -99,19 +99,13 @@ func (h *held) grant() (Grant, string, error) {
 // with its digest.
 func (h *held) open() (Grant, string, error) {
 	now := time.Now()
-	if h.s.Now != nil {
-		now = h.s.Now()
-	}
 	st, err := h.s.Bundle.Open(h.env, now)
 	if err != nil {
 		return Grant{}, "", fmt.Errorf("worker: the grant does not verify: %w", err)
 	}
-	if st.PredicateType != authz.PredicateTaskGrant {
-		return Grant{}, "", fmt.Errorf("worker: %s is not a task grant", st.PredicateType)
-	}
-	var g Grant
-	if err := json.Unmarshal(st.Predicate, &g); err != nil {
-		return Grant{}, "", fmt.Errorf("worker: reading the grant: %w", err)
+	g, err := authz.Predicate[Grant](st, authz.PredicateTaskGrant)
+	if err != nil {
+		return Grant{}, "", fmt.Errorf("worker: %w", err)
 	}
 	if h.s.Identity == nil || g.Identity != h.s.Identity.ID {
 		return Grant{}, "", fmt.Errorf("worker: the grant is for %s, and this worker is not", g.Identity)
@@ -183,7 +177,7 @@ func (h *held) Output(ctx context.Context, o Output, body []byte) error {
 		return err
 	case h.attested:
 		return errors.New("the attempt has attested, and writes nothing after")
-	case !plain(o.Name):
+	case !regular.Plain(o.Name):
 		return fmt.Errorf("%q is not a name under the attempt", o.Name)
 	case len(h.outputs) >= maxOutputs:
 		return fmt.Errorf("the attempt has written %d outputs, as many as a result may list", len(h.outputs))
@@ -281,11 +275,7 @@ func (h *held) attest(ctx context.Context, g Grant, r Result) error {
 
 // seal signs st as id and with the attempt's key.
 func (h *held) seal(ctx context.Context, id *Identity, st authz.Statement) (authz.Envelope, error) {
-	signers := []authz.Signer{id}
-	if h.s.AttemptKey != nil {
-		signers = append(signers, h.s.AttemptKey)
-	}
-	return authz.SealBy(ctx, st, signers...)
+	return authz.SealBy(ctx, st, id, h.s.AttemptKey)
 }
 
 // identity is who the attestor signs as now: renewed where it can be, and never as anyone else.
@@ -298,10 +288,9 @@ func (h *held) identity() *Identity {
 	return h.s.Identity
 }
 
-// Bounds on what an attestor reads of a request, which a worker that is taken over writes.
-const (
-	maxInputRequest = 4 << 10
-)
+// maxInputRequest bounds what an attestor reads of a request for an input, which a worker that is
+// taken over writes.
+const maxInputRequest = 4 << 10
 
 // ServeAttestor answers a's worker on ln until ctx is done.
 func ServeAttestor(ctx context.Context, ln net.Listener, a Attestor) error {
@@ -336,11 +325,7 @@ func ServeAttestor(ctx context.Context, ln net.Listener, a Attestor) error {
 	mux.HandleFunc("POST /output", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
 		o := Output{Name: q.Get("name"), Kind: q.Get("kind"), QueryID: q.Get("query")}
-		limit := int64(maxObject)
-		if o.Kind == KindTestDatabase {
-			limit = databaseLimit
-		}
-		body, err := requestBody(w, r, limit)
+		body, err := requestBody(w, r, maxObject)
 		if err == nil {
 			err = a.Output(r.Context(), o, body)
 		}
@@ -402,12 +387,12 @@ func ServeAttestor(ctx context.Context, ln net.Listener, a Attestor) error {
 // its length is declared.
 func requestBody(w http.ResponseWriter, r *http.Request, limit int64) ([]byte, error) {
 	if r.ContentLength > limit {
-		return nil, fmt.Errorf("%w: %d bytes, past %d", ErrTooLarge, r.ContentLength, limit)
+		return nil, fmt.Errorf("%w: %d bytes, past %d", errTooLarge, r.ContentLength, limit)
 	}
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
 	var tooLarge *http.MaxBytesError
 	if errors.As(err, &tooLarge) {
-		return nil, fmt.Errorf("%w: past %d bytes", ErrTooLarge, limit)
+		return nil, fmt.Errorf("%w: past %d bytes", errTooLarge, limit)
 	}
 	return body, err
 }
@@ -426,9 +411,9 @@ func writeAttested(w http.ResponseWriter, v any) {
 func refuse(w http.ResponseWriter, err error) {
 	status := http.StatusUnprocessableEntity
 	switch {
-	case errors.Is(err, ErrNotFound):
+	case errors.Is(err, errNotFound):
 		status = http.StatusNotFound
-	case errors.Is(err, ErrTooLarge):
+	case errors.Is(err, errTooLarge):
 		status = http.StatusRequestEntityTooLarge
 	}
 	http.Error(w, err.Error(), status)
@@ -538,9 +523,9 @@ func (c *remote) call(ctx context.Context, method, path string, body []byte) ([]
 	refusal := &refusedByAttestor{msg: strings.TrimSpace(string(answer))}
 	switch resp.StatusCode {
 	case http.StatusNotFound:
-		refusal.is = ErrNotFound
+		refusal.is = errNotFound
 	case http.StatusRequestEntityTooLarge:
-		refusal.is = ErrTooLarge
+		refusal.is = errTooLarge
 	}
 	return nil, refusal
 }

@@ -1,10 +1,5 @@
-// Package lockverify runs GitHub's own lock verification on request, and says what it found
-// without turning any of it into a verdict.
-//
-// The pinned `gh actions-lock` owns verification. This runs it only no-fix, only on a copy of the
-// tree, and only when somebody asks: never in a getter, never on a render. What the tool reports
-// is kept as the tool reported it. A category this build does not know, a check the tool could
-// not decide and a tool that failed are each their own outcome, and none of them is a pass.
+// Package lockverify runs the pinned `gh actions-lock` no-fix on a copy of a tree when you ask, and
+// keeps what it reports as it reported it: nothing it cannot interpret is ever a pass.
 package lockverify
 
 import (
@@ -20,10 +15,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/advanced-security/codeql-abom/internal/childenv"
 )
 
 // Modes a verification runs in.
@@ -49,9 +45,7 @@ const (
 	OutcomeError = "error"
 )
 
-// knownCategories are the categories the CLI reports at the commit the workflows pin as
-// ACTIONS_LOCK_COMMIT. One outside this set is
-// kept verbatim and makes the outcome inconclusive, because nobody here knows what it claims.
+// knownCategories are those the CLI at ACTIONS_LOCK_COMMIT reports; any other is kept and inconclusive.
 var knownCategories = map[string]bool{
 	"not-pinned": true, "ref-missing": true, "invalid-workflow": true, "sha-as-ref": true,
 	"ref-changed": true, "ref-moved": true, "tag-commit-mismatch": true, "stale": true,
@@ -87,8 +81,8 @@ type Result struct {
 	Mode        string `json:"mode"`
 	Outcome     string `json:"outcome"`
 	ToolVersion string `json:"toolVersion"`
-	// LockfileVersion is the schema the tool read the lock in: since v0.2.0, the one it would
-	// write, whatever the file declares.
+	// LockfileVersion is the schema the tool read the lock in, which is the one it would write,
+	// whatever the file declares.
 	LockfileVersion string    `json:"lockfileVersion"`
 	Valid           *bool     `json:"valid"`
 	Findings        []Finding `json:"findings"`
@@ -125,11 +119,8 @@ type report struct {
 	} `json:"findings"`
 }
 
-// Verify runs the tool against a copy of owner's tree in mode.
-//
-// A copy, because the trees handed here are cached checkouts other work reads, and a tool that
-// wrote to one would change what a later analysis sees. A repository of its own at one commit,
-// because the tool reads `$/` actions through git and reports every one as unreadable otherwise.
+// Verify runs the tool in mode on a copy of owner's tree, since others read the cached checkout, made
+// a repository of its own because the tool reads `$/` actions through git.
 func (r Runner) Verify(ctx context.Context, owner, tree, mode string) Result {
 	out := Result{Mode: mode, Findings: []Finding{}}
 	flag := map[string]string{ModeLocal: "--verify-local", ModeNetwork: "--verify"}[mode]
@@ -197,23 +188,14 @@ func (r Runner) verifyTree(ctx context.Context, tree string) (string, error) {
 	return work, nil
 }
 
-// tokenVariables are where gh would find a credential other than the one it is handed.
-var tokenVariables = []string{"GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"}
-
-// environment is the tool's: the operator's own without Token, or with Token none of the
-// operator's credentials and, for a network check, the token minted for owner.
+// environment is the tool's: none of the server's credentials, and either your gh credential or, with
+// Token, for a network check, the token minted for owner and no other.
 func (r Runner) environment(ctx context.Context, owner, mode string) ([]string, error) {
 	env := append(os.Environ(), "GH_PROMPT_DISABLED=1", "GIT_TERMINAL_PROMPT=0")
 	if r.Token == nil {
-		return env, nil
+		return childenv.Without(env, childenv.GitHubTokens...), nil
 	}
-	kept := env[:0:0]
-	for _, kv := range env {
-		name, _, _ := strings.Cut(kv, "=")
-		if !slices.Contains(tokenVariables, strings.ToUpper(name)) {
-			kept = append(kept, kv)
-		}
-	}
+	kept := childenv.Without(env)
 	if mode != ModeNetwork {
 		return kept, nil
 	}
@@ -308,9 +290,7 @@ func (r Runner) commit(ctx context.Context, dir string) error {
 	return nil
 }
 
-// copyTree copies the regular files of src into dst, leaving out `.git` and anything that is not
-// a regular file: a symlink in a tree downloaded from a stranger is an instruction to read
-// somewhere else.
+// copyTree copies src's regular files into dst but `.git`: a link in a stranger's tree reads elsewhere.
 func copyTree(src, dst string) error {
 	return filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {

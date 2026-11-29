@@ -15,14 +15,16 @@ import (
 	"strings"
 	"time"
 
+	"github.com/advanced-security/codeql-abom/internal/catalog"
+	"github.com/advanced-security/codeql-abom/internal/childenv"
 	"github.com/advanced-security/codeql-abom/internal/demo"
 	"github.com/advanced-security/codeql-abom/internal/egress"
 	"github.com/advanced-security/codeql-abom/internal/expand"
-	"github.com/advanced-security/codeql-abom/internal/frontier"
 	"github.com/advanced-security/codeql-abom/internal/ghauth"
 	"github.com/advanced-security/codeql-abom/internal/harness"
 	"github.com/advanced-security/codeql-abom/internal/ingest"
 	"github.com/advanced-security/codeql-abom/internal/layout"
+	"github.com/advanced-security/codeql-abom/internal/loopback"
 	"github.com/advanced-security/codeql-abom/internal/runner"
 	"github.com/advanced-security/codeql-abom/internal/serve"
 	"github.com/advanced-security/codeql-abom/internal/store"
@@ -116,8 +118,9 @@ func parseDemoServeArgs(args []string, stderr io.Writer) (demoServeConfig, error
 		"proxy every child process reaches the network through, such as `codeql-abom demo egress` (default: none)")
 	fs.StringVar(&cfg.egressCA, "egress-ca", "",
 		"certificate the egress proxy presents for the hosts it reads, which children trust (from demo egress --ca-out)")
-	fs.StringVar(&cfg.authoring.copilotCLI, "copilot-cli", os.Getenv("COPILOT_CLI_PATH"),
+	fs.StringVar(&cfg.authoring.copilotCLI, "copilot-cli", "",
 		"Copilot CLI that runs authoring sessions (default: $COPILOT_CLI_PATH; off when empty)")
+	cfg.authoring.copilotCLI = os.Getenv("COPILOT_CLI_PATH")
 	fs.StringVar(&cfg.authoring.qlmcp, "ql-mcp", "",
 		"installed ql-mcp command line for authoring sessions; Demo never downloads one")
 	fs.StringVar(&cfg.authoring.model, "authoring-model", harness.DefaultModel, "model authoring sessions run")
@@ -131,8 +134,7 @@ func parseDemoServeArgs(args []string, stderr io.Writer) (demoServeConfig, error
 		fs.Usage()
 		return cfg, errors.New("demo serve: --dir is required, and takes no arguments")
 	}
-	host, _, err := net.SplitHostPort(cfg.addr)
-	if ip := net.ParseIP(host); err != nil || (host != "localhost" && (ip == nil || !ip.IsLoopback())) {
+	if _, _, err := net.SplitHostPort(cfg.addr); err != nil || !loopback.Is(cfg.addr) {
 		return cfg, fmt.Errorf("demo serve: %q is not a loopback address; a Demo is reached through "+
 			"loopback or a private forwarded port", cfg.addr)
 	}
@@ -218,25 +220,25 @@ var errDemoIdentity = errors.New("a Demo instance reads no GitHub identity, acco
 func newDemoServer(cfg demoServeConfig, ws demo.Workspace, provider string, stderr io.Writer) (*serve.Server, error) {
 	s, l := ws.Store, ws.Layout
 	runner.SetCustomPackRoot(l.Pack())
-	r := &runner.Runner{
-		CodeQLPath: cfg.codeql, Lock: runner.SharedLock(), Offline: true,
-		Server:    &runner.CLIServer{CodeQLPath: cfg.codeql},
-		Evaluator: &runner.QueryServer{CodeQLPath: cfg.codeql},
-	}
+	r := runner.New(runner.Settings{CodeQLPath: cfg.codeql})
+	r.Lock, r.Offline = runner.SharedLock(), true
 	databases, err := databaseCache(l.Databases(), defaultDatabaseCacheMaxMB)
 	if err != nil {
 		return nil, err
 	}
 	w := s.NewWriter(0)
 	checkout := &expand.Checkout{BaseURL: provider + "/git"}
+	queue, walks := crawlQueue(s, store.DefaultMaxDepth)
 	x := &expand.Expander{
-		Queue: crawlQueue(s, frontier.DefaultMaxDepth), Store: s, Ingester: ingest.New(s, w), Writer: w,
+		Queue: queue, Walks: walks, Store: s, Ingester: ingest.New(s, w), Writer: w,
 		Fetcher: checkout, Probe: checkout, Builder: r, CodeQL: r, Resolver: r, Analyzer: r,
 		Decode: expand.Decoder(r.Decode), Databases: databases, Install: r.InstallPack,
 		Pace: processPools.Pool(work.PoolFetching, work.UnitGit), OnEvent: logDiscoveryFailures(stderr),
+		// The simulated GitHub answers for its own repositories, and a fetch is admitted on its say.
+		SourcePolicy: protectSources(s, catalog.New(provider, "", nil)),
 	}
-	srv := &serve.Server{
-		Store: s, Log: stderr, WorkDir: l.Work(), Pools: processPools, AllowedHosts: cfg.hosts,
+	srv := &serve.Server{Store: s, Config: serve.Config{
+		Log: stderr, WorkDir: l.Work(), Pools: processPools, AllowedHosts: cfg.hosts,
 		Instance: serve.Instance{
 			Mode: serve.ModeDemo, Dataset: ws.Manifest.Dataset, Scenario: ws.Manifest.Scenario,
 			Repositories: "simulated",
@@ -257,7 +259,7 @@ func newDemoServer(cfg demoServeConfig, ws demo.Workspace, provider string, stde
 		ReadDeclarations: func(ctx context.Context, unread []store.CatalogQuery) (map[string]string, error) {
 			return expand.ReadDeclarations(ctx, s, r, unread)
 		},
-	}
+	}}
 	if srv.QueryDir != "" {
 		srv.Printer = r
 	}
@@ -287,7 +289,7 @@ func newDemoServer(cfg demoServeConfig, ws demo.Workspace, provider string, stde
 		return srv, nil
 	}
 	if sessions, _ := newAuthoring(s, cfg.authoring, x, l.Work(), io.Discard); sessions != nil {
-		srv.Authoring = sessions
+		srv.Authoring = harness.Local{Sessions: sessions}
 		if sessions.Agent != nil {
 			srv.Instance.Authoring, srv.Instance.AuthoringReason = "copilot", ""
 		}
@@ -311,22 +313,14 @@ func readCopilotToken(path string) (string, error) {
 	return token, nil
 }
 
-// credentialNames are environment names that carry, or lead to, a credential.
-var credentialNames = []string{"TOKEN", "SECRET", "PASSWORD", "PASSWD", "CREDENTIAL", "PRIVATE_KEY",
-	"ASKPASS", "AUTH", "PROXY"}
-
 // confineEnvironment removes every credential and proxy from the environment Demo and its children
 // share, and gives git and gh nothing of the machine's configuration to fall back to.
 func confineEnvironment(environ []string, home string, set func(k, v string) error, unset func(string) error) error {
 	for _, kv := range environ {
 		name, _, _ := strings.Cut(kv, "=")
-		upper := strings.ToUpper(name)
-		for _, c := range credentialNames {
-			if strings.Contains(upper, c) {
-				if err := unset(name); err != nil {
-					return err
-				}
-				break
+		if childenv.Credential(name) || strings.Contains(strings.ToUpper(name), "PROXY") {
+			if err := unset(name); err != nil {
+				return err
 			}
 		}
 	}
@@ -352,8 +346,8 @@ func proxyChildren(proxy, ca string, set func(k, v string) error) error {
 			return err
 		}
 	}
-	host, _, err := net.SplitHostPort(strings.TrimPrefix(proxy, "http://"))
-	if ip := net.ParseIP(host); err != nil || ip == nil || !ip.IsLoopback() || !strings.HasPrefix(proxy, "http://") {
+	if _, _, err := net.SplitHostPort(strings.TrimPrefix(proxy, "http://")); err != nil ||
+		!loopback.Is(strings.TrimPrefix(proxy, "http://")) || !strings.HasPrefix(proxy, "http://") {
 		return fmt.Errorf("--egress-proxy %q is not an http:// proxy on loopback", proxy)
 	}
 	for _, k := range []string{"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"} {
@@ -373,8 +367,7 @@ func proxyChildren(proxy, ca string, set func(k, v string) error) error {
 // loopbackOnly is the transport every HTTP client this process builds by default uses in a Demo.
 func loopbackOnly(next http.RoundTripper) http.RoundTripper {
 	return roundTripper(func(r *http.Request) (*http.Response, error) {
-		ip := net.ParseIP(strings.Trim(r.URL.Hostname(), "[]"))
-		if r.URL.Hostname() != "localhost" && (ip == nil || !ip.IsLoopback()) {
+		if !loopback.Is(r.URL.Hostname()) {
 			return nil, fmt.Errorf("a Demo instance does not reach %s: its GitHub is simulated on loopback", r.URL.Host)
 		}
 		return next.RoundTrip(r)
@@ -401,12 +394,12 @@ func runDemoEgress(ctx context.Context, args []string, stdout, stderr io.Writer)
 	if fs.NArg() > 0 {
 		return errors.New("demo egress: takes no arguments")
 	}
-	if host, _, err := net.SplitHostPort(*addr); err != nil || net.ParseIP(host) == nil || !net.ParseIP(host).IsLoopback() {
+	if _, _, err := net.SplitHostPort(*addr); err != nil || !loopback.Is(*addr) {
 		return fmt.Errorf("demo egress: the proxy listens on loopback only, not %q", *addr)
 	}
 	hosts := splitList(*allow)
 	// The Demo runs on this machine, so it reaches an allowed name wherever this machine resolves it.
-	e := &egress.Proxy{Allow: hosts, Log: stdout, Admit: egress.Loopback,
+	e := &egress.Proxy{Allow: hosts, Log: stdout, Admit: loopback.Is,
 		Dial: (&net.Dialer{Timeout: 15 * time.Second}).DialContext}
 	if *caOut != "" {
 		inspected := make([]string, 0, len(egress.CopilotPaths))

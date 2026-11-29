@@ -5,12 +5,9 @@
 @implements IDisposable
 @inject AbomApi Api
 @inject FollowService Follow
-@inject RoleService Roles
 @inject DeclarationService Declaration
 
-@* Starting the crawl and deciding what it runs, in one box. Per-dependency progress is read where
-   the data is — the Inventory's Coverage unit and the Explorer — so what is here is only what the
-   crawl itself is doing. *@
+@* Starting the crawl and deciding what it runs; per-dependency progress is read in Inventory's Coverage unit and the Explorer. *@
 @if (_objective is { } objective)
 {
     <MudPaper Elevation="0" Outlined="true" Class="pa-3 mb-3 abom-objective">
@@ -192,15 +189,16 @@ else if (!string.IsNullOrEmpty(_state.Status.LastError))
 
 <MudPaper Elevation="0" Outlined="true" Class="pa-3 mb-3">
     <div class="d-flex align-center flex-wrap gap-3">
-        <Tip Text="@(_mayNotSteer ?? "Analysis clones each repository, builds a CodeQL database and runs the bound suites. Enumeration, which only lists what is under a declared account, is a separate act and happens when the declaration is saved.")">
+        <Guarded Operation="abom/discovery-control" Context="denied"
+                 Tip="Analysis clones each repository, builds a CodeQL database and runs the bound suites. Enumeration, which only lists what is under a declared account, is a separate act and happens when the declaration is saved.">
             <MudButton Size="Size.Small" Variant="Variant.Filled"
                        Color="@(IsRunning ? Color.Default : Color.Primary)"
                        StartIcon="@(IsRunning ? Icons.Material.Filled.Pause : Icons.Material.Filled.PlayArrow)"
-                       Disabled="@(_busy || _state.Status.IsPausing || _mayNotSteer is not null)" OnClick="ToggleRunning"
+                       Disabled="@(_busy || _state.Status.IsPausing || denied is not null)" OnClick="ToggleRunning"
                        data-abom-run>
                 @(_state.Status.IsPausing ? "Pausing…" : IsRunning ? "Pause analysis" : "Start analysis")
             </MudButton>
-        </Tip>
+        </Guarded>
         <QueueBar State="_state" />
         <MudText Typo="Typo.body2">@StateSentence</MudText>
         <MudSpacer />
@@ -213,16 +211,15 @@ else if (!string.IsNullOrEmpty(_state.Status.LastError))
             This view could not reach the server: @failed
         </MudAlert>
     }
+    <AbomAlert Problem="@_refusal" Class="mt-2" OnClose="@(() => _refusal = null)" data-abom-discovery-refusal />
 
-    @* A restart is not somebody asking for a crawl. Off by default, and stated either way: an
-       operator who finds it stopped after a restart needs to know that was the arrangement
-       rather than a failure. *@
+    @* A restart is not you asking for a crawl, so it is off by default and stated either way. *@
     <div class="mt-2" data-abom-resume-on-start>
-        <Tip Text="@(_mayNotSteer ?? "Whether a restart resumes the crawl when it was running as the server stopped.")">
+        <Guarded Operation="abom/discovery-control" Context="denied" Tip="Whether a restart resumes the crawl when it was running as the server stopped.">
             <MudSwitch T="bool" Value="_state.ResumeOnStart" ValueChanged="ToggleResumeOnStart"
-                       Color="Color.Primary" Size="Size.Small" Disabled="@(_busy || _mayNotSteer is not null)"
+                       Color="Color.Primary" Size="Size.Small" Disabled="@(_busy || denied is not null)"
                        Label="Resume the crawl when the server starts" />
-        </Tip>
+        </Guarded>
         <MudText Typo="Typo.caption" Class="mud-text-secondary d-block">
             @(_state.ResumeOnStart
                 ? "A restart resumes the crawl if it was running when the server stopped."
@@ -240,20 +237,9 @@ else if (!string.IsNullOrEmpty(_state.Status.LastError))
             @if (declared.Count == 0)
             {
                 <span>
-                    No account is declared, so nothing has been enumerated as yours.
-                    @if (LinkToSettings)
-                    {
-                        <span>
-                            Declare one in <MudLink Href="/settings?tab=accounts"
-                                                     title="Open Settings to declare an account and enumerate its repositories.">Settings</MudLink> to list
-                            the repositories underneath it.
-                        </span>
-                    }
-                    else
-                    {
-                        <span>Declare one above to list the repositories underneath it.</span>
-                    }
-                    Anything already in the queue arrived as a dependency.
+                    No account is declared, so nothing has been enumerated as yours. Declare one in
+                    <MudLink Href="/settings?tab=accounts" title="Open Settings to declare an account and enumerate its repositories.">Settings</MudLink>
+                    to list the repositories underneath it. Anything already in the queue arrived as a dependency.
                 </span>
             }
             else if (_unconfirmed)
@@ -294,58 +280,59 @@ else if (!string.IsNullOrEmpty(_state.Status.LastError))
         @foreach (var tier in Tiers)
         {
             var waiting = tier == "owned" && _unconfirmed;
-            <Tip Text="@(_mayNotSteer ?? (waiting ? OwnedWaits : RequeueHint(tier)))">
-                <MudButton Size="Size.Small" Variant="Variant.Text" Disabled="@(_busy || _mayNotSteer is not null || waiting)"
+            <Guarded Operation="abom/discovery-control" Context="denied" Tip="@(waiting ? OwnedWaits : RequeueHint(tier))">
+                <MudButton Size="Size.Small" Variant="Variant.Text" Disabled="@(_busy || denied is not null || waiting)"
                            StartIcon="@Icons.Material.Filled.Refresh"
                            Class="abom-requeue abom-requeue-tier"
                            OnClick="@(() => Requeue(tier))">
                     @(waiting ? $"{tier} ({DeclarationWords.NotConfirmed})" : $"{tier} ({TierOf(tier).Analyzed:N0})")
                 </MudButton>
-            </Tip>
+            </Guarded>
         }
         @* No count on this one, deliberately: how much is out of date is only knowable by
            resolving the bound packs through CodeQL, and doing that on every poll would spend a
            subprocess a minute to price a button. *@
-        <Tip Text="@(_mayNotSteer ?? "Re-analyze only what has not been analyzed by the packs and CodeQL version currently in use. Cheaper than a tier: everything already on record is left alone. How much that is has to be worked out by resolving the packs, so it is reported after it runs rather than before.")">
-            <MudButton Size="Size.Small" Variant="Variant.Text" Disabled="@(_busy || _mayNotSteer is not null)"
+        <Guarded Operation="abom/discovery-control" Context="denied"
+                 Tip="Re-analyze only what has not been analyzed by the packs and CodeQL version currently in use. Cheaper than a tier: everything already on record is left alone. How much that is has to be worked out by resolving the packs, so it is reported after it runs rather than before.">
+            <MudButton Size="Size.Small" Variant="Variant.Text" Disabled="@(_busy || denied is not null)"
                        StartIcon="@Icons.Material.Filled.Refresh"
                        Class="abom-requeue abom-requeue-stale"
                        OnClick="RequeueStale">
                 out of date
             </MudButton>
-        </Tip>
-        @* Only on request: Git reports a missing credential and a deleted repository alike, so
-           only the operator knows that access changed. *@
-        <Tip Text="@(_mayNotSteer ?? "Try again to fetch what could not be fetched, after fixing access. Nothing retries it on its own. A reference that names no repository, such as one built from an expression, stays unavailable.")">
+        </Guarded>
+        @* Only on request: Git reports a missing credential and a deleted repository alike, so only you know access changed. *@
+        <Guarded Operation="abom/discovery-control" Context="denied"
+                 Tip="Try again to fetch what could not be fetched, after fixing access. Nothing retries it on its own. A reference that names no repository, such as one built from an expression, stays unavailable.">
             <MudButton Size="Size.Small" Variant="Variant.Text"
-                       Disabled="@(_busy || _mayNotSteer is not null || _state.Count("unavailable") == 0)"
+                       Disabled="@(_busy || denied is not null || _state.Count("unavailable") == 0)"
                        StartIcon="@Icons.Material.Filled.Refresh"
                        Class="abom-requeue abom-requeue-unavailable"
                        OnClick="RetryUnavailable" data-abom-retry-unavailable>
                 @($"unavailable ({_state.Count("unavailable"):N0})")
             </MudButton>
-        </Tip>
+        </Guarded>
     </div>
 
     @* Its own line rather than beside the tier buttons: a field that takes typing is a different
        kind of control from a button that takes one press, and the row above already wraps. *@
     <div class="d-flex align-center gap-2 mt-1 abom-run-row abom-requeue-repo">
         <MudText Typo="Typo.caption" Class="mud-text-secondary abom-requeue-label">Or one repository</MudText>
-        <MudTextField T="string" @bind-Value="_requeueRepo" Placeholder="owner/name"
-                      Immediate="true" Disabled="@(_busy || _mayNotSteer is not null)" Margin="Margin.Dense"
-                      Variant="Variant.Text" Class="abom-requeue-field"
-                      Label="Repository to re-analyze" OnKeyDown="OnRequeueKey" />
-        @* Ahead of the ranking, because someone who has just fixed something is asking for that
-           one answer, and filing it behind nine hundred better-scored items refuses the request
-           in all but name. *@
-        <Tip Text="@(_mayNotSteer ?? "Re-analyze the dependencies this repository names, ahead of everything else in the queue.")">
+        <Guarded Operation="abom/discovery-control" Context="denied" Tip="The repository whose dependencies to re-analyze, as owner/name.">
+            <MudTextField T="string" @bind-Value="_requeueRepo" Placeholder="owner/name"
+                          Immediate="true" Disabled="@(_busy || denied is not null)" Margin="Margin.Dense"
+                          Variant="Variant.Text" Class="abom-requeue-field"
+                          Label="Repository to re-analyze" OnKeyDown="OnRequeueKey" />
+        </Guarded>
+        @* Ahead of the ranking: filed behind better-scored work, the one answer you asked for would be refused in all but name. *@
+        <Guarded Operation="abom/discovery-control" Context="denied" Tip="Re-analyze the dependencies this repository names, ahead of everything else in the queue.">
             <MudButton Size="Size.Small" Variant="Variant.Text"
-                       Disabled="@(_busy || _mayNotSteer is not null || string.IsNullOrWhiteSpace(_requeueRepo))"
+                       Disabled="@(_busy || denied is not null || string.IsNullOrWhiteSpace(_requeueRepo))"
                        StartIcon="@Icons.Material.Filled.Refresh" Class="abom-requeue"
                        OnClick="RequeueRepository">
                 Re-analyze
             </MudButton>
-        </Tip>
+        </Guarded>
         @if (_requeueNote is { } note)
         {
             <MudText Typo="Typo.caption" Class="mud-text-secondary">@note</MudText>
@@ -417,9 +404,6 @@ else if (!string.IsNullOrEmpty(_state.Status.LastError))
     /// <summary>Raised after anything here changes the queue, so a host showing it can re-read.</summary>
     [Parameter] public EventCallback Changed { get; set; }
 
-    /// <summary>False where the accounts editor is already on the page.</summary>
-    [Parameter] public bool LinkToSettings { get; set; } = true;
-
     private DiscoveryState _state = new();
     private IReadOnlyList<DeclaredAccount>? _declared;
     private bool _unconfirmed;
@@ -430,6 +414,7 @@ else if (!string.IsNullOrEmpty(_state.Status.LastError))
     private bool _busy;
     private DateTime? _lastPoll;
     private string? _pollError;
+    private ApiProblem? _refusal;
     private Timer? _timer;
     private TimeSpan _beat;
     private string? _requeueRepo;
@@ -616,41 +601,28 @@ else if (!string.IsNullOrEmpty(_state.Status.LastError))
         _ => $"Re-analyze the {TierOf(tier).Analyzed:N0} analyzed of {TierOf(tier).Total:N0} dependencies reached through an intermediary. This is the larger tier and takes correspondingly longer.",
     };
 
-    private async Task Requeue(string tier)
+    private async Task Requeue(string tier) => await Act(async () =>
     {
-        _busy = true;
-        try
-        {
-            _state = await Api.RequeueTierAsync(tier);
-            await Load();
-        }
-        catch (Exception ex)
-        {
-            _requeueNote = ex.Message;
-        }
-        finally
-        {
-            _busy = false;
-        }
-    }
+        (var state, _refusal) = await Api.RequeueTierAsync(tier);
+        _state = state ?? _state;
+    });
 
     private async Task RequeueStale() => await Select(
         () => Api.RequeueStaleAsync(),
         got => got.Requeued > 0
             ? $"{got.Requeued:N0} requeued as out of date against CodeQL {got.CliVersion} "
               + $"and {got.Packs} packs."
-            // A current corpus is the normal outcome after a crawl, and silence here reads as a
-            // button that did not work.
+            // Said, because silence after the usual outcome reads as a button that did nothing.
             : $"Nothing is out of date against CodeQL {got.CliVersion} and {got.Packs} packs.");
 
     private async Task RetryUnavailable() => await Select(
         () => Api.RetryUnavailableAsync(),
         got => (got.Requeued, got.NamesNoRepository) switch
         {
-            (> 0, > 0) => $"{got.Requeued:N0} put back to fetch again. "
-                + $"{got.NamesNoRepository:N0} name no repository and stay unavailable.",
-            (> 0, _) => $"{got.Requeued:N0} put back to fetch again.",
-            (_, > 0) => $"Nothing put back: all {got.NamesNoRepository:N0} name no repository.",
+            (> 0, > 0) => $"{RequeueText.PutBack(got.Requeued)} to fetch again; "
+                + $"{RequeueText.NamesNoRepository(got.NamesNoRepository)}.",
+            (> 0, _) => $"{RequeueText.PutBack(got.Requeued)} to fetch again.",
+            (_, > 0) => $"Nothing put back: {RequeueText.NamesNoRepository(got.NamesNoRepository)}.",
             _ => "Nothing is unavailable.",
         });
 
@@ -666,13 +638,11 @@ else if (!string.IsNullOrEmpty(_state.Status.LastError))
             got => got switch
             {
                 { Requeued: > 0 } =>
-                    $"{got.Requeued:N0} requeued for {name}, {got.Expedited:N0} ahead of the ranking.",
-                // Already queued is not the same as unknown, and the request — run this next —
-                // was still answered.
+                    $"{name}: {RequeueText.PutBack(got.Requeued)}; {RequeueText.Expedited(got.Expedited)}.",
+                // Already queued is not unknown: the request to run it next was still answered.
                 { Expedited: > 0 } =>
-                    $"{name} was already queued. {got.Expedited:N0} moved ahead of the ranking.",
-                // Otherwise the operator is left watching a crawl that will never reach what
-                // they asked about.
+                    $"{name} was already queued; {RequeueText.Expedited(got.Expedited)}.",
+                // Said, or you are left watching a crawl that never reaches what you asked about.
                 _ => $"Nothing analyzed for {name} to requeue.",
             });
     }
@@ -685,56 +655,32 @@ else if (!string.IsNullOrEmpty(_state.Status.LastError))
         }
     }
 
-    private async Task Select(Func<Task<RequeueResult>> ask, Func<RequeueResult, string> say)
+    private async Task Select(Func<Task<ApiResult<RequeueResult>>> ask, Func<RequeueResult, string> say) => await Act(async () =>
     {
-        _busy = true;
-        try
-        {
-            var got = await ask();
-            _requeueNote = say(got);
-            await Load();
-        }
-        catch (Exception ex)
-        {
-            _requeueNote = ex.Message;
-        }
-        finally
-        {
-            _busy = false;
-        }
-    }
+        (var got, _refusal) = await ask();
+        _requeueNote = got is null ? null : say(got);
+    });
 
-    private async Task ToggleRunning()
+    private async Task ToggleRunning() => await Act(async () =>
     {
-        _busy = true;
-        try
-        {
-            _state = await Api.SetDiscoveryAsync(!IsRunning);
-            await Load();
-        }
-        catch (Exception ex)
-        {
-            // A refused or failed control request must say so: the button otherwise appears to
-            // work and the loop never starts.
-            _pollError = ex.Message;
-        }
-        finally
-        {
-            _busy = false;
-        }
-    }
+        (var state, _refusal) = await Api.SetDiscoveryAsync(!IsRunning);
+        _state = state ?? _state;
+    });
 
-    private async Task ToggleResumeOnStart(bool resume)
+    private async Task ToggleResumeOnStart(bool resume) => await Act(async () =>
+    {
+        (var state, _refusal) = await Api.SetResumeOnStartAsync(resume);
+        _state = state ?? _state;
+    });
+
+    // One control at a time, and what it changed read again; a refusal stays on the panel until the next act.
+    private async Task Act(Func<Task> control)
     {
         _busy = true;
         try
         {
-            _state = await Api.SetResumeOnStartAsync(resume);
-        }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException
-                                       or InvalidOperationException)
-        {
-            _pollError = ex.Message;
+            await control();
+            await Load();
         }
         finally
         {
@@ -745,27 +691,19 @@ else if (!string.IsNullOrEmpty(_state.Status.LastError))
     protected override async Task OnInitializedAsync()
     {
         Follow.Changed += OnFollowChanged;
-        // Drawn as soon as it is known, not after every read below: offered in between, the control
-        // would be refused on press.
-        _mayNotSteer = await Roles.RefusalAsync("abom/discovery-control");
-        StateHasChanged();
         await Load();
     }
 
-    private string? _mayNotSteer;
-
     private async Task Load()
     {
-        _state = await Api.GetDiscoveryAsync();
-        _declared = await Api.GetOwnedScopeAsync();
-        _unconfirmed = DeclarationService.Unconfirmed(await Declaration.ReadAsync());
-        _suites = await Api.GetTierSuitesAsync();
-        _objective = await Api.GetObjectiveAsync();
-        _properties = await Api.GetPropertiesAsync();
-        // A read that failed returns an empty result rather than throwing, so the transport's own
-        // account of what went wrong is the only thing that separates "nothing here" from "could
-        // not ask".
-        _pollError = Api.LastError;
+        var state = await Api.GetDiscoveryAsync();
+        _pollError = state is null ? Api.LastError : null;
+        _state = state ?? _state;
+        _declared = await Api.ReadOwnedScopeAsync() ?? _declared;
+        _unconfirmed = await Declaration.UnconfirmedAsync();
+        _suites = await Api.GetTierSuitesAsync() ?? _suites;
+        _objective = await Api.GetObjectiveAsync() ?? _objective;
+        _properties = await Api.GetPropertiesAsync() ?? _properties;
         _lastPoll = DateTime.UtcNow;
         _loading = false;
         ApplyFollow();

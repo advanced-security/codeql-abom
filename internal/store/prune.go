@@ -2,10 +2,12 @@ package store
 
 import (
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
+	"slices"
+	"time"
+
+	"github.com/advanced-security/codeql-abom/internal/telemetry"
 )
 
 // LiveNode and LiveEdge are the predicates the views apply. Reads never spell them: they name
@@ -147,7 +149,7 @@ func (s *Store) RepositoriesOutsideClosure(inClosure []string) ([]string, error)
 		    SELECT r.repository_full_name AS name FROM abom_edge
 		      JOIN repository r ON r.row_id = abom_edge.repository_row_id
 		     WHERE `+LiveEdge+` AND `+deadEdges+`)
-		 ORDER BY name`, repeated(args, 4)...)
+		 ORDER BY name`, slices.Repeat(args, 4)...)
 	if err != nil {
 		return nil, fmt.Errorf("naming what is outside the closure: %w", err)
 	}
@@ -204,7 +206,7 @@ func (s *Store) pruneOutsideClosure(inClosure []string, act bool) (PruneReport, 
 		{&out.Queued, `SELECT COUNT(*) FROM abom_frontier WHERE ` + deadQueueRows, 1},
 	}
 	for _, c := range counts {
-		if err := s.db.QueryRow(c.query, repeated(args, c.lists)...).Scan(c.into); err != nil {
+		if err := s.db.QueryRow(c.query, slices.Repeat(args, c.lists)...).Scan(c.into); err != nil {
 			return PruneReport{}, fmt.Errorf("counting what is outside the closure: %w", err)
 		}
 	}
@@ -232,7 +234,7 @@ func (s *Store) pruneOutsideClosure(inClosure []string, act bool) (PruneReport, 
 		   WHERE ` + LiveNode + ` AND ` + deadNodes, 3},
 	}
 	for _, u := range updates {
-		argv := append([]any{at, gen}, repeated(args, u.lists)...)
+		argv := append([]any{at, gen}, slices.Repeat(args, u.lists)...)
 		if _, err := s.db.Exec(u.stmt, argv...); err != nil {
 			return PruneReport{}, fmt.Errorf("marking what is outside the closure: %w", err)
 		}
@@ -243,9 +245,26 @@ func (s *Store) pruneOutsideClosure(inClosure []string, act bool) (PruneReport, 
 	// only onward discovery is closure-gated and ingestion is not. Deleted rather than tombstoned
 	// because the frontier is a work queue, not part of the append-only graph — and the ledger
 	// still records that the work happened, so re-declaring the account does not redo it.
+	type withdrawn struct {
+		tier, via string
+		rows      int
+	}
+	waitingRows, err := queryAll(s, "reading the spells a prune withdraws", func(r *sql.Rows) (withdrawn, error) {
+		var w withdrawn
+		return w, r.Scan(&w.tier, &w.via, &w.rows)
+	}, `SELECT `+tierOfRow+`, COALESCE(pending_via, ''), COUNT(*) FROM abom_frontier
+	     WHERE status IN ('pending', 'running') AND `+deadQueueRows+` GROUP BY 1, 2`, args...)
+	if err != nil {
+		return PruneReport{}, err
+	}
 	if _, err := s.db.Exec(
 		`DELETE FROM abom_frontier WHERE `+deadQueueRows, args...); err != nil {
 		return PruneReport{}, fmt.Errorf("removing queued work outside the closure: %w", err)
+	}
+	for _, w := range waitingRows {
+		for range w.rows {
+			telemetry.Settled(telemetry.Spell{Tier: w.tier, Via: w.via, Outcome: telemetry.Withdrawn, Settled: time.Now()})
+		}
 	}
 	return out, nil
 }
@@ -256,30 +275,44 @@ func (s *Store) nextGeneration(bumpEpoch bool) (int64, error) {
 	return s.recordGraphGeneration(GraphRebuild{}, bumpEpoch, false)
 }
 
+// namesRemoved reports whether any of keys names a tombstoned node, or a tombstoned edge when edges.
+func namesRemoved(tx *transaction, keys []string, edges bool) (bool, error) {
+	list, args := inValues(keys)
+	query := `SELECT EXISTS (SELECT 1 FROM abom_node WHERE removed_at IS NOT NULL AND node_key IN ` + list + `)`
+	if edges {
+		query = `SELECT EXISTS (SELECT 1 FROM abom_edge WHERE removed_at IS NOT NULL AND edge_key IN ` + list + `)`
+	}
+	var removed bool
+	if err := tx.QueryRow(query, args...).Scan(&removed); err != nil {
+		return false, fmt.Errorf("reading what a write would bring back: %w", err)
+	}
+	return removed, nil
+}
+
 // reviveNamedBy brings back every removed node that one of the given live edges names, or that any
 // live edge names when keys is nil, and reports how many came back. A live edge under a removed
 // node says something exists that the graph says does not.
-func reviveNamedBy(db interface {
-	Exec(string, ...any) (sql.Result, error)
-}, keys []string) (int64, error) {
-	scope, args := "", []any{}
-	if keys != nil {
-		list, err := json.Marshal(keys)
-		if err != nil {
-			return 0, err
-		}
-		scope, args = ` AND edge_key IN (SELECT value FROM json_each(?))`, []any{string(list), string(list)}
-	}
-	res, err := db.Exec(`
-		UPDATE abom_node SET removed_at = NULL, removed_generation = NULL
-		 WHERE removed_at IS NOT NULL AND row_id IN (
-		       SELECT src_node_row_id FROM abom_edge WHERE removed_at IS NULL`+scope+`
-		       UNION
-		       SELECT dst_node_row_id FROM abom_edge WHERE removed_at IS NULL`+scope+`)`, args...)
+func reviveNamedBy(db execer, keys []string) (int64, error) {
+	query, args := reviveStatement(keys)
+	res, err := db.Exec(query, args...)
 	if err != nil {
 		return 0, fmt.Errorf("bringing back what live edges name: %w", err)
 	}
 	return res.RowsAffected()
+}
+
+func reviveStatement(keys []string) (string, []any) {
+	scope, args := "", []any{}
+	if keys != nil {
+		list, listed := inValues(keys)
+		scope, args = ` AND edge_key IN `+list, slices.Repeat(listed, 2)
+	}
+	return `
+		UPDATE abom_node SET removed_at = NULL, removed_generation = NULL
+		 WHERE removed_at IS NOT NULL AND row_id IN (
+		       SELECT src_node_row_id FROM abom_edge WHERE removed_at IS NULL` + scope + `
+		       UNION
+		       SELECT dst_node_row_id FROM abom_edge WHERE removed_at IS NULL` + scope + `)`, args
 }
 
 // reviveWhatLiveEdgesName repairs a database written before a run naming a pruned node brought it
@@ -411,28 +444,4 @@ func (s *Store) Compact() (PruneReport, error) {
 		return PruneReport{}, err
 	}
 	return out, nil
-}
-
-// repeated copies the argument list once per occurrence of the IN list in a statement.
-func repeated(args []any, times int) []any {
-	out := make([]any, 0, len(args)*times)
-	for range times {
-		out = append(out, args...)
-	}
-	return out
-}
-
-// inList renders a lower-cased SQL IN list, because GitHub treats account names
-// case-insensitively and so must this.
-func inList(names []string) (string, []any) {
-	if len(names) == 0 {
-		return "(SELECT CAST(NULL AS TEXT) WHERE false)", []any{}
-	}
-	args := make([]any, 0, len(names))
-	marks := make([]string, 0, len(names))
-	for _, n := range names {
-		args = append(args, strings.ToLower(n))
-		marks = append(marks, "?")
-	}
-	return "(" + strings.Join(marks, ", ") + ")", args
 }

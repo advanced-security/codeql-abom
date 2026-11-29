@@ -15,14 +15,6 @@ import (
 	"github.com/advanced-security/codeql-abom/internal/store"
 )
 
-func post(t *testing.T, srv *Server, path string) *httptest.ResponseRecorder {
-	t.Helper()
-	rec := httptest.NewRecorder()
-	req := localRequest(http.MethodPost, path, nil)
-	srv.Handler().ServeHTTP(rec, req)
-	return rec
-}
-
 type identityView struct {
 	Authenticated bool            `json:"authenticated"`
 	Login         string          `json:"login"`
@@ -46,6 +38,7 @@ func verifies(accounts ...ghauth.Account) func(context.Context) (ghauth.Identity
 // a guess behind every "yours" figure on every page.
 func TestAFreshDatabaseOwnsNothing(t *testing.T) {
 	srv, s := newServer(t)
+	unverified(t, s)
 	seedGraph(t, s)
 
 	got := decode[identityView](t, get(t, srv, "/api/accounts"))
@@ -286,7 +279,7 @@ func TestRefreshingChecksTheRoleBehindEachDeclaration(t *testing.T) {
 		{Owner: "member-org", Kind: store.AccountOrganization, Enabled: true, IncludesOnly: true,
 			Includes: []string{"maintained", "written", "hidden"}},
 	}
-	if err := s.SetOwnedScope(declared, store.DeclaredByInterface); err != nil {
+	if err := s.DeclareOwnedScope(context.Background(), declared, store.DeclaredByInterface); err != nil {
 		t.Fatal(err)
 	}
 	before, _ := s.OwnedScope()
@@ -390,7 +383,7 @@ func TestAnIncludeTheInstallationDoesNotCoverIsMarked(t *testing.T) {
 		{Owner: "uninstalled", Kind: store.AccountOrganization, Enabled: true, IncludesOnly: true, Includes: []string{"service"}},
 		{Owner: "has-ghas", Kind: store.AccountOrganization, Enabled: true, IncludesOnly: true, Includes: []string{"anything"}},
 	}
-	if err := s.SetOwnedScope(declared, store.DeclaredByInterface); err != nil {
+	if err := s.DeclareOwnedScope(context.Background(), declared, store.DeclaredByInterface); err != nil {
 		t.Fatal(err)
 	}
 	type marked struct {

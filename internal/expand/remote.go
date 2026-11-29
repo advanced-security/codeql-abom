@@ -8,8 +8,11 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/advanced-security/codeql-abom/internal/ingest"
+	"github.com/advanced-security/codeql-abom/internal/store"
+	"github.com/advanced-security/codeql-abom/internal/telemetry"
 	"github.com/advanced-security/codeql-abom/internal/work"
 )
 
@@ -35,10 +38,15 @@ type RemoteTask struct {
 	// Admitted is why the coordinator's source policy let this repository be read. A worker holds no
 	// store to ask, so it refuses a task without one rather than fetching on nobody's say.
 	Admitted string `json:"admitted"`
+	// Origin is where the coordinator clones from, and so the only place the worker may.
+	Origin string `json:"origin,omitempty"`
 }
 
 // errNoAdmission is a task some path built without asking the source policy.
 var errNoAdmission = errors.New("the task names no admission: only the coordinator's source policy says what may be fetched")
+
+// errNoOrigin is a task some path built without saying where the coordinator clones from.
+var errNoOrigin = errors.New("the task names no origin: a worker clones only from where its coordinator does")
 
 // RemoteOutput is what a remote analysis produced, materialized under one local directory.
 type RemoteOutput struct {
@@ -52,6 +60,9 @@ type RemoteOutput struct {
 	ResultQueryID string            `json:"-"`
 	Extra         map[string]string `json:"-"`
 	SarifPath     string            `json:"-"`
+	// Kept is what outlives the attempt in the object store: its SARIF and the attestation that signed
+	// it, which the store records beside the run.
+	Kept []store.KeptObject `json:"-"`
 }
 
 // RemoteRunner analyzes a task elsewhere and brings its output back under dir.
@@ -66,13 +77,19 @@ func (e *Expander) AnalyzeTask(ctx context.Context, t RemoteTask, dir string) (R
 	if t.Admitted == "" {
 		return RemoteOutput{}, fmt.Errorf("%w: %w", ErrUnavailable, errNoAdmission)
 	}
-	src := filepath.Join(dir, "src")
-	// By reference, as a local round fetches; the commit it reports is the one analyzed.
-	tree, err := e.fetch(ctx, batch{owner: t.Owner, repo: t.Repo, ref: t.Ref}, src)
+	fetcher, err := e.fetcherFor(t)
 	if err != nil {
 		return RemoteOutput{}, err
 	}
-	digest, err := CheckoutDigest(tree.Dir, sparsePatternsOf(e.Fetcher))
+	src := filepath.Join(dir, "src")
+	// By reference, as a local round fetches; the commit it reports is the one analyzed.
+	fetching := time.Now()
+	tree, err := e.fetchWith(ctx, fetcher, batch{owner: t.Owner, repo: t.Repo, ref: t.Ref}, src)
+	telemetry.Since(ctx, work.PoolAnalysis, telemetry.StageCheckout, fetching)
+	if err != nil {
+		return RemoteOutput{}, err
+	}
+	digest, err := CheckoutDigest(tree.Dir, sparsePatternsOf(fetcher))
 	if err != nil {
 		return RemoteOutput{}, err
 	}
@@ -87,15 +104,24 @@ func (e *Expander) AnalyzeTask(ctx context.Context, t RemoteTask, dir string) (R
 		return out, nil
 	}
 	dbDir := filepath.Join(dir, "db")
-	if err := e.Builder.CreateDatabase(ctx, tree.Dir, dbDir, "actions"); err != nil {
+	building := time.Now()
+	err = e.Builder.CreateDatabase(ctx, tree.Dir, dbDir, "actions")
+	telemetry.Since(ctx, work.PoolAnalysis, telemetry.StageDatabase, building)
+	if err != nil {
 		return RemoteOutput{}, err
 	}
-	if out.ResultPath, out.ResultQueryID, out.Extra, err = e.runQueries(ctx, dbDir, dir, plannedQueries(t.Queries)); err != nil {
+	evaluating := time.Now()
+	out.ResultPath, out.ResultQueryID, out.Extra, err = e.runQueries(ctx, dbDir, dir, plannedQueries(t.Queries))
+	telemetry.Since(ctx, work.PoolAnalysis, telemetry.StageEvaluate, evaluating)
+	if err != nil {
 		return RemoteOutput{}, err
 	}
 	if len(t.Findings) > 0 {
 		out.SarifPath = filepath.Join(dir, "findings.sarif")
-		if err := e.Analyzer.AnalyzeQueries(ctx, dbDir, t.Findings, out.SarifPath); err != nil {
+		analyzing := time.Now()
+		err := e.Analyzer.AnalyzeQueries(ctx, dbDir, t.Findings, out.SarifPath)
+		telemetry.Since(ctx, work.PoolAnalysis, telemetry.StageFindings, analyzing)
+		if err != nil {
 			return RemoteOutput{}, err
 		}
 	}
@@ -104,6 +130,19 @@ func (e *Expander) AnalyzeTask(ctx context.Context, t RemoteTask, dir string) (R
 	_ = os.RemoveAll(src)
 	_ = os.RemoveAll(dbDir)
 	return out, nil
+}
+
+// fetcherFor is what a task's clone goes through: a located fetcher moved to the origin the task
+// names, which a task for one must name.
+func (e *Expander) fetcherFor(t RemoteTask) (Fetcher, error) {
+	l, ok := e.Fetcher.(relocatable)
+	if !ok {
+		return e.Fetcher, nil
+	}
+	if t.Origin == "" {
+		return nil, fmt.Errorf("%w: %w", ErrUnavailable, errNoOrigin)
+	}
+	return l.At(t.Origin)
 }
 
 // remoteQueries and plannedQueries carry a plan's lanes across the boundary and back.
@@ -127,13 +166,25 @@ func plannedQueries(remote []RemoteQuery) []plannedQuery {
 	return out
 }
 
-// admit asks the source policy whether repository may be read in a worker, answering why it may. A
-// worker holds no store to ask, so nothing reaches one without this.
+// admit asks the source policy whether repository may be read, answering why it may; with no policy
+// nobody admits anything.
 func (e *Expander) admit(ctx context.Context, repository string) (string, error) {
 	if e.SourcePolicy == nil {
-		return "", errors.New("no source policy is configured to admit " + repository + " for remote analysis")
+		return "", errors.New("no source policy is configured to admit " + repository)
 	}
 	return e.SourcePolicy.Admission(ctx, repository)
+}
+
+// remoteTask is owner/repo at ref as a worker is handed it, once the source policy admits it: a worker
+// holds no store to ask, so nothing reaches one without this.
+func (e *Expander) remoteTask(ctx context.Context, owner, repo, ref string) (RemoteTask, error) {
+	admitting := time.Now()
+	admitted, err := e.admit(ctx, owner+"/"+repo)
+	telemetry.Since(ctx, work.PoolAnalysis, telemetry.StageAdmit, admitting)
+	if err != nil {
+		return RemoteTask{}, err
+	}
+	return RemoteTask{Owner: owner, Repo: repo, Ref: ref, Admitted: admitted, Origin: originOf(e.Fetcher)}, nil
 }
 
 // prepareRemote hands the fetch and the CodeQL work to the remote runner and keeps every store read
@@ -142,7 +193,7 @@ func (e *Expander) admit(ctx context.Context, repository string) (string, error)
 func (e *Expander) prepareRemote(
 	ctx context.Context, b batch, opts Options, planned tierPlan, dir string, outstanding *pending,
 ) (work.Prepared, error) {
-	admitted, err := e.admit(ctx, b.full())
+	task, err := e.remoteTask(ctx, b.owner, b.repo, b.ref)
 	if err != nil {
 		return work.Prepared{}, err
 	}
@@ -151,7 +202,7 @@ func (e *Expander) prepareRemote(
 	if outstanding != nil {
 		sent = *outstanding
 	}
-	task := RemoteTask{Owner: b.owner, Repo: b.repo, Ref: b.ref, Queries: remoteQueries(sent.bqrs), Admitted: admitted}
+	task.Queries = remoteQueries(sent.bqrs)
 	if sent.findings {
 		task.Findings = planned.findings
 	}
@@ -202,7 +253,7 @@ func (e *Expander) prepareRemote(
 		}
 	}
 	if now.findings {
-		p.SarifPath = out.SarifPath
+		p.SarifPath, p.Kept = out.SarifPath, out.Kept
 	}
 	return p, nil
 }

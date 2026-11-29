@@ -3,8 +3,7 @@
 @inject DeclarationService Declaration
 @implements IDisposable
 
-@* Said wherever figures count what is yours: an unconfirmed declaration otherwise reads as an empty
-   one. Confirming is on Settings → Accounts, beside the declaration it confirms. *@
+@* Said wherever figures count what is yours, because an unconfirmed declaration otherwise reads as an empty one; on Accounts it carries Confirm. *@
 @if (DeclarationService.Unconfirmed(_decision))
 {
     var unsigned = _decision!.State == "unsigned";
@@ -14,6 +13,10 @@
             <MudText Typo="Typo.subtitle2">
                 @(unsigned ? "Your declaration is not confirmed" : "Your declaration changed after it was decided")
             </MudText>
+            @if (_decision.Reason.Length > 0)
+            {
+                <MudText Typo="Typo.body2" data-abom-declaration-reason>@Sentence(_decision.Reason)</MudText>
+            }
             <MudText Typo="Typo.body2">
                 Discovery does not act on it, and nothing counts as yours, until it is confirmed@(unsigned ? "" : " as it now stands").
             </MudText>
@@ -21,11 +24,15 @@
                      title="Open Settings at your declaration, to review it and confirm it.">
                 @(unsigned ? "Review and confirm it" : "Review what changed")
             </MudLink>
+            @ChildContent
         </div>
     </MudAlert>
 }
 
 @code {
+    /// <summary>What confirming would sign, and Confirm, where the declaration itself is shown.</summary>
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+
     private ScopeDecision? _decision;
 
     protected override async Task OnInitializedAsync()
@@ -33,6 +40,10 @@
         Declaration.Changed += Reread;
         _decision = await Declaration.ReadAsync();
     }
+
+    // The server writes its reason mid-sentence.
+    private static string Sentence(string reason) =>
+        char.ToUpperInvariant(reason[0]) + reason[1..] + (reason.EndsWith('.') ? "" : ".");
 
     private void Reread() => _ = InvokeAsync(async () =>
     {

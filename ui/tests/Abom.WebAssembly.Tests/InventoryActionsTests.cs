@@ -5,18 +5,7 @@ using Xunit;
 namespace Abom.WebAssembly.Tests;
 
 /// <summary>
-/// A unit's actions are its own, in the same way its columns are.
-///
-/// <para>An action offered against a row it cannot apply to is the defect a structurally-zero
-/// column was, arriving through the toolbar instead of through the grid. The two are not the same
-/// question either: a bill of materials describes the <em>scope</em> and is unchanged by which
-/// unit it was pressed on, while <em>show these in the graph</em> means <em>these rows</em> and
-/// only makes sense where the rows are things the graph draws.</para>
-///
-/// <para>Measured on the crawled organization, the graph holds <c>step</c>, <c>job</c>,
-/// <c>workflow</c>, <c>action</c>, <c>repo</c>, <c>composite_action</c>, <c>org</c>,
-/// <c>reusable_workflow</c> and <c>docker_image</c>. A repository <b>is</b> a node — 290 of them —
-/// and so is a job. An advisory is not.</para>
+/// A unit's actions are its own: a bill describes the scope, and "show these in the graph" only rows the graph draws.
 /// </summary>
 public sealed class InventoryActionsTests : AbomTestContext
 {

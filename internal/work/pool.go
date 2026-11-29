@@ -7,11 +7,18 @@
 package work
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"sync"
 	"time"
+
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/promauto"
+
+	"github.com/advanced-security/codeql-abom/internal/store"
+	"github.com/advanced-security/codeql-abom/internal/telemetry"
 )
 
 // ErrSkip marks a job that had nothing to do, such as a repository with no CodeQL database or
@@ -22,6 +29,8 @@ var ErrSkip = errors.New("skip")
 // Job identifies one repository to process.
 type Job struct {
 	Repository string
+	// Claim tells apart two jobs for one repository claimed at different times in one run.
+	Claim int
 }
 
 // Prepared is the output of the parallel phase, ready for serialized persistence.
@@ -39,6 +48,9 @@ type Prepared struct {
 	// SarifPath is the findings lane's output. It is a field of its own rather than an Extra
 	// entry because SARIF is read by a different ingester than everything in Extra.
 	SarifPath string
+	// Kept is where SarifPath's document, and the attestation that signed it, are kept in the object
+	// store, recorded with the findings run.
+	Kept []store.KeptObject
 	// TakenSarifPath is code scanning's document holding only the findings lane rules its analysis of
 	// the commit answered, and TakenFrom that analysis; both are empty where ABOM evaluated every rule.
 	TakenSarifPath string
@@ -92,6 +104,9 @@ type Stats struct {
 // parallelises freely, while persistence goes through a single goroutine because the SQLite
 // store admits exactly one writer.
 type Pool struct {
+	// Name labels what the pool measures, such as "analysis". Empty is "work".
+	Name string
+
 	// Concurrency bounds simultaneous Prepare calls. Zero means serial.
 	Concurrency int
 
@@ -116,6 +131,42 @@ type poolOutcome struct {
 	prepared Prepared
 	job      Job
 	err      error
+	// ready is when the work finished and the result began waiting for the consumer.
+	ready time.Time
+	// timeline keeps the job's stages for the trace of what it settles.
+	timeline *telemetry.Timeline
+}
+
+var (
+	poolSlots = promauto.With(telemetry.Registry).NewGaugeVec(prometheus.GaugeOpts{
+		Name: "abom_pool_slots", Help: "Jobs a pool works on at once, as last run.",
+	}, []string{"pool"})
+	poolBusy = promauto.With(telemetry.Registry).NewGaugeVec(prometheus.GaugeOpts{
+		Name: "abom_pool_busy",
+		Help: "Slots working on a job or holding its result for the consumer, which persists one at a time.",
+	}, []string{"pool"})
+	poolPrepare = promauto.With(telemetry.Registry).NewHistogramVec(prometheus.HistogramOpts{
+		Name: "abom_pool_prepare_seconds", Help: "Time a job's parallel work took, waits for capacity included.",
+		Buckets: telemetry.StageBuckets,
+	}, []string{"pool"})
+	poolConsumeWait = promauto.With(telemetry.Registry).NewHistogramVec(prometheus.HistogramOpts{
+		Name:    "abom_pool_consume_wait_seconds",
+		Help:    "Time a finished job's result waited for the single consumer to take it.",
+		Buckets: telemetry.StageBuckets,
+	}, []string{"pool"})
+	poolConsume = promauto.With(telemetry.Registry).NewHistogramVec(prometheus.HistogramOpts{
+		Name: "abom_pool_consume_seconds", Help: "Time the single consumer took to persist one result.",
+		Buckets: telemetry.StageBuckets,
+	}, []string{"pool"})
+)
+
+func (p *Pool) name() string { return cmp.Or(p.Name, "work") }
+
+func (p *Pool) clock() time.Time {
+	if p.now != nil {
+		return p.now()
+	}
+	return time.Now()
 }
 
 // Run processes every job, returning aggregate statistics.
@@ -130,6 +181,28 @@ func (p *Pool) Run(ctx context.Context, jobs []Job) (Stats, error) {
 		return Stats{}, nil
 	}
 
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	fed := make(chan Job)
+	go func() {
+		defer close(fed)
+		for _, job := range jobs {
+			select {
+			case fed <- job:
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	return p.collect(ctx, cancel, p.start(ctx, fed, p.concurrency()))
+}
+
+// RunFed is Run over jobs sent as they are known, until the sender closes jobs: a worker takes the
+// next one the moment it is free, so the sender can claim work as slots free rather than all at once.
+func (p *Pool) RunFed(ctx context.Context, jobs <-chan Job) (Stats, error) {
+	if err := p.validate(); err != nil {
+		return Stats{}, err
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	return p.collect(ctx, cancel, p.start(ctx, jobs, p.concurrency()))
@@ -152,36 +225,40 @@ func (p *Pool) concurrency() int {
 	return p.Concurrency
 }
 
-func (p *Pool) start(ctx context.Context, jobs []Job, concurrency int) <-chan poolOutcome {
-	jobCh := make(chan Job)
+func (p *Pool) start(ctx context.Context, jobCh <-chan Job, concurrency int) <-chan poolOutcome {
 	outCh := make(chan poolOutcome, concurrency)
+	poolSlots.WithLabelValues(p.name()).Set(float64(concurrency))
+	busy := poolBusy.WithLabelValues(p.name())
 
 	var wg sync.WaitGroup
 	for i := 0; i < concurrency; i++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			for job := range jobCh {
-				prepared, err := p.prepare(ctx, job)
+			for {
+				var job Job
 				select {
-				case outCh <- poolOutcome{prepared: prepared, job: job, err: err}:
+				case next, ok := <-jobCh:
+					if !ok {
+						return
+					}
+					job = next
 				case <-ctx.Done():
+					return
+				}
+				busy.Inc()
+				timeline := &telemetry.Timeline{}
+				prepared, err := p.prepare(telemetry.WithTimeline(ctx, timeline), job)
+				select {
+				case outCh <- poolOutcome{prepared: prepared, job: job, err: err, ready: p.clock(), timeline: timeline}:
+					busy.Dec()
+				case <-ctx.Done():
+					busy.Dec()
 					return
 				}
 			}
 		}()
 	}
-
-	go func() {
-		defer close(jobCh)
-		for _, job := range jobs {
-			select {
-			case jobCh <- job:
-			case <-ctx.Done():
-				return
-			}
-		}
-	}()
 
 	go func() {
 		wg.Wait()
@@ -192,16 +269,14 @@ func (p *Pool) start(ctx context.Context, jobs []Job, concurrency int) <-chan po
 
 // prepare runs one job, spending the worker-seconds it held from the capacity pool.
 func (p *Pool) prepare(ctx context.Context, job Job) (Prepared, error) {
+	asked := p.clock()
+	defer func() { poolPrepare.WithLabelValues(p.name()).Observe(p.clock().Sub(asked).Seconds()) }()
 	if err := p.Capacity.Wait(ctx); err != nil {
 		return Prepared{}, err
 	}
-	now := p.now
-	if now == nil {
-		now = time.Now
-	}
-	start := now()
+	start := p.clock()
 	prepared, err := p.Prepare(ctx, job)
-	p.Capacity.Spend(1, int(now().Sub(start).Round(time.Second)/time.Second))
+	p.Capacity.Spend(1, int(p.clock().Sub(start).Round(time.Second)/time.Second))
 	return prepared, err
 }
 
@@ -235,7 +310,12 @@ func (p *Pool) record(ctx context.Context, stats *Stats, out poolOutcome) {
 		p.emit(Event{Kind: EventFailed, Job: out.job, Err: out.err})
 
 	default:
+		taken := p.clock()
+		poolConsumeWait.WithLabelValues(p.name()).Observe(taken.Sub(out.ready).Seconds())
+		telemetry.Stage(telemetry.WithTimeline(ctx, out.timeline), p.name(), telemetry.StageConsumeWait, out.ready, taken)
+		out.timeline.Open(p.name(), telemetry.StageConsume, taken)
 		rows, err := p.Consume(ctx, out.prepared)
+		poolConsume.WithLabelValues(p.name()).Observe(p.clock().Sub(taken).Seconds())
 		if err != nil {
 			stats.Failed++
 			p.emit(Event{Kind: EventFailed, Job: out.job, Err: err})

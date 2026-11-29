@@ -213,7 +213,7 @@ func TestSQLitePageOfRelationshipsIsCutByTheDatabase(t *testing.T) {
 	if !strings.Contains(query, "LIMIT") {
 		t.Errorf("the page is sliced in Go rather than by the database:\n%s", query)
 	}
-	plan := explain(t, s, query, args...)
+	plan := strings.Join(sqlitePlan(t, s, query, args...), "\n")
 	if strings.Contains(plan, "SCAN abom_node") {
 		t.Errorf("an endpoint is found by scanning the node table:\n%s", plan)
 	}
@@ -229,30 +229,6 @@ func relationshipTo(t *testing.T, items []RelationshipSummary, target string) Re
 	}
 	t.Fatalf("no relationship to %s was listed", target)
 	return RelationshipSummary{}
-}
-
-// explain reads a query's plan, which is how cost is asserted here: on a fixture every shape is
-// fast, so a stopwatch would pass the one that does not survive scale.
-func explain(t *testing.T, s *Store, query string, args ...any) string {
-	t.Helper()
-	rows, err := s.DB().Query("EXPLAIN QUERY PLAN "+query, args...)
-	if err != nil {
-		t.Fatalf("explaining %q: %v", query, err)
-	}
-	defer rows.Close()
-	var plan []string
-	for rows.Next() {
-		var id, parent, notUsed int
-		var detail string
-		if err := rows.Scan(&id, &parent, &notUsed, &detail); err != nil {
-			t.Fatalf("scanning the plan: %v", err)
-		}
-		plan = append(plan, detail)
-	}
-	if err := rows.Err(); err != nil {
-		t.Fatalf("reading the plan: %v", err)
-	}
-	return strings.Join(plan, "\n")
 }
 
 // repoID reads a seeded repository's row, so a test can attach evidence the way ingestion does.

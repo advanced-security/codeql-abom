@@ -73,7 +73,7 @@ public class AgentToolsTests : AbomTestContext
         {
             var sent = Assert.Single(Sent, r => r.Method == "PUT" && r.Url.EndsWith("api/authoring/tools/copilot"));
             Assert.Contains("\"path\":\"/Users/me/bin/copilot\"", sent.Body);
-            Assert.Contains("\"by\":\"operator\"", sent.Body);
+            Assert.DoesNotContain("\"by\"", sent.Body);
             Assert.Contains("Settings", cut.Find("[data-abom-tool-check=copilot]").TextContent);
         });
     }

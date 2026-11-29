@@ -161,6 +161,8 @@ func TestASessionNeverInheritsTheServersSecrets(t *testing.T) {
 		"ABOM_GITHUB_CLIENT_SECRET": "app-client-secret", "ABOM_NEXT_PROVIDER_SECRET": "unlisted",
 		"ABOM_WEBHOOK_SECRET": "hook-secret", "ABOM_AUTHZ_KMS_KEY": "arn:aws:kms:k",
 		"AWS_SECRET_ACCESS_KEY": "aws-secret", "AWS_CONTAINER_AUTHORIZATION_TOKEN": "pod-identity",
+		"PGPASSWORD": "pg-password", "PGPASSFILE": "/run/secrets/pgpass",
+		"OTEL_EXPORTER_OTLP_HEADERS": "authorization=Bearer otel", "ABOM_EVENTS_RELAY": "https://smee.io/channel",
 	}
 	for name, value := range secrets {
 		t.Setenv(name, value)
@@ -184,8 +186,8 @@ func TestASessionNeverInheritsTheServersSecrets(t *testing.T) {
 		if !strings.Contains(env, "PATH=") {
 			t.Error("the Copilot child lost PATH along with the secrets")
 		}
-		if kept := strings.Contains(env, "GH_TOKEN=ghp_yours"); kept == app {
-			t.Errorf("with an App %v the child keeps your token: %v", app, kept)
+		if strings.Contains(env, "GH_TOKEN=") {
+			t.Errorf("with an App %v the child finds a token in its environment rather than the one it is handed", app)
 		}
 	}
 }

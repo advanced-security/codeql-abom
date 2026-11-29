@@ -1,11 +1,13 @@
 package supervisor
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/advanced-security/codeql-abom/internal/store"
+	"github.com/advanced-security/codeql-abom/internal/waittest"
 )
 
 // arrives records a starting point naming an action, as an ingest would.
@@ -53,7 +55,7 @@ func TestACycleDerivesReachForWhatArrivedWithoutWaitingForARebuild(t *testing.T)
 	sup, s := newSupervisor(t)
 	sup.Aggregates = AggregatePolicy{MinInterval: time.Hour}
 	arrives(t, s, "octo/app", "actions/checkout")
-	if err := sup.refreshAggregates(false, true); err != nil {
+	if err := sup.refreshAggregates(t.Context(), false, true); err != nil {
 		t.Fatalf("the first refresh: %v", err)
 	}
 	rebuildReason := sup.Status().LastRebuildReason
@@ -62,7 +64,7 @@ func TestACycleDerivesReachForWhatArrivedWithoutWaitingForARebuild(t *testing.T)
 	}
 
 	arrives(t, s, "octo/web", "actions/setup-node")
-	if err := sup.refreshAggregates(false, true); err != nil {
+	if err := sup.refreshAggregates(t.Context(), false, true); err != nil {
 		t.Fatalf("the second refresh: %v", err)
 	}
 
@@ -95,14 +97,17 @@ func TestACycleRebuildsReachThatCarriesNoMark(t *testing.T) {
 	sup, s := newSupervisor(t)
 	sup.Aggregates = AggregatePolicy{MinInterval: time.Hour}
 	arrives(t, s, "octo/app", "actions/checkout")
-	if err := sup.Builder.BuildBlastRadius(); err != nil {
+	if _, err := sup.Builder.Rebuild(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DB().Exec(`DELETE FROM abom_reach_mark`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.RecordGraphGeneration(store.GraphRebuild{ReachRebuilt: true}); err != nil {
 		t.Fatal(err)
 	}
 
-	if err := sup.refreshAggregates(false, false); err != nil {
+	if err := sup.refreshAggregates(t.Context(), false, false); err != nil {
 		t.Fatalf("refresh: %v", err)
 	}
 
@@ -111,5 +116,58 @@ func TestACycleRebuildsReachThatCarriesNoMark(t *testing.T) {
 	}
 	if _, ok, err := s.ReadReachMark(); err != nil || !ok {
 		t.Errorf("after the rebuild reach still carries no mark (%v)", err)
+	}
+}
+
+// What a round ingested before it failed is attributed and measured all the same: the next round can
+// fail the same way, and until one did not, its findings stayed off every graph and its reach unmeasured.
+func TestWhatARoundIngestedBeforeItFailedIsAttributedAndMeasured(t *testing.T) {
+	sup, s := newSupervisor(t)
+	declareOwned(t, s, "octo")
+	worker := withHeldWorkers(t, sup)
+	worker.analyzed = true
+	sup.Expander.Writer = store.NewWriter(s, 0)
+	sup.Options.QueryID = "abom/edges"
+	sup.cycle(context.Background())
+	arrives(t, s, "octo/app", "actions/checkout")
+	repo, err := s.UpsertRepository("octo/app", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AddFindings([]store.Finding{{Provider: "CodeQL", RuleID: "actions/unpinned-tag", Severity: "warning",
+		RepositoryID: repo, FilePath: ".github/workflows/ci.yml", StartLine: 7}}); err != nil {
+		t.Fatal(err)
+	}
+	close(worker.release)
+	waittest.Until(t, "the worker's analysis settled", func() bool { return sup.Expander.Holding() == 0 })
+	// The declaration stops verifying, so the next round refuses after taking what settled.
+	if _, err := s.DB().Exec(`UPDATE abom_owned_scope SET includes_only = 1`); err != nil {
+		t.Fatal(err)
+	}
+
+	sup.cycle(context.Background())
+
+	var linked int
+	if err := s.DB().QueryRow(`SELECT COUNT(*) FROM abom_finding_node`).Scan(&linked); err != nil {
+		t.Fatal(err)
+	}
+	repos, measured := dependentRepos(t, s, "actions/checkout")
+	if linked == 0 || !measured || repos != 1 {
+		t.Errorf("after a round that ingested and then failed, %d findings are attributed and actions/checkout has %d dependents (measured %v); want the finding attributed and octo/app counted",
+			linked, repos, measured)
+	}
+	if failure := sup.Status().LastError; !strings.Contains(failure, "not confirmed") {
+		t.Errorf("the round's failure reads %q; want it reported", failure)
+	}
+}
+
+func declareOwned(t *testing.T, s *store.Store, owners ...string) {
+	t.Helper()
+	var accounts []store.DeclaredAccount
+	for _, o := range owners {
+		accounts = append(accounts, store.DeclaredAccount{Owner: o, Kind: store.AccountOrganization, Enabled: true})
+	}
+	if err := s.DeclareOwnedScope(context.Background(), accounts, store.DeclaredByCLI); err != nil {
+		t.Fatal(err)
 	}
 }

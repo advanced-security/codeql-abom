@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/advanced-security/codeql-abom/internal/store"
+	"github.com/advanced-security/codeql-abom/internal/telemetry"
 )
 
 // ErrNoMark refuses incremental derivation: stored reach does not say what it was derived from.
@@ -26,11 +27,6 @@ type Derivation struct {
 	Walked int
 	// Rows counts rows deleted, inserted or updated in reach, exposure and edge facts.
 	Rows int
-}
-
-func (d Derivation) plus(o Derivation) Derivation {
-	d.Changed, d.Walked, d.Rows = d.Changed+o.Changed, d.Walked+o.Walked, d.Rows+o.Rows
-	return d
 }
 
 // ReachMarkVersion names the walk a mark was written by. Bump it with any change to the walk, its
@@ -63,191 +59,167 @@ func (b *Builder) markVersion() string {
 }
 
 // Rebuild is the oracle: every aggregate wholesale, then the mark the next Derive starts from.
-func (b *Builder) Rebuild() (Derivation, error) {
-	var d Derivation
+func (b *Builder) Rebuild() (d Derivation, err error) {
+	st := b.Laps
 	// Classifying first: it only ever fills edges that have none, so it costs nothing once the
 	// graph and the classification agree, and the aggregates below can read it.
 	if _, err := b.Store.ClassifyEdgeBoundaries(); err != nil {
 		return d, err
 	}
-	// Same shape: the queue already resolved these tags, and recording them is what lets a
-	// commit-pinned reference be named as the version GitHub can match an advisory against.
+	st.Lap("classify")
+	// Recording the tags the queue resolved lets a commit-pinned reference be named as the version
+	// GitHub can match an advisory against.
 	if _, err := b.Store.BackfillRefResolutions(); err != nil {
 		return d, err
 	}
-	// From nodes alone, so it owes nothing to the walks below and they read none of it.
+	st.Lap("references")
 	if _, err := b.Store.DeriveContainment(); err != nil {
 		return d, err
 	}
+	st.Lap("containment")
 	// One graph for both walks and the mark, so what is recorded as read is what was walked.
 	m, err := b.load()
 	if err != nil {
 		return d, err
 	}
+	st.Lap("load")
 	targets, err := b.affectedNodes()
 	if err != nil {
 		return d, err
 	}
-	reach, err := b.writeBlastRadius(m)
-	if err != nil {
-		return d, err
-	}
-	exposure, err := b.writeExposure(m, targets)
-	if err != nil {
-		return d, err
-	}
-	d = reach.plus(exposure)
-	// Last, because the advisory fact reads the routes exposure just stored. Deriving it before
-	// would leave every edge naming the previous cycle's exposure.
-	facts, err := b.Store.DeriveEdgeFacts()
-	if err != nil {
-		return d, err
-	}
-	d.Rows += facts
-
-	// Only now: a failure above leaves no mark, and the next derivation rebuilds.
-	tx, err := b.Store.BeginDerivation()
-	if err != nil {
-		return d, err
-	}
-	defer func() { _ = tx.Rollback() }()
-	if err := tx.MarkReach(b.markVersion(), m.reachInputs(targets), true); err != nil {
-		return d, err
-	}
-	return d, tx.Commit()
+	st.Lap("advisories")
+	now := m.reachInputs(targets)
+	p := plan{now: now, mark: now, advisories: advisoriesByNode(targets), reach: m.referenceable}
+	p.exposed = slices.Collect(maps.Keys(p.advisories))
+	return b.derive(m, p, true, st)
 }
 
 // Derive rewrites reach, exposure and the advisory fact only where what the walk reads changed.
 // Diffing the walk's inputs rather than listing their writers leaves no writer to forget.
-func (b *Builder) Derive() (Derivation, error) {
-	d := Derivation{Incremental: true}
+func (b *Builder) Derive() (d Derivation, err error) {
+	st := b.Laps
 	mark, ok, err := b.Store.ReadReachMark()
 	if err != nil {
-		return d, err
+		return Derivation{Incremental: true}, err
 	}
 	if !ok || mark.Version != b.markVersion() {
-		return d, ErrNoMark
+		return Derivation{Incremental: true}, ErrNoMark
 	}
+	// A repository analyzed since the mark holds its files from the cycle that read them.
+	if _, err := b.Store.DeriveContainment(); err != nil {
+		return Derivation{Incremental: true}, err
+	}
+	st.Lap("containment")
 	m, err := b.walkable()
 	if err != nil {
-		return d, err
+		return Derivation{Incremental: true}, err
 	}
+	st.Lap("load")
 	targets, err := b.affectedNodes()
 	if err != nil {
-		return d, err
+		return Derivation{Incremental: true}, err
 	}
-	c := change{was: mark.Inputs, now: m.reachInputs(targets), advisories: advisoriesByNode(targets)}
-	c.changed = changedInputs(c.was, c.now)
-	d.Changed = len(c.changed)
+	st.Lap("advisories")
+	p := plan{now: m.reachInputs(targets), advisories: advisoriesByNode(targets)}
+	p.mark = changedInputs(mark.Inputs, p.now)
 	var moved []int64
-	for node := range c.changed {
-		if c.was[node].Walk != c.now[node].Walk {
+	for node := range p.mark {
+		if mark.Inputs[node].Walk != p.now[node].Walk {
 			moved = append(moved, node)
 		}
 	}
-	c.through = m.walksThrough(moved)
+	// Reach whose walk may stand at a change; exposure there too where an advisory covers the node,
+	// and wherever the advisories covering a node changed.
+	exposed := map[int64]bool{}
+	for node := range m.walksThrough(moved) {
+		if mark.Inputs[node].Advisories != "" || p.now[node].Advisories != "" {
+			exposed[node] = true
+		}
+		if mark.Inputs[node].Walk != "" || p.now[node].Walk != "" {
+			p.reach = append(p.reach, node)
+		}
+	}
+	for node := range p.mark {
+		if mark.Inputs[node].Advisories != p.now[node].Advisories {
+			exposed[node] = true
+		}
+	}
+	p.exposed = slices.Collect(maps.Keys(exposed))
+	st.Lap("inputs")
+	d, err = b.derive(m, p, false, st)
+	d.Incremental, d.Changed = true, len(p.mark)
+	return d, err
+}
+
+// plan is what one derivation rewrites from what the walk reads now: reach at each node of reach, and
+// exposure at each node of exposed to each advisory covering it. mark is the inputs it records.
+type plan struct {
+	now, mark      map[int64]store.ReachInput
+	reach, exposed []int64
+	advisories     map[int64][]string
+}
+
+// derive walks p, then writes it in one transaction with the edge facts and the mark: whole replaces
+// every stored row, where otherwise only what p names is read and rewritten. Walking first holds the
+// store's one connection only for the writes.
+func (b *Builder) derive(m *model, p plan, whole bool, st *telemetry.Laps) (Derivation, error) {
+	var d Derivation
+	reach := make(map[int64]*store.ReachWrite, len(p.reach))
+	for _, node := range p.reach {
+		reach[node] = nil
+		// Nothing references a node with no walk input, so its walk would find nobody.
+		if p.now[node].Walk != "" {
+			r := storedReach(m.reachOf(node, b.MaxDepth))
+			reach[node] = &r
+			d.Walked++
+		}
+	}
+	exposure := make(map[int64]map[string][]store.ExposureRoute, len(p.exposed))
+	for _, node := range p.exposed {
+		exposure[node] = nil
+		if p.now[node].Walk == "" || len(p.advisories[node]) == 0 {
+			continue
+		}
+		routes := storedExposure(m.exposureOf(node, b.MaxDepth))
+		d.Walked++
+		exposure[node] = make(map[string][]store.ExposureRoute, len(p.advisories[node]))
+		for _, ghsa := range p.advisories[node] {
+			exposure[node][ghsa] = routes
+		}
+	}
+	st.Lap("walk")
 
 	tx, err := b.Store.BeginDerivation()
 	if err != nil {
 		return d, err
 	}
 	defer func() { _ = tx.Rollback() }()
-
-	reach, err := b.deriveReach(tx, m, c)
+	n, err := tx.ReplaceReach(reach, whole)
 	if err != nil {
 		return d, err
 	}
-	exposure, err := b.deriveExposure(tx, m, c)
-	if err != nil {
+	d.Rows += n
+	st.Lap("reach")
+	if n, err = tx.ReplaceExposure(exposure, whole); err != nil {
 		return d, err
 	}
-	d = d.plus(reach).plus(exposure)
-	// Every edge: one ingested at a commit nothing walks still gets the fact the rebuild gives it.
-	facts, err := tx.DeriveAdvisoryRoutes()
-	if err != nil {
+	d.Rows += n
+	st.Lap("exposure")
+	// After exposure, because the advisory fact reads the routes it stored. Every edge: one ingested
+	// at a commit nothing walks still gets the fact the rebuild gives it.
+	if n, err = tx.DeriveEdgeFacts(whole); err != nil {
 		return d, err
 	}
-	d.Rows += facts
-	if len(c.changed) > 0 {
-		if err := tx.MarkReach(b.markVersion(), c.changed, false); err != nil {
+	d.Rows += n
+	st.Lap("facts")
+	if whole || len(p.mark) > 0 {
+		if err := tx.MarkReach(b.markVersion(), p.mark, whole); err != nil {
 			return d, err
 		}
 	}
-	return d, tx.Commit()
-}
-
-// change is what Derive found: inputs then and now, those that differ, and whose walks they touch.
-type change struct {
-	was, now, changed map[int64]store.ReachInput
-	through           map[int64]bool
-	advisories        map[int64][]string
-}
-
-// deriveReach rewrites reach whose walk may stand at a change, retracting what nothing references.
-func (b *Builder) deriveReach(tx store.DerivationWriter, m *model, c change) (Derivation, error) {
-	var d Derivation
-	if err := tx.PrepareReach(); err != nil {
-		return d, err
-	}
-	for _, node := range slices.Sorted(maps.Keys(c.through)) {
-		if c.was[node].Walk == "" && c.now[node].Walk == "" {
-			continue
-		}
-		n, err := tx.DeleteReach(node)
-		if err != nil {
-			return d, err
-		}
-		d.Rows += n
-		if c.now[node].Walk == "" {
-			continue
-		}
-		n, err = tx.WriteReach(node, storedReach(m.reachOf(node, b.MaxDepth)))
-		if err != nil {
-			return d, err
-		}
-		d.Walked, d.Rows = d.Walked+1, d.Rows+n
-	}
-	return d, nil
-}
-
-// deriveExposure rewrites exposure whose walk may stand at a change or whose advisories changed.
-func (b *Builder) deriveExposure(tx store.DerivationWriter, m *model, c change) (Derivation, error) {
-	var d Derivation
-	exposed := map[int64]bool{}
-	for node := range c.through {
-		if c.was[node].Advisories != "" || c.now[node].Advisories != "" {
-			exposed[node] = true
-		}
-	}
-	for node := range c.changed {
-		if c.was[node].Advisories != c.now[node].Advisories {
-			exposed[node] = true
-		}
-	}
-	if err := tx.PrepareExposure(); err != nil {
-		return d, err
-	}
-	for _, node := range slices.Sorted(maps.Keys(exposed)) {
-		n, err := tx.DeleteExposure(node)
-		if err != nil {
-			return d, err
-		}
-		d.Rows += n
-		// Nothing references a node with no walk input, so its walk would find nobody.
-		if c.now[node].Walk == "" || len(c.advisories[node]) == 0 {
-			continue
-		}
-		routes := m.exposureOf(node, b.MaxDepth)
-		d.Walked++
-		for _, ghsa := range c.advisories[node] {
-			n, err := tx.WriteExposure(node, ghsa, storedExposure(routes))
-			if err != nil {
-				return d, err
-			}
-			d.Rows += n
-		}
-	}
-	return d, nil
+	err = tx.Commit()
+	st.Lap("mark")
+	return d, err
 }
 
 // reachInputs is what a derivation reads at each node: its walk digest and covering advisories.

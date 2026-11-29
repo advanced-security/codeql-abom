@@ -65,28 +65,9 @@ func (s *Store) AddObservations(runID int64, obs []Observation) (int, error) {
 		return 0, fmt.Errorf("store: observations need the query run that produced them")
 	}
 
-	tx, err := s.db.Begin()
-	if err != nil {
-		return 0, fmt.Errorf("beginning transaction: %w", err)
-	}
-	defer tx.Rollback()
-
-	insert, err := tx.Prepare(`
-		INSERT INTO abom_observation
-			(query_run_id, subject_kind, subject_key, name, value, value_num, file_path, start_line)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT(subject_kind, subject_key, name, value) DO UPDATE SET
-			query_run_id = excluded.query_run_id,
-			value_num = excluded.value_num,
-			file_path = excluded.file_path,
-			start_line = excluded.start_line`)
-	if err != nil {
-		return 0, fmt.Errorf("preparing observation insert: %w", err)
-	}
-	defer insert.Close()
-
-	written := 0
-	for _, o := range obs {
+	type fact struct{ kind, key, name, value string }
+	rows := make([][]any, 0, len(obs))
+	for _, o := range lastByKey(obs, func(o Observation) fact { return fact{o.SubjectKind, o.SubjectKey, o.Name, o.Value} }) {
 		if o.SubjectKey == "" || o.SubjectKind == "" || o.Name == "" {
 			return 0, fmt.Errorf(
 				"store: an observation needs a subject and a name, got kind=%q key=%q name=%q",
@@ -100,16 +81,28 @@ func (s *Store) AddObservations(runID int64, obs []Observation) (int, error) {
 		if o.StartLine > 0 {
 			line = o.StartLine
 		}
-		if _, err := insert.Exec(runID, o.SubjectKind, o.SubjectKey, o.Name,
-			o.Value, num, nullable(o.FilePath), line); err != nil {
-			return written, fmt.Errorf("recording observation %q: %w", o.Name, err)
-		}
-		written++
+		rows = append(rows, []any{runID, o.SubjectKind, o.SubjectKey, o.Name, o.Value, num, nullable(o.FilePath), line})
+	}
+
+	tx, err := s.db.Begin()
+	if err != nil {
+		return 0, fmt.Errorf("beginning transaction: %w", err)
+	}
+	defer tx.Rollback()
+	if err := insertRows(tx, `
+		INSERT INTO abom_observation
+			(query_run_id, subject_kind, subject_key, name, value, value_num, file_path, start_line)`, rows, `
+		ON CONFLICT(subject_kind, subject_key, name, value) DO UPDATE SET
+			query_run_id = excluded.query_run_id,
+			value_num = excluded.value_num,
+			file_path = excluded.file_path,
+			start_line = excluded.start_line`); err != nil {
+		return 0, fmt.Errorf("recording %d observations: %w", len(obs), err)
 	}
 	if err := tx.Commit(); err != nil {
 		return 0, err
 	}
-	return written, nil
+	return len(obs), nil
 }
 
 // observationsOfQuery is named so its plan can be asserted. It filters by subject, which is what

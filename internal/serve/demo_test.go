@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"regexp"
 	"slices"
 	"strings"
@@ -12,24 +11,6 @@ import (
 
 	"github.com/advanced-security/codeql-abom/internal/store"
 )
-
-// servedPatterns reads every route serve.go registers, so a route added later is covered here
-// without anyone remembering to list it.
-func servedPatterns(t *testing.T) []string {
-	t.Helper()
-	src, err := os.ReadFile("serve.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var out []string
-	for _, m := range regexp.MustCompile(`mux\.HandleFunc\("([A-Z]+ /api/[^"]+)"`).FindAllStringSubmatch(string(src), -1) {
-		out = append(out, m[1])
-	}
-	if len(out) < 100 {
-		t.Fatalf("read only %d routes from serve.go; the pattern no longer matches how routes are registered", len(out))
-	}
-	return out
-}
 
 var pathParameter = regexp.MustCompile(`\{[a-z]+(\.\.\.)?\}`)
 
@@ -48,25 +29,22 @@ func demoRefused(rec *httptest.ResponseRecorder) bool {
 // server later is refused there until someone decides it belongs in practice.
 func TestDemoAdmitsOnlyThePracticeControlsItNames(t *testing.T) {
 	srv := demoServer(t)
-	patterns := servedPatterns(t)
-	for control := range demoControls {
-		if !slices.Contains(patterns, control) {
-			t.Errorf("the Demo allowlist names %q, which is not served", control)
-		}
-	}
 	handler := srv.Handler()
-	for _, pattern := range patterns {
-		method, path, _ := strings.Cut(pattern, " ")
-		if method == http.MethodGet {
+	for _, rt := range srv.table() {
+		if !rt.mutation() || !strings.Contains(rt.pattern, "/api/") {
+			if rt.demo == practice {
+				t.Errorf("%s is practiced in a Demo, and changes nothing there", rt.pattern)
+			}
 			continue
 		}
+		method, path, _ := strings.Cut(rt.pattern, " ")
 		r := localRequest(method, pathParameter.ReplaceAllString(path, "1"), strings.NewReader("{}"))
 		r.Header.Set("X-Abom-Control", "1")
 		r.Header.Set("Content-Type", "application/json")
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, r)
-		if want := !demoControls[pattern]; demoRefused(rec) != want {
-			t.Errorf("%s: refused by Demo = %v, want %v (%d %s)", pattern, demoRefused(rec), want,
+		if want := rt.demo != practice; demoRefused(rec) != want {
+			t.Errorf("%s: refused by Demo = %v, want %v (%d %s)", rt.pattern, demoRefused(rec), want,
 				rec.Code, rec.Body.String())
 		}
 	}

@@ -74,6 +74,8 @@ type ReachStaleness struct {
 	At         time.Time
 	NewEdges   int
 	TotalEdges int
+	// RebuildTook is how long the last rebuild took, zero where none recorded it.
+	RebuildTook time.Duration
 	// Pending counts dependencies arrived since reach was last derived either way.
 	Pending int
 	// Generations counts the cycles that changed the graph since the last rebuild.
@@ -97,11 +99,11 @@ func (s *Store) ReachStaleness() (ReachStaleness, error) {
 	}
 
 	var at sql.NullString
-	var mark, rebuilt sql.NullInt64
+	var mark, rebuilt, took sql.NullInt64
 	err := s.db.QueryRow(`
-		SELECT created_at, edge_watermark, generation FROM abom_graph_generation
+		SELECT created_at, edge_watermark, generation, rebuild_ms FROM abom_graph_generation
 		 WHERE reach_rebuilt = 1 AND reach_incremental = 0
-		 ORDER BY generation DESC LIMIT 1`).Scan(&at, &mark, &rebuilt)
+		 ORDER BY generation DESC LIMIT 1`).Scan(&at, &mark, &rebuilt, &took)
 	if err == sql.ErrNoRows {
 		out.NewEdges, out.Pending = out.TotalEdges, out.TotalEdges
 		return out, nil
@@ -115,6 +117,9 @@ func (s *Store) ReachStaleness() (ReachStaleness, error) {
 		return out, fmt.Errorf("parsing rebuild time %q: %w", at.String, err)
 	}
 	out.Never, out.At = false, parsed
+	if took.Valid {
+		out.RebuildTook = time.Duration(took.Int64) * time.Millisecond
+	}
 	if err := s.db.QueryRow(
 		`SELECT COUNT(*) FROM abom_edge_regular WHERE row_id > ?`, mark.Int64).Scan(&out.NewEdges); err != nil {
 		return out, fmt.Errorf("counting edges since the last rebuild: %w", err)
@@ -210,8 +215,7 @@ func (s *Store) recordGraphGeneration(r GraphRebuild, bumpEpoch, measured bool) 
 		query += `, rebuild_ms, rebuilt_nodes, rebuilt_edges, reach_incremental`
 		args = append(args, ms, r.Nodes, r.Edges, r.ReachRebuilt && r.Incremental)
 	}
-	query += `) VALUES (` + placeholders(len(args)) + `)`
-	if _, err := tx.Exec(query, args...); err != nil {
+	if err := insertRows(tx, query+`)`, [][]any{args}, ""); err != nil {
 		return 0, fmt.Errorf("recording graph generation: %w", err)
 	}
 	if err := tx.Commit(); err != nil {

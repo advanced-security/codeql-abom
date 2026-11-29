@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/advanced-security/codeql-abom/internal/ghapp"
+	"github.com/advanced-security/codeql-abom/internal/ghapp/ghapptest"
 	"github.com/advanced-security/codeql-abom/internal/serve"
 	"github.com/advanced-security/codeql-abom/internal/store"
 )
@@ -70,7 +71,7 @@ func issueState(t *testing.T, h http.Handler) string {
 
 // fakeConversion answers POST /app-manifests/{code}/conversions as GitHub does, once per code.
 func fakeConversion(t *testing.T, calls *atomic.Int32) *httptest.Server {
-	key, _ := ghapp.KeysForTest(t)
+	key, _ := ghapptest.Keys(t)
 	m := ghapp.NewManifest("x", "https://example.com", "https://smee.io/x", "http://127.0.0.1/callback")
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost || r.URL.Path != "/app-manifests/"+manifestCode+"/conversions" {
@@ -82,7 +83,7 @@ func fakeConversion(t *testing.T, calls *atomic.Int32) *httptest.Server {
 		w.WriteHeader(http.StatusCreated)
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"id": 4242, "slug": "abom-has-ghas", "client_id": "Iv23liTESTCLIENT", "client_secret": clientSecret,
-			"webhook_secret": webhookSecret, "pem": ghapp.PEMForTest(key),
+			"webhook_secret": webhookSecret, "pem": ghapptest.PEM(key),
 			"html_url":    "https://github.com/apps/abom-has-ghas",
 			"owner":       map[string]string{"login": "has-ghas", "type": "Organization"},
 			"permissions": m.DefaultPermissions, "events": m.DefaultEvents,
@@ -182,8 +183,8 @@ func TestTheConversionStoresTheKeyOwnerOnlyAndTheSecretWhereTheReceiverReadsIt(t
 	if rec.Code != http.StatusOK {
 		t.Fatalf("callback = %d: %s", rec.Code, rec.Body.String())
 	}
-	key, _ := ghapp.KeysForTest(t)
-	pemText := ghapp.PEMForTest(key)
+	key, _ := ghapptest.Keys(t)
+	pemText := ghapptest.PEM(key)
 	for _, secret := range []string{manifestCode, webhookSecret, clientSecret, "PRIVATE KEY"} {
 		if strings.Contains(rec.Body.String(), secret) {
 			t.Errorf("the callback's page shows %q", secret)
@@ -227,7 +228,7 @@ func TestTheConversionStoresTheKeyOwnerOnlyAndTheSecretWhereTheReceiverReadsIt(t
 	if err != nil || string(secret) != webhookSecret {
 		t.Fatalf("WebhookSecret = %q, %v", secret, err)
 	}
-	receiver := (&serve.Server{Store: s, Events: &serve.EventReceiver{Secret: secret}}).Handler()
+	receiver := (&serve.Server{Store: s, Config: serve.Config{Events: &serve.EventReceiver{Secret: secret}}}).Handler()
 	body := []byte(`{"zen":"Keep it logically awesome.","hook_id":1}`)
 	mac := hmac.New(sha256.New, []byte(webhookSecret))
 	mac.Write(body)

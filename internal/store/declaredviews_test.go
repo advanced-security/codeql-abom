@@ -374,7 +374,7 @@ func (s *Store) liveAnswerLoads() int {
 // state rather than once per request.
 func TestDeclarationsAreReadOncePerDatabaseStateAndNeverLag(t *testing.T) {
 	s := declarationsFixture(t, declaredC)
-	state, err := s.connectionState()
+	state, err := s.DatabaseState()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -387,7 +387,7 @@ func TestDeclarationsAreReadOncePerDatabaseStateAndNeverLag(t *testing.T) {
 		t.Errorf("three requests over one database state read LiveCommits %d times, want 1", got)
 	}
 	// Reading must not move the state the walk's graph is keyed on, or each would reload the other.
-	if after, err := s.connectionState(); err != nil || after != state {
+	if after, err := s.DatabaseState(); err != nil || after != state {
 		t.Errorf("reading the declarations moved the database state from %+v to %+v (%v)",
 			state, after, err)
 	}

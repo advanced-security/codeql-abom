@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+
+	"github.com/advanced-security/codeql-abom/internal/ghapp"
 )
 
 // ErrNoAnalysis reports that code scanning holds no analysis for a repository, so it holds no
@@ -80,7 +82,7 @@ func (c *Client) CodeScanningAlerts(ctx context.Context, repository string) ([]A
 			resp.Body.Close()
 			return nil, fmt.Errorf("decoding the alerts of %s: %w", repository, err)
 		}
-		link := resp.Header.Get("Link")
+		link := resp.Header
 		resp.Body.Close()
 
 		for _, p := range page {
@@ -93,7 +95,9 @@ func (c *Client) CodeScanningAlerts(ctx context.Context, repository string) ([]A
 				EndLine: loc.EndLine, EndColumn: loc.EndColumn,
 			})
 		}
-		next = nextLink(link)
+		if next, err = ghapp.Next(link, c.baseURL); err != nil {
+			return nil, err
+		}
 	}
 	return alerts, nil
 }
@@ -114,7 +118,7 @@ func (e *NoAnalysisError) Is(target error) bool { return target == ErrNoAnalysis
 // noAnalysis names a 404 from code scanning for what it is: both of GitHub's reasons for one hold
 // nothing to compare with.
 func noAnalysis(repository string, err error) error {
-	var status *StatusError
+	var status *ghapp.StatusError
 	if !errors.As(err, &status) || status.Code != 404 {
 		return err
 	}

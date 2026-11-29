@@ -3,9 +3,10 @@ package authz
 import (
 	"cmp"
 	"context"
-	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -13,11 +14,11 @@ import (
 )
 
 // Operation is one entry in the guard registry: a thing that needs a permission, who may be given
-// it, and what the decision reads to give it.
+// it, and what it lets someone do, in the words the interface shows.
 type Operation struct {
-	Name     string
-	Role     string
-	Evidence string
+	Name  string
+	Role  string
+	Words string
 }
 
 // The operations the registry knows.
@@ -53,77 +54,65 @@ func Rank(role string) int {
 	return slices.Index([]string{RoleViewer, RoleAnalyst, RoleOperator, RoleAdmin}, role) + 1
 }
 
-// Permits reports whether role is enough to perform op.
+// Highest is the highest-ranked of roles, and empty when none is a role.
+func Highest(roles ...string) string {
+	best := ""
+	for _, r := range roles {
+		if Rank(r) > Rank(best) {
+			best = r
+		}
+	}
+	return best
+}
+
+// Permits reports whether role is enough to perform op. One needing a role no ranking knows, as one
+// nobody registered does, is permitted to nobody.
 func (op Operation) Permits(role string) bool {
-	return Rank(role) > 0 && Rank(role) >= Rank(op.Role)
+	return Rank(op.Role) > 0 && Rank(role) >= Rank(op.Role)
 }
 
-var (
-	registryMu sync.RWMutex
-	registry   = map[string]Operation{}
-)
-
-func init() {
-	for _, op := range []Operation{
-		{OpDeclareScope, RoleOperator, "the role GitHub reports for each account newly claimed, and the account's kind"},
-		{OpDiscoveryControl, RoleOperator, "the control asked for and what it starts, stops, requeues or reads"},
-		{OpVerifyIdentity, RoleOperator, "the identity ABOM reads GitHub as, read again"},
-		{OpLockVerify, RoleOperator, "the lock verified and the network it asks"},
-		{OpEnableScanning, RoleOperator, "the repositories default setup is previewed, approved or enabled on"},
-		{OpConfigure, RoleAdmin, "the pools and tier suites changed"},
-		{OpPolicy, RoleOperator, "the policy adopted, simulated or waived"},
-		{OpQueryLifecycle, RoleOperator, "the query version staged or deployed"},
-		{OpQueryTest, RoleAnalyst, "the query version tested or printed"},
-		{OpQueryRequest, RoleAnalyst, "the request written"},
-		{OpAuthoring, RoleAnalyst, "the authoring session or tool, and the Copilot spend it can make"},
-		{OpRequestedRun, RoleAnalyst, "the run, its scope and its queries"},
-		{OpSavedView, RoleViewer, "the view saved or removed"},
-		{OpPrune, RoleOperator, "what the prune removes or compacts"},
-		{OpSubmitSnapshot, RoleOperator, "the dependency snapshot submitted or renewed"},
-		{OpExportQuery, RoleOperator, "the query version, its bundle digest and the one repository it goes to"},
-	} {
-		Register(op)
-	}
-}
-
-// Register adds an operation to the registry. Registering a name twice is a programming error.
-func Register(op Operation) {
-	registryMu.Lock()
-	defer registryMu.Unlock()
-	if _, dup := registry[op.Name]; dup {
-		panic("authz: " + op.Name + " is registered twice")
-	}
-	if Rank(op.Role) == 0 {
-		panic("authz: " + op.Name + " needs the role " + op.Role + ", which no ranking knows")
-	}
-	registry[op.Name] = op
+// registry is every operation a decision can be made about, by name.
+var registry = map[string]Operation{
+	OpDeclareScope:     {Role: RoleOperator, Words: "Declare the accounts ABOM covers"},
+	OpDiscoveryControl: {Role: RoleOperator, Words: "Start, pause and steer discovery"},
+	OpVerifyIdentity:   {Role: RoleOperator, Words: "Check who you are on GitHub"},
+	OpLockVerify:       {Role: RoleOperator, Words: "Verify a repository's lock file"},
+	OpEnableScanning:   {Role: RoleOperator, Words: "Turn on code scanning"},
+	OpConfigure:        {Role: RoleAdmin, Words: "Change how ABOM is configured"},
+	OpPolicy:           {Role: RoleOperator, Words: "Write policies and waivers"},
+	OpQueryLifecycle:   {Role: RoleOperator, Words: "Advance a query through its stages"},
+	OpQueryTest:        {Role: RoleAnalyst, Words: "Run a query's tests"},
+	OpQueryRequest:     {Role: RoleAnalyst, Words: "File and edit query requests"},
+	OpAuthoring:        {Role: RoleAnalyst, Words: "Run query authoring sessions"},
+	OpRequestedRun:     {Role: RoleAnalyst, Words: "Run queries over chosen repositories"},
+	OpSavedView:        {Role: RoleViewer, Words: "Save named views"},
+	OpPrune:            {Role: RoleOperator, Words: "Remove what the declared scope no longer reaches"},
+	OpSubmitSnapshot:   {Role: RoleOperator, Words: "Submit dependency snapshots"},
+	OpExportQuery:      {Role: RoleOperator, Words: "Export a query as a pull request"},
 }
 
 // Operations lists the registry, by name.
 func Operations() []Operation {
-	registryMu.RLock()
-	defer registryMu.RUnlock()
 	out := make([]Operation, 0, len(registry))
-	for _, op := range registry {
+	for _, name := range slices.Sorted(maps.Keys(registry)) {
+		op, _ := Lookup(name)
 		out = append(out, op)
 	}
-	slices.SortFunc(out, func(a, b Operation) int { return strings.Compare(a.Name, b.Name) })
 	return out
 }
 
-// Lookup reads one operation from the registry.
+// Lookup reads one operation from the registry. One it does not hold permits nobody.
 func Lookup(name string) (Operation, bool) {
-	registryMu.RLock()
-	defer registryMu.RUnlock()
 	op, ok := registry[name]
+	op.Name = name
 	return op, ok
 }
 
-// The kinds of principal a decision is made for.
+// The kinds of principal a decision is made for: whoever reaches ABOM without signing in, or a person
+// signed in through a provider.
 const (
-	PrincipalOperator = "operator"
-	// PrincipalUser is a person signed in through the identity provider.
-	PrincipalUser = "user"
+	principalOperator = "operator"
+	principalUser     = "user"
 )
 
 // Principal is who asked. ID never changes for one person; Name is what they were called when they
@@ -163,7 +152,7 @@ func RequesterOf(ctx context.Context) (Requester, bool) {
 
 // SignedIn is a person signed in, by the identifier their provider keeps for them and the name it
 // gave when they signed in.
-func SignedIn(id, name string) Principal { return Principal{Kind: PrincipalUser, ID: id, Name: name} }
+func SignedIn(id, name string) Principal { return Principal{Kind: principalUser, ID: id, Name: name} }
 
 // Local is whoever reaches this process without signing in: the interface on loopback, or, with
 // channel, another way in such as the command line.
@@ -172,12 +161,12 @@ func Local(channel string) Principal {
 	if channel != "" {
 		id += " (" + channel + ")"
 	}
-	return Principal{Kind: PrincipalOperator, ID: id}
+	return Principal{Kind: principalOperator, ID: id}
 }
 
 // Remote is whoever reaches this process without signing in through a host it allows.
 func Remote(host string) Principal {
-	return Principal{Kind: PrincipalOperator, ID: "operator via " + host}
+	return Principal{Kind: principalOperator, ID: "operator via " + host}
 }
 
 func RouteSubject(pattern string) string         { return "abom/route:" + pattern }
@@ -185,6 +174,16 @@ func ExportSubject(query, version string) string { return "abom/export:" + query
 func CommandSubject(name string) string          { return "abom/command:" + name }
 func ScopeSubject(declarationDigest string) string {
 	return "abom/owned-scope@sha256:" + declarationDigest
+}
+
+// RouteEvidence is what a route decision is decided over: the request as the boundary admitted it.
+type RouteEvidence struct {
+	Route string `json:"route"`
+	Path  string `json:"path"`
+	Query string `json:"query,omitempty"`
+	Host  string `json:"host"`
+	// Body is the SHA-256 of exactly what was sent, so the log binds the request, not its route.
+	Body string `json:"body"`
 }
 
 // Verdicts.
@@ -216,12 +215,11 @@ type decisionPredicate struct {
 }
 
 // Decision is a signed verdict. Its fields are this package's alone: one comes only from the
-// decision point or from verifying an envelope, so a guarded write that takes a Decision cannot be
+// decision point or from verifying a logged entry, so a guarded write that takes a Decision cannot be
 // handed one nobody decided. The zero value is never valid.
 type Decision struct {
-	envelope Envelope
-	digest   string
-	p        decisionPredicate
+	digest string
+	p      decisionPredicate
 }
 
 func (d Decision) Valid() bool               { return d.digest != "" }
@@ -233,37 +231,60 @@ func (d Decision) Reason() string            { return d.p.Reason }
 func (d Decision) Digest() string            { return d.digest }
 func (d Decision) Evidence() json.RawMessage { return d.p.Evidence }
 
-// Decision verifies an envelope presented now as a decision, trusted at the time given.
-func (b Bundle) Decision(e Envelope, at time.Time) (Decision, error) {
-	st, err := b.Open(e, at)
-	if err != nil {
-		return Decision{}, err
+// Allows says why d does not allow op, or nil when it does; check, when given, says why what d was
+// decided about is not what the caller is about to act on.
+func (d Decision) Allows(op string, check func(Decision) error) error {
+	switch {
+	case !d.Valid():
+		return errors.New("nothing was decided")
+	case d.p.Operation != op:
+		return fmt.Errorf("it decided %s, not %s", d.p.Operation, op)
+	case d.p.Verdict != VerdictAllow:
+		return fmt.Errorf("it refused: %s", d.p.Reason)
+	case check != nil:
+		return check(d)
 	}
-	return decisionOf(e, st)
+	return nil
+}
+
+// OnRoute reports whether d was decided over pattern for the request whose path fills pattern's
+// wildcards with values, in order.
+func (d Decision) OnRoute(pattern string, values ...string) bool {
+	var asked RouteEvidence
+	if d.p.Subject != RouteSubject(pattern) || json.Unmarshal(d.p.Evidence, &asked) != nil || asked.Route != pattern {
+		return false
+	}
+	_, path, _ := strings.Cut(pattern, " ")
+	segments := strings.Split(path, "/")
+	for i, s := range segments {
+		if strings.HasPrefix(s, "{") && len(values) > 0 {
+			segments[i], values = values[0], values[1:]
+		}
+	}
+	return asked.Path == strings.Join(segments, "/")
 }
 
 // DecisionOf verifies a log entry as the decision it holds, by its place in the log rather than the
-// time its row records, which whatever wrote the row chose. One a retired key signed is honored only
-// once the chain from it, read from log, reaches a checkpoint by a key still deciding; pins remembers
-// the entries that has been shown for, and may be nil.
+// time its row records. One a retired key signed is honored only once the chain from it, read from
+// log, reaches a checkpoint by a key still deciding; pins remembers what that has been shown for.
 func (b Bundle) DecisionOf(e Entry, log LogReader, pins *Pins) (Decision, error) {
-	var env Envelope
-	if err := json.Unmarshal(e.Envelope, &env); err != nil {
-		return Decision{}, fmt.Errorf("authz: entry %d holds no envelope: %w", e.Seq, err)
-	}
-	if digest, err := env.Digest(); err != nil || digest != e.Digest {
-		return Decision{}, fmt.Errorf("authz: entry %d holds an envelope that is not the assertion it names", e.Seq)
-	}
-	st, by, err := b.openLogged(env, e.Seq)
+	st, by, err := b.verifyAt(e)
 	if err != nil {
-		return Decision{}, err
+		return Decision{}, fmt.Errorf("authz: entry %d: %w", e.Seq, err)
 	}
 	if b.retired(by) {
 		if err := pins.vouch(b, e, log); err != nil {
 			return Decision{}, err
 		}
 	}
-	return decisionOf(env, st)
+	if st.PredicateType != PredicateDecision {
+		return Decision{}, fmt.Errorf("authz: %s is not a decision", st.PredicateType)
+	}
+	var p decisionPredicate
+	if err := json.Unmarshal(st.Predicate, &p); err != nil {
+		return Decision{}, fmt.Errorf("authz: reading a decision: %w", err)
+	}
+	return Decision{digest: e.Digest, p: p}, nil
 }
 
 // Claim is what a logged decision says it decided, read without verifying it.
@@ -279,50 +300,28 @@ func ClaimOf(envelope []byte) (Claim, error) {
 	if err := json.Unmarshal(envelope, &env); err != nil {
 		return Claim{}, fmt.Errorf("authz: not an envelope: %w", err)
 	}
-	payload, err := base64.StdEncoding.DecodeString(env.Payload)
+	st, err := env.Unverified()
 	if err != nil {
-		return Claim{}, fmt.Errorf("authz: the payload is not base64: %w", err)
+		return Claim{}, err
 	}
-	var st Statement
-	if err := json.Unmarshal(payload, &st); err != nil {
-		return Claim{}, fmt.Errorf("authz: the payload is not a statement: %w", err)
-	}
-	if st.PredicateType != PredicateDecision {
-		return Claim{}, fmt.Errorf("authz: %s is not a decision", st.PredicateType)
-	}
-	var p decisionPredicate
-	if err := json.Unmarshal(st.Predicate, &p); err != nil {
-		return Claim{}, fmt.Errorf("authz: reading a decision: %w", err)
+	p, err := Predicate[decisionPredicate](st, PredicateDecision)
+	if err != nil {
+		return Claim{}, err
 	}
 	return Claim{Operation: p.Operation, Verdict: p.Verdict}, nil
 }
 
-func decisionOf(e Envelope, st Statement) (Decision, error) {
-	if st.PredicateType != PredicateDecision {
-		return Decision{}, fmt.Errorf("authz: %s is not a decision", st.PredicateType)
-	}
-	var p decisionPredicate
-	if err := json.Unmarshal(st.Predicate, &p); err != nil {
-		return Decision{}, fmt.Errorf("authz: reading a decision: %w", err)
-	}
-	digest, err := e.Digest()
-	if err != nil {
-		return Decision{}, err
-	}
-	return Decision{envelope: e, digest: digest, p: p}, nil
-}
-
-// DefaultCheckpointEvery is how many assertions a checkpoint covers.
-const DefaultCheckpointEvery = 100
+// checkpointEvery is how many assertions a checkpoint covers.
+const checkpointEvery = 100
 
 // Point is the decision point: it signs what was decided and appends it to the log.
 type Point struct {
 	Signer Signer
-	// Ledger receives every assertion. Nil signs without logging, which only a test does.
 	Ledger Ledger
-	Now    func() time.Time
-	// CheckpointEvery is how many assertions lie between two checkpoints; zero is the default.
-	CheckpointEvery int
+	// Keys is the directory whose trust bundle names Signer. Once that bundle retires Signer, as a
+	// rotation by another process does, Point signs nothing more; empty checks nothing.
+	Keys string
+	Now  func() time.Time
 }
 
 func (p *Point) now() time.Time {
@@ -353,13 +352,13 @@ func (p *Point) Decide(ctx context.Context, r Request) (Decision, error) {
 	if err != nil {
 		return Decision{}, err
 	}
-	env, digest, err := p.assert(ctx, Statement{
+	_, digest, err := p.assert(ctx, Statement{
 		Subject:       []Subject{{Name: r.Subject, Digest: map[string]string{"sha256": pred.EvidenceDigest}}},
 		PredicateType: PredicateDecision, Predicate: body}, now)
 	if err != nil {
 		return Decision{}, err
 	}
-	return Decision{envelope: env, digest: digest, p: pred}, nil
+	return Decision{digest: digest, p: pred}, nil
 }
 
 type checkpointPredicate struct {
@@ -370,34 +369,51 @@ type checkpointPredicate struct {
 
 // assert signs a statement and logs it, checkpointing the head when the cadence says so.
 func (p *Point) assert(ctx context.Context, st Statement, now time.Time) (Envelope, string, error) {
-	env, err := Seal(ctx, p.Signer, st)
+	env, err := SealBy(ctx, st, p.Signer)
 	if err != nil {
 		return Envelope{}, "", err
 	}
 	digest, err := env.Digest()
-	if err != nil || p.Ledger == nil {
-		return env, digest, err
+	if err != nil {
+		return Envelope{}, "", err
 	}
 	body, err := json.Marshal(env)
 	if err != nil {
+		return Envelope{}, "", err
+	}
+	// Checked last before appending: an entry a retired key signs past the head it retired at fails
+	// the log for good.
+	if err := p.deciding(); err != nil {
 		return Envelope{}, "", err
 	}
 	entry, err := p.Ledger.AppendAssertion(st.PredicateType, digest, body, now)
 	if err != nil {
 		return Envelope{}, "", fmt.Errorf("authz: logging an assertion: %w", err)
 	}
-	every := int64(p.CheckpointEvery)
-	if every <= 0 {
-		every = DefaultCheckpointEvery
-	}
 	// By sequence rather than a counter, so the cadence survives a restart; every+1 because each
 	// checkpoint takes a sequence number of its own.
-	if st.PredicateType != PredicateCheckpoint && entry.Seq%(every+1) == every {
+	if st.PredicateType != PredicateCheckpoint && entry.Seq%(checkpointEvery+1) == checkpointEvery {
 		if err := p.checkpoint(ctx, entry, now); err != nil {
 			return Envelope{}, "", err
 		}
 	}
 	return env, digest, nil
+}
+
+// deciding refuses to sign once the bundle in Keys no longer has Signer deciding.
+func (p *Point) deciding() error {
+	if p.Keys == "" {
+		return nil
+	}
+	b, err := ReadBundle(p.Keys)
+	if err != nil {
+		return fmt.Errorf("authz: reading whether %s still decides: %w", p.Signer.KeyID(), err)
+	}
+	if b.retired(p.Signer.KeyID()) {
+		return fmt.Errorf("authz: %s no longer decides: %s retired it, so nothing more is signed with it",
+			p.Signer.KeyID(), BundleFile)
+	}
+	return nil
 }
 
 // Sign signs any statement with the decision key and logs it, as a grant is.
@@ -407,9 +423,6 @@ func (p *Point) Sign(ctx context.Context, st Statement) (Envelope, string, error
 
 // Checkpoint signs the log's head now, as a server does when it stops.
 func (p *Point) Checkpoint(ctx context.Context) error {
-	if p.Ledger == nil {
-		return nil
-	}
 	head, ok, err := p.Ledger.Head()
 	if err != nil || !ok || head.PredicateType == PredicateCheckpoint {
 		return err
@@ -426,4 +439,44 @@ func (p *Point) checkpoint(ctx context.Context, head Entry, now time.Time) error
 		Subject:       []Subject{{Name: "abom_authz_log", Digest: map[string]string{"sha256": head.Chain}}},
 		PredicateType: PredicateCheckpoint, Predicate: body}, now)
 	return err
+}
+
+// Limiter bounds the decisions each principal may have signed: a burst, then one per Every. The log
+// is append-only and signing may spend a quota, so nobody asking repeatedly may grow either for good.
+type Limiter struct {
+	Every time.Duration
+	Burst int
+	Now   func() time.Time
+
+	mu sync.Mutex
+	// next is when each principal's allowance is next whole; one whole is forgotten.
+	next map[Principal]time.Time
+}
+
+// Allow reports whether p may have one more decision signed now, and counts it if so.
+func (l *Limiter) Allow(p Principal) bool {
+	now := time.Now()
+	if l.Now != nil {
+		now = l.Now()
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.next == nil {
+		l.next = map[Principal]time.Time{}
+	}
+	who := Principal{Kind: p.Kind, ID: p.ID}
+	whole := l.next[who]
+	if whole.Before(now) {
+		whole = now
+	}
+	if whole.Sub(now) > time.Duration(l.Burst-1)*l.Every {
+		return false
+	}
+	l.next[who] = whole.Add(l.Every)
+	for q, t := range l.next {
+		if !t.After(now) {
+			delete(l.next, q)
+		}
+	}
+	return true
 }

@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/advanced-security/codeql-abom/internal/ghapp"
 )
 
 // recorder serves canned pages and records what was asked.
@@ -152,7 +154,7 @@ func TestFetchDeduplicatesAcrossBatches(t *testing.T) {
 func TestFetchSendsTokenWhenSet(t *testing.T) {
 	rec := &recorder{pages: map[string]string{"": "[]"}}
 	c := newServer(t, rec)
-	c.Token = "secret-value"
+	c.Tokens = ghapp.Static("secret-value")
 
 	if _, err := c.Fetch(context.Background(), []string{"a/one"}); err != nil {
 		t.Fatalf("Fetch: %v", err)
@@ -229,5 +231,24 @@ func TestBatchHandlesExactMultiples(t *testing.T) {
 func TestBatchOfNothing(t *testing.T) {
 	if got := Batch(nil, 10); len(got) != 0 {
 		t.Errorf("Batch(nil) = %v, want none", got)
+	}
+}
+
+// A next page is asked for with the installation's token, so a link to anywhere but the API is
+// refused rather than followed.
+func TestANextAdvisoryPageOnAnotherHostIsRefused(t *testing.T) {
+	elsewhere := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("the next page was asked of another host with %q", r.Header.Get("Authorization"))
+	}))
+	defer elsewhere.Close()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Link", fmt.Sprintf(`<%s/advisories?after=x>; rel="next"`, elsewhere.URL))
+		fmt.Fprint(w, "[]")
+	}))
+	defer srv.Close()
+
+	c := &Client{BaseURL: srv.URL, HTTP: srv.Client(), Tokens: ghapp.Static("ghs_secret")}
+	if _, err := c.Fetch(context.Background(), []string{"actions/checkout"}); err == nil {
+		t.Error("a next page on another host was followed, or taken as the last page")
 	}
 }

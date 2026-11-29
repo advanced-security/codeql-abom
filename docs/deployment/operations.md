@@ -46,8 +46,8 @@ not that identity, query resolution or analysis succeeded. In the interface, che
 identity evidence, discovery problems, failed or unavailable repositories and coverage alongside
 finding counts. An empty new database is not a security assessment.
 
-The local `--diagnostics` flag enables additional performance endpoints; it is not required for
-installation. Do not publish them or run expensive measurements against an active crawl.
+The local `--diagnostics` flag serves `/debug/pprof/`; it is not required for installation. Do not
+publish it or run expensive measurements against an active crawl.
 
 ## Source-policy refusals and retry
 
@@ -96,8 +96,8 @@ An update can change what a script that drives the API sees. Three such changes 
 
 - A refusal is an `application/problem+json` document, its reason in `detail` and its kind in
   `code`, where it was `{"error": …}`.
-- With sign-in on, the person signed in is recorded as who acted, and a `by`, `requestedBy` or
-  `grantedBy` the request carries is ignored.
+- The person signed in, or without sign-in the GitHub identity the server verified, is recorded as
+  who acted, and a `by`, `requestedBy` or `grantedBy` the request carries is ignored.
 - Without `--auth`, `serve` refuses an `--addr` that is not loopback, and `--allow-remote-control`.
 
 `make clean` removes `bin/` and `dist/`; it does not remove `.abom/`. To retire an installation,

@@ -95,7 +95,7 @@ func CheckAuthoringAST(a AuthoringAST) error {
 	return nil
 }
 
-func recordAuthoringAST(w authoringWriter, a AuthoringAST) (int64, error) {
+func recordAuthoringAST(w execer, a AuthoringAST) (int64, error) {
 	if err := CheckAuthoringAST(a); err != nil {
 		return 0, err
 	}

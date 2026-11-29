@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/advanced-security/codeql-abom/internal/customql"
 	"github.com/advanced-security/codeql-abom/internal/ingest"
@@ -529,6 +530,9 @@ func (e *Expander) ingestFindings(p work.Prepared, at revision, planned tierPlan
 	}
 	runID, err := e.Store.RecordQueryRun(run)
 	if err != nil {
+		return err
+	}
+	if err := e.Store.RecordKeptObjects(runID, p.Kept, time.Now()); err != nil {
 		return err
 	}
 	// Code scanning's rules record their own CodeQL, so its document is not held to the ledger's.

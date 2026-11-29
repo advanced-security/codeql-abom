@@ -356,6 +356,18 @@ public sealed class ActionDrilldownTests : AbomTestContext
             StringComparison.OrdinalIgnoreCase);
     }
 
+    // An advisory's address is GitHub's, followed only over http(s).
+    [Fact]
+    public void AnAdvisoryLinkIsNeverAScript()
+    {
+        var page = Inventory(versions: Versions.Replace("https://github.com/advisories/GHSA-checkout", "javascript:alert(1)"));
+        Row(page, Checkout).Click();
+        page.WaitForAssertion(() => Assert.NotEmpty(page.FindAll("[data-abom-version-advisory]")));
+
+        Assert.All(page.FindAll("[data-abom-version-advisory] [href]"),
+            a => Assert.DoesNotContain("javascript:", a.GetAttribute("href")));
+    }
+
     private IRenderedComponent<Pages.NodePage> Node(string query = "", string change = "", string? uses = null,
         string versions = Versions)
     {

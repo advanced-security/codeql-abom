@@ -5,7 +5,6 @@ import (
 	"go/parser"
 	"go/token"
 	"maps"
-	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -113,42 +112,51 @@ func stringLiterals(n ast.Node) []string {
 	return out
 }
 
-// processorRoutes maps each event in events.Processor.handle's switch to the method it returns through, or "".
+// processorRoutes maps each event in events.handlers to the Processor method it names, or "".
 func processorRoutes(t *testing.T) map[string]string {
 	t.Helper()
-	handle, ok := declaration(t, "events.Processor.handle").(*ast.FuncDecl)
+	spec, ok := declaration(t, "events.handlers").(*ast.ValueSpec)
+	if !ok || len(spec.Values) != 1 {
+		t.Fatal("events.handlers is gone; the event table cannot be traced")
+	}
+	table, ok := spec.Values[0].(*ast.CompositeLit)
 	if !ok {
-		t.Fatal("events.Processor.handle is gone; the event table cannot be traced")
+		t.Fatal("events.handlers is not a table; the event table cannot be traced")
 	}
 	routes := map[string]string{}
-	ast.Inspect(handle.Body, func(n ast.Node) bool {
-		clause, ok := n.(*ast.CaseClause)
+	for _, elt := range table.Elts {
+		kv, ok := elt.(*ast.KeyValueExpr)
 		if !ok {
-			return true
+			continue
 		}
-		handler := ""
-		for _, stmt := range clause.Body {
-			ret, ok := stmt.(*ast.ReturnStmt)
-			if !ok || len(ret.Results) == 0 {
-				continue
-			}
-			if call, ok := ret.Results[0].(*ast.CallExpr); ok {
-				if sel, ok := call.Fun.(*ast.SelectorExpr); ok {
-					if id, ok := sel.X.(*ast.Ident); ok && id.Name == "p" {
-						handler = "events.Processor." + sel.Sel.Name
-					}
-				}
-			}
+		lit, ok := kv.Key.(*ast.BasicLit)
+		if !ok {
+			continue
 		}
-		for _, e := range clause.List {
-			if lit, ok := e.(*ast.BasicLit); ok {
-				event, _ := strconv.Unquote(lit.Value)
-				routes[event] = handler
-			}
-		}
-		return false
-	})
+		event, _ := strconv.Unquote(lit.Value)
+		routes[event] = processorMethod(kv.Value)
+	}
 	return routes
+}
+
+// processorMethod names the Processor method expr is, as `(*Processor).name`, or nothing.
+func processorMethod(expr ast.Expr) string {
+	sel, ok := expr.(*ast.SelectorExpr)
+	if !ok {
+		return ""
+	}
+	paren, ok := sel.X.(*ast.ParenExpr)
+	if !ok {
+		return ""
+	}
+	star, ok := paren.X.(*ast.StarExpr)
+	if !ok {
+		return ""
+	}
+	if id, ok := star.X.(*ast.Ident); !ok || id.Name != "Processor" {
+		return ""
+	}
+	return "events.Processor." + sel.Sel.Name
 }
 
 // documentedWithoutPermission are the events GitHub's webhook documentation names no repository or
@@ -214,8 +222,8 @@ func checkGrantsAreTraced(t *testing.T, grants []Grant, events []Subscription) m
 // The publisher is traced as the reader is: each permission it asks for names the call that needs
 // it, and its tokens carry exactly those.
 func TestEveryPermissionThePublisherRequestsIsTracedToANamedCall(t *testing.T) {
-	checkGrantsAreTraced(t, PublisherGrants, nil)
-	if want := permissionSetOf(PublisherGrants); !maps.Equal(PublisherPermissions, want) {
+	checkGrantsAreTraced(t, publisherGrants, nil)
+	if want := permissionSetOf(publisherGrants); !maps.Equal(PublisherPermissions, want) {
 		t.Errorf("publisher tokens carry %v; want the traced grants %v", PublisherPermissions, want)
 	}
 }
@@ -280,57 +288,43 @@ func covers(use, path string) bool {
 	return strings.Contains(path, use)
 }
 
-// A REST path added to the reader without a permission fails here, not as a 403 on the first installation.
-func TestEveryPathTheReaderBuildsIsCoveredByARequestedPermission(t *testing.T) {
-	var uses []Use
-	for _, g := range Permissions {
-		for _, u := range g.Uses {
-			if strings.HasPrefix(u.Caller, "catalog.") {
-				uses = append(uses, u)
+// A REST path added to either App without a permission fails here, not as a 403 on the first
+// installation: every path the reader or the publisher builds is covered by a call its App requests for.
+func TestEveryPathAnAppBuildsIsCoveredByAPermissionItRequests(t *testing.T) {
+	for _, app := range []struct {
+		name, pkg string
+		grants    []Grant
+		isPath    func(string) bool
+	}{
+		{"reader", "catalog", Permissions, func(lit string) bool {
+			return strings.Contains(lit, "/repos/") || strings.Contains(lit, "/orgs/") || strings.Contains(lit, "/users/")
+		}},
+		// A lone "/" joins the owner to the repository; it names no request.
+		{"publisher", "publish", publisherGrants, func(lit string) bool { return strings.HasPrefix(lit, "/") && lit != "/" }},
+	} {
+		var uses []Use
+		for _, g := range app.grants {
+			for _, u := range g.Uses {
+				if strings.HasPrefix(u.Caller, app.pkg+".") {
+					uses = append(uses, u)
+				}
 			}
 		}
-	}
-	checked := 0
-	for _, f := range parsePackage(t, "catalog") {
-		for _, lit := range stringLiterals(f) {
-			if !strings.Contains(lit, "/repos/") && !strings.Contains(lit, "/orgs/") && !strings.Contains(lit, "/users/") {
-				continue
-			}
-			checked++
-			if !slices.ContainsFunc(uses, func(u Use) bool { return covers(u.Literal, lit) }) {
-				t.Errorf("the reader builds %q, and no requested permission covers it", lit)
-			}
-		}
-	}
-	if checked == 0 {
-		t.Fatal("found no REST paths in the catalog; the scan is looking in the wrong place")
-	}
-	if _, err := os.Stat(sourceOf["catalog"]); err != nil {
-		t.Fatal(err)
-	}
-}
-
-// A REST path added to the publisher without a grant fails here, as one added to the reader does.
-func TestEveryPathThePublisherBuildsIsCoveredByItsGrants(t *testing.T) {
-	var uses []Use
-	for _, g := range PublisherGrants {
-		uses = append(uses, g.Uses...)
-	}
-	checked := 0
-	for _, f := range parsePackage(t, "publish") {
-		for _, lit := range stringLiterals(f) {
-			// A lone "/" joins the owner to the repository; it names no request.
-			if !strings.HasPrefix(lit, "/") || lit == "/" {
-				continue
-			}
-			checked++
-			if !slices.ContainsFunc(uses, func(u Use) bool { return covers(u.Literal, lit) }) {
-				t.Errorf("the publisher builds %q, and none of its grants covers it", lit)
+		checked := 0
+		for _, f := range parsePackage(t, app.pkg) {
+			for _, lit := range stringLiterals(f) {
+				if !app.isPath(lit) {
+					continue
+				}
+				checked++
+				if !slices.ContainsFunc(uses, func(u Use) bool { return covers(u.Literal, lit) }) {
+					t.Errorf("the %s builds %q, and no permission it requests covers it", app.name, lit)
+				}
 			}
 		}
-	}
-	if checked == 0 {
-		t.Fatal("found no REST paths in publish; the scan is looking in the wrong place")
+		if checked == 0 {
+			t.Errorf("found no REST paths in %s; the scan is looking in the wrong place", app.pkg)
+		}
 	}
 }
 
@@ -341,7 +335,8 @@ func TestEveryMintedPermissionSetIsWithinTheManifestAndUsesAllOfIt(t *testing.T)
 	for _, g := range Permissions {
 		manifest[g.Permission] = g.Access
 	}
-	sets := map[string]PermissionSet{"crawl": CrawlPermissions, "copilot": CopilotPermissions, "sign-in": MembersPermissions}
+	sets := map[string]PermissionSet{"crawl": CrawlPermissions, "copilot": CopilotPermissions,
+		"sign-in": MembersPermissions, "worker": workerPermissions}
 	minted := map[string]string{}
 	for name, set := range sets {
 		if missing := set.missingFrom(manifest); len(missing) > 0 {

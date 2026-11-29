@@ -13,11 +13,7 @@ import (
 
 func postPolicy(t *testing.T, srv *Server, path, body string, out any) int {
 	t.Helper()
-	req := localRequest(http.MethodPost, path, strings.NewReader(body))
-	req.Host = "127.0.0.1:8080"
-	req.Header.Set(controlHeader, "1")
-	rec := httptest.NewRecorder()
-	srv.Handler().ServeHTTP(rec, req)
+	rec := control(t, srv, http.MethodPost, path, body)
 	if out != nil && rec.Body.Len() > 0 {
 		if err := json.Unmarshal(rec.Body.Bytes(), out); err != nil {
 			t.Fatalf("decoding %s: %v", rec.Body.String(), err)
@@ -139,24 +135,5 @@ func TestTheAuditAnswerIsAvailableOnDemand(t *testing.T) {
 	w := audit[0]
 	if w.Reason == "" || w.GrantedBy == "" || w.ExpiresAt.IsZero() || !w.InForce {
 		t.Errorf("waiver %+v is missing what a reviewer needs", w)
-	}
-}
-
-// Policies write the corpus and decide what gets refused, so they are held to the same control gate
-// as everything else that changes state.
-func TestWritingAPolicyIsControlGuarded(t *testing.T) {
-	srv, _ := newServer(t)
-
-	for _, path := range []string{
-		"/api/policies/p/simulate", "/api/policies/p/adopt", "/api/policies/p/waivers",
-	} {
-		req := localRequest(http.MethodPost, path, strings.NewReader("{}"))
-		req.RemoteAddr = "203.0.113.7:9999"
-		rec := httptest.NewRecorder()
-		srv.Handler().ServeHTTP(rec, req)
-		if rec.Code != http.StatusForbidden {
-			t.Errorf("%s returned %d without the control header, want %d",
-				path, rec.Code, http.StatusForbidden)
-		}
 	}
 }

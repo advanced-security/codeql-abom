@@ -3,9 +3,11 @@ image:
   tag: dev
   pullPolicy: IfNotPresent
 
-# A Secret holding DATABASE_URL, the PostgreSQL URL only the coordinator holds. No worker opens it.
+# A Secret holding DATABASE_URL, the PostgreSQL URL only the coordinator holds; no worker opens it.
 database:
   secretName: abom-database
+  # The interface reads through a connection of its own, so no write holds a read back.
+  readPool: true
 
 # Where each analysis attempt's outputs go: S3 on EKS, an S3-compatible store beside kind.
 objectStore:
@@ -16,17 +18,16 @@ objectStore:
   pathStyle: false
   # A Secret holding AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY; empty uses the SDK's own chain.
   secretName: ""
+  # The same for each pool's attestors, which should reach only attempts/<pool>/; empty uses the SDK's
+  # own chain, such as the pool's ServiceAccount role on EKS.
+  workerSecrets: {discovery: "", qlaasTest: "", qlaasRun: "", authoring: ""}
 
-# An AWS KMS key decisions are signed with, ECC_NIST_P256 for SIGN_VERIFY, instead of a key on the
-# coordinator's volume, called in the region its ARN names. The coordinator's identity needs
-# kms:Sign and kms:GetPublicKey on it, and naming a key retires every other key still deciding.
-# Empty signs with the key beside the database.
+# An ECC_NIST_P256 AWS KMS key decisions are signed with, in the region its ARN names, which retires
+# every other key; empty signs with the key beside the database.
 decisions:
   kmsKey: ""
 
-# Annotations on each ServiceAccount, such as eks.amazonaws.com/role-arn for IAM roles for service
-# accounts, one per worker pool so each holds only its own role. EKS Pod Identity needs none: its
-# associations name the accounts.
+# Annotations on each ServiceAccount, such as eks.amazonaws.com/role-arn, so each pool holds only its own role.
 serviceAccounts:
   coordinator: {annotations: {}}
   discovery: {annotations: {}}
@@ -34,8 +35,7 @@ serviceAccounts:
   qlaasRun: {annotations: {}}
   authoring: {annotations: {}}
 
-# Reach the interface through an Ingress, such as an AWS Application Load Balancer. Refused unless
-# people sign in, and the host must be the sign-in redirect's: nothing else is admitted.
+# An Ingress to the interface, refused unless people sign in, on the sign-in redirect's host alone.
 ingress:
   enabled: false
   className: ""
@@ -46,37 +46,29 @@ ingress:
 githubApp:
   secretName: ""
 
-# Your own query pack, authored state kept on the coordinator's volume; its components
-# are what the interface shows and an export sends. Empty offers no custom queries.
+# Your own query pack, kept on the coordinator's volume; empty offers no custom queries.
 customQueries:
   dir: /var/lib/abom/custom-queries
 
-# A Secret holding the publisher App's directory, the second App that opens pull requests of query
-# exports in the one repository it is installed on; empty offers no export.
+# A Secret holding the publisher App's directory, which opens query exports' pull requests; empty offers no export.
 publisherApp:
   secretName: ""
 
-# Who may use ABOM. none: the interface listens on loopback, so only a port-forward reaches it and
-# nobody signs in. oidc: you sign in through an identity provider such as Entra ID, and your role is
-# read from your app roles or groups. github: you sign in with GitHub through the reading App
-# (githubApp), and your role is read from your organization and team memberships.
+# none: loopback only, reached by a port-forward; oidc: an identity provider's roles or groups; github:
+# organization and team memberships, through the reading App.
 signIn:
   mode: none
   # oidc only: the provider and this deployment's client with it.
   issuer: ""
   clientId: ""
   rolesClaim: ""
-  # This deployment's /auth/callback as registered with the provider, or as a redirect URI of the
-  # reading App for github.
+  # This deployment's /auth/callback, as the provider or the reading App has it registered.
   redirectUrl: ""
-  # oidc: claim values as ABOM roles, such as Readers=viewer,Ops=operator; empty reads ABOM.Viewer
-  # and the like. github: memberships as ABOM roles, org/team, org or org:owners, such as
-  # acme/abom-operators=operator,acme=viewer; required.
+  # Claims or memberships as ABOM roles, such as acme/abom-operators=operator,acme=viewer; required for github.
   roleMap: ""
   # github only: how old a role may be before a change reads it again, such as 5m.
   roleRefresh: ""
-  # A Secret holding the client secret under the key client-secret: the provider's for oidc, the
-  # reading App's, generated in its settings on GitHub, for github.
+  # A Secret holding the provider's, or the reading App's, client secret under the key client-secret.
   clientSecretName: ""
 
 spiffe:
@@ -84,96 +76,111 @@ spiffe:
   # The ConfigMap trust-manager writes the workload CA into, which worker results must chain to.
   rootsConfigMap: abom-spiffe-roots
 
-# The coordinator outranks analysis Jobs for scheduling and eviction. Turn off only where the
-# cluster's administrators assign PriorityClasses themselves.
+# The coordinator outranks analysis Jobs; turn off only where your administrators assign PriorityClasses.
 priority:
   create: true
   control: 100000
   worker: 1000
 
-# Prometheus scraping of the probe port, and the coverage alerts, created only where the Prometheus
-# Operator's CRDs exist.
+# The nodeSelector and tolerations of the coordinator and egress proxy, and of every Job.
+placement:
+  control: {nodeSelector: {}, tolerations: []}
+  workers: {nodeSelector: {}, tolerations: []}
+
+# abom-sim read in GitHub's place, for scale tests: nothing it serves is real, so it is off wherever ABOM reads
+# GitHub, and only the pools that read GitHub reach it.
+simulation:
+  enabled: false
+  # The world abom-sim serves, as its /_sim/identity names it.
+  world: ""
+  # Its REST base over HTTPS, such as https://abom-sim.abom-sim.svc/api/v3.
+  apiUrl: ""
+  # A ConfigMap in this namespace holding ca.crt, the authority abom-sim's certificate chains to.
+  caConfigMap: ""
+  # Where abom-sim's pods run, which the egress proxy alone of ABOM's pods may reach.
+  namespace: abom-sim
+  podLabels: {app.kubernetes.io/name: abom-sim}
+  podPort: 8443
+
+# A ServiceMonitor and the coverage alerts, created only where the Prometheus Operator's CRDs exist.
 metrics:
   enabled: true
   interval: 60s
+  # Seconds a change may wait to be analyzed before the lag alerts fire.
+  lagObjectiveSeconds: 3600
 
-# Workers accept no connections at all; the coordinator accepts them only from the peers named here.
-# Enforced only where the CNI enforces NetworkPolicy.
+# An OTLP/HTTP collector the coordinator's traces go to, https or a cluster Service; empty traces nothing.
+tracing:
+  endpoint: ""
+  slow: 30m
+  ratio: 0.01
+
+# Workers accept no connections, and the coordinator only from these peers, where the CNI enforces it.
 networkPolicy:
   enabled: true
-  # NetworkPolicy peers that may reach the interface with sign-in on: the ingress controller's
-  # namespace, or the load balancer's subnets as an ipBlock. Required with an ingress.
+  # Peers that may reach the interface with sign-in on, such as the ingress controller; required with an ingress.
   webFrom: []
-  # NetworkPolicy peers that may read the probe port's metrics, such as Prometheus's namespace.
-  # Empty leaves the scrape refused, which the ABOMMetricsAbsent alert reports.
+  # Peers that may read the probe port's metrics, such as Prometheus's namespace.
   scrapeFrom: []
-  # A worker reaches DNS and its pool's listener of the egress proxy, which reaches HTTPS anywhere
-  # outside these ranges: the cluster, its database and the instance metadata service sit inside them.
+  # Ranges the egress proxy never tunnels to: the cluster, its database and instance metadata sit inside them.
   workerEgressExcept: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16]
-  # NetworkPolicy egress rules added for workers, such as an object store inside the cluster or
-  # reached at private addresses.
+  # Egress rules added for workers, such as an object store reached at a private address.
   workerEgress: []
 
 coordinator:
-  concurrency: 6
+  # Discovery Jobs at once: the analysis nodes' cores over what each Job requests.
+  concurrency: 12
+  # Hops beyond a seed repository: this bounds the closure the cluster crawls.
   maxDepth: 2
   storage: 5Gi
-  # Memory is requested at its limit, so under pressure the kubelet evicts analysis first. CPU is
-  # not capped: workers are, so they cannot take the coordinator's share, and a cap would only
-  # slow the control plane.
+  # Memory is requested at its limit, so the kubelet evicts analysis first; CPU is uncapped, as workers are capped.
   resources:
     requests: {cpu: "1", memory: 2Gi}
     limits: {memory: 2Gi}
   extraArgs: []
 
+# Each pool's Jobs: a CPU request and, in cpuLimit, what they may use (empty is the request, "0" uncapped).
 workers:
   discovery:
-    cpu: "2"
-    # What a Job may use; empty is the request, "0" is uncapped. CodeQL is told the same.
+    cpu: "1"
     cpuLimit: ""
-    memory: 4Gi
+    memory: 2Gi
     timeout: 1h
-  # A query's own tests, one Job per Test you press; the CPU is a request and a limit.
   qlaasTest:
     cpu: "1"
     memory: 2Gi
     timeout: 30m
-  # A requested run, one Job per repository it holds no database for; the CPU is a request and a limit.
   qlaasRun:
     cpu: "2"
     memory: 4Gi
     timeout: 1h
-  # An authoring session, one Job per session: the worker, and the Copilot CLI beside it, each
-  # requesting and limited to what is given here. A session begins only with a GitHub App able to
-  # mint its Copilot token, and needs Kubernetes 1.29 or later.
+  # The worker and the Copilot CLI beside it, each given this; a session needs an App to mint its token.
   authoring:
     cpu: "1"
     memory: 3Gi
     timeout: 1h
-    # The image the Copilot CLI runs in, built with --target authoring; empty is image's, tagged
-    # with -authoring.
+    # The image built with --target authoring; empty is image's, tagged -authoring.
     image: ""
-    # Sessions that work at once; the rest wait their turn. Empty is one.
+    # Sessions at once; empty is serve's default.
     concurrency: ""
-    # AI credits one session may spend, 30 or more, or 0 for no limit. Empty is 500.
+    # AI credits one session may spend, 30 or more, or 0 for no limit; empty is serve's default.
     credits: ""
+  # The attestor beside every worker, whose memory limit holds the largest output it signs.
+  attestor:
+    cpu: 10m
+    memory: 32Mi
+    memoryLimit: 1Gi
 
-# The only way out of a worker's pod: a proxy with a listener for each pool, which tunnels to the
-# hosts that pool names, at public addresses, and refuses and logs everything else. A pool naming
-# none has no listener, and reaches nothing outside but workerEgress. A leading dot allows a suffix.
+# The only way out of a worker's pod: a listener per pool tunneling to its hosts, where a leading dot allows a suffix.
 egressProxy:
   allow:
-    # The host a repository is cloned from.
     discovery: [github.com]
     qlaasTest: []
     qlaasRun: [github.com]
-    # The hosts Copilot needs.
     authoring: [api.githubcopilot.com, .githubcopilot.com, copilot-proxy.githubusercontent.com]
-  # Hosts every pool's listener admits beside its own. With no objectStore.endpoint, the bucket's
-  # own host is one already.
+  # Hosts every pool's listener admits; the bucket's own host is one without objectStore.endpoint.
   everyPool: []
-  # Hosts every worker reaches directly rather than through the proxy, which workerEgress then
-  # admits, such as a credential agent on the node. An objectStore.endpoint's host is one already.
+  # Hosts every worker reaches directly, such as a credential agent on the node.
   direct: []
   resources:
     requests: {cpu: 50m, memory: 64Mi}

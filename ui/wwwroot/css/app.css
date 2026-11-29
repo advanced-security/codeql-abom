@@ -21,7 +21,6 @@
 
     /* Filter widths are fixed so the bar does not reflow as values change length. */
     --abom-filter-w: 150px;
-    --abom-filter-wide-w: 215px;
     --abom-filter-narrow-w: 100px;
     /* One search width across pages. */
     --abom-search-w: 340px;
@@ -106,30 +105,6 @@ html[data-theme="light"] body { background: #FFFFFF; color: #212529; }
 }
 #abom-stale-build button:focus-visible { outline: 2px solid var(--mud-palette-primary); outline-offset: 2px; }
 
-/* The coverage strip states unknowns and uses fixed column counts that divide six evenly. */
-.abom-coverage {
-    display: grid;
-    grid-template-columns: repeat(2, 1fr);
-    align-items: center;
-    gap: 0.4rem 1.25rem;
-    padding: 0.4rem 1rem;
-    font-size: var(--abom-text-sm);
-    border-bottom: 1px solid var(--mud-palette-lines-default);
-    background: var(--mud-palette-background-grey);
-}
-
-@media (min-width: 900px) {
-    .abom-coverage { grid-template-columns: repeat(3, 1fr); }
-}
-
-/* Six across needs about 1,300px of strip, and the drawer takes 240px of the window. */
-@media (min-width: 1600px) {
-    .abom-coverage { grid-template-columns: repeat(6, 1fr); }
-}
-
-.abom-coverage-item { display: flex; align-items: baseline; gap: 0.35rem; }
-.abom-coverage-value { font-weight: 600; font-variant-numeric: tabular-nums; }
-.abom-coverage-label { opacity: 0.7; }
 /* Dotted underline marks items with an explanation without adding an icon. */
 .abom-coverage-unknown {
     opacity: 0.85;
@@ -186,7 +161,6 @@ html[data-theme="light"] body { background: #FFFFFF; color: #212529; }
 .abom-filters input.mud-input-root { text-align: left; }
 
 .abom-filter { width: var(--abom-filter-w); }
-.abom-filter-wide { width: var(--abom-filter-wide-w); }
 .abom-filter-narrow { width: var(--abom-filter-narrow-w); }
 
 /* A property key and value are text the operator matches against GitHub's own settings, and
@@ -637,16 +611,6 @@ html[data-theme="light"] body { background: #FFFFFF; color: #212529; }
     color: var(--mud-palette-success);
 }
 
-/* The filter row above the bill of materials. Fixed widths on the controls, because flexbox wraps
-   on content width and a grown search field pushes the export menu onto a second line. Wrapping is
-   allowed even so: with a third filter the row no longer fits the content column at 1440, and a
-   second line reads where a row running past the edge does not. */
-/* One filter row, shared: `.abom-filters` holds it and the widths come from the variables above,
-   so a control added to one page is positioned once rather than again per page. */
-
-/* Several references to one component are several lines, and each must stay copyable whole. */
-.abom-bom-ref { white-space: nowrap; }
-
 /* The objective sits above the controls because it is the reason to press them. Depth chips wrap
    rather than scroll: a corpus five deep has five of them and they must all stay visible. */
 .abom-objective-depths {
@@ -655,32 +619,9 @@ html[data-theme="light"] body { background: #FFFFFF; color: #212529; }
     gap: 4px;
 }
 
-/* A disclosure whose header keeps stating the setting, so folding hides the control and never
-   the fact. Built from a real button so it is reachable by keyboard and reports its own state. */
-.abom-fold-toggle {
-    display: flex;
-    align-items: flex-start;
-    /* MudBlazor centers button content globally, which would indent the header past the grid. */
-    justify-content: flex-start;
-    gap: 0.35rem;
-    width: 100%;
-    padding: 0;
-    background: none;
-    border: none;
-    text-align: left;
-    cursor: pointer;
-    color: inherit;
-    font: inherit;
-}
-
 .abom-fold-text {
     display: flex;
     flex-direction: column;
-}
-
-.abom-fold-title {
-    font-size: var(--abom-text-md);
-    font-weight: 600;
 }
 
 .abom-fold-summary {
@@ -777,11 +718,7 @@ html[data-theme="light"] body { background: #FFFFFF; color: #212529; }
     width: 14rem;
 }
 
-/* Flexbox breaks lines from each item's content width and only then shrinks what is left on the
-   line, so a shrinkable sentence cannot rescue a row that is already allowed to wrap. Once a
-   third tier existed the controls no longer fitted beside the sentence, and wrapping them cost
-   the queue 38px. Holding the row on one line makes the sentence give up the width instead.
-   Below this the sentence has no width left to give, so wrapping is the better failure. */
+/* Held on one line where there is room, so the sentence gives up width rather than the controls wrapping. */
 .abom-run-row {
     flex-wrap: wrap;
 }
@@ -828,9 +765,6 @@ html[data-theme="light"] body { background: #FFFFFF; color: #212529; }
     border-radius: 3px;
     border: 1px solid var(--mud-palette-lines-default);
 }
-
-.abom-path-step { display: inline-flex; align-items: center; gap: 0.4rem; }
-.abom-path-arrow { opacity: 0.5; }
 
 /* Canvas and key side by side. There is far more room left-to-right than up-and-down, and the
    checkboxes are only useful while the thing they change is visible. */
@@ -935,9 +869,7 @@ html[data-theme="light"] body { background: #FFFFFF; color: #212529; }
 .abom-legend { display: flex; flex-wrap: wrap; gap: 1rem; font-size: var(--abom-text-sm); }
 .abom-legend-dot { width: 10px; height: 10px; border-radius: 50%; }
 
-/* Selection is a state, not a category, so it is drawn as a bright edge on the node's own
-   shape and never as a hue. The swatch is a rounded square rather than a circle, because the
-   marker no longer borrows any one kind's silhouette. */
+/* Selection is a state, not a category: a bright edge on the node's own shape, never a hue. */
 .abom-legend-ring {
     width: 11px;
     height: 11px;
@@ -978,13 +910,6 @@ html[data-theme="light"] body { background: #FFFFFF; color: #212529; }
     display: flex;
     align-items: baseline;
     gap: var(--abom-gap-md);
-}
-
-.abom-inline-center {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--abom-gap-sm);
 }
 
 /* Secondary figures sit a step below the number they qualify. */
@@ -1381,14 +1306,6 @@ code {
 
 /* A grid header is a flex row of label and sort slot, so text-align moves nothing; reversed instead. */
 .abom-grid .mud-table-root th.abom-cell-right .column-header { flex-direction: row-reverse; }
-.abom-stage-cell {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    flex-wrap: nowrap;
-}
-.abom-stage-cell .abom-stage-select { max-width: 140px; flex-shrink: 1; }
-.abom-stage-cell > :first-child { flex-shrink: 0; }
 
 /* Spelled as the store spells a stage: MudBlazor uppercases button labels. */
 .abom-stage-menu .mud-button-root { text-transform: none; white-space: nowrap; }
@@ -1741,28 +1658,6 @@ code {
     white-space: pre-wrap;
     color: var(--mud-palette-text-secondary);
 }
-.abom-timeline {
-    max-height: 24rem;
-    overflow-y: auto;
-    margin-top: 4px;
-    border: 1px solid var(--mud-palette-lines-default);
-    border-radius: 4px;
-}
-.abom-event {
-    padding: 3px 8px;
-    font-size: var(--abom-text-xs);
-    border-bottom: 1px solid var(--mud-palette-lines-default);
-}
-.abom-event > span + span { margin-left: 8px; }
-.abom-event-time { color: var(--mud-palette-text-secondary); font-family: var(--abom-mono); }
-.abom-event-decision { font-weight: 500; }
-.abom-event[data-abom-decision="refused"] .abom-event-decision { color: var(--mud-palette-warning); }
-.abom-event[data-abom-decision="failed"] .abom-event-decision { color: var(--mud-palette-error); }
-.abom-event-subject { font-family: var(--abom-mono); overflow-wrap: anywhere; }
-.abom-event-took { color: var(--mud-palette-text-secondary); }
-.abom-event-reason,
-.abom-event-detail { white-space: pre-wrap; margin-top: 2px; }
-.abom-event-reason { color: var(--mud-palette-warning); }
 .abom-ast-body {
     max-height: 32rem;
     overflow: auto;
@@ -1831,17 +1726,6 @@ code {
    row in the table. Under the id it wraps at most once and the row is one line of data again. */
 .abom-query-id { font-weight: 500; }
 .abom-query-pack { display: block; line-height: 1.25; }
-
-/* A pack or suite reference is long and hyphenated, and a grid cell narrow enough to hold one
-   breaks it character by character. Truncated instead: the whole value stays on the element, so a
-   reader who needs it can still read it. */
-.abom-grid .abom-ref-cell {
-    display: block;
-    max-width: 26ch;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-}
 
 /* Row actions on the catalog: a run and a stage change sit together, and neither squashes. */
 .abom-query-actions { display: flex; align-items: center; gap: 2px; flex-wrap: nowrap; }
@@ -2480,9 +2364,6 @@ code {
     margin-left: 6px; padding: 0 6px; border: 1px solid currentColor; border-radius: 8px;
     font-size: var(--abom-text-xs); line-height: 1.5; text-transform: none; font-weight: 500;
 }
-
-/* A Settings tab opens on its first section, not on the gap that separated it from the one above. */
-.abom-settings-panel > .mt-8:first-child { margin-top: 0 !important; }
 
 /* Who you are to ABOM, on Settings: labels in one column, as wide as the longest. */
 .abom-you {

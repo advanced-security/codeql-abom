@@ -258,24 +258,7 @@ func TestARunNamingRepositoriesStillNarrowsBySource(t *testing.T) {
 func TestSQLiteSourceIsLookedUpThroughTheFindingsOwnSightings(t *testing.T) {
 	s := newTestStore(t)
 	clause, args := sourceClause("f", AnalysisModeRegular, []string{QuerySourceUpstream})
-	rows, err := s.db.Query("EXPLAIN QUERY PLAN SELECT f.row_id FROM abom_finding f WHERE "+clause, args...)
-	if err != nil {
-		t.Fatalf("explaining the source filter: %v", err)
-	}
-	defer rows.Close()
-	var plan []string
-	for rows.Next() {
-		var id, parent, notUsed int
-		var detail string
-		if err := rows.Scan(&id, &parent, &notUsed, &detail); err != nil {
-			t.Fatal(err)
-		}
-		plan = append(plan, detail)
-	}
-	if err := rows.Err(); err != nil {
-		t.Fatal(err)
-	}
-	joined := strings.Join(plan, "\n")
+	joined := strings.Join(sqlitePlan(t, s, "SELECT f.row_id FROM abom_finding f WHERE "+clause, args...), "\n")
 	for _, alias := range []string{"sg", "sq", "qr"} {
 		if strings.Contains(joined, "SCAN "+alias) || !strings.Contains(joined, "SEARCH "+alias) {
 			t.Errorf("the source filter does not look %s up by key:\n%s", alias, joined)

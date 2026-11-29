@@ -1,24 +1,17 @@
-@* Every named scope, on every page that builds one: a built-in or a kept scope is opened here, and
-   the scope on screen is kept here under a name. One control rather than a copy per page, because
-   hand-rolled copies of one serializer are how the Explorer came to write `ref` and read
-   `refStyle`.
-
-   Chips rather than a menu, for the reason the exports are not in one either: MudMenu renders its
-   items only once opened, so what is on offer is neither discoverable nor checkable.
-
-   Whether this page can open a scope is the server's answer for this page. A client deciding it
-   would be a capability that exists only in a client, and the first refusal it got wrong would
-   widen a scope without a word. *@
+@* Every named scope, opened and kept by one control on every page, as chips because MudMenu renders nothing until opened; whether this page can open one is the server's answer. *@
 
 @inject AbomApi Api
 @inject ScopeService Scope
 @implements IDisposable
 
-@* No box of its own: the chips, the name and Keep lay out in the host's scope bar as they did
-   before they were one component. *@
+@* No box of its own: the chips, the name and Keep lay out in the host's scope bar. *@
 <div class="abom-named-scopes" data-abom-named-scopes="@Surface">
     <div class="abom-views d-flex flex-wrap align-center gap-1" data-abom-views="@Surface">
-        @foreach (var view in _views)
+        @if (_views is null)
+        {
+            <MudText Typo="Typo.caption" Class="mud-text-secondary" data-abom-views-unread>The named scopes could not be read.</MudText>
+        }
+        @foreach (var view in _views ?? [])
         {
             var reason = Refusal(view);
             @* Forget shares the span so a wrapping row cannot part it from the scope it forgets. *@
@@ -55,10 +48,7 @@
                    Disabled="@(_name.Trim().Length == 0 || Scope.Spec.ToQueryString().Length == 0 || denied is not null)"
                    data-abom-save-scope="1">Keep</MudButton>
     </Guarded>
-    @if (_refused is { Length: > 0 } refused)
-    {
-        <MudText Typo="Typo.caption" Color="Color.Warning" data-abom-scope-refused>@refused</MudText>
-    }
+    <AbomAlert Problem="@_refused" data-abom-scope-refused />
 </div>
 
 @code {
@@ -75,10 +65,10 @@
     public Func<string>? Presentation { get; set; }
 
     // What a reader calls each page a scope opens on, in the order the Inventory lists its units.
-    private IReadOnlyList<NamedView> _views = [];
+    private IReadOnlyList<NamedView>? _views = [];
     private IReadOnlyDictionary<string, string> _labels = new Dictionary<string, string>();
     private string _name = string.Empty;
-    private string? _refused;
+    private ApiProblem? _refused;
 
     protected override async Task OnInitializedAsync()
     {
@@ -86,8 +76,7 @@
         // of the scope rather than a memory of the last click.
         Scope.Changed += Redraw;
         _views = await Api.GetViewsAsync();
-        _labels = (await Api.GetFilterTermsAsync())
-            .ToDictionary(t => t.Name, t => t.Label, StringComparer.Ordinal);
+        _labels = (await Api.GetFilterTermsAsync() ?? []).ToDictionary(t => t.Name, t => t.Label, StringComparer.Ordinal);
     }
 
     private void Redraw() => InvokeAsync(StateHasChanged);
@@ -146,8 +135,8 @@
     /// </summary>
     private async Task Keep()
     {
-        var saved = await Api.SaveViewAsync(_name.Trim(), Scope.Spec.ToQueryString(), Presentation?.Invoke());
-        _refused = saved is null ? $"This scope could not be saved: {Api.LastError}" : null;
+        var (saved, refused) = await Api.SaveViewAsync(_name.Trim(), Scope.Spec.ToQueryString(), Presentation?.Invoke());
+        _refused = refused is null ? null : refused with { Title = "This scope could not be saved" };
         if (saved is null) return;
         _views = saved;
         _name = string.Empty;
@@ -155,8 +144,8 @@
 
     private async Task Forget(NamedView view)
     {
-        var left = await Api.ForgetViewAsync(view.Name);
-        _refused = left is null ? $"{view.Label} could not be forgotten: {Api.LastError}" : null;
+        var (left, refused) = await Api.ForgetViewAsync(view.Name);
+        _refused = refused is null ? null : refused with { Title = $"{view.Label} could not be forgotten" };
         if (left is not null) _views = left;
     }
 }

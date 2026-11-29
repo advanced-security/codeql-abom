@@ -1,7 +1,6 @@
 package serve
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -101,18 +100,6 @@ func authoringServer(t *testing.T) (*Server, *store.Store, *fakeAuthoring, int64
 	return s, st, f, id
 }
 
-func sessionPost(t *testing.T, s *Server, path, body string, control bool) *httptest.ResponseRecorder {
-	t.Helper()
-	r := localRequest(http.MethodPost, path, bytes.NewBufferString(body))
-	r.Host = "127.0.0.1:8080"
-	if control {
-		r.Header.Set(controlHeader, "1")
-	}
-	w := httptest.NewRecorder()
-	s.Handler().ServeHTTP(w, r)
-	return w
-}
-
 func sessionGet(t *testing.T, s *Server, path string, out any) int {
 	t.Helper()
 	w := httptest.NewRecorder()
@@ -128,15 +115,9 @@ func sessionGet(t *testing.T, s *Server, path string, out any) int {
 // A session spends somebody's credits and writes into their pack, so a page on another origin
 // must not be able to start one, exactly as it cannot start discovery.
 func TestStartingASessionIsAGuardedControl(t *testing.T) {
-	s, _, f, id := authoringServer(t)
+	s, _, _, id := authoringServer(t)
 	path := fmt.Sprintf("/api/query-requests/%d/sessions", id)
-	if w := sessionPost(t, s, path, `{"by":"operator"}`, false); w.Code != http.StatusForbidden {
-		t.Errorf("unguarded start answered %d, want 403", w.Code)
-	}
-	if len(f.started) != 0 {
-		t.Fatal("an unguarded request started a session")
-	}
-	w := sessionPost(t, s, path, `{"by":"operator"}`, true)
+	w := control(t, s, http.MethodPost, path, `{"by":"operator"}`)
 	if w.Code != http.StatusOK {
 		t.Fatalf("start answered %d: %s", w.Code, w.Body.String())
 	}
@@ -153,7 +134,7 @@ func TestASessionIsRefusedWhileDiscoveryIsOn(t *testing.T) {
 	for _, state := range []string{supervisor.StateWorking, supervisor.StateIdle, supervisor.StatePausing} {
 		s, _, f, id := authoringServer(t)
 		s.Discovery = &crawling{state: state}
-		w := sessionPost(t, s, fmt.Sprintf("/api/query-requests/%d/sessions", id), `{"by":"operator"}`, true)
+		w := control(t, s, http.MethodPost, fmt.Sprintf("/api/query-requests/%d/sessions", id), `{"by":"operator"}`)
 		if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "discovery") {
 			t.Errorf("discovery %s: answered %d %s, want 409 naming discovery", state, w.Code, w.Body.String())
 		}
@@ -164,8 +145,7 @@ func TestASessionIsRefusedWhileDiscoveryIsOn(t *testing.T) {
 	for _, state := range []string{supervisor.StatePaused, supervisor.StateStopped} {
 		s, _, _, id := authoringServer(t)
 		s.Discovery = &crawling{state: state}
-		if w := sessionPost(t, s, fmt.Sprintf("/api/query-requests/%d/sessions", id), `{"by":"operator"}`,
-			true); w.Code != http.StatusOK {
+		if w := control(t, s, http.MethodPost, fmt.Sprintf("/api/query-requests/%d/sessions", id), `{"by":"operator"}`); w.Code != http.StatusOK {
 			t.Errorf("discovery %s: answered %d %s", state, w.Code, w.Body.String())
 		}
 	}
@@ -176,8 +156,7 @@ func TestASessionIsRefusedWhileDiscoveryIsOn(t *testing.T) {
 func TestASessionElsewhereStartsWhileDiscoveryWorks(t *testing.T) {
 	s, _, f, id := authoringServer(t)
 	s.Discovery, s.SessionsElsewhere = &crawling{state: supervisor.StateWorking}, true
-	if w := sessionPost(t, s, fmt.Sprintf("/api/query-requests/%d/sessions", id), `{"by":"operator"}`,
-		true); w.Code != http.StatusOK || len(f.started) != 1 {
+	if w := control(t, s, http.MethodPost, fmt.Sprintf("/api/query-requests/%d/sessions", id), `{"by":"operator"}`); w.Code != http.StatusOK || len(f.started) != 1 {
 		t.Errorf("answered %d %s with %d started; want the session asked for", w.Code, w.Body.String(), len(f.started))
 	}
 }
@@ -186,8 +165,7 @@ func TestASessionElsewhereStartsWhileDiscoveryWorks(t *testing.T) {
 // it, so the route hands that decision over with the request.
 func TestStartingASessionHandsOverTheDecisionThatAskedForIt(t *testing.T) {
 	s, st, f, id := authoringServer(t)
-	if w := sessionPost(t, s, fmt.Sprintf("/api/query-requests/%d/sessions", id), `{"by":"operator"}`,
-		true); w.Code != http.StatusOK {
+	if w := control(t, s, http.MethodPost, fmt.Sprintf("/api/query-requests/%d/sessions", id), `{"by":"operator"}`); w.Code != http.StatusOK {
 		t.Fatalf("start answered %d: %s", w.Code, w.Body.String())
 	}
 	if len(f.decisions) != 1 || f.decisions[0] == "" {
@@ -212,13 +190,13 @@ func TestARefusedSessionSaysWhy(t *testing.T) {
 	} {
 		s, _, f, id := authoringServer(t)
 		f.refuse = tc.refuse
-		w := sessionPost(t, s, fmt.Sprintf("/api/query-requests/%d/sessions", id), `{"by":"operator"}`, true)
+		w := control(t, s, http.MethodPost, fmt.Sprintf("/api/query-requests/%d/sessions", id), `{"by":"operator"}`)
 		if w.Code != tc.want || !strings.Contains(w.Body.String(), strings.SplitN(tc.refuse.Error(), ";", 2)[0]) {
 			t.Errorf("%v: answered %d %s, want %d with the reason", tc.refuse, w.Code, w.Body.String(), tc.want)
 		}
 	}
 	s, _ := newServer(t)
-	w := sessionPost(t, s, "/api/query-requests/1/sessions", `{"by":"operator"}`, true)
+	w := control(t, s, http.MethodPost, "/api/query-requests/1/sessions", `{"by":"operator"}`)
 	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "query pack") {
 		t.Errorf("a server with no authoring answered %d %s", w.Code, w.Body.String())
 	}
@@ -240,7 +218,7 @@ func TestARequestsSessionsAreListedWithTheCodeQLUnderWay(t *testing.T) {
 	}
 	f.flights = []harness.Flight{{Tool: "ql-mcp-codeql_test_run", Subject: "test/A", Step: "tests",
 		Since: time.Now()}}
-	if w := sessionPost(t, s, path, `{"by":"operator"}`, true); w.Code != http.StatusOK {
+	if w := control(t, s, http.MethodPost, path, `{"by":"operator"}`); w.Code != http.StatusOK {
 		t.Fatal(w.Body.String())
 	}
 	var got sessionsAnswer
@@ -253,14 +231,11 @@ func TestARequestsSessionsAreListedWithTheCodeQLUnderWay(t *testing.T) {
 func TestStoppingASessionNobodyIsRunningIsAConflict(t *testing.T) {
 	s, _, f, id := authoringServer(t)
 	stop := fmt.Sprintf("/api/query-requests/%d/sessions/stop", id)
-	if w := sessionPost(t, s, stop, "", true); w.Code != http.StatusConflict {
+	if w := control(t, s, http.MethodPost, stop, ""); w.Code != http.StatusConflict {
 		t.Errorf("stopping nothing answered %d", w.Code)
 	}
-	sessionPost(t, s, fmt.Sprintf("/api/query-requests/%d/sessions", id), `{"by":"operator"}`, true)
-	if w := sessionPost(t, s, stop, "", false); w.Code != http.StatusForbidden {
-		t.Errorf("unguarded stop answered %d", w.Code)
-	}
-	if w := sessionPost(t, s, stop, "", true); w.Code != http.StatusOK || len(f.stopped) != 1 {
+	control(t, s, http.MethodPost, fmt.Sprintf("/api/query-requests/%d/sessions", id), `{"by":"operator"}`)
+	if w := control(t, s, http.MethodPost, stop, ""); w.Code != http.StatusOK || len(f.stopped) != 1 {
 		t.Errorf("stop answered %d %s", w.Code, w.Body.String())
 	}
 }

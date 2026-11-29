@@ -4,6 +4,7 @@ package egress
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"crypto/tls"
 	"errors"
@@ -18,6 +19,11 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/promauto"
+
+	"github.com/advanced-security/codeql-abom/internal/telemetry"
 )
 
 // CopilotHosts are the hosts a Copilot session is expected to need. Anything else it asks for is
@@ -40,56 +46,92 @@ var CopilotPaths = map[string][]string{
 type Proxy struct {
 	// Allow names hosts exactly, or a suffix when it starts with a dot.
 	Allow []string
-	// Ports are the ports a tunnel may reach; empty means 443 alone.
-	Ports []string
 	// Inspect names hosts whose requests are read, and the path prefixes forwarded for each; GET and
 	// HEAD alone. Authority signs what the proxy presents for them, and children must trust it.
 	Inspect   map[string][]string
 	Authority *Authority
-	// Upstream forwards what Inspect admits; nil verifies the real host as any client would.
-	Upstream http.RoundTripper
-	Log      io.Writer
+	Log       io.Writer
 	// Admit says which clients are answered, by their address; nil answers any, for a proxy whose
 	// clients are bounded by the network around it.
 	Admit func(remote string) bool
-	// Dial reaches an allowed host; nil reaches it only at public addresses.
+	// Private are destinations, host:port exactly, reached at a private address: a simulated GitHub
+	// inside the cluster. Never loopback, link-local or unspecified, and each admission is recorded.
+	// Empty wherever ABOM reads GitHub itself.
+	Private []string
+	// Dial reaches an allowed host; nil reaches it only at public addresses, or a Private destination
+	// only at a private one.
 	Dial func(ctx context.Context, network, addr string) (net.Conn, error)
-	// MaxTunnels bounds the tunnels open at once; zero is 256.
-	MaxTunnels int
+
+	// port is the one port a tunnel reaches, tunnels how many may be open at once, and upstream how an
+	// inspected host is verified: 443, 256 and as any client would, unless a test says otherwise.
+	port     string
+	tunnels  int
+	upstream *tls.Config
 
 	mu   sync.Mutex
 	open int
 }
 
+var (
+	egressConnects = promauto.With(telemetry.Registry).NewCounterVec(prometheus.CounterOpts{
+		Name: "abom_egress_connects_total",
+		Help: "What this listener did with each request: admitted or private tunnels, inspected hosts, and the denied, refused, full and failed.",
+	}, []string{"outcome"})
+	egressOpen = promauto.With(telemetry.Registry).NewGauge(prometheus.GaugeOpts{
+		Name: "abom_egress_tunnels_open", Help: "Tunnels this listener holds open.",
+	})
+	egressDial = promauto.With(telemetry.Registry).NewHistogram(prometheus.HistogramOpts{
+		Name: "abom_egress_dial_seconds", Help: "Time this listener took to reach a destination it admitted.",
+		Buckets: telemetry.StageBuckets,
+	})
+	egressBytes = promauto.With(telemetry.Registry).NewCounterVec(prometheus.CounterOpts{
+		Name: "abom_egress_bytes_total", Help: "Bytes this listener carried through its tunnels: up from its clients, down to them.",
+	}, []string{"direction"})
+)
+
 func (e *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if e.Admit != nil && !e.Admit(r.RemoteAddr) {
+		egressConnects.WithLabelValues("refused").Inc()
 		e.record("denied a client at %s", r.RemoteAddr)
 		http.Error(w, "the egress proxy does not answer "+r.RemoteAddr, http.StatusForbidden)
 		return
 	}
 	if r.Method != http.MethodConnect {
+		egressConnects.WithLabelValues("denied").Inc()
 		e.record("denied %s %s: only tunnels to allowed hosts are offered", r.Method, r.URL.Redacted())
 		http.Error(w, "the egress proxy offers only tunnels to allowed hosts", http.StatusForbidden)
 		return
 	}
 	host, port, err := net.SplitHostPort(r.Host)
-	if _, inspect := e.Inspect[strings.ToLower(host)]; err == nil && inspect && e.Authority != nil &&
-		slices.Contains(e.ports(), port) {
-		e.inspect(w, strings.ToLower(host), r.Host)
+	name := strings.ToLower(strings.TrimSuffix(host, "."))
+	if _, inspect := e.Inspect[name]; err == nil && inspect && e.Authority != nil && port == e.reaches() {
+		if !e.take() {
+			e.full(w, r.Host)
+			return
+		}
+		defer e.release()
+		egressConnects.WithLabelValues("inspected").Inc()
+		e.inspect(w, name, net.JoinHostPort(name, port))
 		return
 	}
-	if err != nil || !e.allowed(host) || !slices.Contains(e.ports(), port) {
+	dial, admitted, outcome := e.dial, "allowed CONNECT %s", "admitted"
+	if e.private(r.Host) {
+		dial, admitted, outcome = e.dialPrivate, "allowed CONNECT %s, a private destination named for a simulation", "private"
+	} else if err != nil || !e.allowed(host) || port != e.reaches() {
+		egressConnects.WithLabelValues("denied").Inc()
 		e.record("denied CONNECT %s", r.Host)
 		http.Error(w, "the egress proxy does not reach "+r.Host, http.StatusForbidden)
 		return
 	}
 	if !e.take() {
-		e.record("denied CONNECT %s: %d tunnels are open", r.Host, e.maxTunnels())
-		http.Error(w, "the egress proxy has as many tunnels open as it holds", http.StatusServiceUnavailable)
+		e.full(w, r.Host)
 		return
 	}
-	upstream, err := e.dial(r.Context(), "tcp", r.Host)
+	dialing := time.Now()
+	upstream, err := dial(r.Context(), "tcp", r.Host)
+	egressDial.Observe(time.Since(dialing).Seconds())
 	if err != nil {
+		egressConnects.WithLabelValues("failed").Inc()
 		e.release()
 		e.record("failed CONNECT %s: %v", r.Host, err)
 		http.Error(w, "the egress proxy could not reach "+r.Host, http.StatusBadGateway)
@@ -108,19 +150,22 @@ func (e *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = upstream.Close()
 		return
 	}
-	e.record("allowed CONNECT %s", r.Host)
+	egressConnects.WithLabelValues(outcome).Inc()
+	e.record(admitted, strings.ToLower(r.Host))
 	_, _ = client.Write([]byte("HTTP/1.1 200 Connection Established\r\n\r\n"))
 	var closing sync.WaitGroup
 	closing.Add(2)
 	go func() {
 		defer closing.Done()
 		defer func() { _ = upstream.Close() }()
-		_, _ = io.Copy(upstream, buffered)
+		n, _ := io.Copy(upstream, buffered)
+		egressBytes.WithLabelValues("up").Add(float64(n))
 	}()
 	go func() {
 		defer closing.Done()
 		defer func() { _ = client.Close() }()
-		_, _ = io.Copy(client, upstream)
+		n, _ := io.Copy(client, upstream)
+		egressBytes.WithLabelValues("down").Add(float64(n))
 	}()
 	go func() {
 		closing.Wait()
@@ -128,12 +173,16 @@ func (e *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}()
 }
 
-func (e *Proxy) maxTunnels() int {
-	if e.MaxTunnels > 0 {
-		return e.MaxTunnels
-	}
-	return 256
+// full refuses a tunnel the bound has no room for.
+func (e *Proxy) full(w http.ResponseWriter, target string) {
+	egressConnects.WithLabelValues("full").Inc()
+	e.record("denied CONNECT %s: %d tunnels are open", target, e.maxTunnels())
+	http.Error(w, "the egress proxy has as many tunnels open as it holds", http.StatusServiceUnavailable)
 }
+
+func (e *Proxy) reaches() string { return cmp.Or(e.port, "443") }
+
+func (e *Proxy) maxTunnels() int { return cmp.Or(e.tunnels, 256) }
 
 // take counts a tunnel opening, if there is room for one.
 func (e *Proxy) take() bool {
@@ -143,6 +192,7 @@ func (e *Proxy) take() bool {
 		return false
 	}
 	e.open++
+	egressOpen.Inc()
 	return true
 }
 
@@ -150,6 +200,7 @@ func (e *Proxy) release() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.open--
+	egressOpen.Dec()
 }
 
 func (e *Proxy) dial(ctx context.Context, network, addr string) (net.Conn, error) {
@@ -159,15 +210,47 @@ func (e *Proxy) dial(ctx context.Context, network, addr string) (net.Conn, error
 	return dialPublic(ctx, network, addr)
 }
 
+// private reports whether target is a destination named private, host and port exactly.
+func (e *Proxy) private(target string) bool {
+	return slices.ContainsFunc(e.Private, func(p string) bool { return strings.EqualFold(p, target) })
+}
+
+func (e *Proxy) dialPrivate(ctx context.Context, network, addr string) (net.Conn, error) {
+	if e.Dial != nil {
+		return e.Dial(ctx, network, addr)
+	}
+	return dialPrivate(ctx, network, addr)
+}
+
+// privateReachable reports whether a destination named private may be reached at ip: anywhere but
+// the node's own loopback, a link-local address such as a cloud's metadata service, a multicast
+// group, or no address at all, however an IPv6 address carries it.
+func privateReachable(ip netip.Addr) bool {
+	ip = ip.Unmap()
+	return ip.IsValid() && !ip.IsLoopback() && !ip.IsLinkLocalUnicast() && !ip.IsLinkLocalMulticast() &&
+		!ip.IsMulticast() && !ip.IsUnspecified()
+}
+
+// dialPrivate reaches addr once every address its name resolves to is one privateReachable allows,
+// and dials the addresses it checked.
+func dialPrivate(ctx context.Context, network, addr string) (net.Conn, error) {
+	return dialChecked(ctx, network, addr, privateReachable, "a private destination may never be")
+}
+
 // notPublic are the ranges outside the private, loopback and link-local ones that still lead inside
-// a network or translate to an address that does: shared address space, benchmarking, IETF protocol
-// assignments, and the IPv6 prefixes that carry an IPv4 address.
+// a network or translate to an address that does: this network, shared address space, benchmarking,
+// IETF protocol assignments, the reserved block, IPv6 site-local, and the IPv6 prefixes that carry an
+// IPv4 address.
 var notPublic = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"),
 	netip.MustParsePrefix("100.64.0.0/10"),
 	netip.MustParsePrefix("198.18.0.0/15"),
 	netip.MustParsePrefix("192.0.0.0/24"),
+	netip.MustParsePrefix("240.0.0.0/4"),
+	netip.MustParsePrefix("fec0::/10"),
 	netip.MustParsePrefix("64:ff9b::/96"),
 	netip.MustParsePrefix("64:ff9b:1::/48"),
+	netip.MustParsePrefix("2001::/32"),
 	netip.MustParsePrefix("2002::/16"),
 }
 
@@ -183,6 +266,11 @@ func public(ip netip.Addr) bool {
 // dialPublic reaches addr only once every address its name resolves to is public, and dials the
 // addresses it checked, so a name an allowed suffix covers cannot be pointed inside the network.
 func dialPublic(ctx context.Context, network, addr string) (net.Conn, error) {
+	return dialChecked(ctx, network, addr, public, "is not a public address")
+}
+
+// dialChecked reaches addr once every address its name resolves to passes ok, dialing those it checked.
+func dialChecked(ctx context.Context, network, addr string, ok func(netip.Addr) bool, refusal string) (net.Conn, error) {
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
 		return nil, err
@@ -192,8 +280,8 @@ func dialPublic(ctx context.Context, network, addr string) (net.Conn, error) {
 		return nil, err
 	}
 	for _, ip := range ips {
-		if !public(ip) {
-			return nil, fmt.Errorf("%s resolves to %s, which is not a public address", host, ip)
+		if !ok(ip) {
+			return nil, fmt.Errorf("%s resolves to %s, which %s", host, ip, refusal)
 		}
 	}
 	d := &net.Dialer{Timeout: 15 * time.Second}
@@ -229,11 +317,9 @@ func (e *Proxy) inspect(w http.ResponseWriter, host, target string) {
 	conn := tls.Server(raw, &tls.Config{
 		Certificates: []tls.Certificate{*leaf}, NextProtos: []string{"http/1.1"}, MinVersion: tls.VersionTLS12,
 	})
-	upstream := e.Upstream
-	if upstream == nil {
-		upstream = &http.Transport{Proxy: nil, ForceAttemptHTTP2: true, TLSHandshakeTimeout: 15 * time.Second,
-			DialContext: e.dial}
-	}
+	upstream := &http.Transport{Proxy: nil, ForceAttemptHTTP2: true, TLSHandshakeTimeout: 15 * time.Second,
+		DialContext: e.dial, TLSClientConfig: e.upstream}
+	defer upstream.CloseIdleConnections()
 	reader := bufio.NewReader(conn)
 	for {
 		req, err := http.ReadRequest(reader)
@@ -291,13 +377,6 @@ func refusal(req *http.Request, message string) *http.Response {
 	}
 }
 
-func (e *Proxy) ports() []string {
-	if len(e.Ports) == 0 {
-		return []string{"443"}
-	}
-	return e.Ports
-}
-
 func (e *Proxy) allowed(host string) bool {
 	host = strings.ToLower(strings.TrimSuffix(host, "."))
 	for _, a := range e.Allow {
@@ -316,16 +395,6 @@ func (e *Proxy) record(format string, args ...any) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	fmt.Fprintf(e.Log, "%s egress: %s\n", time.Now().UTC().Format(time.RFC3339), fmt.Sprintf(format, args...))
-}
-
-// Loopback admits only clients on this host's loopback addresses.
-func Loopback(remote string) bool {
-	host, _, err := net.SplitHostPort(remote)
-	if err != nil {
-		return false
-	}
-	ip := net.ParseIP(host)
-	return ip != nil && ip.IsLoopback()
 }
 
 // Listen serves the proxy on addr until ctx ends.

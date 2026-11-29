@@ -1,6 +1,7 @@
 package declare
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -91,7 +92,7 @@ func TestAnIncludeMustNameADeclaredAccount(t *testing.T) {
 func TestSeedingAppliesOnlyWhenNothingIsDeclared(t *testing.T) {
 	s := newStore(t)
 	existing := store.DeclaredAccount{Owner: "chosen-by-hand", Kind: store.AccountOrganization, Enabled: true}
-	if err := s.SetOwnedScope([]store.DeclaredAccount{existing}, store.DeclaredByInterface); err != nil {
+	if err := s.DeclareOwnedScope(context.Background(), []store.DeclaredAccount{existing}, store.DeclaredByInterface); err != nil {
 		t.Fatal(err)
 	}
 

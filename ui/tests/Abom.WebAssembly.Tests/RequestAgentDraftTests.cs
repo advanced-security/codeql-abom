@@ -9,7 +9,6 @@ namespace Abom.WebAssembly.Tests;
 /// </summary>
 public class RequestAgentDraftTests : AbomTestContext
 {
-    private const string SignedIn = """{"authenticated":true,"login":"operator","accounts":[]}""";
 
     private static readonly Models.QueryRequest Asked = new()
     {
@@ -27,7 +26,6 @@ public class RequestAgentDraftTests : AbomTestContext
 
     private IRenderedComponent<Shared.RequestAgentDraft> Render(Action<Models.AgentDraft>? used = null)
     {
-        Answer("api/accounts", SignedIn);
         var cut = Render<Shared.RequestAgentDraft>(p => p
             .Add(c => c.Asked, Asked)
             .Add(c => c.QueryId, "acme/pin")
@@ -47,7 +45,7 @@ public class RequestAgentDraftTests : AbomTestContext
         cut.WaitForAssertion(() => Assert.Contains(Sent, r => r.Method == "POST"
             && r.Url.EndsWith("api/runs/9/drafts", StringComparison.Ordinal)
             && r.Body.Contains("\"queryId\":\"acme/pin\"", StringComparison.Ordinal)
-            && r.Body.Contains("\"by\":\"operator\"", StringComparison.Ordinal)
+            && !r.Body.Contains("\"by\"", StringComparison.Ordinal)
             && r.Body.Contains("\"findingRowId\":41", StringComparison.Ordinal)));
     }
 

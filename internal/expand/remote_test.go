@@ -2,13 +2,15 @@ package expand
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/advanced-security/codeql-abom/internal/catalog"
-	"github.com/advanced-security/codeql-abom/internal/frontier"
 	"github.com/advanced-security/codeql-abom/internal/lockfile"
 	"github.com/advanced-security/codeql-abom/internal/sourcepolicy"
+	"github.com/advanced-security/codeql-abom/internal/store"
 )
 
 // visibility answers the source policy's questions with one repository visibility for everything.
@@ -36,12 +38,21 @@ func (f remoteFunc) Run(ctx context.Context, t RemoteTask, dir string) (RemoteOu
 // holds no store: a worker that read or wrote one would panic here.
 func remoteHarness(t *testing.T) (*harness, *[]RemoteTask) {
 	h := newHarness(t)
-	h.expander.SourcePolicy = policyOf("public")
 	worker := &Expander{Fetcher: h, Builder: h, CodeQL: h, Decode: h.decode}
 	var tasks []RemoteTask
 	h.expander.Remote = remoteFunc(func(ctx context.Context, task RemoteTask, dir string) (RemoteOutput, error) {
+		h.mu.Lock()
 		tasks = append(tasks, task)
+		h.mu.Unlock()
 		return worker.AnalyzeTask(ctx, task, dir)
+	})
+	// Before the store closes: a pool left standing would go on writing to it.
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if _, err := h.expander.Settle(ctx); err != nil {
+			t.Errorf("settling the pool the test left standing: %v", err)
+		}
 	})
 	return h, &tasks
 }
@@ -65,7 +76,7 @@ func TestABatchAnalyzedByAWorkerSettlesAsOneAnalyzedHere(t *testing.T) {
 		t.Errorf("stats %+v, fetched %v, built %v", stats, h.fetched, h.built)
 	}
 	for _, key := range []string{"gradle/actions/setup-gradle", "gradle/actions/wrapper-validation"} {
-		if status, sha, _ := statusOf(t, h.store, key); status != frontier.StatusDone || sha != "sha-actions" {
+		if status, sha, _ := statusOf(t, h.store, key); status != store.StatusDone || sha != "sha-actions" {
 			t.Errorf("%s = %s at %s", key, status, sha)
 		}
 	}
@@ -106,7 +117,7 @@ func TestAWorkersNothingToAnalyzeSettlesAStartingPointAsNothing(t *testing.T) {
 	h.run(10)
 
 	status, sha, _ := statusOf(t, h.store, "octo/empty")
-	if status != frontier.StatusNothing || !strings.HasPrefix(sha, "sha-empty") {
+	if status != store.StatusNothing || !strings.HasPrefix(sha, "sha-empty") {
 		t.Errorf("octo/empty = %s at %s, want nothing at its commit", status, sha)
 	}
 }
@@ -129,21 +140,26 @@ func TestARepositoryTheSourcePolicyRefusesIsNeverHandedToAWorker(t *testing.T) {
 		Scan(&status, &reason); err != nil {
 		t.Fatal(err)
 	}
-	if status != frontier.StatusUnavailable || !strings.Contains(reason, sourcepolicy.RefusalPrefix) {
+	if status != store.StatusUnavailable || !strings.Contains(reason, sourcepolicy.RefusalPrefix) {
 		t.Errorf("stranger/tool = %s (%q); want unavailable for the policy's reason", status, reason)
 	}
 }
 
-// With no source policy there is nobody to admit anything, so nothing is sent.
-func TestNothingIsHandedToAWorkerWithoutASourcePolicy(t *testing.T) {
-	h, tasks := remoteHarness(t)
-	h.expander.SourcePolicy = nil
-	h.enqueue(item("gradle", "actions", "setup-gradle", 1))
+// With no source policy there is nobody to admit anything, so nothing is fetched, here or by a worker.
+func TestNothingIsFetchedWithoutASourcePolicy(t *testing.T) {
+	for _, remote := range []bool{false, true} {
+		h := newHarness(t)
+		if remote {
+			h, _ = remoteHarness(t)
+		}
+		h.expander.SourcePolicy = nil
+		h.enqueue(item("gradle", "actions", "setup-gradle", 1))
 
-	h.run(10)
+		h.run(10)
 
-	if len(*tasks) != 0 {
-		t.Errorf("tasks %+v sent with no source policy to admit them", *tasks)
+		if len(h.fetched) != 0 {
+			t.Errorf("remote=%v: fetched %v with no source policy to admit it", remote, h.fetched)
+		}
 	}
 }
 
@@ -163,13 +179,84 @@ func TestAWorkerRefusesATaskThatNamesNoAdmission(t *testing.T) {
 	}
 }
 
+// located stands in for a checkout that clones from origin, recording each origin it is moved to and
+// the origin each fetch went through.
+type located struct {
+	Fetcher
+	origin      string
+	moved       *[]string
+	fetchedFrom *[]string
+}
+
+func (l located) Origin() string { return l.origin }
+
+func (l located) SparsePatterns() []string { return sparsePatternsOf(l.Fetcher) }
+
+func (l located) Fetch(ctx context.Context, dest, owner, repo, ref string) (Tree, error) {
+	if l.fetchedFrom != nil {
+		*l.fetchedFrom = append(*l.fetchedFrom, l.origin)
+	}
+	return l.Fetcher.Fetch(ctx, dest, owner, repo, ref)
+}
+
+func (l located) At(origin string) (Fetcher, error) {
+	*l.moved = append(*l.moved, origin)
+	l.origin = origin
+	return l, nil
+}
+
+// A worker clones from where the coordinator clones, never from a default of its own: on an
+// enterprise host, or a simulated one, the same owner/repo on github.com is a different repository.
+func TestAWorkerClonesFromTheOriginTheCoordinatorClonesFrom(t *testing.T) {
+	h := newHarness(t)
+	var coordinatorMoved, workerMoved, fetchedFrom []string
+	h.expander.Fetcher = located{Fetcher: h, origin: "https://ghe.example", moved: &coordinatorMoved}
+	worker := &Expander{Fetcher: located{Fetcher: h, origin: "https://github.com", moved: &workerMoved, fetchedFrom: &fetchedFrom},
+		Builder: h, CodeQL: h, Decode: h.decode}
+	var tasks []RemoteTask
+	h.expander.Remote = remoteFunc(func(ctx context.Context, task RemoteTask, dir string) (RemoteOutput, error) {
+		tasks = append(tasks, task)
+		return worker.AnalyzeTask(ctx, task, dir)
+	})
+	h.enqueue(item("gradle", "actions", "setup-gradle", 1))
+
+	h.run(10)
+
+	if len(tasks) != 1 || tasks[0].Origin != "https://ghe.example" {
+		t.Fatalf("tasks = %+v; want one naming the origin the coordinator clones from", tasks)
+	}
+	if !slices.Equal(workerMoved, []string{"https://ghe.example"}) || !slices.Equal(fetchedFrom, []string{"https://ghe.example"}) {
+		t.Errorf("the worker was moved to %v and fetched from %v; want it cloning once from the task's origin",
+			workerMoved, fetchedFrom)
+	}
+	if len(coordinatorMoved) != 0 {
+		t.Errorf("the coordinator's own checkout was moved to %v", coordinatorMoved)
+	}
+}
+
+// A task that names no origin is one some path built without saying where to clone: a worker that
+// fell back to its own default would read whatever github.com holds under that name.
+func TestAWorkerRefusesATaskThatNamesNoOrigin(t *testing.T) {
+	h := newHarness(t)
+	var moved []string
+	worker := &Expander{Fetcher: located{Fetcher: h, origin: "https://github.com", moved: &moved},
+		Builder: h, CodeQL: h, Decode: h.decode}
+
+	_, err := worker.AnalyzeTask(context.Background(), RemoteTask{Owner: "gradle", Repo: "actions", Admitted: "public"}, t.TempDir())
+	if err == nil || !strings.Contains(err.Error(), "origin") || !IsUnavailable(err) {
+		t.Fatalf("AnalyzeTask = %v; want the task with no origin refused for good", err)
+	}
+	if len(h.fetched) != 0 || len(moved) != 0 {
+		t.Errorf("fetched %v, moved to %v, for a task naming no origin", h.fetched, moved)
+	}
+}
+
 // lanesHarness drains a two-lane suite through workers, then changes the findings lane, so the next
 // pass has the graph lane on record and the findings lane outstanding. answer stands in for the
 // worker on that next pass.
 func lanesHarness(t *testing.T, answer func(*Expander, context.Context, RemoteTask, string) (RemoteOutput, error)) (*harness, *[]RemoteTask) {
 	t.Helper()
 	h, a := findingsHarness(t)
-	h.expander.SourcePolicy = policyOf("public")
 	worker := &Expander{Fetcher: h, Builder: h, CodeQL: h, Analyzer: a, Decode: h.decode}
 	var tasks []RemoteTask
 	drained := false
@@ -272,5 +359,30 @@ func TestAWorkerSentOnlyToReadALockAgainBuildsNoDatabase(t *testing.T) {
 	}
 	if covered, err := h.store.HasLockCoverage("gradle/actions", "sha-actions", lockfile.Reader); err != nil || !covered {
 		t.Errorf("the lock is not read by the current reader afterwards: %v, %v", covered, err)
+	}
+}
+
+// The SARIF a worker's analysis kept in the object store is recorded against the findings run it
+// became, so the run says where its document is long after the attempt is gone.
+func TestTheFindingsRunSaysWhereItsSarifIsKept(t *testing.T) {
+	h, tasks := lanesHarness(t, func(w *Expander, ctx context.Context, task RemoteTask, dir string) (RemoteOutput, error) {
+		out, err := w.AnalyzeTask(ctx, task, dir)
+		if out.SarifPath != "" {
+			out.Kept = []store.KeptObject{{Name: "findings.sarif", Key: "sarif/discovery/a1/findings.sarif", SHA256: "s1", Bytes: 10}}
+		}
+		return out, err
+	})
+	runBound(t, h)
+
+	if len(*tasks) == 0 {
+		t.Fatal("nothing was sent to a worker")
+	}
+	var key, runQuery string
+	if err := h.store.DB().QueryRow(`SELECT k.object_key, r.query_id FROM abom_kept_object k
+		JOIN abom_query_run r ON r.row_id = k.query_run_id WHERE r.repository = 'actions/checkout'`).Scan(&key, &runQuery); err != nil {
+		t.Fatalf("the findings run records no kept document: %v", err)
+	}
+	if key != "sarif/discovery/a1/findings.sarif" {
+		t.Errorf("the run says its SARIF is at %q, want where the worker's was kept", key)
 	}
 }

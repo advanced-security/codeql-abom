@@ -99,10 +99,9 @@ func (s *Server) auditEvents(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, err.Error())
 		return
 	}
-	if raw := r.PathValue("id"); raw != "" {
-		id, err := strconv.ParseInt(raw, 10, 64)
-		if err != nil || id <= 0 {
-			writeError(w, 400, "a session is a positive integer")
+	if r.PathValue("id") != "" {
+		id, ok := pathID(w, r, "a session")
+		if !ok {
 			return
 		}
 		if err := scopeToSession(&f, id); err != nil {
@@ -119,9 +118,8 @@ func (s *Server) auditEvents(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) auditSession(w http.ResponseWriter, r *http.Request) {
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err != nil || id <= 0 {
-		writeError(w, 400, "a session is a positive integer")
+	id, ok := pathID(w, r, "a session")
+	if !ok {
 		return
 	}
 	meta, err := s.Store.AuditSession(id)
@@ -191,9 +189,8 @@ func (s *Server) auditExport(w http.ResponseWriter, r *http.Request) {
 const reproductionLimits = "This is recorded evidence, not a replay or an authorship claim. Digests cannot recover files. Source, patches and scratch are not archived. Obtain matching query, pack dependencies, fixtures, expected results and toolchain independently; unavailable or changed inputs prevent a claim of exact reproduction. Model messages and successful tool returns do not prove a CodeQL test passed. Events, policies and observed coverage use the stated cutoff; session status and non-event relations describe the current record."
 
 func (s *Server) auditReproduction(w http.ResponseWriter, r *http.Request) {
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err != nil || id <= 0 {
-		writeError(w, 400, "a session is a positive integer")
+	id, ok := pathID(w, r, "a session")
+	if !ok {
 		return
 	}
 	f, err := auditFilter(r)

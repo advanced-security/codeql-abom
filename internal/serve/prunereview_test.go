@@ -1,7 +1,6 @@
 package serve
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -26,13 +25,7 @@ func applyPrune(t *testing.T, srv *Server, proof string, majority bool) *httptes
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := localRequest(http.MethodPost, "/api/prune/apply", bytes.NewReader(body))
-	r.Host = "127.0.0.1:8080"
-	r.Header.Set(controlHeader, "1")
-	r.Header.Set("Content-Type", "application/json")
-	rec := httptest.NewRecorder()
-	srv.Handler().ServeHTTP(rec, r)
-	return rec
+	return control(t, srv, http.MethodPost, "/api/prune/apply", string(body))
 }
 
 // applyReviewed reads the preview and applies exactly it, acknowledging whatever it says.
@@ -77,7 +70,7 @@ func TestARemovalReviewedAgainstAWiderScopeRemovesNothingAndSaysWhatChanged(t *t
 	seedGraph(t, s)
 	outside(t, s, "stranger/thing")
 	// Both accounts declared: the stranger's repository is kept, and the preview says so.
-	declare(t, s, "octo-org", "stranger")
+	declareOwners(t, s, "octo-org", "stranger")
 	reviewed := decode[PruneView](t, get(t, srv, "/api/prune"))
 	if reviewed.Proof == "" || reviewed.Removed.Nodes != 0 {
 		t.Fatalf("the reviewed preview should keep both accounts and name itself: %+v", reviewed)

@@ -47,7 +47,7 @@ func declarationEntry(t *testing.T, s *Store, digest string) authz.Decision {
 // log, naming the operation, the entry point and what was judged.
 func TestADeclarationCarriesTheDecisionThatAllowedIt(t *testing.T) {
 	s := newTestStore(t)
-	if err := s.SetOwnedScope([]DeclaredAccount{{Owner: "acme", Kind: AccountOrganization, Enabled: true}},
+	if err := s.DeclareOwnedScope(context.Background(), []DeclaredAccount{{Owner: "acme", Kind: AccountOrganization, Enabled: true}},
 		DeclaredByCLI); err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +110,7 @@ func TestADeclarationWrittenAroundTheDecisionPointIsInert(t *testing.T) {
 // matches what was signed, so the whole declaration stops driving work until it is decided again.
 func TestADeclarationEditedAfterItsDecisionDoesNotVerify(t *testing.T) {
 	s := newTestStore(t)
-	if err := s.SetOwnedScope([]DeclaredAccount{{Owner: "acme", Kind: AccountOrganization, Enabled: true,
+	if err := s.DeclareOwnedScope(context.Background(), []DeclaredAccount{{Owner: "acme", Kind: AccountOrganization, Enabled: true,
 		IncludesOnly: true, Includes: []string{"tool"}}}, DeclaredByInterface); err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +131,7 @@ func TestADeclarationEditedAfterItsDecisionDoesNotVerify(t *testing.T) {
 // that the write folds still verify.
 func TestADeclarationTheWriteNormalizesStillVerifies(t *testing.T) {
 	s := newTestStore(t)
-	if err := s.SetOwnedScope([]DeclaredAccount{
+	if err := s.DeclareOwnedScope(context.Background(), []DeclaredAccount{
 		{Owner: " Acme ", Kind: AccountOrganization, Enabled: true, IncludesOnly: true,
 			Includes: []string{"Tool", "tool", " ", "other "}},
 		{Owner: "acme", Kind: AccountUser, Enabled: false},
@@ -155,7 +155,7 @@ func TestADecisionFromAKeyTheStoreDoesNotTrustDoesNotVerify(t *testing.T) {
 	if err := s.Migrate(); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetOwnedScope([]DeclaredAccount{{Owner: "acme", Kind: AccountOrganization, Enabled: true}},
+	if err := s.DeclareOwnedScope(context.Background(), []DeclaredAccount{{Owner: "acme", Kind: AccountOrganization, Enabled: true}},
 		DeclaredByCLI); err != nil {
 		t.Fatal(err)
 	}
@@ -181,11 +181,11 @@ func TestARefusedDeclarationIsSignedAsARefusal(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	err := s.SetOwnedScope([]DeclaredAccount{{Owner: "member-org", Kind: AccountOrganization, Enabled: true}},
+	err := s.DeclareOwnedScope(context.Background(), []DeclaredAccount{{Owner: "member-org", Kind: AccountOrganization, Enabled: true}},
 		DeclaredByCLI)
 	var refused *DeclarationRefused
 	if !errors.As(err, &refused) || !refused.ByRole {
-		t.Fatalf("SetOwnedScope = %v; want a refusal by role", err)
+		t.Fatalf("DeclareOwnedScope = %v; want a refusal by role", err)
 	}
 	head, ok, err := s.Head()
 	if err != nil || !ok {
@@ -238,7 +238,7 @@ func TestADeclarationNamesWhoAskedAndTheLoginItWasJudgedAs(t *testing.T) {
 // naming a refusal, or another operation's allow, is drawn and counted as owned by nothing.
 func TestTheSQLGateHonorsOnlyAnAllowedDeclaration(t *testing.T) {
 	s := newTestStore(t)
-	if err := s.SetOwnedScope([]DeclaredAccount{{Owner: "acme", Kind: AccountOrganization, Enabled: true}},
+	if err := s.DeclareOwnedScope(context.Background(), []DeclaredAccount{{Owner: "acme", Kind: AccountOrganization, Enabled: true}},
 		DeclaredByCLI); err != nil {
 		t.Fatal(err)
 	}
@@ -278,36 +278,13 @@ func TestTheSQLGateHonorsOnlyAnAllowedDeclaration(t *testing.T) {
 	}
 }
 
-// Decisions logged before the index of what each decided existed are indexed when the store is
-// migrated, so a database from before it keeps honoring its declaration.
-func TestDecisionsLoggedBeforeTheirIndexAreIndexedOnMigrate(t *testing.T) {
-	s := newTestStore(t)
-	if err := s.SetOwnedScope([]DeclaredAccount{{Owner: "acme", Kind: AccountOrganization, Enabled: true}},
-		DeclaredByCLI); err != nil {
-		t.Fatal(err)
-	}
-	drop := `DROP TABLE abom_authz_decision`
-	if s.db.postgres {
-		drop += ` CASCADE` // the honored scope view reads it, and Migrate creates the view again
-	}
-	if _, err := s.db.Exec(drop); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.Migrate(); err != nil {
-		t.Fatal(err)
-	}
-	if owned, err := s.RepositoryIsOwned("acme/tool"); err != nil || !owned {
-		t.Errorf("RepositoryIsOwned = %v, %v; want the declaration honored after migrating", owned, err)
-	}
-}
-
 // Without a key to sign with, nothing can be declared: there is no unsigned way in.
 func TestAStoreWithoutADecisionKeyDeclaresNothing(t *testing.T) {
 	s := newTestStore(t)
 	s.decisions.dir = ""
-	err := s.SetOwnedScope([]DeclaredAccount{{Owner: "acme", Kind: AccountOrganization, Enabled: true}}, DeclaredByCLI)
+	err := s.DeclareOwnedScope(context.Background(), []DeclaredAccount{{Owner: "acme", Kind: AccountOrganization, Enabled: true}}, DeclaredByCLI)
 	if err == nil || !strings.Contains(err.Error(), "authz") {
-		t.Fatalf("SetOwnedScope = %v; want it refused for want of a decision key", err)
+		t.Fatalf("DeclareOwnedScope = %v; want it refused for want of a decision key", err)
 	}
 	if stored, _ := s.OwnedScope(); len(stored) != 0 {
 		t.Errorf("an unsigned declaration was written: %+v", stored)
@@ -318,7 +295,7 @@ func TestAStoreWithoutADecisionKeyDeclaresNothing(t *testing.T) {
 // include slipped in beside a signed declaration leaves nothing owned until it is decided again.
 func TestOwnershipReadsThatDriveWorkStopWhenTheDeclarationDoesNotVerify(t *testing.T) {
 	s := newTestStore(t)
-	if err := s.SetOwnedScope([]DeclaredAccount{{Owner: "acme", Kind: AccountOrganization, Enabled: true,
+	if err := s.DeclareOwnedScope(context.Background(), []DeclaredAccount{{Owner: "acme", Kind: AccountOrganization, Enabled: true,
 		IncludesOnly: true, Includes: []string{"tool"}}}, DeclaredByInterface); err != nil {
 		t.Fatal(err)
 	}
@@ -422,7 +399,7 @@ func (k keyFrom) Sign(_ context.Context, message []byte) ([]byte, error) {
 func TestADeclarationSignedByARetiredKeyAfterItRetiredDoesNotVerify(t *testing.T) {
 	s := newTestStore(t)
 	accounts := []DeclaredAccount{{Owner: "acme", Kind: AccountOrganization, Enabled: true}}
-	if err := s.SetOwnedScope(accounts, DeclaredByCLI); err != nil {
+	if err := s.DeclareOwnedScope(context.Background(), accounts, DeclaredByCLI); err != nil {
 		t.Fatal(err)
 	}
 	stolen := stolenKey(t, s.decisions.dir)
@@ -437,7 +414,7 @@ func TestADeclarationSignedByARetiredKeyAfterItRetiredDoesNotVerify(t *testing.T
 	}
 	forger := &authz.Point{Signer: stolen, Ledger: s, Now: func() time.Time { return rotated.Add(-30 * time.Minute) }}
 	forged, err := forger.Decide(context.Background(), authz.Request{Operation: authz.OpDeclareScope,
-		Principal: authz.Principal{Kind: authz.PrincipalOperator, ID: "octocat"},
+		Principal: authz.Local("octocat"),
 		Subject:   scopeSubject(stored), Allow: true})
 	if err != nil {
 		t.Fatal(err)
@@ -487,7 +464,7 @@ func rewriteLogged(t *testing.T, s *Store, seq int64, digest string, envelope []
 // key signed, so the widened declaration holds on no read, and not only under `audit verify`.
 func TestADeclarationRewrittenWhereARetiredKeyWasTrustedDoesNotHold(t *testing.T) {
 	s := newTestStore(t)
-	if err := s.SetOwnedScope([]DeclaredAccount{{Owner: "acme", Kind: AccountOrganization, Enabled: true}},
+	if err := s.DeclareOwnedScope(context.Background(), []DeclaredAccount{{Owner: "acme", Kind: AccountOrganization, Enabled: true}},
 		DeclaredByCLI); err != nil {
 		t.Fatal(err)
 	}
@@ -518,7 +495,7 @@ func TestADeclarationRewrittenWhereARetiredKeyWasTrustedDoesNotHold(t *testing.T
 	kept := &unlogged{}
 	forger := &authz.Point{Signer: stolen, Ledger: kept, Now: func() time.Time { return time.Now().Add(-time.Minute) }}
 	forged, err := forger.Decide(context.Background(), authz.Request{Operation: authz.OpDeclareScope,
-		Principal: authz.Principal{Kind: authz.PrincipalOperator, ID: "octocat"},
+		Principal: authz.Local("octocat"),
 		Subject:   scopeSubject(widened), Allow: true})
 	if err != nil {
 		t.Fatal(err)

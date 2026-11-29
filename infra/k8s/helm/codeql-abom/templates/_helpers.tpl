@@ -9,12 +9,13 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end -}}
 {{- define "abom.image" -}}{{ .Values.image.repository }}:{{ .Values.image.tag }}{{- end -}}
 {{- /* The worker pools, in the order serve names them: each one's key under workers and
-   serviceAccounts, its ServiceAccount's name after the release, and the prefix of serve's flags. */ -}}
+   serviceAccounts, its ServiceAccount's name after the release, the prefix of serve's flags, and its
+   egress listener's port and that listener's metrics port. */ -}}
 {{- define "abom.pools" -}}
-- {key: discovery, name: discovery, account: worker-discovery, flags: worker, proxyFlag: worker-egress-proxy, port: 3129}
-- {key: qlaasTest, name: qlaas-test, account: worker-qlaas-test, flags: test-worker, proxyFlag: test-worker-egress-proxy, port: 3130}
-- {key: qlaasRun, name: qlaas-run, account: worker-qlaas-run, flags: run-worker, proxyFlag: run-worker-egress-proxy, port: 3131}
-- {key: authoring, name: authoring, account: worker-authoring, flags: authoring-worker, proxyFlag: authoring-egress-proxy, port: 3128}
+- {key: discovery, name: discovery, account: worker-discovery, flags: worker, port: 3129, metricsPort: 4129}
+- {key: qlaasTest, name: qlaas-test, account: worker-qlaas-test, flags: test-worker, port: 3130, metricsPort: 4130}
+- {key: qlaasRun, name: qlaas-run, account: worker-qlaas-run, flags: run-worker, port: 3131, metricsPort: 4131}
+- {key: authoring, name: authoring, account: worker-authoring, flags: authoring-worker, port: 3128, metricsPort: 4128}
 {{- end -}}
 {{- /* The hosts one pool's listener of the egress proxy admits, comma-separated: its own, and every
    pool's, the object store's among them where it is public. Empty is no listener at all. Called with
@@ -38,6 +39,19 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- define "abom.agentImage" -}}
 {{- with .Values.workers.authoring.image }}{{ . }}{{ else }}{{ include "abom.image" . }}-authoring{{ end -}}
 {{- end -}}
+{{- /* The host:port a simulated GitHub is reached at, from simulation.apiUrl, refusing a simulation
+   that names no world, no authority, or a base read in the clear; empty where none is simulated. */ -}}
+{{- define "abom.simulated" -}}
+{{- with .Values.simulation }}{{ if .enabled }}
+{{- $_ := required "simulation.world is required: the world abom-sim serves, as /_sim/identity names it" .world -}}
+{{- $_ := required "simulation.caConfigMap is required: a ConfigMap holding the ca.crt abom-sim's certificate chains to" .caConfigMap -}}
+{{- if not (hasPrefix "https://" .apiUrl) -}}
+{{- fail "simulation.apiUrl must be https: the egress proxy only tunnels, and every worker verifies what it reaches" -}}
+{{- end -}}
+{{- $host := (urlParse .apiUrl).host -}}
+{{- $host }}{{ if not (regexMatch ":[0-9]+$" $host) }}:443{{ end -}}
+{{- end }}{{ end -}}
+{{- end -}}
 {{- /* What selects the egress proxy's pod: its Deployment, its Service and the NetworkPolicies. */ -}}
 {{- define "abom.egressSelector" -}}
 {app.kubernetes.io/instance: {{ .Release.Name }}, app.kubernetes.io/component: egress-proxy}
@@ -50,3 +64,12 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end -}}
 {{- /* Non-empty when people sign in, by either provider, so every request needs a session. */ -}}
 {{- define "abom.signedIn" -}}{{ if ne .Values.signIn.mode "none" }}true{{ end }}{{- end -}}
+{{- /* Where a pod runs: the nodeSelector and tolerations one entry of placement names. */ -}}
+{{- define "abom.placement" -}}
+{{- with .nodeSelector }}
+nodeSelector: {{- toYaml . | nindent 2 }}
+{{- end }}
+{{- with .tolerations }}
+tolerations: {{- toYaml . | nindent 2 }}
+{{- end }}
+{{- end -}}

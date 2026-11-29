@@ -714,7 +714,6 @@ public sealed record RepositoriesPage : IPage<RepositorySummary>
 /// </summary>
 public sealed record ApiProblem
 {
-    public string Type { get; init; } = string.Empty;
     public string Title { get; init; } = string.Empty;
     public int Status { get; init; }
     public string Detail { get; init; } = string.Empty;
@@ -722,19 +721,21 @@ public sealed record ApiProblem
     public string? Upstream { get; init; }
     public string? Login { get; init; }
 
+    /// <summary>The removal as it now stands, when the preview a removal named no longer holds.</summary>
+    public PruneView? View { get; init; }
+
     /// <summary>The server could not be asked at all, which no code the server sends describes.</summary>
     public const string UnreachableCode = "unreachable";
+
+    /// <summary>With sign-in off, an action that is recorded as somebody's needs ABOM to know who you are.</summary>
+    public const string IdentityRequiredCode = "identity-required";
 
     public static ApiProblem Unreachable(string why) =>
         new() { Code = UnreachableCode, Title = "ABOM could not be reached", Detail = why };
 }
 
-/// <summary>A refusal thrown where a page catches transport failures, still carrying its problem.</summary>
-public sealed class ApiRefusal(ApiProblem problem)
-    : HttpRequestException(problem.Detail, null, problem.Status > 0 ? (System.Net.HttpStatusCode)problem.Status : null)
-{
-    public ApiProblem Problem { get; } = problem;
-}
+/// <summary>An answer, or the problem that stopped one: a failure is never an empty answer.</summary>
+public sealed record ApiResult<T>(T? Answer, ApiProblem? Problem);
 
 public sealed record ActionSummary
 {
@@ -928,9 +929,6 @@ public sealed record AccountIdentity
     /// server; a person's verification from before the App stays theirs until the next check.</summary>
     public bool ReadByApp { get; init; }
 
-    /// <summary>Who an action taken on this page is recorded as. Reading as an App nobody has signed
-    /// in, so the page is all that is known; the App's own login would credit it with a person's choice.</summary>
-    public string Actor => ByApp ? "interface" : Login;
 }
 
 /// <summary>A tier's size and how much of it is currently analyzed.</summary>
@@ -1206,6 +1204,16 @@ public sealed record Me
 
     /// <summary>The role each operation needs, so a control can say which one it is waiting for.</summary>
     public IReadOnlyDictionary<string, string> Needs { get; init; } = new Dictionary<string, string>();
+
+    /// <summary>What each operation lets someone do, in the server's words.</summary>
+    public IReadOnlyDictionary<string, string> Words { get; init; } = new Dictionary<string, string>();
+
+    /// <summary>How the server orders the roles; a role it does not rank is below them all.</summary>
+    public IReadOnlyDictionary<string, int> Ranks { get; init; } = new Dictionary<string, int>();
+
+    public string WordsFor(string operation) => Words.TryGetValue(operation, out var words) ? words : operation;
+
+    public int RankOf(string role) => Ranks.TryGetValue(role, out var rank) ? rank : 0;
 }
 
 public sealed record GrantedRole
@@ -1222,11 +1230,6 @@ public sealed record SignedInUser
     /// <summary>What the provider calls them: a user principal name, an email address or a GitHub login.</summary>
     public string Username { get; init; } = string.Empty;
     public string Role { get; init; } = string.Empty;
-    /// <summary>
-    /// What granted the role: the app roles or groups the provider sent, or the memberships GitHub
-    /// confirmed, as role map entries such as <c>acme/abom-operators</c> or <c>acme:owners</c>.
-    /// </summary>
-    public IReadOnlyList<string> Claimed { get; init; } = [];
     /// <summary>The claims that granted a role, each with the role it granted; the highest applies.</summary>
     public IReadOnlyList<GrantedRole> Grants { get; init; } = [];
     /// <summary>Who vouched for them, as a sentence names it: GitHub, or the issuer's host.</summary>
@@ -1244,7 +1247,6 @@ public sealed record ScopeDecision
 {
     public string State { get; init; } = string.Empty;
     public string Reason { get; init; } = string.Empty;
-    public string Digest { get; init; } = string.Empty;
     public string DecidedAt { get; init; } = string.Empty;
     public string DecidedBy { get; init; } = string.Empty;
     /// <summary>The GitHub login whose roles the declaration was judged against.</summary>
@@ -1645,18 +1647,6 @@ public sealed record LiveSize
     public int Nodes { get; init; }
     public int Edges { get; init; }
 }
-
-/// <summary>A removal that did not happen because its preview no longer holds, with the removal as
-/// it now stands to review in its place.</summary>
-public sealed record PruneConflict
-{
-    public string Detail { get; init; } = string.Empty;
-    public string Code { get; init; } = string.Empty;
-    public PruneView View { get; init; } = new();
-}
-
-/// <summary>What asking for a removal came to: applied, or refused with what would go now.</summary>
-public sealed record PruneOutcome(PruneView? Applied, PruneConflict? Changed);
 
 public sealed record PruneRemoval
 {
@@ -2760,6 +2750,14 @@ public sealed record AuthoringSession
     public string QueuedAt { get; init; } = string.Empty;
     public int Ahead { get; init; }
 
+    /// <summary>Running or waiting its turn: the one session that may be followed or stopped.</summary>
+    public bool Live => State is "running" or "queued";
+
+    /// <summary>Where a waiting session stands in the queue, in words.</summary>
+    public string WaitingText => Ahead > 0
+        ? Abom.WebAssembly.Services.CountText.Of(Ahead, "session ahead", "sessions ahead")
+        : "next to begin";
+
     /// <summary>How it ended, in words: the agent's last message, or why it stopped.</summary>
     public string Detail { get; init; } = string.Empty;
     public int Events { get; init; }
@@ -2953,7 +2951,6 @@ public sealed record QueryExport
     public string Url { get; init; } = string.Empty;
     public string Target { get; init; } = string.Empty;
     public string Decision { get; init; } = string.Empty;
-    public string Bundle { get; init; } = string.Empty;
     /// <summary>True when the pull request was already open for this bundle, and nothing new was opened.</summary>
     public bool Reused { get; init; }
 }
@@ -3016,6 +3013,14 @@ public sealed record DraftSession
     /// <summary>When a draft past the limit of sessions at once began waiting, and how many wait before it.</summary>
     public string QueuedAt { get; init; } = string.Empty;
     public int Ahead { get; init; }
+
+    /// <summary>Running or waiting its turn: the one session that may be followed or stopped.</summary>
+    public bool Live => State is "running" or "queued";
+
+    /// <summary>Where a waiting session stands in the queue, in words.</summary>
+    public string WaitingText => Ahead > 0
+        ? Abom.WebAssembly.Services.CountText.Of(Ahead, "session ahead", "sessions ahead")
+        : "next to begin";
     public string Detail { get; init; } = string.Empty;
     public int Events { get; init; }
     public AgentDraft? Draft { get; init; }

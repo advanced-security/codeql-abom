@@ -1,6 +1,7 @@
 package events
 
 import (
+	"context"
 	"slices"
 	"testing"
 
@@ -11,11 +12,11 @@ import (
 // may be bringing in, so the event is read rather than settled as outside the scope.
 func TestAnEventThatCouldBringARepositoryIntoAPropertyScopeIsRead(t *testing.T) {
 	f := newFixture(t)
-	if err := f.store.SetOwnedScope([]store.DeclaredAccount{
+	if err := f.store.DeclareOwnedScope(context.Background(), []store.DeclaredAccount{
 		{Owner: "acme", Kind: store.AccountOrganization, Enabled: true, IncludesOnly: true,
 			Properties: []store.PropertyClause{{Terms: []store.PropertyTerm{{Name: "team", Value: "red"}}}}},
 	}, store.DeclaredByCLI); err != nil {
-		t.Fatalf("SetOwnedScope: %v", err)
+		t.Fatalf("DeclareOwnedScope: %v", err)
 	}
 	var a asked
 	p := a.hook(f.processor())

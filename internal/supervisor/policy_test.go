@@ -124,3 +124,23 @@ func TestReachDerivedBeforeItsFiguresExistedIsRebuiltAtOnce(t *testing.T) {
 		t.Errorf("declined to fill figures reach never counted (%v, %q)", due, why)
 	}
 }
+
+// The rebuild is the oracle, and it costs the whole graph on the store's one connection, so a fixed
+// floor between rebuilds lets them take a share of the store that grows with the organization. Waiting
+// nine times as long as the last one took keeps it to a tenth of the store however large the graph grows.
+func TestARebuildTakesNoMoreThanATenthOfTheStoresTime(t *testing.T) {
+	now := time.Now()
+	st := store.ReachStaleness{At: now.Add(-6 * time.Minute), RebuildTook: 100 * time.Second,
+		NewEdges: 9000, TotalEdges: 150000}
+	if due, why := (AggregatePolicy{}).due(st, false, now); due {
+		t.Errorf("rebuilt reach 6 minutes after a rebuild that took 100 s: %q", why)
+	}
+	if due, why := (AggregatePolicy{}).due(st, true, now); due {
+		t.Errorf("rebuilt reach on a drain 6 minutes after a rebuild that took 100 s: %q", why)
+	}
+
+	st.At = now.Add(-16 * time.Minute)
+	if due, _ := (AggregatePolicy{}).due(st, false, now); !due {
+		t.Error("declined to rebuild 16 minutes after a 100 s rebuild with 9,000 dependencies arrived")
+	}
+}

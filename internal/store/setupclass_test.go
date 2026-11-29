@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"slices"
 	"strings"
 	"testing"
@@ -16,11 +17,11 @@ func setupNo() *bool  { v := false; return &v }
 func setupFixture(t *testing.T) *Store {
 	t.Helper()
 	s := newTestStore(t)
-	if err := s.SetOwnedScope([]DeclaredAccount{
+	if err := s.DeclareOwnedScope(context.Background(), []DeclaredAccount{
 		{Owner: "octo", Kind: AccountOrganization, Enabled: true},
 		{Owner: "solo", Kind: AccountOrganization, Enabled: true},
 	}, DeclaredByCLI); err != nil {
-		t.Fatalf("SetOwnedScope: %v", err)
+		t.Fatalf("DeclareOwnedScope: %v", err)
 	}
 	at := time.Date(2026, 10, 5, 12, 0, 0, 0, time.UTC)
 	ids := map[string]int64{}

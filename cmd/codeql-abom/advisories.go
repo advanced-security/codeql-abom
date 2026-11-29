@@ -17,19 +17,21 @@ import (
 // server standing in for GitHub.
 type fetcher func(ctx context.Context, packages []string) ([]advisory.Advisory, error)
 
-// newAdvisor returns the refresh the supervisor runs after a cycle that discovered something.
+// newAdvisor returns the refresh the supervisor runs after a cycle that discovered something,
+// reading from apiURL: the host every other read goes to, and so the one its credential is for.
 //
 // Unauthenticated it would be 60 requests an hour, which an organization-sized package list
 // exhausts in one pass, so a gh login is used when the environment provides no token.
-func newAdvisor(s store.Backend, tokens ghapp.TokenSource, logTo io.Writer) func(context.Context) (int, error) {
+func newAdvisor(s store.Backend, apiURL string, tokens ghapp.TokenSource, logTo io.Writer) func(context.Context) (int, error) {
 	client := &advisory.Client{
-		Tokens: tokens,
-		Pace:   processPools.Pool(work.PoolAdvisories, work.UnitREST),
+		BaseURL: apiURL,
+		Tokens:  tokens,
+		Pace:    processPools.Pool(work.PoolAdvisories, work.UnitREST),
 	}
 	if tokens == nil {
 		// Background because this is startup wiring, not a request: the credential is read
 		// once, before there is a cycle to cancel.
-		client.Token = githubToken(context.Background())
+		client.Tokens = ghapp.Static(githubToken(context.Background()))
 	}
 	return advisorFor(s, client.Fetch, logTo)
 }

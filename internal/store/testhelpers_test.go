@@ -11,3 +11,6 @@ func (d DatabaseSet) gapped(repository string) bool {
 }
 
 func (c SeverityCounts) total() int { return c.Critical + c.High + c.Medium + c.Low + c.Unknown }
+
+// uncaused names no cause for any reason, for a read that does not ask why work is unavailable.
+func uncaused(string) string { return "" }

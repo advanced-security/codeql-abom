@@ -60,7 +60,7 @@ func (s *Store) postgresSnapshot() (Backend, func() error, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	if _, err := admin.db.DB.Exec(`CREATE SCHEMA ` + pq.QuoteIdentifier(schema)); err != nil {
+	if _, err := admin.db.raw.Exec(`CREATE SCHEMA ` + pq.QuoteIdentifier(schema)); err != nil {
 		_ = admin.Close()
 		return nil, nil, fmt.Errorf("creating a PostgreSQL snapshot requires CREATE SCHEMA permission: %w", err)
 	}
@@ -72,7 +72,7 @@ func (s *Store) postgresSnapshot() (Backend, func() error, error) {
 			if snapshot != nil {
 				cleanupErr = snapshot.Close()
 			}
-			_, dropErr := admin.db.DB.Exec(`DROP SCHEMA ` + pq.QuoteIdentifier(schema) + ` CASCADE`)
+			_, dropErr := admin.db.raw.Exec(`DROP SCHEMA ` + pq.QuoteIdentifier(schema) + ` CASCADE`)
 			cleanupErr = errors.Join(cleanupErr, dropErr, admin.Close())
 		})
 		return cleanupErr
@@ -107,7 +107,7 @@ type snapshotConstraint struct {
 
 func (s *Store) copyPostgresSnapshot(snapshot *Store, target string) error {
 	// Deferral lets rows retain their original IDs even when foreign keys form cycles.
-	rows, err := snapshot.db.DB.Query(`SELECT r.relname, c.conname, c.condeferrable, c.condeferred
+	rows, err := snapshot.db.raw.Query(`SELECT r.relname, c.conname, c.condeferrable, c.condeferred
 		FROM pg_constraint c JOIN pg_class r ON r.oid = c.conrelid
 		JOIN pg_namespace n ON n.oid = r.relnamespace
 		WHERE c.contype = 'f' AND n.nspname = current_schema()`)
@@ -129,12 +129,12 @@ func (s *Store) copyPostgresSnapshot(snapshot *Store, target string) error {
 	}
 	_ = rows.Close()
 	for _, c := range constraints {
-		if _, err := snapshot.db.DB.Exec(`ALTER TABLE ` + pq.QuoteIdentifier(c.table) +
+		if _, err := snapshot.db.raw.Exec(`ALTER TABLE ` + pq.QuoteIdentifier(c.table) +
 			` ALTER CONSTRAINT ` + pq.QuoteIdentifier(c.name) + ` DEFERRABLE INITIALLY DEFERRED`); err != nil {
 			return err
 		}
 	}
-	tx, err := s.db.DB.BeginTx(context.Background(), &sql.TxOptions{Isolation: sql.LevelRepeatableRead})
+	tx, err := s.db.raw.BeginTx(context.Background(), &sql.TxOptions{Isolation: sql.LevelRepeatableRead})
 	if err != nil {
 		return err
 	}
@@ -201,7 +201,7 @@ func (s *Store) copyPostgresSnapshot(snapshot *Store, target string) error {
 				mode = "DEFERRABLE INITIALLY DEFERRED"
 			}
 		}
-		if _, err := snapshot.db.DB.Exec(`ALTER TABLE ` + pq.QuoteIdentifier(c.table) +
+		if _, err := snapshot.db.raw.Exec(`ALTER TABLE ` + pq.QuoteIdentifier(c.table) +
 			` ALTER CONSTRAINT ` + pq.QuoteIdentifier(c.name) + ` ` + mode); err != nil {
 			return err
 		}

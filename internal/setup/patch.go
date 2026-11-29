@@ -1,7 +1,6 @@
 package setup
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -10,6 +9,8 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+
+	"github.com/advanced-security/codeql-abom/internal/ghapp"
 )
 
 // Patcher makes the one write ABOM makes to code scanning — default setup's languages — with the
@@ -81,11 +82,7 @@ func (p *Patcher) Write(ctx context.Context, repository, state string, languages
 		return PatchResult{}, &ErrChanged{Repository: repository, State: read.State, Languages: read.Languages}
 	}
 
-	raw, err := json.Marshal(body)
-	if err != nil {
-		return PatchResult{}, err
-	}
-	resp, err = p.do(ctx, http.MethodPatch, target, raw)
+	resp, err = p.do(ctx, http.MethodPatch, target, body)
 	if err != nil {
 		return PatchResult{}, err
 	}
@@ -116,19 +113,13 @@ func (p *Patcher) Login(ctx context.Context) (string, error) {
 	return user.Login, nil
 }
 
-func (p *Patcher) do(ctx context.Context, method, target string, body []byte) (*http.Response, error) {
+func (p *Patcher) do(ctx context.Context, method, target string, body any) (*http.Response, error) {
 	if p.Token == "" {
 		return nil, fmt.Errorf("no write token: default setup is written with the operator's own token")
 	}
-	req, err := http.NewRequestWithContext(ctx, method, target, bytes.NewReader(body))
+	req, err := ghapp.NewRequest(ctx, method, target, p.Token, body)
 	if err != nil {
 		return nil, err
-	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
-	req.Header.Set("Authorization", "Bearer "+p.Token)
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
 	}
 	client := p.HTTP
 	if client == nil {

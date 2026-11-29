@@ -42,7 +42,7 @@ func runRefresh(ctx context.Context, args []string, stdout, stderr io.Writer) er
 	if err != nil {
 		return err
 	}
-	if err := (&graph.Builder{Store: s, MaxDepth: *maxDepth}).RebuildAggregates(); err != nil {
+	if _, err := (&graph.Builder{Store: s, MaxDepth: *maxDepth}).Rebuild(); err != nil {
 		return fmt.Errorf("refresh: %w", err)
 	}
 	after, err := aggregateCounts(s)
@@ -65,7 +65,7 @@ func runRefresh(ctx context.Context, args []string, stdout, stderr io.Writer) er
 	return nil
 }
 
-// aggregateTables are the derived tables RebuildAggregates writes, in the order it writes them.
+// aggregateTables are the derived tables Rebuild writes, in the order it writes them.
 var aggregateTables = []string{
 	"abom_blast_radius", "abom_node_reach", "abom_node_version_reach", "abom_exposure",
 }

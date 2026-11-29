@@ -12,6 +12,8 @@ import (
 
 	copilot "github.com/github/copilot-sdk/go"
 	"github.com/github/copilot-sdk/go/rpc"
+
+	"github.com/advanced-security/codeql-abom/internal/childenv"
 )
 
 func aCopilot() *Copilot {
@@ -140,7 +142,7 @@ func TestQLMCPHoldsNoGitHubCredential(t *testing.T) {
 	if !ok {
 		t.Fatal("ql-mcp is not a stdio server")
 	}
-	for _, name := range gitHubTokenVariables {
+	for _, name := range childenv.GitHubTokens {
 		if value, given := server.Env[name]; !given || value != "" {
 			t.Errorf("ql-mcp is given %s as %q (given: %v), want it blank", name, value, given)
 		}

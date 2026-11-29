@@ -104,49 +104,57 @@ else
         _ => null,
     };
 
-    private RenderFragment Mark(AuthoringStep step) =>
-        @<Tip Text="@TipOf(step)">
-            @if (IsAction(step))
-            {
-                <MudIconButton Icon="@IconOf(step.Step)" Size="Size.Small"
-                               Color="@ColorOf(step.Step, step.State)" Disabled="@(!CanTest)"
-                               OnClick="@(() => OnTest.InvokeAsync())"
-                               aria-label="@($"Test this version. {Describe(step)}")"
-                               data-abom-query-test data-abom-step="@step.Step"
-                               data-abom-step-state="@step.State" />
-            }
-            else if (IsPrint(step))
-            {
-                <MudIconButton Icon="@IconOf(step.Step)" Size="Size.Small"
-                               Color="@ColorOf(step.Step, step.State)" Disabled="@(!CanPrint)"
-                               OnClick="@(() => OnPrint.InvokeAsync())"
-                               aria-label="@($"Print the tree. {Describe(step)}")"
-                               data-abom-query-print data-abom-step="@step.Step"
-                               data-abom-step-state="@step.State" />
-            }
-            else if (IsView(step))
-            {
-                <MudIconButton Icon="@IconOf(step.Step)" Size="Size.Small"
-                               Color="@ColorOf(step.Step, step.State)"
-                               OnClick="@(() => View(step))"
-                               aria-label="@($"Show {Opens(step.Step)}. {Describe(step)}")"
-                               data-abom-step-view data-abom-step="@step.Step"
-                               data-abom-step-state="@step.State" />
-            }
-            else
-            {
-                @* The name is on the wrapper: MudIcon hides its own svg from assistive technology. *@
-                <span class="abom-step" role="img" aria-label="@Describe(step)"
-                      data-abom-step="@step.Step" data-abom-step-state="@step.State">
-                    <MudIcon Icon="@IconOf(step.Step)" Size="Size.Small" Color="@ColorOf(step.Step, step.State)" />
-                </span>
-            }
-        </Tip>;
+    private RenderFragment Mark(AuthoringStep step) => __builder =>
+    {
+        if (IsAction(step) || IsPrint(step))
+        {
+            <Guarded Operation="abom/query-test" Context="denied" Tip="@TipOf(step)">
+                @if (IsAction(step))
+                {
+                    <MudIconButton Icon="@IconOf(step.Step)" Size="Size.Small"
+                                   Color="@ColorOf(step.Step, step.State)" Disabled="@(!CanTest || denied is not null)"
+                                   OnClick="@(() => OnTest.InvokeAsync())"
+                                   aria-label="@($"Test this version. {Describe(step)}")"
+                                   data-abom-query-test data-abom-step="@step.Step"
+                                   data-abom-step-state="@step.State" />
+                }
+                else
+                {
+                    <MudIconButton Icon="@IconOf(step.Step)" Size="Size.Small"
+                                   Color="@ColorOf(step.Step, step.State)" Disabled="@(!CanPrint || denied is not null)"
+                                   OnClick="@(() => OnPrint.InvokeAsync())"
+                                   aria-label="@($"Print the tree. {Describe(step)}")"
+                                   data-abom-query-print data-abom-step="@step.Step"
+                                   data-abom-step-state="@step.State" />
+                }
+            </Guarded>
+        }
+        else
+        {
+            <Tip Text="@TipOf(step)">
+                @if (IsView(step))
+                {
+                    <MudIconButton Icon="@IconOf(step.Step)" Size="Size.Small"
+                                   Color="@ColorOf(step.Step, step.State)"
+                                   OnClick="@(() => View(step))"
+                                   aria-label="@($"Show {Opens(step.Step)}. {Describe(step)}")"
+                                   data-abom-step-view data-abom-step="@step.Step"
+                                   data-abom-step-state="@step.State" />
+                }
+                else
+                {
+                    @* The name is on the wrapper: MudIcon hides its own svg from assistive technology. *@
+                    <span class="abom-step" role="img" aria-label="@Describe(step)"
+                          data-abom-step="@step.Step" data-abom-step-state="@step.State">
+                        <MudIcon Icon="@IconOf(step.Step)" Size="Size.Small" Color="@ColorOf(step.Step, step.State)" />
+                    </span>
+                }
+            </Tip>
+        }
+    };
 
     private string TipOf(AuthoringStep step) =>
-        IsAction(step) && TestRefusal.Length > 0 ? TestRefusal
-        : !IsAction(step) && !IsPrint(step) && IsView(step) ? $"{Describe(step)}. Select to show {Opens(step.Step)}."
-        : Describe(step);
+        !IsAction(step) && !IsPrint(step) && IsView(step) ? $"{Describe(step)}. Select to show {Opens(step.Step)}." : Describe(step);
 
     private async Task View(AuthoringStep step)
     {
@@ -174,9 +182,6 @@ else
     [Parameter] public EventCallback OnTest { get; set; }
 
     [Parameter] public bool CanTest { get; set; }
-
-    /// <summary>Why the Test action is unavailable, shown in place of the tests' evidence.</summary>
-    [Parameter] public string TestRefusal { get; set; } = string.Empty;
 
     private bool IsAction(AuthoringStep step) => step.Step == "tests" && OnTest.HasDelegate;
 

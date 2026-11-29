@@ -84,6 +84,15 @@ test('the graph can actually be created', () => {
     assert.equal(create('abom-graph', true, fakeDotNet()), true);
 });
 
+// The renderer writes its default node and link tooltips as HTML; the canvas labels are the only ones, so both stay blank.
+test('the renderer is given no tooltip to write as HTML', () => {
+    create('abom-graph', true, fakeDotNet());
+
+    const hostile = { key: 'k', name: '<img src=x onerror=alert(1)>' };
+    assert.equal(env.registered.nodeLabel?.[0](hostile), '');
+    assert.equal(env.registered.linkLabel?.[0](hostile), '');
+});
+
 // Driven through the listeners the view binds itself, because the renderer's own click callbacks
 // are gone: a node is drawn at half a pixel, so its hit test answered "empty space" for gestures
 // aimed straight at one.

@@ -5,23 +5,27 @@ import (
 	"context"
 	"crypto/ecdsa"
 	"crypto/x509"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
-	"path"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"golang.org/x/sync/semaphore"
 
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/promauto"
+
+	"github.com/advanced-security/codeql-abom/internal/audit"
 	"github.com/advanced-security/codeql-abom/internal/authz"
 	"github.com/advanced-security/codeql-abom/internal/expand"
+	"github.com/advanced-security/codeql-abom/internal/regular"
 	"github.com/advanced-security/codeql-abom/internal/runner"
+	"github.com/advanced-security/codeql-abom/internal/store"
+	"github.com/advanced-security/codeql-abom/internal/telemetry"
 )
 
 // Runner is the coordinator's half: expand.RemoteRunner over a Launcher.
@@ -38,13 +42,12 @@ type Runner struct {
 	// PackRoot is where the operator's pack is, whose queries travel with it; nil has none.
 	PackRoot func() string
 	Timeout  time.Duration
-	Now      func() time.Time
-	// ReportPoll is how often a session's reports are read while its worker runs; zero is every two
-	// seconds.
+	// ReportPoll is how often a session's reports are read while its worker runs; zero is every two seconds.
 	ReportPoll time.Duration
-	// ReportBudget bounds the bytes of reports one session may make, each of which the store keeps;
-	// zero is 256 MB.
+	// ReportBudget bounds the bytes of reports one session may make, each of which the store keeps; zero is 256 MB.
 	ReportBudget int64
+	// Costs keeps what each attempt cost; nil keeps nothing.
+	Costs *Costs
 
 	// handed are the packs already put where workers read them, by digest.
 	mu     sync.Mutex
@@ -53,21 +56,11 @@ type Runner struct {
 
 var _ expand.RemoteRunner = (*Runner)(nil)
 
-func (r *Runner) now() time.Time {
-	if r.Now != nil {
-		return r.Now()
-	}
-	return time.Now()
-}
-
 // Run grants one attempt, launches its worker, waits, and accepts the result only as signed by the
 // pool's identity for this grant, with every output's bytes as signed.
 func (r *Runner) Run(ctx context.Context, t expand.RemoteTask, dir string) (expand.RemoteOutput, error) {
-	attempt, err := newAttempt()
-	if err != nil {
-		return expand.RemoteOutput{}, err
-	}
-	g, key, err := r.newGrant(attempt)
+	began := time.Now()
+	g, key, err := r.newGrant()
 	if err != nil {
 		return expand.RemoteOutput{}, err
 	}
@@ -75,8 +68,8 @@ func (r *Runner) Run(ctx context.Context, t expand.RemoteTask, dir string) (expa
 		return expand.RemoteOutput{}, err
 	}
 	secrets := map[string]string{AttemptKeySecret: key}
-	// uninstalled is a read the App lends nothing for: the worker reads anonymously, so a refusal
-	// may be a private repository the App cannot see, and is explained as one read here would be.
+	// A read the App lends nothing for is anonymous, so a refusal may be a private repository the App
+	// cannot see, and is explained as one read here would be.
 	uninstalled := false
 	if r.Tokens != nil {
 		token, err := r.Tokens.RepositoryToken(ctx, t.Owner, t.Repo)
@@ -89,39 +82,72 @@ func (r *Runner) Run(ctx context.Context, t expand.RemoteTask, dir string) (expa
 		uninstalled = token == ""
 	}
 	what := t.Owner + "/" + t.Repo
-	grantDigest, err := r.execute(ctx, g, secrets, what)
+	grantDigest, err := r.execute(ctx, g, secrets, what, began)
 	if err != nil {
 		return expand.RemoteOutput{}, err
 	}
 	var out expand.RemoteOutput
-	err = r.settle(ctx, Receipt{Attempt: attempt, Grant: grantDigest, Repository: what},
-		func(result Result) (err error) {
-			out, err = r.materialize(ctx, attempt, result, dir)
+	var sarif []byte
+	landed, err := r.settle(ctx, Receipt{Attempt: g.Attempt, Grant: grantDigest, Repository: what}, what,
+		func(a accepted) (err error) {
+			out, sarif, err = r.materialize(ctx, g.Attempt, a.Result, dir)
 			return err
-		},
-		func(err error) error { return fmt.Errorf("the result for %s: %w", what, err) },
-		func(err error) error { return err })
+		})
 	if err != nil && uninstalled {
 		return expand.RemoteOutput{}, expand.Uninstalled(err, t.Owner)
 	}
 	if err != nil {
 		return expand.RemoteOutput{}, err
 	}
+	if out.SarifPath != "" {
+		if out.Kept, err = r.keep(ctx, g.Attempt, sarif, landed.signed); err != nil {
+			return expand.RemoteOutput{}, fmt.Errorf("keeping the findings of %s: %w", what, err)
+		}
+	}
+	r.clear(ctx, g.Attempt, landed.Result)
 	return out, nil
+}
+
+// keep puts what outlives a landed attempt, its SARIF and the attestation that signed it, each as it
+// verified and under a name of the coordinator's, where the lifecycle that expires attempts does not reach.
+func (r *Runner) keep(ctx context.Context, attempt string, sarif, signed []byte) ([]store.KeptObject, error) {
+	var kept []store.KeptObject
+	for _, k := range []struct {
+		name string
+		body []byte
+	}{{sarifName, sarif}, {"attestation.json", signed}} {
+		key := keptPrefix + r.Pool + "/" + attempt + "/" + k.name
+		if err := r.objects().Put(ctx, key, k.body); err != nil {
+			return nil, err
+		}
+		kept = append(kept, store.KeptObject{Name: k.name, Key: key, SHA256: digest(k.body), Bytes: int64(len(k.body))})
+	}
+	return kept, nil
+}
+
+// clear removes what a landed attempt left, and inputs it was handed: nothing reads them again, and
+// what fails to go expires with the attempts.
+func (r *Runner) clear(ctx context.Context, attempt string, landed Result, inputs ...string) {
+	keys := append([]string{grantKey(r.prefix(), attempt), attestationKey(r.prefix(), attempt)}, inputs...)
+	for _, o := range landed.Outputs {
+		keys = append(keys, outputKey(r.prefix(), attempt, o.Name))
+	}
+	_ = r.Objects.Delete(ctx, keys)
 }
 
 // RunTests runs tests of the pack under root in a worker of this pool, and writes back what the
 // run left beside them. It is runner.Runner.RunTests across the boundary: dirs are inside root.
 func (r *Runner) RunTests(ctx context.Context, root string, dirs []string) (runner.TestResult, error) {
+	began := time.Now()
 	var tests []string
 	for _, d := range dirs {
 		rel, err := filepath.Rel(root, d)
-		if err != nil || !plain(filepath.ToSlash(rel)) {
+		if err != nil || !regular.Plain(filepath.ToSlash(rel)) {
 			return runner.TestResult{}, fmt.Errorf("test %s is not inside the pack at %s", d, root)
 		}
 		tests = append(tests, filepath.ToSlash(rel))
 	}
-	attempt, err := newAttempt()
+	g, key, err := r.newGrant()
 	if err != nil {
 		return runner.TestResult{}, err
 	}
@@ -129,72 +155,90 @@ func (r *Runner) RunTests(ctx context.Context, root string, dirs []string) (runn
 	if err != nil {
 		return runner.TestResult{}, err
 	}
-	g, key, err := r.newGrant(attempt)
-	if err != nil {
-		return runner.TestResult{}, err
-	}
 	g.Test = &TestTask{PackSHA256: pack, Tests: tests}
 	what := strings.Join(tests, ",")
-	grantDigest, err := r.execute(ctx, g, map[string]string{AttemptKeySecret: key}, what)
+	grantDigest, err := r.execute(ctx, g, map[string]string{AttemptKeySecret: key}, what, began)
 	if err != nil {
 		return runner.TestResult{}, err
 	}
 	var result runner.TestResult
-	wrap := func(err error) error { return fmt.Errorf("the result of %s: %w", what, err) }
-	err = r.settle(ctx, Receipt{Attempt: attempt, Grant: grantDigest, Tests: what},
-		func(accepted Result) (err error) {
-			result, err = r.landTests(ctx, attempt, accepted, root, tests)
+	landed, err := r.settle(ctx, Receipt{Attempt: g.Attempt, Grant: grantDigest, Tests: what}, what,
+		func(a accepted) (err error) {
+			result, err = r.landTests(ctx, g.Attempt, a.Result, root, tests)
 			return err
-		}, wrap, wrap)
+		})
 	if err != nil {
 		return runner.TestResult{}, err
 	}
+	r.clear(ctx, g.Attempt, landed.Result)
 	return result, nil
 }
 
+// accepted is a result that verified, the attestation that signed it, and the bytes its outputs come to.
+type accepted struct {
+	Result
+	signed []byte
+	size   int64
+}
+
 // settle accepts an attempt's result and lands it, signing a receipt whatever happens: refused with
-// the reason, or accepted with the worker's own failure or with what landed. wrapAccept and wrapLand
-// are each caller's words for the two ways a result is refused.
-func (r *Runner) settle(ctx context.Context, receipt Receipt, land func(Result) error,
-	wrapAccept, wrapLand func(error) error) error {
+// the reason, or accepted with the worker's own failure or with what landed.
+func (r *Runner) settle(ctx context.Context, receipt Receipt, what string, land func(accepted) error) (accepted, error) {
 	receipt.Verdict = ReceiptRefused
-	result, attestation, err := r.accept(ctx, receipt.Attempt, receipt.Grant)
-	receipt.Attestation = attestation
+	refuse := func(err error) error {
+		receipt.Reason = audit.Clip(err.Error(), maxReason)
+		return errors.Join(fmt.Errorf("the result of %s: %w", what, err), r.sign(ctx, receipt))
+	}
+	asked := time.Now()
+	a, err := r.accept(ctx, receipt.Attempt, receipt.Grant)
+	r.timed(ctx, "verify", asked)
+	if a.signed != nil {
+		receipt.Attestation = digest(a.signed)
+	}
 	if err != nil {
-		receipt.Reason = err.Error()
-		return errors.Join(wrapAccept(err), r.sign(ctx, receipt))
+		r.Costs.forget(receipt.Attempt)
+		return a, refuse(err)
 	}
-	receipt.Commit = result.Commit
-	if f := result.Failure; f != nil {
-		receipt.Verdict, receipt.Outcome = ReceiptAccepted, f.Kind
-		return errors.Join(failureError(f), r.sign(ctx, receipt))
+	r.Costs.settle(r.Pool, receipt.Attempt, r.plausible(a.Cost), time.Now())
+	r.workerStages(ctx, a.Stages)
+	receipt.Commit = a.Commit
+	if f := a.Failure; f != nil {
+		receipt.Verdict, receipt.Outcome, receipt.Reason = ReceiptAccepted, f.Kind, f.Why
+		return a, errors.Join(failureError(f), r.sign(ctx, receipt))
 	}
-	// Bounded by within when it verified.
-	size, _ := result.within()
-	if err := holding.Acquire(ctx, size); err != nil {
-		receipt.Reason = err.Error()
-		return errors.Join(wrapLand(err), r.sign(ctx, receipt))
+	if err := holding.Acquire(ctx, a.size); err != nil {
+		return a, refuse(err)
 	}
-	defer holding.Release(size)
-	if err := land(result); err != nil {
-		receipt.Reason = err.Error()
-		return errors.Join(wrapLand(err), r.sign(ctx, receipt))
+	defer holding.Release(a.size)
+	landing := time.Now()
+	err = land(a)
+	r.timed(ctx, "fetch", landing)
+	if err != nil {
+		return a, refuse(err)
 	}
 	receipt.Verdict = ReceiptAccepted
 	// Unrecorded is unaccepted: a result whose receipt cannot be signed is not ingested.
-	return r.sign(ctx, receipt)
+	return a, r.sign(ctx, receipt)
 }
 
-func (r *Runner) prefix() string { return Prefix + r.Pool + "/" }
+func (r *Runner) prefix() string { return attemptsPrefix + r.Pool + "/" }
 
-// newGrant is the grant for attempt, naming a key made for it alone, whose private half it answers as
-// what the attempt's worker is lent.
-func (r *Runner) newGrant(attempt string) (Grant, string, error) {
-	key, private, err := NewAttemptKey()
+// newGrant is the grant for a new attempt, naming a key made for it alone, whose private half it answers
+// as what the attempt's worker is lent.
+func (r *Runner) newGrant() (Grant, string, error) {
+	attempt, err := newAttempt()
+	if err != nil {
+		return Grant{}, "", err
+	}
+	key, err := authz.NewECDSAKey(attemptKeyPrefix)
 	if err != nil {
 		return Grant{}, "", fmt.Errorf("making a key for attempt %s: %w", attempt, err)
 	}
-	now := r.now()
+	private, err := key.PrivatePEM()
+	if err != nil {
+		return Grant{}, "", err
+	}
+	now := time.Now()
 	return Grant{Attempt: attempt, Pool: r.Pool, Identity: r.Identity, Prefix: r.prefix(), AttemptKey: key.PublicPEM(),
 		IssuedAt: now.UTC().Format(time.RFC3339Nano), NotAfter: now.Add(r.Timeout).UTC().Format(time.RFC3339Nano)}, private, nil
 }
@@ -209,7 +253,7 @@ func (r *Runner) withPack(ctx context.Context, t expand.RemoteTask) (expand.Remo
 	var shipped []string
 	for _, q := range t.Findings {
 		rel, err := filepath.Rel(root, q)
-		if err == nil && plain(filepath.ToSlash(rel)) {
+		if err == nil && regular.Plain(filepath.ToSlash(rel)) {
 			t.PackFindings = append(t.PackFindings, filepath.ToSlash(rel))
 		} else {
 			shipped = append(shipped, q)
@@ -236,7 +280,7 @@ func (r *Runner) handOver(ctx context.Context, root string) (string, error) {
 	if r.handed[sum] {
 		return sum, nil
 	}
-	if err := r.Objects.Put(ctx, packKey(r.prefix(), sum), body); err != nil {
+	if err := r.objects().Put(ctx, packKey(r.prefix(), sum), body); err != nil {
 		return "", fmt.Errorf("handing over the pack: %w", err)
 	}
 	if r.handed == nil {
@@ -262,7 +306,7 @@ func (r *Runner) grant(ctx context.Context, g Grant, what string) (authz.Envelop
 	if err != nil {
 		return authz.Envelope{}, "", err
 	}
-	if err := r.Objects.Put(ctx, grantKey(r.prefix(), g.Attempt), signed); err != nil {
+	if err := r.objects().Put(ctx, grantKey(r.prefix(), g.Attempt), signed); err != nil {
 		return authz.Envelope{}, "", fmt.Errorf("keeping the grant for %s: %w", what, err)
 	}
 	return env, grantDigest, nil
@@ -272,7 +316,7 @@ func (r *Runner) grant(ctx context.Context, g Grant, what string) (authz.Envelop
 // from the grant kept beside the attempt. A worker of the pool can write there, so a grant whose digest
 // is not grantDigest is refused: the digest is of the very statement the coordinator signed.
 func (r *Runner) attemptKey(ctx context.Context, attempt, grantDigest string) (*ecdsa.PublicKey, error) {
-	signed, err := r.Objects.Get(ctx, grantKey(r.prefix(), attempt), maxSigned)
+	signed, err := r.objects().Get(ctx, grantKey(r.prefix(), attempt), maxSigned)
 	if err != nil {
 		return nil, fmt.Errorf("reading the grant of attempt %s: %w", attempt, err)
 	}
@@ -283,39 +327,131 @@ func (r *Runner) attemptKey(ctx context.Context, attempt, grantDigest string) (*
 	if d, err := env.Digest(); err != nil || d != grantDigest {
 		return nil, fmt.Errorf("the grant kept beside attempt %s is not the one it was granted", attempt)
 	}
-	payload, err := base64.StdEncoding.DecodeString(env.Payload)
+	st, err := env.Unverified()
 	if err != nil {
 		return nil, err
 	}
-	var st struct {
-		Predicate Grant `json:"predicate"`
-	}
-	if err := json.Unmarshal(payload, &st); err != nil {
+	g, err := authz.Predicate[Grant](st, authz.PredicateTaskGrant)
+	if err != nil {
 		return nil, err
 	}
-	return attemptPublicKey(st.Predicate.AttemptKey)
+	key, err := authz.ReadPublicKey([]byte(g.AttemptKey))
+	if err != nil {
+		return nil, fmt.Errorf("the grant of attempt %s names no attempt key: %w", attempt, err)
+	}
+	return key, nil
 }
 
-// execute signs g, launches its worker with secrets and waits for it, answering the grant's digest.
-func (r *Runner) execute(ctx context.Context, g Grant, secrets map[string]string, what string) (string, error) {
-	env, grantDigest, err := r.grant(ctx, g, what)
-	if err != nil {
-		return "", err
-	}
+// execute starts g's worker with secrets and waits for it, answering the grant's digest. began is when
+// the attempt was asked for.
+func (r *Runner) execute(ctx context.Context, g Grant, secrets map[string]string, what string, began time.Time) (string, error) {
 	waitCtx, cancel := context.WithTimeout(ctx, r.Timeout)
 	defer cancel()
 	defer r.Launch.Cleanup(context.WithoutCancel(ctx), g.Attempt)
-	if err := r.Launch.Start(waitCtx, Launch{Attempt: g.Attempt, Grant: env, Secrets: secrets}); err != nil {
-		return "", fmt.Errorf("starting the worker for %s: %w", what, err)
+	grantDigest, launched, err := r.start(waitCtx, g, Launch{Secrets: secrets}, what, began, nil)
+	if err != nil {
+		return "", err
 	}
-	if err := r.Launch.Wait(waitCtx, g.Attempt); err != nil {
+	if err = r.Launch.Wait(waitCtx, g.Attempt); err != nil {
+		r.failed(ctx, g.Attempt, launched)
 		return "", fmt.Errorf("the worker for %s: %w", what, err)
 	}
 	return grantDigest, nil
 }
 
+// start signs g, tells granted its digest, and launches its worker as l says, answering the digest and
+// when the worker was launched. began is when the attempt was asked for, which its grant stage is
+// timed from.
+func (r *Runner) start(ctx context.Context, g Grant, l Launch, what string, began time.Time,
+	granted func(digest string) error) (string, time.Time, error) {
+	env, grantDigest, err := r.grant(ctx, g, what)
+	if err != nil {
+		return "", time.Time{}, err
+	}
+	at := r.timed(ctx, "grant", began)
+	if granted != nil {
+		if err := granted(grantDigest); err != nil {
+			return "", at, err
+		}
+	}
+	l.Attempt, l.Grant = g.Attempt, env
+	r.Costs.launch(g.Attempt, time.Now())
+	if err := r.Launch.Start(ctx, l); err != nil {
+		r.Costs.forget(g.Attempt)
+		return "", at, fmt.Errorf("starting the worker for %s: %w", what, err)
+	}
+	return grantDigest, r.timed(ctx, "launch", at), nil
+}
+
+// failed records an attempt whose worker failed without a result: it reports no stages of its own, so
+// its wait is its one stage.
+func (r *Runner) failed(ctx context.Context, attempt string, launched time.Time) {
+	r.timed(ctx, "failed", launched)
+	r.Costs.forget(attempt)
+}
+
+// timed records that a stage of this pool's attempt ran from start until now, and answers now.
+func (r *Runner) timed(ctx context.Context, stage string, start time.Time) time.Time {
+	end := time.Now()
+	telemetry.Stage(ctx, r.Pool, stage, start, end)
+	return end
+}
+
+// workerSigns are the stages a worker may report. Any other is dropped, as is a time no attempt could
+// have taken: a worker reads what a repository wrote, and what it reports must not be able to name a
+// series of its own or bend the ones there are.
+var workerSigns = map[string]bool{telemetry.StageUnpack: true, telemetry.StageCheckout: true,
+	telemetry.StageDatabase: true, telemetry.StageEvaluate: true, telemetry.StageFindings: true,
+	telemetry.StageUpload: true}
+
+// maxWorkerStages bounds how many stages one result may report.
+const maxWorkerStages = 32
+
+// workerStages keeps the stages a verified result reports, under this pool.
+func (r *Runner) workerStages(ctx context.Context, stages []Timing) {
+	for i, s := range stages {
+		if i == maxWorkerStages {
+			return
+		}
+		if !workerSigns[s.Stage] || !r.plausibleTime(s.Seconds) {
+			continue
+		}
+		telemetry.Stage(ctx, r.Pool, s.Stage, s.Started, s.Started.Add(time.Duration(s.Seconds*float64(time.Second))))
+		if cpu := s.CPUSeconds; cpu != nil && plausibleCPU(*cpu, s.Seconds) {
+			telemetry.StageCPU(r.Pool, s.Stage, *cpu)
+		}
+	}
+}
+
+// The largest node a Job runs on, beyond which nothing a worker signs it spent is believed.
+const (
+	nodeCores  = 256
+	nodeMemory = 4 << 40
+)
+
+// plausibleTime is whether an attempt could have taken seconds; NaN fails both comparisons.
+func (r *Runner) plausibleTime(seconds float64) bool {
+	return seconds >= 0 && seconds <= r.Timeout.Seconds()
+}
+
+// plausibleCPU is whether what took seconds could have spent cpu, on every core of the largest node.
+func plausibleCPU(cpu, seconds float64) bool {
+	return cpu >= 0 && cpu <= max(seconds, 1)*nodeCores
+}
+
+// plausible is the cost a worker signed, or nothing where no attempt could have spent it.
+func (r *Runner) plausible(c *Cost) *Cost {
+	if c == nil || !r.plausibleTime(c.WallSeconds) || !plausibleCPU(c.CPUSeconds, c.WallSeconds) ||
+		c.PeakRSSBytes < 0 || c.PeakRSSBytes > nodeMemory {
+		return nil
+	}
+	return c
+}
+
 func (r *Runner) sign(ctx context.Context, receipt Receipt) error {
-	receipt.At = r.now().UTC().Format(time.RFC3339Nano)
+	signing := time.Now()
+	defer r.timed(ctx, "receipt", signing)
+	receipt.At = time.Now().UTC().Format(time.RFC3339Nano)
 	body, err := json.Marshal(receipt)
 	if err != nil {
 		return err
@@ -329,37 +465,42 @@ func (r *Runner) sign(ctx context.Context, receipt Receipt) error {
 	return nil
 }
 
-// accept verifies an attempt's attestation: chained to the roots, naming the pool's identity,
-// signed with that identity's key, for this attempt's grant.
-func (r *Runner) accept(ctx context.Context, attempt, grantDigest string) (Result, string, error) {
-	signed, err := r.Objects.Get(ctx, attestationKey(r.prefix(), attempt), maxSigned)
+// accept verifies an attempt's attestation: chained to the roots, naming the pool's identity, signed
+// with that identity's key and the attempt's own, for this attempt's grant, within what may be held,
+// and failing, if it does, in a class there is. What the worker says is clipped to what a receipt holds.
+func (r *Runner) accept(ctx context.Context, attempt, grantDigest string) (accepted, error) {
+	signed, err := r.objects().Get(ctx, attestationKey(r.prefix(), attempt), maxSigned)
 	if err != nil {
-		return Result{}, "", fmt.Errorf("no attestation: %w", err)
+		return accepted{}, fmt.Errorf("no attestation: %w", err)
 	}
-	result, err := r.verify(ctx, attempt, grantDigest, signed)
-	return result, digest(signed), err
-}
-
-func (r *Runner) verify(ctx context.Context, attempt, grantDigest string, signed []byte) (Result, error) {
+	a := accepted{signed: signed}
 	own, err := r.attemptKey(ctx, attempt, grantDigest)
 	if err != nil {
-		return Result{}, err
+		return a, err
 	}
-	predicate, id, err := r.open(signed, authz.PredicateResultAttestation, own)
+	result, id, err := opened[Result](r, signed, authz.PredicateResultAttestation, own)
 	if err != nil {
-		return Result{}, err
-	}
-	var result Result
-	if err := json.Unmarshal(predicate, &result); err != nil {
-		return Result{}, err
+		return a, err
 	}
 	if result.Attempt != attempt || result.Grant != grantDigest || result.Identity != id {
-		return Result{}, errors.New("the attestation is for another attempt, grant or identity")
+		return a, errors.New("the attestation is for another attempt, grant or identity")
 	}
-	if _, err := result.within(); err != nil {
-		return Result{}, err
+	if a.size, err = result.within(); err != nil {
+		return a, err
 	}
-	return result, nil
+	if f := result.Failure; f != nil {
+		switch f.Kind {
+		case FailedNothing, FailedUnavailable, FailedNoSource, FailedRetryable:
+		default:
+			return a, fmt.Errorf("the worker failed as %q, which is no class of failure", audit.Clip(f.Kind, 64))
+		}
+		result.Failure = &Failure{Kind: f.Kind, Why: audit.Clip(f.Why, maxReason), Ref: audit.Clip(f.Ref, maxReason),
+			Commit: audit.Clip(f.Commit, maxReason)}
+	}
+	result.Commit, result.Ref, result.Digest = audit.Clip(result.Commit, maxReason), audit.Clip(result.Ref, maxReason),
+		audit.Clip(result.Digest, maxReason)
+	a.Result = result
+	return a, nil
 }
 
 // What a coordinator reads of results, all of which it holds in memory before any of it lands: a
@@ -386,7 +527,7 @@ func (result Result) within() (int64, error) {
 	var total int64
 	for _, o := range result.Outputs {
 		if o.Size < 0 || o.Size > maxObject {
-			return 0, fmt.Errorf("output %s says it is %d bytes", o.Name, o.Size)
+			return 0, fmt.Errorf("output %q says it is %d bytes", o.Name, o.Size)
 		}
 		total += o.Size
 	}
@@ -396,74 +537,95 @@ func (result Result) within() (int64, error) {
 	return total, nil
 }
 
-// open verifies signed as a statement of predicateType by the pool's identity and by an attempt's own
-// key, own: chained to the roots, naming that identity, and signed both with its key and with own. It
-// answers the predicate and the identity.
-func (r *Runner) open(signed []byte, predicateType string, own *ecdsa.PublicKey) (json.RawMessage, string, error) {
+// opened verifies signed as a statement of predicateType by the pool's identity and by an attempt's
+// own key, own: chained to the roots, naming that identity, and signed both with its key and with own.
+// It answers the predicate and the identity.
+func opened[T any](r *Runner, signed []byte, predicateType string, own *ecdsa.PublicKey) (T, string, error) {
+	var none T
 	var env authz.Envelope
 	if err := json.Unmarshal(signed, &env); err != nil {
-		return nil, "", fmt.Errorf("it is not an envelope: %w", err)
+		return none, "", fmt.Errorf("it is not an envelope: %w", err)
 	}
-	payload, err := base64.StdEncoding.DecodeString(env.Payload)
+	claimed, err := env.Unverified()
 	if err != nil {
-		return nil, "", err
+		return none, "", err
 	}
-	var claimed struct {
-		Predicate struct {
-			Chain string `json:"chain"`
-		} `json:"predicate"`
-	}
-	if err := json.Unmarshal(payload, &claimed); err != nil {
-		return nil, "", err
-	}
-	id, key, err := VerifyChain(claimed.Predicate.Chain, r.Roots, r.now())
+	chain, err := authz.Predicate[struct{ Chain string }](claimed, predicateType)
 	if err != nil {
-		return nil, "", err
+		return none, "", err
+	}
+	id, key, err := verifyChain(chain.Chain, r.Roots, time.Now())
+	if err != nil {
+		return none, "", err
 	}
 	if id != r.Identity {
-		return nil, "", fmt.Errorf("signed by %s, not %s", id, r.Identity)
+		return none, "", fmt.Errorf("signed by %s, not %s", id, r.Identity)
 	}
-	st, err := authz.OpenWithKey(env, key)
+	st, err := authz.OpenBy(env, key, own)
 	if err != nil {
-		return nil, "", err
+		return none, "", err
 	}
-	if _, err := authz.OpenWithKey(env, own); err != nil {
-		return nil, "", errors.New("it is not signed with its attempt's own key")
+	p, err := authz.Predicate[T](st, predicateType)
+	return p, id, err
+}
+
+// readOutputs reads every output result names into the slot route gives it, once every output has
+// one: an output whose name is not plain, or that route refuses, refuses the result before any is read.
+func (r *Runner) readOutputs(ctx context.Context, attempt string, result Result,
+	route func(o Output) (func(body []byte) error, error)) error {
+	slots := make([]func([]byte) error, len(result.Outputs))
+	for i, o := range result.Outputs {
+		if !regular.Plain(o.Name) {
+			return fmt.Errorf("output %q is not a plain relative name", o.Name)
+		}
+		slot, err := route(o)
+		if err != nil {
+			return err
+		}
+		slots[i] = slot
 	}
-	if st.PredicateType != predicateType {
-		return nil, "", fmt.Errorf("it is a %s, not a %s", st.PredicateType, predicateType)
+	for i, o := range result.Outputs {
+		body, err := r.objects().Get(ctx, outputKey(r.prefix(), attempt, o.Name), o.Size)
+		if err != nil {
+			return fmt.Errorf("output %s: %w", o.Name, err)
+		}
+		if digest(body) != o.SHA256 || int64(len(body)) != o.Size {
+			return fmt.Errorf("output %s is not what was signed", o.Name)
+		}
+		if err := slots[i](body); err != nil {
+			return fmt.Errorf("output %s: %w", o.Name, err)
+		}
 	}
-	return st.Predicate, id, nil
+	return nil
 }
 
 // materialize brings every output back under dir once all of them verify: only the kinds an
-// analysis leaves, each exactly the bytes signed, so a refused result writes nothing.
-func (r *Runner) materialize(ctx context.Context, attempt string, result Result, dir string) (expand.RemoteOutput, error) {
-	bodies := make([][]byte, len(result.Outputs))
-	for i, o := range result.Outputs {
+// analysis leaves, each exactly the bytes signed, so a refused result writes nothing. It answers the
+// SARIF's bytes as they verified beside where they landed.
+func (r *Runner) materialize(ctx context.Context, attempt string, result Result, dir string) (expand.RemoteOutput, []byte, error) {
+	var bodies [][]byte
+	if err := r.readOutputs(ctx, attempt, result, func(o Output) (func([]byte) error, error) {
 		switch o.Kind {
 		case KindEdges, KindExtra, KindSarif, KindLock:
-		default:
-			return expand.RemoteOutput{}, fmt.Errorf("output %s is a %s, which an analysis does not leave", o.Name, o.Kind)
+			return func(body []byte) error { bodies = append(bodies, body); return nil }, nil
 		}
-		body, err := r.fetch(ctx, attempt, o)
-		if err != nil {
-			return expand.RemoteOutput{}, err
-		}
-		bodies[i] = body
+		return nil, fmt.Errorf("output %s is a %s, which an analysis does not leave", o.Name, o.Kind)
+	}); err != nil {
+		return expand.RemoteOutput{}, nil, err
 	}
 	out := expand.RemoteOutput{Commit: result.Commit, Ref: result.Ref, Digest: result.Digest,
 		LockTree: filepath.Join(dir, "lock")}
 	if err := os.MkdirAll(out.LockTree, 0o755); err != nil {
-		return out, err
+		return out, nil, err
 	}
+	var sarif []byte
 	for i, o := range result.Outputs {
 		file := filepath.Join(dir, filepath.FromSlash(o.Name))
 		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
-			return out, err
+			return out, nil, err
 		}
 		if err := os.WriteFile(file, bodies[i], 0o644); err != nil {
-			return out, err
+			return out, nil, err
 		}
 		switch o.Kind {
 		case KindEdges:
@@ -474,63 +636,56 @@ func (r *Runner) materialize(ctx context.Context, attempt string, result Result,
 			}
 			out.Extra[o.QueryID] = file
 		case KindSarif:
-			out.SarifPath = file
+			out.SarifPath, sarif = file, bodies[i]
 		}
 	}
-	return out, nil
+	return out, sarif, nil
 }
 
-// landTests checks every output against what a run of the granted tests leaves, and only then
-// writes them, so a refused result changes nothing.
-func (r *Runner) landTests(ctx context.Context, attempt string, accepted Result, root string, tests []string) (runner.TestResult, error) {
+// landTests checks every output against what a run of the granted tests leaves before reading any, and
+// writes them only once all have verified, so a refused result changes nothing.
+func (r *Runner) landTests(ctx context.Context, attempt string, result Result, root string, tests []string) (runner.TestResult, error) {
 	dirs := leftIn(root, tests)
-	granted := func(rel, suffix string) bool {
-		dir, name := path.Split(rel)
-		return strings.HasSuffix(name, suffix) && name != suffix && slices.Contains(dirs, strings.TrimSuffix(dir, "/"))
-	}
-	var result runner.TestResult
+	var out runner.TestResult
 	read := false
-	actuals := map[string][]byte{}
-	databases := map[string][]byte{}
-	for _, o := range accepted.Outputs {
-		body, err := r.fetch(ctx, attempt, o)
-		if err != nil {
-			return result, err
+	left := map[string]map[string][]byte{KindActual: {}, KindTestDatabase: {}}
+	err := r.readOutputs(ctx, attempt, result, func(o Output) (func([]byte) error, error) {
+		if o.Kind == KindTestResult {
+			return func(body []byte) error { read = true; return json.Unmarshal(body, &out) }, nil
 		}
-		switch rel := ""; o.Kind {
-		case KindTestResult:
-			if err := json.Unmarshal(body, &result); err != nil {
-				return result, fmt.Errorf("output %s: %w", o.Name, err)
-			}
-			read = true
-		case KindActual:
-			if rel = strings.TrimPrefix(o.Name, "actual/"); !granted(rel, ".actual") {
-				return result, fmt.Errorf("output %s is not what a run of %s leaves", o.Name, strings.Join(tests, ", "))
-			}
-			actuals[rel] = body
-		case KindTestDatabase:
-			if rel = strings.TrimSuffix(strings.TrimPrefix(o.Name, "database/"), ".tgz"); !granted(rel, ".testproj") {
-				return result, fmt.Errorf("output %s is not what a run of %s leaves", o.Name, strings.Join(tests, ", "))
-			}
-			databases[rel] = body
-		default:
-			return result, fmt.Errorf("output %s is a %s, which a test run does not leave", o.Name, o.Kind)
+		rel, ok := pathIn(o)
+		if !ok || !leftBeside(o.Kind, rel, dirs...) {
+			return nil, fmt.Errorf("output %s is not what a run of %s leaves", o.Name, strings.Join(tests, ", "))
 		}
+		return func(body []byte) error { left[o.Kind][rel] = body; return nil }, nil
+	})
+	if err != nil {
+		return out, err
 	}
 	if !read {
-		return result, errors.New("the result names no test outcome")
+		return out, errors.New("the result names no test outcome")
 	}
-	for rel, body := range databases {
-		if err := replaceDatabase(filepath.Join(root, filepath.FromSlash(rel)), body); err != nil {
-			return result, err
+	return out, landBeside(root, left[KindActual], left[KindTestDatabase])
+}
+
+// landBeside writes what test runs left under root, by slash path: each database whole, then each
+// .actual, never through what is not a file where an .actual was.
+func landBeside(root string, actuals, databases map[string][]byte) error {
+	for rel, archive := range databases {
+		if err := replaceDatabase(filepath.Join(root, filepath.FromSlash(rel)), archive); err != nil {
+			return err
 		}
 	}
 	for rel, body := range actuals {
-		if err := os.WriteFile(filepath.Join(root, filepath.FromSlash(rel)), body, 0o644); err != nil {
-			return result, err
+		file := filepath.Join(root, filepath.FromSlash(rel))
+		if info, err := os.Lstat(file); err == nil && !info.Mode().IsRegular() {
+			return fmt.Errorf("%s is not a file", rel)
+		}
+		if err := os.WriteFile(file, body, 0o644); err != nil {
+			return err
 		}
 	}
-	return result, nil
+	return nil
 }
 
 // replaceDatabase puts a test's database in place whole: unpacked beside it, then swapped in.
@@ -549,17 +704,29 @@ func replaceDatabase(db string, archive []byte) error {
 	return os.Rename(staged, db)
 }
 
-// fetch reads one output, refusing one whose name is not plain or whose bytes are not those signed.
-func (r *Runner) fetch(ctx context.Context, attempt string, o Output) ([]byte, error) {
-	if !plain(o.Name) {
-		return nil, fmt.Errorf("output %q is not a plain relative name", o.Name)
-	}
-	body, err := r.Objects.Get(ctx, outputKey(r.prefix(), attempt, o.Name), o.Size)
-	if err != nil {
-		return nil, fmt.Errorf("output %s: %w", o.Name, err)
-	}
-	if digest(body) != o.SHA256 || int64(len(body)) != o.Size {
-		return nil, fmt.Errorf("output %s is not what was signed", o.Name)
-	}
-	return body, nil
+var objectBytes = promauto.With(telemetry.Registry).NewCounterVec(prometheus.CounterOpts{
+	Name: "abom_object_bytes_total",
+	Help: "Bytes a pool's coordinator put into the object store or read back from it.",
+}, []string{"pool", "direction"})
+
+// metered is the object store as a pool's coordinator uses it, counting what it moves.
+type metered struct {
+	ObjectStore
+	pool string
 }
+
+func (m metered) Put(ctx context.Context, key string, body []byte) error {
+	if err := m.ObjectStore.Put(ctx, key, body); err != nil {
+		return err
+	}
+	objectBytes.WithLabelValues(m.pool, "put").Add(float64(len(body)))
+	return nil
+}
+
+func (m metered) Get(ctx context.Context, key string, limit int64) ([]byte, error) {
+	body, err := m.ObjectStore.Get(ctx, key, limit)
+	objectBytes.WithLabelValues(m.pool, "get").Add(float64(len(body)))
+	return body, err
+}
+
+func (r *Runner) objects() ObjectStore { return metered{ObjectStore: r.Objects, pool: r.Pool} }

@@ -4,15 +4,7 @@ using Xunit;
 
 namespace Abom.WebAssembly.Tests;
 
-/// <summary>
-/// Whether a minimal module stub lets the Explorer render at all.
-///
-/// <para><c>ui/testing.md</c> poses this as an open, cheap question: the page could not be
-/// rendered in bUnit because <c>OnAfterRenderAsync</c> imports <c>./js/graph.js</c> and every
-/// test died on the null module. Five tests for the empty and waiting frames were written and
-/// removed on that basis. If the stub is enough, the harness and the selection-state phase are
-/// separable and only the first blocks <c>ui/first-run.md</c>.</para>
-/// </summary>
+/// <summary>The Explorer rendered in bUnit, with its graph module stubbed.</summary>
 public sealed class ExplorerHarnessTests : AbomTestContext
 {
     public ExplorerHarnessTests()
@@ -22,20 +14,7 @@ public sealed class ExplorerHarnessTests : AbomTestContext
         ArriveWithAScope();
     }
 
-    /// The claim under test: the page reaches the end of its first render with the module stubbed.
-    [Fact]
-    public void TheExplorerRendersOnceTheGraphModuleIsStubbed()
-    {
-        StubGraphModule();
-
-        var page = Render<Explorer>();
-
-        Assert.Contains("abom-graph", page.Markup);
-    }
-
-    /// The frame that was blocked. An empty graph has to read as empty rather than as still
-    /// arriving, and the count comes back from the module — which is why it could not be asserted
-    /// before the stub existed.
+    /// An empty graph reads as empty rather than as still arriving; the count comes back from the module.
     [Fact]
     public void AnEmptyGraphSaysSoRatherThanClaimingToStillBeLoading()
     {
@@ -102,12 +81,7 @@ public sealed class ExplorerHarnessTests : AbomTestContext
         Assert.False((bool)create.Arguments[1]!, "the Explorer opened in 3D");
     }
 
-    /// <summary>
-    /// An edge is drawn only when both of its ends survive the filter, so a scope that keeps 15%
-    /// of the nodes keeps well under 1% of the relationships. Measured on the reference corpus:
-    /// 395 of 2,639 nodes left 39 of 7,552 edges, and the view read as a bug — a dependency graph
-    /// with almost no dependencies in it, and nothing on screen admitting to it.
-    /// </summary>
+    /// <summary>An edge needs both ends to survive the filter, so a narrow scope keeps few edges and says so.</summary>
     [Fact]
     public void AnEdgeNeedsBothEndsAndTheViewSaysSo()
     {
@@ -150,27 +124,4 @@ public sealed class ExplorerHarnessTests : AbomTestContext
         Assert.DoesNotContain("both ends", page.Markup);
     }
 
-    /// A stub that answers only what the page happens to call today is a stub that breaks on the
-    /// next call added. Naming the contract is what makes the harness reusable.
-    private BunitJSModuleInterop StubGraphModule(Explorer.Counts? counts = null)
-    {
-        var module = JSInterop.SetupModule("./js/graph.js");
-        module.Setup<bool>("create", _ => true).SetResult(true);
-        // Every typed call needs a result. Loose mode answers `default`, which for a record is
-        // null, and the page dereferences what the module hands back.
-        module.Setup<Explorer.LoadResult>("loadFull", _ => true)
-              .SetResult(new Explorer.LoadResult(0, 0, [], false, 0));
-        module.Setup<Explorer.Counts>("applyFilters", _ => true)
-              .SetResult(counts ?? new Explorer.Counts(0, 0, 0, 0));
-        module.SetupVoid("setPalette", _ => true).SetVoidResult();
-        module.SetupVoid("setAnimate", _ => true).SetVoidResult();
-        module.SetupVoid("setGroupBy", _ => true).SetVoidResult();
-        module.SetupVoid("setCollapsed", _ => true).SetVoidResult();
-        module.SetupVoid("setView", _ => true).SetVoidResult();
-        module.SetupVoid("setGeneration", _ => true).SetVoidResult();
-        module.SetupVoid("setSelection", _ => true).SetVoidResult();
-        module.SetupVoid("resize", _ => true).SetVoidResult();
-        module.SetupVoid("rebuildNodes", _ => true).SetVoidResult();
-        return module;
-    }
 }

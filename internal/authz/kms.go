@@ -2,10 +2,8 @@ package authz
 
 import (
 	"context"
-	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/sha256"
-	"crypto/x509"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -26,15 +24,15 @@ const KMSKeyEnv = "ABOM_AUTHZ_KMS_KEY"
 // PostgreSQL database needs: it has no directory beside it to default to.
 const KeyDirEnv = "ABOM_AUTHZ_DIR"
 
-// KMSClient is the part of AWS KMS a signer uses.
-type KMSClient interface {
+// kmsClient is the part of AWS KMS a signer uses.
+type kmsClient interface {
 	GetPublicKey(ctx context.Context, in *kms.GetPublicKeyInput, opts ...func(*kms.Options)) (*kms.GetPublicKeyOutput, error)
 	Sign(ctx context.Context, in *kms.SignInput, opts ...func(*kms.Options)) (*kms.SignOutput, error)
 }
 
 // KMSSigner signs with an ECDSA P-256 key that never leaves AWS KMS.
 type KMSSigner struct {
-	client KMSClient
+	client kmsClient
 	key    string
 	id     string
 }
@@ -52,11 +50,15 @@ func (s *KMSSigner) Sign(ctx context.Context, message []byte) ([]byte, error) {
 	return out.Signature, nil
 }
 
+// RotationOverlap is how long a retired key stays trusted for what is presented now, such as a grant
+// a worker already holds; what the log holds is trusted by position however long ago it retired.
+const RotationOverlap = 7 * 24 * time.Hour
+
 // OpenKMS opens a KMS key for signing decisions and names it in the bundle in dir. Every other key
-// still deciding is retired at the log's head and the KMS key checkpoints it, and the local key file
-// is deleted, so nothing left on a disk keeps deciding beside the service. A KMS key once retired
-// is refused rather than taken back.
-func OpenKMS(ctx context.Context, client KMSClient, key, dir string, ledger Ledger, now time.Time) (*KMSSigner, error) {
+// still deciding is retired at the log's head, trusted for RotationOverlap as a rotation leaves one,
+// and the KMS key checkpoints that head; the local key file is deleted, so nothing left on a disk
+// keeps deciding beside the service. A KMS key once retired is refused rather than taken back.
+func OpenKMS(ctx context.Context, client kmsClient, key, dir string, ledger Ledger, now time.Time) (*KMSSigner, error) {
 	out, err := client.GetPublicKey(ctx, &kms.GetPublicKeyInput{KeyId: aws.String(key)})
 	if err != nil {
 		return nil, fmt.Errorf("authz: reading the public key of %s: %w", key, err)
@@ -65,9 +67,8 @@ func OpenKMS(ctx context.Context, client KMSClient, key, dir string, ledger Ledg
 		return nil, fmt.Errorf("authz: %s is a %s key for %s; decisions need an ECC_NIST_P256 key for SIGN_VERIFY",
 			key, out.KeySpec, out.KeyUsage)
 	}
-	parsed, err := x509.ParsePKIXPublicKey(out.PublicKey)
-	public, ok := parsed.(*ecdsa.PublicKey)
-	if err != nil || !ok || public.Curve != elliptic.P256() {
+	public, err := parsePublicKey(out.PublicKey)
+	if err != nil || public.Curve != elliptic.P256() {
 		return nil, fmt.Errorf("authz: %s did not answer an ECDSA P-256 public key", key)
 	}
 	id, err := keyID(public)
@@ -88,11 +89,13 @@ func OpenKMS(ctx context.Context, client KMSClient, key, dir string, ledger Ledg
 	for i := range b.Keys {
 		switch {
 		case b.Keys[i].KeyID == id && b.Keys[i].NotAfter != "":
-			return nil, fmt.Errorf("authz: %s was retired at %s; name a key that has not been", key, b.Keys[i].NotAfter)
+			return nil, fmt.Errorf("authz: %s was retired, and is trusted until %s for what it signed; name a key "+
+				"that has not been", key, b.Keys[i].NotAfter)
 		case b.Keys[i].KeyID == id:
 			named = true
 		case b.Keys[i].NotAfter == "":
-			b.Keys[i].NotAfter, b.Keys[i].LastSeq, retired = at, head, true
+			b.Keys[i].NotAfter = now.Add(RotationOverlap).UTC().Format(time.RFC3339Nano)
+			b.Keys[i].LastSeq, retired = head, true
 		}
 	}
 	if !named {

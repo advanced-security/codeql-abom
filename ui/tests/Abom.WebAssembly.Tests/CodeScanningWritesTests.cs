@@ -191,4 +191,21 @@ public class CodeScanningWritesTests : AbomTestContext
             Assert.NotEmpty(cut.FindAll("[data-abom-setup-act='resume']"));
         });
     }
+
+    private const string UnsignedDecision = """
+        {"state":"unsigned","reason":"no recorded decision shows that saving it was allowed","digest":"","decidedAt":"","decidedBy":""}
+        """;
+
+    // Readings kept from before the declaration lost its decision are not counted against it: nothing counts until it is confirmed.
+    [Fact]
+    public void ReadingsAreNotCountedAgainstAnUnconfirmedDeclaration()
+    {
+        Answer("api/owned-scope/decision", UnsignedDecision);
+        Answer("api/code-scanning/readings", """{"declared":0,"read":32,"oldestRead":"2026-11-18T21:04:00Z","counts":{}}""");
+
+        var cut = Render<Shared.CodeScanningWrites>();
+
+        cut.WaitForAssertion(() => Assert.Contains("not confirmed", cut.Find("[data-abom-setup-readings]").TextContent));
+        Assert.DoesNotContain("of 0 declared", cut.Find("[data-abom-setup-readings]").TextContent);
+    }
 }

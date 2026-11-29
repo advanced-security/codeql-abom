@@ -1,0 +1,71 @@
+# kube-prometheus-stack as a stress run measures with it. Node exporter is left out: every kind node is
+# a container reading the whole VM's /proc, so each would report the machine; the kubelet's cAdvisor
+# reads each node's own cgroup instead.
+fullnameOverride: monitoring
+alertmanager: {enabled: false}
+nodeExporter: {enabled: false}
+# kind binds these to the node's loopback, where nothing outside it can scrape them.
+kubeControllerManager: {enabled: false}
+kubeScheduler: {enabled: false}
+kubeEtcd: {enabled: false}
+kubeProxy: {enabled: false}
+grafana:
+  priorityClassName: abom-monitoring
+  nodeSelector: {abom.github.com/nodes: system}
+  # Read-only without signing in: it is reached only through a port-forward on this machine.
+  grafana.ini:
+    auth.anonymous: {enabled: true, org_role: Viewer}
+  sidecar:
+    dashboards: {enabled: true, label: grafana_dashboard, labelValue: "1"}
+    datasources:
+      exemplarTraceIdDestinations: {datasourceUid: tempo, traceIdLabelName: trace_id}
+  additionalDataSources:
+    - {name: Tempo, type: tempo, uid: tempo, access: proxy, url: "http://tempo.monitoring.svc:3200"}
+kube-state-metrics:
+  priorityClassName: abom-monitoring
+  nodeSelector: {abom.github.com/nodes: system}
+  metricLabelsAllowlist: ["nodes=[abom.github.com/nodes]"]
+  # Every analysis is a pod, a Job and a Secret of its own: of each, only the pod's phase is read.
+  prometheus:
+    monitor:
+      metricRelabelings:
+        - {sourceLabels: [pod, __name__], regex: 'abom-.+-[0-9a-f]{16}-[a-z0-9]{5};kube_pod_status_phase',
+           targetLabel: __tmp_abom_keep, replacement: "1", action: replace}
+        - {sourceLabels: [pod, __tmp_abom_keep], regex: 'abom-.+-[0-9a-f]{16}-[a-z0-9]{5};', action: drop}
+        - {sourceLabels: [job_name], regex: 'abom-.+-[0-9a-f]{16}', action: drop}
+        - {sourceLabels: [secret], regex: 'abom-.+-[0-9a-f]{16}', action: drop}
+kubelet:
+  serviceMonitor:
+    # The chart's own drops, then: an analysis pod's containers keep their CPU and working-set memory,
+    # which size the pools, and nothing else, since every analysis is a pod of its own.
+    cAdvisorMetricRelabelings:
+      - {sourceLabels: [__name__], action: drop, regex: 'container_cpu_(cfs_throttled_seconds_total|load_average_10s|system_seconds_total|user_seconds_total)'}
+      - {sourceLabels: [__name__], action: drop, regex: 'container_fs_(io_current|io_time_seconds_total|io_time_weighted_seconds_total|reads_merged_total|sector_reads_total|sector_writes_total|writes_merged_total)'}
+      - {sourceLabels: [__name__], action: drop, regex: 'container_memory_mapped_file'}
+      - {sourceLabels: [__name__], action: drop, regex: 'container_(file_descriptors|tasks_state|threads_max)'}
+      - {sourceLabels: [__name__, scope], action: drop, regex: 'container_memory_failures_total;hierarchy'}
+      - {sourceLabels: [__name__, interface], action: drop, regex: 'container_network_.*;(cali|cilium|cni|lxc|nodelocaldns|tunl).*'}
+      - {sourceLabels: [__name__], action: drop, regex: 'container_spec.*'}
+      - {sourceLabels: [id, pod], action: drop, regex: '.+;'}
+      - {sourceLabels: [pod, __name__, container], regex: 'abom-.+-[0-9a-f]{16}-[a-z0-9]{5};container_(cpu_usage_seconds_total|memory_working_set_bytes);.+',
+         targetLabel: __tmp_abom_keep, replacement: "1", action: replace}
+      - {sourceLabels: [pod, __tmp_abom_keep], regex: 'abom-.+-[0-9a-f]{16}-[a-z0-9]{5};', action: drop}
+prometheusOperator:
+  priorityClassName: abom-monitoring
+  nodeSelector: {abom.github.com/nodes: system}
+  admissionWebhooks:
+    patch: {priorityClassName: abom-monitoring, nodeSelector: {abom.github.com/nodes: system}}
+prometheus:
+  prometheusSpec:
+    priorityClassName: abom-monitoring
+    nodeSelector: {abom.github.com/nodes: system}
+    enableAdminAPI: true
+    enableFeatures: [exemplar-storage]
+    scrapeInterval: 15s
+    evaluationInterval: 15s
+    retention: 7d
+    resources: {requests: {cpu: "1", memory: 4Gi}, limits: {memory: 16Gi}}
+    serviceMonitorSelectorNilUsesHelmValues: false
+    podMonitorSelectorNilUsesHelmValues: false
+    ruleSelectorNilUsesHelmValues: false
+    probeSelectorNilUsesHelmValues: false

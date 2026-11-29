@@ -9,7 +9,7 @@
 #   ABOM_VERIFY_NICE  niceness the groups run at, so the machine stays usable (default 10)
 #   ABOM_VERIFY_LOGS  directory for each group's log (default .abom/verify)
 set -uo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/.." || exit 1
 
 [ "$#" -gt 0 ] || { echo "verify: name at least one group, as name:target,target" >&2; exit 2; }
 make=${MAKE:-make}

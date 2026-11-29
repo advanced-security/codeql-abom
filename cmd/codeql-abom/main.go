@@ -48,7 +48,7 @@ var subcommands = []subcommand{
 	{"selfcheck", runSelfcheck, "Analyze a source tree with a CodeQL suite as a smoke test."},
 	{"version", runVersion, "Print which build this is and the CodeQL version it was made for."},
 	{"serialize-mcp", runSerializeMCP, "Start an MCP stdio server and hand it one tool call at a time, as authoring sessions start ql-mcp."},
-	{"egress-proxy", runEgressProxy, "Forward an authoring pod's tunnels to the hosts Copilot needs, and refuse everything else."},
+	{"egress-proxy", runEgressProxy, "Forward each worker pool's tunnels to the hosts that pool needs, and refuse everything else."},
 }
 
 func main() {

@@ -12,15 +12,6 @@ import (
 	"time"
 )
 
-// decideOn appends one allowed decision to the ledger with the signer given, at the time given.
-func decideOn(t *testing.T, s Signer, l Ledger, at time.Time) {
-	t.Helper()
-	p := &Point{Signer: s, Ledger: l, Now: func() time.Time { return at }}
-	if _, err := p.Decide(context.Background(), declare); err != nil {
-		t.Fatal(err)
-	}
-}
-
 // A key that retires is trusted for what the log held when it retired, by position rather than by
 // the time an entry claims: whoever can write the database chooses that time, and an entry signed
 // with a retired key and dated before its retirement must not pass for one it signed then.
@@ -36,8 +27,8 @@ func TestARetiredKeyVerifiesOnlyTheEntriesTheLogHeldWhenItRetired(t *testing.T) 
 		t.Fatal(err)
 	}
 	ledger := &memLedger{}
-	decideOn(t, local, ledger, start.Add(time.Minute))
-	decideOn(t, local, ledger, start.Add(2*time.Minute))
+	decideOn(t, local, ledger, start.Add(time.Minute), declare)
+	decideOn(t, local, ledger, start.Add(2*time.Minute), declare)
 
 	moved := start.Add(time.Hour)
 	if _, err := OpenKMS(context.Background(), newFakeKMS(t), kmsKey, dir, ledger, moved); err != nil {
@@ -47,18 +38,15 @@ func TestARetiredKeyVerifiesOnlyTheEntriesTheLogHeldWhenItRetired(t *testing.T) 
 		t.Errorf("the local key is still on disk after decisions moved to KMS: %v", err)
 	}
 	b := bundle(t, dir)
-	if r := VerifyLog(ledger.entries, b); r.Failure != nil || r.Verified != 3 || r.Checkpoints != 1 {
+	if r := verified(t, ledger, b); r.Failure != nil || r.Verified != 3 || r.Checkpoints != 1 {
 		t.Fatalf("after the move the log verifies as %+v; want both decisions and the new key's checkpoint over them", r)
 	}
 
-	forger, err := signerOf(stolen)
-	if err != nil {
-		t.Fatal(err)
-	}
+	forger := stolen
 	// Dated after the move, so only its position can refuse it; dating it earlier is refused too, as
 	// a time running backwards (TestALogWhoseRecordedTimesRunBackwardsFails).
-	decideOn(t, forger, ledger, moved.Add(time.Minute))
-	r := VerifyLog(ledger.entries, b)
+	decideOn(t, forger, ledger, moved.Add(time.Minute), declare)
+	r := verified(t, ledger, b)
 	if r.Failure == nil || r.Failure.Seq != 4 || !strings.Contains(r.Failure.Why, "retired") {
 		t.Errorf("an entry the retired key signed after retiring verifies as %+v", r)
 	}
@@ -84,9 +72,9 @@ func TestARetiredKeyVerifiesOnlyTheEntriesTheLogHeldWhenItRetired(t *testing.T) 
 func TestALogWhoseRecordedTimesRunBackwardsFails(t *testing.T) {
 	s, dir := signer(t)
 	ledger := &memLedger{}
-	decideOn(t, s, ledger, t0.Add(time.Hour))
-	decideOn(t, s, ledger, t0.Add(time.Minute))
-	r := VerifyLog(ledger.entries, bundle(t, dir))
+	decideOn(t, s, ledger, t0.Add(time.Hour), declare)
+	decideOn(t, s, ledger, t0.Add(time.Minute), declare)
+	r := verified(t, ledger, bundle(t, dir))
 	if r.Failure == nil || r.Failure.Seq != 2 {
 		t.Errorf("a log whose second entry is recorded before its first verifies as %+v", r)
 	}
@@ -102,7 +90,7 @@ func TestEachKMSKeyRetiresTheOthersAndARetiredOneStaysRetired(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	decideOn(t, a, ledger, t0.Add(time.Minute))
+	decideOn(t, a, ledger, t0.Add(time.Minute), declare)
 	if _, err := OpenKMS(context.Background(), second, kmsKey+"-2", dir, ledger, t0.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +129,7 @@ func TestNoLocalKeyIsMadeWhileAKMSKeyDecides(t *testing.T) {
 func TestARotationPinsTheHeadTheOldKeyRetiredAt(t *testing.T) {
 	old, dir := signer(t)
 	ledger := &memLedger{}
-	decideOn(t, old, ledger, t0.Add(time.Minute))
+	decideOn(t, old, ledger, t0.Add(time.Minute), declare)
 	fresh, err := RotateLocal(dir, ledger, time.Hour, t0.Add(time.Hour))
 	if err != nil {
 		t.Fatal(err)
@@ -157,9 +145,30 @@ func TestARotationPinsTheHeadTheOldKeyRetiredAt(t *testing.T) {
 	if cp.Signatures[0].KeyID != fresh.KeyID() {
 		t.Errorf("the rotation's checkpoint is signed by %s, not the new key", cp.Signatures[0].KeyID)
 	}
-	decideOn(t, old, ledger, t0.Add(2*time.Minute))
-	if r := VerifyLog(ledger.entries, bundle(t, dir)); r.Failure == nil || r.Failure.Seq != 3 {
+	decideOn(t, old, ledger, t0.Add(2*time.Minute), declare)
+	if r := verified(t, ledger, bundle(t, dir)); r.Failure == nil || r.Failure.Seq != 3 {
 		t.Errorf("the old key signing after the rotation verifies as %+v", r)
+	}
+}
+
+// A command that opened the key before a rotation elsewhere retired it signs nothing more with it:
+// an entry the old key appended past the head it retired at would fail the log for good.
+func TestAKeyRotatedAwaySignsNothingMore(t *testing.T) {
+	old, dir := signer(t)
+	ledger := &memLedger{}
+	p := &Point{Signer: old, Ledger: ledger, Keys: dir, Now: func() time.Time { return t0.Add(time.Minute) }}
+	if _, err := p.Decide(context.Background(), declare); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := RotateLocal(dir, ledger, time.Hour, t0.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	p.Now = func() time.Time { return t0.Add(2 * time.Hour) }
+	if _, err := p.Decide(context.Background(), declare); err == nil || !strings.Contains(err.Error(), "no longer decides") {
+		t.Errorf("a key rotated away decided: %v", err)
+	}
+	if r := verified(t, ledger, bundle(t, dir)); r.Failure != nil || r.Verified != 2 {
+		t.Errorf("after the rotation the log verifies as %+v; want the decision and the rotation's checkpoint", r)
 	}
 }
 
@@ -172,7 +181,7 @@ func TestNoKeyIsMadeBesideALogAnotherKeySigned(t *testing.T) {
 		t.Fatalf("no key was made for a database nothing has decided: %v", err)
 	}
 	old, _ := signer(t)
-	decideOn(t, old, ledger, t0.Add(time.Minute))
+	decideOn(t, old, ledger, t0.Add(time.Minute), declare)
 
 	elsewhere := filepath.Join(t.TempDir(), "authz")
 	if _, err := OpenSigner(context.Background(), elsewhere, ledger, t0.Add(time.Hour)); err == nil {
@@ -201,13 +210,13 @@ func rotatedLog(t *testing.T) (*memLedger, Bundle, Signer) {
 	old, dir := signer(t)
 	ledger := &memLedger{}
 	for i := 1; i <= 3; i++ {
-		decideOn(t, old, ledger, t0.Add(time.Duration(i)*time.Minute))
+		decideOn(t, old, ledger, t0.Add(time.Duration(i)*time.Minute), declare)
 	}
 	fresh, err := RotateLocal(dir, ledger, 7*24*time.Hour, t0.Add(time.Hour))
 	if err != nil {
 		t.Fatal(err)
 	}
-	decideOn(t, fresh, ledger, t0.Add(2*time.Hour))
+	decideOn(t, fresh, ledger, t0.Add(2*time.Hour), declare)
 	return ledger, bundle(t, dir), old
 }
 
@@ -253,7 +262,7 @@ func TestARowRewrittenWhereARetiredKeyWasTrustedIsRefusedByTheChain(t *testing.T
 func TestARetiredKeysEntryNoCheckpointCoversIsRefused(t *testing.T) {
 	old, dir := signer(t)
 	ledger := &memLedger{}
-	decideOn(t, old, ledger, t0.Add(time.Minute))
+	decideOn(t, old, ledger, t0.Add(time.Minute), declare)
 	b := bundle(t, dir)
 	b.Keys[0].NotAfter, b.Keys[0].LastSeq = t0.Add(time.Hour).Format(time.RFC3339Nano), 1
 	if _, err := b.DecisionOf(ledger.entries[0], ledger, nil); err == nil || !strings.Contains(err.Error(), "checkpoint") {
@@ -296,13 +305,13 @@ func TestTheChainFromARetiredKeysEntryIsWalkedOnce(t *testing.T) {
 func TestOnlyACheckpointByAKeyStillDecidingVouchesForTheChain(t *testing.T) {
 	first, dir := signer(t)
 	ledger := &memLedger{}
-	decideOn(t, first, ledger, t0.Add(time.Minute))
-	decideOn(t, first, ledger, t0.Add(2*time.Minute))
+	decideOn(t, first, ledger, t0.Add(time.Minute), declare)
+	decideOn(t, first, ledger, t0.Add(2*time.Minute), declare)
 	second, err := RotateLocal(dir, ledger, 7*24*time.Hour, t0.Add(time.Hour))
 	if err != nil {
 		t.Fatal(err)
 	}
-	decideOn(t, second, ledger, t0.Add(2*time.Hour))
+	decideOn(t, second, ledger, t0.Add(2*time.Hour), declare)
 	if _, err := RotateLocal(dir, ledger, 7*24*time.Hour, t0.Add(3*time.Hour)); err != nil {
 		t.Fatal(err)
 	}

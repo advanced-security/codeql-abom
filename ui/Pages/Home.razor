@@ -4,10 +4,7 @@
 
 <PageTitle>ABOM — Actions Bill of Materials</PageTitle>
 
-@* No coverage strip here. How complete the picture is belongs to Discovery, which answers it per
-   depth, per queue state and per business unit; a second, shorter answer on the landing page was
-   read as the whole one. This surface hands over a scope and states nothing it is not the best
-   place to state. *@
+@* Hands over a scope; how complete the picture is, Discovery and Inventory's Coverage unit answer. *@
 <PageHeader Title="Actions Bill of Materials">
     Learn how to use ABOM, or open the Inventory narrowed to one of the scopes below.
 </PageHeader>
@@ -86,8 +83,7 @@
 
     // What a card says in place of its count, or null when the count stands. Nothing read is not a
     // nought; a declaration nobody confirmed is not an empty one; and nothing declared is an absence
-    // of a claim, which the coverage strip says in this same word. Each nought would read as a set
-    // examined and found clean.
+    // of a claim. Each nought would read as a set examined and found clean.
     private string? Said(Entry e) =>
         !_read ? "\u2026"
         : _summary is null ? "not read"

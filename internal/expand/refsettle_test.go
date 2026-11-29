@@ -3,7 +3,6 @@ package expand
 import (
 	"testing"
 
-	"github.com/advanced-security/codeql-abom/internal/frontier"
 	"github.com/advanced-security/codeql-abom/internal/store"
 )
 
@@ -12,7 +11,7 @@ import (
 // It only shows with a reference, because `key()` and `full()` are the same string without one.
 func TestADependencyAnalyzedAtARefIsSettledRatherThanLeftRunning(t *testing.T) {
 	h := newHarness(t)
-	h.enqueue(frontier.Item{
+	h.enqueue(store.Item{
 		NodeKey: "actions/checkout", Ref: "v4",
 		Owner: "actions", Repo: "checkout", Depth: 1,
 	})
@@ -45,7 +44,7 @@ func TestADependencyAnalyzedAtARefIsSettledRatherThanLeftRunning(t *testing.T) {
 func TestACompletedRowRecordsTheReferenceItAnalyzed(t *testing.T) {
 	const sha = "08c6903cd8c0fde910a37f88322edcfb5dd907a8"
 	h := newHarness(t)
-	h.enqueue(frontier.Item{
+	h.enqueue(store.Item{
 		NodeKey: "actions/checkout", Ref: sha,
 		Owner: "actions", Repo: "checkout", Depth: 1,
 	})
@@ -65,13 +64,12 @@ func TestACompletedRowRecordsTheReferenceItAnalyzed(t *testing.T) {
 
 // The ledger row must record the reference too, not just the frontier.
 //
-// The frontier already knew it and the run did not: `queryRun` took `(id, repository, commit)`,
-// so a finding's provenance stopped at a commit with no way back to the branch. A finding that
+// A finding whose provenance stops at a commit has no way back to the branch, and a finding that
 // cannot name its ref cannot gate a pull request, and GitHub's own features — campaigns,
 // Dependabot, branch protection — are scoped to the default branch or to protected branches.
 func TestAQueryRunRecordsTheReferenceItAnalyzed(t *testing.T) {
 	h := newHarness(t)
-	h.enqueue(frontier.Item{
+	h.enqueue(store.Item{
 		NodeKey: "actions/checkout", Ref: "v4",
 		Owner: "actions", Repo: "checkout", Depth: 1,
 	})
@@ -99,7 +97,7 @@ func TestAQueryRunRecordsTheReferenceItAnalyzed(t *testing.T) {
 // multiplicity it exists for.
 func TestASecondRefToAnAlreadyAnalyzedCommitIsStillRecorded(t *testing.T) {
 	h := newHarness(t)
-	h.enqueue(frontier.Item{
+	h.enqueue(store.Item{
 		NodeKey: "actions/checkout", Ref: "v4",
 		Owner: "actions", Repo: "checkout", Depth: 1,
 	})
@@ -107,7 +105,7 @@ func TestASecondRefToAnAlreadyAnalyzedCommitIsStillRecorded(t *testing.T) {
 
 	// The same repository again at a different reference. The fixture resolves both to one
 	// commit, which is what makes the second a skip rather than an analysis.
-	h.enqueue(frontier.Item{
+	h.enqueue(store.Item{
 		NodeKey: "actions/checkout", Ref: "v5",
 		Owner: "actions", Repo: "checkout", Depth: 1,
 	})
@@ -129,7 +127,7 @@ func TestASecondRefToAnAlreadyAnalyzedCommitIsStillRecorded(t *testing.T) {
 // repository and files real analysis under it.
 func TestAnalysisIsNeverAttributedToTheZeroBatch(t *testing.T) {
 	h := newHarness(t)
-	h.enqueue(frontier.Item{
+	h.enqueue(store.Item{
 		NodeKey: "actions/checkout", Ref: "v4",
 		Owner: "actions", Repo: "checkout", Depth: 1,
 	})

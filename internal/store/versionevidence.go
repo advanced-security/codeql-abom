@@ -58,7 +58,7 @@ func (s *Store) findingsAtCommit(key, repository, commit string) (VersionFinding
 	if err != nil || !reached {
 		return out, false, err
 	}
-	list, args := idList(ids)
+	list, args := inValues(ids)
 	if err := s.db.QueryRow(`SELECT COUNT(*), `+bandSums("security_severity")+`
 		  FROM abom_finding_regular WHERE row_id IN `+list, args...).
 		Scan(append([]any{&out.Count}, out.Severity.targets()...)...); err != nil {
@@ -76,7 +76,7 @@ func (s *Store) findingIDsAtCommit(key, repository, commit string) ([]int64, boo
 	if err != nil || len(runs) == 0 {
 		return nil, false, err
 	}
-	list, args := idList(runs)
+	list, args := inValues(runs)
 	ids, err := queryAll(s, "reading findings at a commit", scanID, `
 		SELECT DISTINCT f.row_id FROM abom_finding_regular f
 		  JOIN abom_finding_node fn ON fn.finding_row_id = f.row_id
@@ -109,18 +109,6 @@ func (s *Store) runsAtCommit(repository, commit, also string) ([]int64, error) {
 func scanID(r *sql.Rows) (int64, error) {
 	var id int64
 	return id, r.Scan(&id)
-}
-
-// idList renders row ids as an IN list; an empty one matches nothing.
-func idList(ids []int64) (string, []any) {
-	if len(ids) == 0 {
-		return "(NULL)", nil
-	}
-	args := make([]any, len(ids))
-	for i, id := range ids {
-		args[i] = id
-	}
-	return "(" + placeholders(len(ids)) + ")", args
 }
 
 // Queue states as a reader reads them, for one dependency's references.

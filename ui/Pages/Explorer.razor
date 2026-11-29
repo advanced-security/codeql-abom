@@ -1023,7 +1023,7 @@
     /// <summary>What the scope carries that the graph applies on neither side, by label.</summary>
     private IReadOnlyList<string> _refused = [];
 
-    private Task<IReadOnlyList<FilterTerm>>? _catalog;
+    private Task<IReadOnlyList<FilterTerm>?>? _catalog;
 
     private sealed record ScopeChoice(string Key, string Label, string Help);
 
@@ -1210,8 +1210,7 @@
     private string KindColor(string kind) =>
         Theme.Palette.Kinds.TryGetValue(kind, out var c) ? c : Theme.Palette.Muted;
 
-    private string DiscoveryColor(string state) =>
-        Theme.Palette.Discovery.TryGetValue(state, out var c) ? c : Theme.Palette.Muted;
+    private string DiscoveryColor(string state) => Theme.DiscoveryColor(state);
 
     protected override void OnInitialized()
     {
@@ -1401,12 +1400,14 @@
     /// </summary>
     private async Task<IReadOnlyList<string>> RefusedHere()
     {
-        _catalog ??= Api.GetFilterTermsAsync();
+        var catalog = await (_catalog ??= Api.GetFilterTermsAsync());
+        // Asked again next time: a catalog that could not be read is not one that refuses nothing.
+        if (catalog is null) _catalog = null;
         var carried = Scope.Spec.ToQueryString()
             .Split('&', StringSplitOptions.RemoveEmptyEntries)
             .Select(pair => Uri.UnescapeDataString(pair.Split('=')[0]))
             .ToHashSet(StringComparer.Ordinal);
-        return [.. (await _catalog)
+        return [.. (catalog ?? [])
             .Where(t => carried.Contains(t.Name) && !t.Surfaces.Contains("graph"))
             .Select(t => t.Label)];
     }
@@ -1444,7 +1445,7 @@
         }
         else
         {
-            _generation = (await Api.GetGraphVersionAsync()).Generation;
+            _generation = (await Api.GetGraphVersionAsync())?.Generation ?? _generation;
             await _module.InvokeVoidAsync("setGeneration", "abom-graph", _generation);
         }
 
@@ -1473,6 +1474,10 @@
         if (_module is null || !_ready || _loading) return;
 
         var version = await Api.GetGraphVersionAsync();
+        if (version is null)
+        {
+            return;
+        }
         _lastPoll = DateTime.UtcNow;
         if (version.Generation == _generation)
         {
@@ -1513,8 +1518,7 @@
             try
             {
                 await InvokeAsync(FollowGraph);
-                // A read that failed returns an empty result rather than throwing, so the
-                // transport's own account is the only sign the picture has stopped moving.
+                // The transport's own account is the only sign the picture has stopped moving.
                 _pollError = Api.LastError;
             }
             catch (Exception ex)
@@ -1803,7 +1807,7 @@
     /// <summary>The advisories unit's rank drives the Priority force: the first-ranked sits closest in.</summary>
     private async Task PushPriorities()
     {
-        var items = await Api.GetRemediationAsync(300);
+        var items = await Api.GetRemediationAsync(300) ?? [];
         var map = new Dictionary<string, int>();
         foreach (var item in items)
         {

@@ -1,11 +1,12 @@
 @using Abom.WebAssembly.Models
+@using Abom.WebAssembly.Services
+@inject NavigationManager Nav
 
-@* A refusal, said one way everywhere: what kind it is, the server's sentence for it, the next step
-   where there is an obvious one, and the provider's own words behind Details, where a person who
-   needs them can read them and nobody else has to. *@
+@* A refusal, said one way everywhere: its kind, the server's sentence, the next step where there is one, and the provider's own words behind Details. *@
 @if (Problem is { } problem)
 {
-    <MudAlert Severity="@SeverityOf(problem)" Dense="true" Class="@Class" data-abom-alert="@problem.Code">
+    <MudAlert Severity="@SeverityOf(problem)" Dense="true" Class="@Class" data-abom-alert="@problem.Code"
+              ShowCloseIcon="@OnClose.HasDelegate" CloseIconClicked="@(() => OnClose.InvokeAsync())" @attributes="Attributes">
         <div class="abom-alert">
             <MudText Typo="Typo.subtitle2">@TitleOf(problem)</MudText>
             <MudText Typo="Typo.body2" data-abom-alert-detail>@problem.Detail</MudText>
@@ -37,26 +38,32 @@
     /// <summary>Reads again whatever changed underneath, for the codes that mean exactly that.</summary>
     [Parameter] public EventCallback OnRetry { get; set; }
 
+    /// <summary>Puts the refusal away, where it would otherwise stand until the next act.</summary>
+    [Parameter] public EventCallback OnClose { get; set; }
+
     [Parameter] public string? Class { get; set; }
 
-    // Refusals a person can act on are warnings; the server failing, or not being reached, is an error.
+    [Parameter(CaptureUnmatchedValues = true)] public Dictionary<string, object?>? Attributes { get; set; }
+
+    // A refusal you can act on is a warning; the server failing, or not being reached, is an error.
     private static Severity SeverityOf(ApiProblem p) =>
         p.Status >= 500 || p.Code is ApiProblem.UnreachableCode or "internal" ? Severity.Error : Severity.Warning;
 
     private static string TitleOf(ApiProblem p) =>
         p.Title.Length > 0 ? p.Title : p.Status >= 500 ? "ABOM could not answer" : "Refused";
 
-    // What changed underneath, and what may answer on a second asking; a refusal of who is asking,
-    // or of how ABOM is installed, answers the same way again.
+    // What may answer differently when asked again; a refusal of who you are, or of how ABOM is installed, will not.
     private static bool Retryable(ApiProblem p) => p.Code is "component-changed" or "bundle-changed" or "review-stale"
         or ApiProblem.UnreachableCode or "unavailable" or "too-many-requests" or "bad-gateway" or "upstream-failed";
 
-    private static (string Label, string Href)? NextStep(ApiProblem p) => p.Code switch
+    // The sign-in address is the server's, so it is followed only over http(s).
+    private (string Label, string Href)? NextStep(ApiProblem p) => p.Code switch
     {
         "scope-undecided" => ("Confirm the declaration in Settings", "/settings?tab=accounts#declared-accounts"),
         "declaration-refused" or "declaration-refused-by-role" or "account-not-listable" =>
             ("Review the declaration in Settings", "/settings?tab=accounts#declared-accounts"),
-        "sign-in-required" => ("Sign in", p.Login ?? "/auth/login"),
+        ApiProblem.IdentityRequiredCode => ("Check the GitHub account ABOM verified, in Settings", "/settings?tab=accounts"),
+        "sign-in-required" => ("Sign in", QueryHelpHtml.SafeUrl(p.Login, Nav.BaseUri) ?? "/auth/login"),
         _ => null,
     };
 }

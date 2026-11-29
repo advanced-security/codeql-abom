@@ -38,14 +38,14 @@ public class ScopeDecisionTests : AbomTestContext
     {
         Serve("""{"state":"signed","reason":"","digest":"ab","decidedAt":"2026-11-25T00:00:00Z","decidedBy":"data-douser"}""");
 
-        var cut = Render<Pages.Settings>();
+        var cut = Render<Shared.SettingsAccounts>();
 
         cut.WaitForAssertion(() =>
         {
             Assert.Contains(Sent, r => r.Url.EndsWith("api/owned-scope/decision", StringComparison.Ordinal));
             Assert.NotEmpty(cut.FindAll("[data-abom-declared='acme']"));
         });
-        Assert.Empty(cut.FindAll("[data-abom-scope-decision]"));
+        Assert.Empty(cut.FindAll("[data-abom-declaration-state]"));
     }
 
     // A declaration with no decision on record names none, and discovery does not act on it.
@@ -55,10 +55,10 @@ public class ScopeDecisionTests : AbomTestContext
         Serve("""{"state":"unsigned","reason":"no recorded decision shows that saving it was allowed","digest":"","decidedAt":"","decidedBy":""}""");
         AnswerWrite("api/owned-scope", DeclaresAcme);
 
-        var cut = Render<Pages.Settings>();
+        var cut = Render<Shared.SettingsAccounts>();
 
-        cut.WaitForAssertion(() => Assert.NotEmpty(cut.FindAll("[data-abom-scope-decision='unsigned']")));
-        var banner = cut.Find("[data-abom-scope-decision='unsigned']").TextContent;
+        cut.WaitForAssertion(() => Assert.NotEmpty(cut.FindAll("[data-abom-declaration-state='unsigned']")));
+        var banner = cut.Find("[data-abom-declaration-state='unsigned']").TextContent;
         Assert.Contains("discovery does not act on it", banner, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("no recorded decision shows that saving it was allowed", banner, StringComparison.OrdinalIgnoreCase);
 
@@ -77,12 +77,12 @@ public class ScopeDecisionTests : AbomTestContext
         RefuseWrite("api/owned-scope", System.Net.HttpStatusCode.Forbidden,
             "declaring acme that way is refused: octocat is a member of acme");
 
-        var cut = Render<Pages.Settings>();
+        var cut = Render<Shared.SettingsAccounts>();
         cut.WaitForAssertion(() => Assert.NotEmpty(cut.FindAll("[data-abom-confirm-scope]")));
         cut.Find("[data-abom-confirm-scope]").Click();
 
         cut.WaitForAssertion(() => Assert.Contains("octocat is a member of acme",
-            cut.Find("[data-abom-scope-decision='unsigned']").TextContent));
+            cut.Find("[data-abom-declaration-state='unsigned']").TextContent));
     }
 
     // A signed declaration says who decided it and whose GitHub roles it was judged against: on a
@@ -92,7 +92,7 @@ public class ScopeDecisionTests : AbomTestContext
     {
         Serve("""{"state":"signed","reason":"","digest":"ab","decidedAt":"2026-11-25T10:00:00Z","decidedBy":"ada@example.com","judgedAs":"abom-reader[bot]"}""");
 
-        var cut = Render<Pages.Settings>();
+        var cut = Render<Shared.SettingsAccounts>();
 
         cut.WaitForAssertion(() => Assert.NotEmpty(cut.FindAll("[data-abom-scope-decided]")));
         var said = cut.Find("[data-abom-scope-decided]").TextContent;
@@ -106,12 +106,12 @@ public class ScopeDecisionTests : AbomTestContext
     {
         Serve("""{"state":"unsigned","reason":"no recorded decision shows that saving it was allowed","digest":"","decidedAt":"","decidedBy":""}""");
 
-        var cut = Render<Pages.Settings>();
+        var cut = Render<Shared.SettingsAccounts>();
 
-        cut.WaitForAssertion(() => Assert.NotEmpty(cut.FindAll("[data-abom-scope-decision='unsigned']")));
-        var inOrder = cut.FindAll("[data-abom-scope-decision], #declared-accounts");
+        cut.WaitForAssertion(() => Assert.NotEmpty(cut.FindAll("[data-abom-declaration-state='unsigned']")));
+        var inOrder = cut.FindAll("[data-abom-declaration-state], #declared-accounts");
         Assert.Equal(2, inOrder.Count);
-        Assert.True(inOrder[0].HasAttribute("data-abom-scope-decision"), "the banner comes after the accounts table");
+        Assert.True(inOrder[0].HasAttribute("data-abom-declaration-state"), "the banner comes after the accounts table");
     }
 
     // A declaration changed after it was decided is not confirmed by the page on its own say-so: you
@@ -122,12 +122,12 @@ public class ScopeDecisionTests : AbomTestContext
     {
         Serve("""{"state":"unverified","reason":"the declaration does not match its decision; it was changed after it was decided","digest":"ab","decidedAt":"","decidedBy":""}""");
 
-        var cut = Render<Pages.Settings>();
+        var cut = Render<Shared.SettingsAccounts>();
 
-        cut.WaitForAssertion(() => Assert.NotEmpty(cut.FindAll("[data-abom-scope-decision='unverified']")));
-        var banner = cut.Find("[data-abom-scope-decision='unverified']").TextContent;
+        cut.WaitForAssertion(() => Assert.NotEmpty(cut.FindAll("[data-abom-declaration-state='unverified']")));
+        var banner = cut.Find("[data-abom-declaration-state='unverified']").TextContent;
         Assert.Contains("changed after it was decided", banner);
-        Assert.NotNull(cut.Find("[data-abom-scope-decision='unverified'] a[href='/settings?tab=accounts#declared-accounts']"));
+        Assert.NotNull(cut.Find("[data-abom-declaration-state='unverified'] a[href='/settings?tab=accounts#declared-accounts']"));
     }
 
     // Not being able to read the decision is not evidence against the declaration.
@@ -136,14 +136,14 @@ public class ScopeDecisionTests : AbomTestContext
     {
         Serve(null);
 
-        var cut = Render<Pages.Settings>();
+        var cut = Render<Shared.SettingsAccounts>();
 
         cut.WaitForAssertion(() =>
         {
             Assert.Contains(Sent, r => r.Url.EndsWith("api/owned-scope/decision", StringComparison.Ordinal));
             Assert.NotEmpty(cut.FindAll("[data-abom-declared='acme']"));
         });
-        Assert.Empty(cut.FindAll("[data-abom-scope-decision]"));
+        Assert.Empty(cut.FindAll("[data-abom-declaration-state]"));
     }
 
     // Confirming signs the declaration as it stands, so the banner says what that is before it is
@@ -161,7 +161,7 @@ public class ScopeDecisionTests : AbomTestContext
         Answer("api/owner-candidates", "[]");
         Answer("api/accounts", Identity);
 
-        var cut = Render<Pages.Settings>();
+        var cut = Render<Shared.SettingsAccounts>();
 
         var covers = cut.WaitForElement("[data-abom-confirm-covers]").TextContent;
         Assert.Contains("acme: every repository", covers);

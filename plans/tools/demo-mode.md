@@ -67,8 +67,8 @@ initialization are errors before serving.
 
 A read-only instance-capability endpoint exposes dataset ID, `normal`/`demo`, scenario version
 and permitted practice capabilities, not filesystem paths or secrets. Immutable server startup
-state is authoritative. Browser state cannot enable Demo. Normal instances and reader-only
-instances retain their existing behavior.
+state is authoritative. Browser state cannot enable Demo. Normal instances retain their existing
+behavior.
 
 ## Isolation by construction
 

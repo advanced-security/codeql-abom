@@ -11,7 +11,6 @@ import (
 
 	"github.com/advanced-security/codeql-abom/internal/authz"
 	"github.com/advanced-security/codeql-abom/internal/declare"
-	"github.com/advanced-security/codeql-abom/internal/serve"
 	"github.com/advanced-security/codeql-abom/internal/store"
 )
 
@@ -139,7 +138,7 @@ func judgeDeclarer(ctx context.Context, s store.Backend, dbPath string, accounts
 		}
 		fmt.Fprintf(stderr, "own: who is declaring could not be verified, so the accounts last verified judge it: %v\n", err)
 	}
-	return serve.ReadClaimedRoles(ctx, s, accounts, read)
+	return declare.ReadClaimedRoles(ctx, s, accounts, read)
 }
 
 // restrictedScope says what a restricted account covers: its named repositories, or the ones

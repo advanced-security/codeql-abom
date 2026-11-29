@@ -25,6 +25,18 @@ Cyber, Risk and Audit, who will not accept an interface anyone on the network ca
 2. **The KMS signer on EKS.** Decisions signed with an AWS KMS key, through the coordinator's own
    identity, by the [runbook](../../docs/deployment/kubernetes.md#on-eks), and `audit verify`
    passing over them. Depends on an EKS cluster.
+3. **A log that cannot be shortened unseen.** `audit verify` proves the chain is consistent, not that
+   it is whole: someone who can write the database can drop the triggers and delete the tail,
+   refusals included, and the chain that is left still verifies. Publish each checkpoint's chain
+   value outside the database, to the object store or the coordinator's log where KMS's own audit
+   trail can be matched against it, and have `audit verify --head` check the log reaches it.
+4. **Who may read the record.** Every role reads everything, including `/api/audit/authz`, which
+   names every principal, and authoring transcripts. Decide whether reading the log and transcripts
+   is an operation of its own, for an operator or an administrator.
+5. **What the coordinator reaches.** Its NetworkPolicy restricts ingress only, while it holds the
+   database URL, the App keys and the KMS right. Name its egress: the database, the object store,
+   GitHub, KMS and the collector. The read pool connects as the writer; a SELECT-only role
+   (`database.readSecretName`) would make a read that writes impossible rather than refused.
 
 ## The constraints that must not be broken
 

@@ -28,7 +28,7 @@ func readScope(t *testing.T, srv *Server) []declaredAccountView {
 // the staleness has to be inferred from nothing.
 func TestTheScopeSaysWhenAnAccountWasLastReadAndHow(t *testing.T) {
 	srv, st := newServer(t)
-	declare(t, st, "advanced-security")
+	declareOwners(t, st, "advanced-security")
 
 	before := readScope(t, srv)
 	if len(before) != 1 {
@@ -38,9 +38,9 @@ func TestTheScopeSaysWhenAnAccountWasLastReadAndHow(t *testing.T) {
 		t.Errorf("an unread account reported %+v, want nothing established", before[0].Enumeration)
 	}
 
-	srv.Enumerate = fakeEnumerator(map[string][]string{
+	readWith(srv, fakeEnumerator(map[string][]string{
 		"advanced-security": {"advanced-security/one"},
-	})
+	}), nil)
 	var report enumerate.Report
 	postJSON(t, srv, "/api/owned-scope/enumerate", &report)
 
@@ -58,16 +58,16 @@ func TestTheScopeSaysWhenAnAccountWasLastReadAndHow(t *testing.T) {
 // two are meant to agree; when they do not, only an attributable figure is diagnosable.
 func TestASweptAccountIsNotReportedAsFullyListed(t *testing.T) {
 	srv, st := newServer(t)
-	declare(t, st, "advanced-security")
+	declareOwners(t, st, "advanced-security")
 	mark := time.Date(2026, 9, 12, 0, 0, 0, 0, time.UTC)
 	if err := st.RecordFullListing("advanced-security", catalog.RouteREST, 3, mark, mark); err != nil {
 		t.Fatal(err)
 	}
 	listed := readScope(t, srv)[0].Enumeration.ListedAt
 
-	srv.Enumerate = func(context.Context, string, catalog.Marks) (catalog.Listing, error) {
+	readWith(srv, func(context.Context, string, catalog.Marks) (catalog.Listing, error) {
 		return catalog.Listing{Route: catalog.RouteGraphQL, Full: false}, nil
-	}
+	}, nil)
 	var report enumerate.Report
 	postJSON(t, srv, "/api/owned-scope/enumerate", &report)
 
@@ -84,7 +84,7 @@ func TestASweptAccountIsNotReportedAsFullyListed(t *testing.T) {
 // cannot be read is still an account the operator declared.
 func TestAnAccountWithNoMarksIsStillDeclared(t *testing.T) {
 	srv, st := newServer(t)
-	if err := st.SetOwnedScope([]store.DeclaredAccount{
+	if err := st.DeclareOwnedScope(context.Background(), []store.DeclaredAccount{
 		{Owner: "advanced-security", Kind: store.AccountOrganization, Enabled: true},
 	}, store.DeclaredByCLI); err != nil {
 		t.Fatal(err)
@@ -100,7 +100,7 @@ func TestAnAccountWithNoMarksIsStillDeclared(t *testing.T) {
 // listing that established it: a count alone sends a reader looking for which.
 func TestTheScopeNamesWhatAFullListingNoLongerHolds(t *testing.T) {
 	srv, st := newServer(t)
-	declare(t, st, "advanced-security")
+	declareOwners(t, st, "advanced-security")
 	for _, name := range []string{"advanced-security/one", "advanced-security/gone"} {
 		if _, err := st.InsertOwnedRepository(name); err != nil {
 			t.Fatal(err)
@@ -110,9 +110,9 @@ func TestTheScopeNamesWhatAFullListingNoLongerHolds(t *testing.T) {
 		t.Errorf("an unread account names %v missing, want an empty list", got)
 	}
 
-	srv.Enumerate = fakeEnumerator(map[string][]string{
+	readWith(srv, fakeEnumerator(map[string][]string{
 		"advanced-security": {"advanced-security/one"},
-	})
+	}), nil)
 	var report enumerate.Report
 	postJSON(t, srv, "/api/owned-scope/enumerate", &report)
 
@@ -127,15 +127,15 @@ func TestTheScopeNamesWhatAFullListingNoLongerHolds(t *testing.T) {
 // not bring them back, so a preview naming them as entering promises something saving will not do.
 func TestPreviewingTheSameDeclarationDoesNotBringAMissingRepositoryBack(t *testing.T) {
 	srv, st := newServer(t)
-	declare(t, st, "advanced-security")
+	declareOwners(t, st, "advanced-security")
 	for _, name := range []string{"advanced-security/one", "advanced-security/gone"} {
 		if _, err := st.InsertOwnedRepository(name); err != nil {
 			t.Fatal(err)
 		}
 	}
-	srv.Enumerate = fakeEnumerator(map[string][]string{
+	readWith(srv, fakeEnumerator(map[string][]string{
 		"advanced-security": {"advanced-security/one"},
-	})
+	}), nil)
 	var report enumerate.Report
 	postJSON(t, srv, "/api/owned-scope/enumerate", &report)
 

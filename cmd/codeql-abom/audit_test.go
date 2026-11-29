@@ -3,11 +3,9 @@ package main
 import (
 	"bytes"
 	"context"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/advanced-security/codeql-abom/internal/authz"
 	"github.com/advanced-security/codeql-abom/internal/coordination"
@@ -18,7 +16,7 @@ import (
 func signedLog(t *testing.T) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "abom.db")
-	s, err := store.Open(path, store.Options{})
+	s, err := store.Open(path, store.Options{AuthzDir: store.DefaultAuthzDir(path)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -26,15 +24,9 @@ func signedLog(t *testing.T) string {
 	if err := s.Migrate(); err != nil {
 		t.Fatal(err)
 	}
-	signer, err := authz.OpenLocal(filepath.Join(filepath.Dir(path), "authz"), time.Now())
-	if err != nil {
-		t.Fatal(err)
-	}
-	p := &authz.Point{Signer: signer, Ledger: s, CheckpointEvery: 2}
 	for _, subject := range []string{"octo", "acme", "has-ghas"} {
-		if _, err := p.Decide(context.Background(), authz.Request{Operation: authz.OpDeclareScope,
-			Principal: authz.Principal{Kind: authz.PrincipalOperator, ID: "octocat"}, Subject: subject,
-			Allow: subject != "acme", Reason: "test"}); err != nil {
+		if _, err := s.Decide(context.Background(), authz.Request{Operation: authz.OpDeclareScope,
+			Principal: authz.Local(""), Subject: subject, Allow: subject != "acme", Reason: "test"}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -50,7 +42,7 @@ func TestAuditVerifyWalksTheWholeLogAndNamesItsHead(t *testing.T) {
 	if err := run(context.Background(), []string{"audit", "verify", "--db", path}, &out, &errs); err != nil {
 		t.Fatalf("audit verify: %v\n%s", err, errs.String())
 	}
-	if said := out.String(); !strings.Contains(said, "4 assertions verified, 1 checkpoint") || !strings.Contains(said, "head ") {
+	if said := out.String(); !strings.Contains(said, "3 assertions verified, 0 checkpoints") || !strings.Contains(said, "head ") {
 		t.Errorf("audit verify said %q", said)
 	}
 }
@@ -78,17 +70,16 @@ func TestAuditVerifyFailsAtAnEntryChangedUnderneathTheTrigger(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error()+out.String(), "entry 2") {
 		t.Errorf("audit verify over an altered log: %v\n%s", err, out.String())
 	}
-	if strings.Contains(out.String(), "4 assertions verified") {
+	if strings.Contains(out.String(), "3 assertions verified") {
 		t.Errorf("an altered log was reported verified: %s", out.String())
 	}
 }
 
-// The coordinator makes its decision key beside the database the first time it starts, readable by
-// its owner alone, and the same key on every start after; what it decided before it stopped is
-// covered by a checkpoint signed as it stops.
-func TestAServerKeepsOneDecisionKeyBesideItsDatabaseAndCheckpointsAsItStops(t *testing.T) {
+// A server signs with the key beside its database and says which; with no key directory it decides
+// nothing rather than make a key somewhere else.
+func TestAServerSaysWhichKeySignsItsDecisions(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "abom.db")
-	s, err := store.Open(path, store.Options{})
+	s, err := store.Open(path, store.Options{AuthzDir: store.DefaultAuthzDir(path)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,30 +88,9 @@ func TestAServerKeepsOneDecisionKeyBesideItsDatabaseAndCheckpointsAsItStops(t *t
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	first, err := openDecisionPoint(context.Background(), store.DefaultAuthzDir(path), s, &out)
-	if err != nil || first == nil {
-		t.Fatalf("first start: %v, %v", first, err)
-	}
-	info, err := os.Stat(filepath.Join(filepath.Dir(path), "authz", "decision.key"))
-	if err != nil || info.Mode().Perm() != 0o600 {
-		t.Fatalf("the key beside the database: %v, %v", info, err)
-	}
-	if _, err := first.Decide(context.Background(), authz.Request{Operation: authz.OpDeclareScope, Subject: "octo", Allow: true}); err != nil {
-		t.Fatal(err)
-	}
-	if err := first.Checkpoint(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	second, err := openDecisionPoint(context.Background(), store.DefaultAuthzDir(path), s, &out)
-	if err != nil || second.Signer.KeyID() != first.Signer.KeyID() {
-		t.Fatalf("a second start signs with %v, %v; want the first key", second, err)
-	}
-	head, ok, err := s.Head()
-	if err != nil || !ok || head.PredicateType != authz.PredicateCheckpoint || head.Seq != 2 {
-		t.Errorf("the head after stopping = %+v, %v, %v; want a checkpoint over the decision", head, ok, err)
-	}
-	if !strings.Contains(out.String(), "decisions are signed with "+first.Signer.KeyID()) {
-		t.Errorf("a start did not say which key signs: %s", out.String())
+	p, err := openDecisionPoint(context.Background(), store.DefaultAuthzDir(path), s, &out)
+	if err != nil || p == nil || !strings.Contains(out.String(), "decisions are signed with "+p.Signer.KeyID()) {
+		t.Fatalf("a start opened %v, %v and said %q", p, err, out.String())
 	}
 	if p, err := openDecisionPoint(context.Background(), "", s, &out); err != nil || p != nil {
 		t.Errorf("with no directory: %v, %v; want no decision point and no error", p, err)

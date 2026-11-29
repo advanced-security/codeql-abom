@@ -87,10 +87,6 @@ func TestComparingARunIsGuardedAndCarriedOut(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("listing comparisons answered %d", rec.Code)
 	}
-	unguarded := httptestPost(t, s, "/api/runs/"+strconv.FormatInt(run.RowID, 10)+"/comparisons", `{"by":"operator"}`)
-	if unguarded != http.StatusForbidden {
-		t.Errorf("a comparison without the control header answered %d, want 403", unguarded)
-	}
 
 	c, body, code := compareOver(t, s, run.RowID)
 	if code != http.StatusOK {
@@ -197,16 +193,6 @@ func TestReviewIsRefusedUntilCompared(t *testing.T) {
 	if w := advanceTo(t, s, "actions/unpinned-tag", "u1", store.StageReview); w.Code != http.StatusOK {
 		t.Errorf("advancing a compared version answered %d: %s", w.Code, w.Body)
 	}
-}
-
-// httptestPost posts as a browser page elsewhere would, without the control header.
-func httptestPost(t *testing.T, s *Server, path, body string) int {
-	t.Helper()
-	rec := httptest.NewRecorder()
-	req := localRequest(http.MethodPost, path, strings.NewReader(body))
-	req.Host = "127.0.0.1:8080"
-	s.Handler().ServeHTTP(rec, req)
-	return rec.Code
 }
 
 func catalogRowOf(t *testing.T, s *Server, id, version string) catalogRow {

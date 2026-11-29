@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/advanced-security/codeql-abom/internal/ghapp"
+	"github.com/advanced-security/codeql-abom/internal/loopback"
 	"github.com/advanced-security/codeql-abom/internal/publish"
 	"github.com/advanced-security/codeql-abom/internal/store"
 )
@@ -98,7 +99,7 @@ func runAppCreate(ctx context.Context, args []string, stdout, stderr io.Writer) 
 	if ghapp.Configured(dir) {
 		return fmt.Errorf("app create: an App is already configured in %s; move it aside to create another", dir)
 	}
-	if host, _, err := net.SplitHostPort(*addr); err != nil || !isLoopbackHost(host) {
+	if host, _, err := net.SplitHostPort(*addr); err != nil || !loopback.Is(host) {
 		return fmt.Errorf("app create: --addr %s is not a loopback address; the setup page is served on loopback only", *addr)
 	}
 	kind := "organization"
@@ -186,17 +187,9 @@ func publisherHomepage(relay, public string) (string, error) {
 func absoluteURL(flagName, raw string) error {
 	u, err := url.Parse(raw)
 	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
-		return fmt.Errorf("%s %q is not an absolute http(s) URL", flagName, raw)
+		return fmt.Errorf("%s %q is not an absolute http(s) URL", flagName, redactURL(raw))
 	}
 	return nil
-}
-
-func isLoopbackHost(host string) bool {
-	if strings.EqualFold(host, "localhost") {
-		return true
-	}
-	ip := net.ParseIP(strings.Trim(host, "[]"))
-	return ip != nil && ip.IsLoopback()
 }
 
 func printCreated(w io.Writer, c ghapp.Credentials, dir, relay string) {

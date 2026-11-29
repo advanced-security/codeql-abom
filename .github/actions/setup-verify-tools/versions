@@ -1,0 +1,7 @@
+# The linters make verify checks with, at one version each: the Makefile includes this file, and the
+# action beside it installs from it, so CI, the agent and a developer agree on what clean means.
+ACTIONLINT_VERSION=v1.7.12
+GOLANGCI_LINT_VERSION=v2.11.4
+SHELLCHECK_VERSION=v0.11.0
+SHELLCHECK_SHA256_X86_64=8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198
+SHELLCHECK_SHA256_AARCH64=12b331c1d2db6b9eb13cfca64306b1b157a86eb69db83023e261eaa7e7c14588

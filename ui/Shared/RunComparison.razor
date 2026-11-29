@@ -2,8 +2,6 @@
 @using Abom.WebAssembly.Services
 @implements IDisposable
 @inject AbomApi Api
-@inject AccountService Accounts
-@inject RoleService Roles
 
 @* A run's results against the alerts developers already see: what adopting its queries would add. *@
 @if (Offered)
@@ -25,19 +23,16 @@
                 </MudText>
                 <MudSpacer />
                 <span data-abom-comparison-start>
-                    <Tip Text="@StartReason">
+                    <Guarded Operation="abom/requested-run" Context="denied" Tip="@StartReason">
                         <MudButton Size="Size.Small" Variant="Variant.Outlined" DropShadow="false"
                                    StartIcon="@Icons.Material.Outlined.CompareArrows"
-                                   Disabled="@(!CanCompare)" OnClick="Start">
+                                   Disabled="@(!CanCompare || denied is not null)" OnClick="Start">
                             @(_comparison is null ? "Compare with code scanning alerts" : "Compare again")
                         </MudButton>
-                    </Tip>
+                    </Guarded>
                 </span>
             </div>
-            @if (_refusal is { Length: > 0 } refusal)
-            {
-                <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-1" data-abom-comparison-refusal>@refusal</MudAlert>
-            }
+            <AbomAlert Problem="@_refusal" Class="mt-1" data-abom-comparison-refusal />
             @if (_comparison is { } c)
             {
                 @Body(c)
@@ -50,7 +45,8 @@
     [Parameter, EditorRequired] public AnalysisRun Run { get; set; } = default!;
 
     private Comparison? _comparison;
-    private string? _refusal;
+    private bool _unread;
+    private ApiProblem? _refusal;
     private bool _starting;
     private long _loadedFor;
     private Timer? _timer;
@@ -59,15 +55,6 @@
 
     /// <summary>Offered once a run has stopped with something counted: results still moving compare to nothing.</summary>
     private bool Offered => Run is { State: not ("pending" or "running") } && Run.Members.Any(m => m.Counted);
-
-    // What the signed-in role does not allow, offered disabled with the role it needs.
-    private string? _mayNotRun;
-
-    protected override async Task OnInitializedAsync()
-    {
-        _mayNotRun = await Roles.RefusalAsync("abom/requested-run");
-        await Accounts.EnsureLoadedAsync();
-    }
 
     // Read once per run that has stopped: the run page re-renders this on its own beat.
     protected override async Task OnParametersSetAsync()
@@ -78,6 +65,9 @@
         }
         _loadedFor = Run.RowId;
         var listed = await Api.GetRunComparisonsAsync(Run.RowId);
+        // Read again on the next beat: a list that could not be read says nothing about whether one was made.
+        _unread = listed is null;
+        if (_unread) _loadedFor = 0;
         if (listed?.Comparisons.FirstOrDefault() is { } newest)
         {
             await Load(newest.RowId);
@@ -109,13 +99,11 @@
         }
     }
 
-    private bool CanCompare => !_starting && Accounts.Identity.Login.Length > 0 && _comparison?.State != "running" && _mayNotRun is null;
+    private bool CanCompare => !_starting && _comparison?.State != "running";
 
-    private string StartReason => _mayNotRun ?? (Accounts.Identity.Login.Length == 0
-        ? "Sign in with gh: a comparison records who asked for it."
-        : _comparison?.State == "running"
-            ? "This comparison is still reading code scanning alerts."
-            : "Read the code scanning alerts GitHub holds now for these repositories and set this run's results against them. Nothing is written to GitHub.");
+    private string StartReason => _comparison?.State == "running"
+        ? "This comparison is still reading code scanning alerts."
+        : "Read the code scanning alerts GitHub holds now for these repositories and set this run's results against them. Nothing is written to GitHub.";
 
     private async Task Start()
     {
@@ -126,8 +114,7 @@
         _starting = true;
         try
         {
-            var (started, refusal) = await Api.StartComparisonAsync(Run.RowId, Accounts.Identity.Actor);
-            _refusal = refusal;
+            (var started, _refusal) = await Api.StartComparisonAsync(Run.RowId);
             if (started is not null)
             {
                 _comparison = started;
@@ -143,7 +130,9 @@
     public void Dispose() => _timer?.Dispose();
 
     private string HeadingText => _comparison is not { } c
-        ? "Not compared with code scanning alerts. A comparison says what adopting these queries would add to what developers already see."
+        ? _unread
+            ? "Whether this run was compared with code scanning alerts could not be read."
+            : "Not compared with code scanning alerts. A comparison says what adopting these queries would add to what developers already see."
         : $"Comparison #{c.RowId}, asked for by {c.RequestedBy} {TimeText.DayAndTime(c.CreatedAt)}, of results CodeQL {(c.CliVersion.Length == 0 ? "not recorded" : c.CliVersion)} produced.";
 
     private static string QueriesText(Comparison c) =>
@@ -270,8 +259,6 @@
         }
     };
 
-    private static string Short(string sha) => sha.Length <= 12 ? sha : sha[..12];
-
     /// <summary>How the commit analyzed relates to the default branch, as it was read; never assumed current.</summary>
     private static string StalenessText(ComparisonMember m) => m.Staleness switch
     {
@@ -292,7 +279,7 @@
     {
         if (m.Exact)
         {
-            return $"Measured: GitHub's alerts describe the same commit, {Short(m.AnalyzedCommit)}, under the same CodeQL.";
+            return $"Measured: GitHub's alerts describe the same commit, {CommitText.Short(m.AnalyzedCommit)}, under the same CodeQL.";
         }
         if (m.AlertedCommit.Length == 0)
         {
@@ -302,6 +289,6 @@
         var here = cli.Length == 0 ? "a CodeQL nobody recorded" : $"CodeQL {cli}";
         return m.AlertedCommit == m.AnalyzedCommit
             ? $"An inference: GitHub analyzed the same commit under {gitHub}, and these results came from {here}."
-            : $"An inference: GitHub's alerts describe {Short(m.AlertedCommit)} under {gitHub}, and ABOM analyzed {Short(m.AnalyzedCommit)} under {here}.";
+            : $"An inference: GitHub's alerts describe {CommitText.Short(m.AlertedCommit)} under {gitHub}, and ABOM analyzed {CommitText.Short(m.AnalyzedCommit)} under {here}.";
     }
 }

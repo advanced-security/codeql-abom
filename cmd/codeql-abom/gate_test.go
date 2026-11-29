@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -32,10 +33,10 @@ func TestDiscoveryWillNotStartWithNothingDeclared(t *testing.T) {
 // account starts this way, so this is the state a first run is actually in.
 func TestDiscoveryWillNotStartWhenEveryDeclarationIsDisabled(t *testing.T) {
 	s := openStore(t)
-	if err := s.SetOwnedScope([]store.DeclaredAccount{
+	if err := s.DeclareOwnedScope(context.Background(), []store.DeclaredAccount{
 		{Owner: "data-douser", Kind: store.AccountUser, Enabled: false},
 	}, store.DeclaredByCLI); err != nil {
-		t.Fatalf("SetOwnedScope: %v", err)
+		t.Fatalf("DeclareOwnedScope: %v", err)
 	}
 
 	if preflight(s, "", "", t.TempDir())() == nil {
@@ -43,15 +44,14 @@ func TestDiscoveryWillNotStartWhenEveryDeclarationIsDisabled(t *testing.T) {
 	}
 }
 
-// A declaration saved before declarations were signed is still there after an upgrade, and the gate
-// must say so: "nothing is declared" would send you to declare from scratch what one
-// confirmation decides.
+// An unconfirmed declaration is named as one: "nothing is declared" would send you to declare from
+// scratch what one confirmation decides.
 func TestDiscoveryNamesADeclarationThatIsNotConfirmed(t *testing.T) {
 	s := openStore(t)
-	if err := s.SetOwnedScope([]store.DeclaredAccount{
+	if err := s.DeclareOwnedScope(context.Background(), []store.DeclaredAccount{
 		{Owner: "acme", Kind: store.AccountOrganization, Enabled: true},
 	}, store.DeclaredByCLI); err != nil {
-		t.Fatalf("SetOwnedScope: %v", err)
+		t.Fatalf("DeclareOwnedScope: %v", err)
 	}
 	if _, err := s.DB().Exec(`UPDATE abom_owned_scope SET decision_digest = NULL`); err != nil {
 		t.Fatal(err)
@@ -72,10 +72,10 @@ func TestDiscoveryNamesADeclarationThatIsNotConfirmed(t *testing.T) {
 
 func TestDiscoveryStartsOnceSomethingIsDeclared(t *testing.T) {
 	s := openStore(t)
-	if err := s.SetOwnedScope([]store.DeclaredAccount{
+	if err := s.DeclareOwnedScope(context.Background(), []store.DeclaredAccount{
 		{Owner: "acme", Kind: store.AccountOrganization, Enabled: true},
 	}, store.DeclaredByCLI); err != nil {
-		t.Fatalf("SetOwnedScope: %v", err)
+		t.Fatalf("DeclareOwnedScope: %v", err)
 	}
 	stubToolchain(t)
 

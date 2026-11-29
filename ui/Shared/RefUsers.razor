@@ -8,8 +8,8 @@
 <div class="abom-ref-users-cell" data-abom-ref-users-of="@Reference">
     @if (_users is null)
     {
-        <MudText Typo="Typo.caption" Class="mud-text-secondary">
-            Loading the repositories naming this version…
+        <MudText Typo="Typo.caption" Class="mud-text-secondary" data-abom-ref-users-unread="@(_unread is null ? null : "")">
+            @(_unread is null ? "Loading the repositories naming this version…" : $"The repositories naming this version could not be read: {_unread}")
         </MudText>
     }
     else
@@ -43,7 +43,7 @@
                     }
                     @if (_verifyRefusal.TryGetValue(u.FullName, out var refusal))
                     {
-                        <span class="mud-text-secondary">@refusal</span>
+                        <AbomAlert Problem="@refusal" data-abom-verify-refusal="@u.FullName" />
                     }
                 </li>
             }
@@ -65,13 +65,16 @@
 
     // Null while a request is in flight, so "loading" and "nobody uses this" stay distinguishable.
     private NodeUsers? _users;
+    private string? _unread;
     private string? _verifying;
-    private readonly Dictionary<string, string> _verifyRefusal = [];
+    private readonly Dictionary<string, ApiProblem> _verifyRefusal = [];
 
     protected override async Task OnParametersSetAsync()
     {
         _users = null;
+        _unread = null;
         _users = await Api.GetNodeUsersAsync(Key, Reference);
+        if (_users is null) _unread = Api.LastError;
     }
 
     private async Task VerifyLock(string repository)
@@ -80,12 +83,11 @@
         _verifyRefusal.Remove(repository);
         try
         {
-            var (_, refusal) = await Api.VerifyLockAsync(repository, "local");
-            if (refusal.Length > 0)
+            if ((await Api.VerifyLockAsync(repository, "local")).Problem is { } refusal)
             {
                 _verifyRefusal[repository] = refusal;
             }
-            _users = await Api.GetNodeUsersAsync(Key, Reference);
+            _users = await Api.GetNodeUsersAsync(Key, Reference) ?? _users;
         }
         finally
         {

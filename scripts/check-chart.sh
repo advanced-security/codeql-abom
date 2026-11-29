@@ -7,7 +7,7 @@
 # should have refused, would otherwise first show up as an install that fails or, worse, succeeds.
 set -uo pipefail
 
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/.." || exit 1
 
 chart=infra/k8s/helm/codeql-abom
 eks=infra/k8s/eks/values.yaml
@@ -36,11 +36,20 @@ filled=(-f "$eks" --set image.repository=111111111111.dkr.ecr.us-east-1.amazonaw
 	--set-string 'ingress.annotations.alb\.ingress\.kubernetes\.io/certificate-arn=arn:aws:acm:us-east-1:111111111111:certificate/c')
 helm lint "$chart" "${filled[@]}" >"$out" 2>&1 || { cat "$out"; note "the chart does not lint with $eks filled in"; }
 
-# render name args... — the profile must render.
+# render name args... — the profile must render, and only the simulation profile may read a simulated
+# GitHub: anything else reaching a private destination, or trusting another authority, reads GitHub
+# through a hole nobody asked for.
 render() {
 	local name=$1
 	shift
 	helm template abom "$chart" -n abom "$@" >"$out" 2>&1 || { cat "$out"; note "the $name profile does not render"; }
+	if [ "$name" != simulation ] && grep -qE -- '--private=|ABOM_SIMULATED_WORLD|--worker-authority|/etc/abom/authority' "$out"; then
+		note "the $name profile reads a simulated GitHub"
+	fi
+	# A trace leaves the cluster only for a collector somebody named.
+	if [ "$name" != tracing ] && grep -qE -- '--trace-endpoint' "$out"; then
+		note "the $name profile sends traces nobody asked for"
+	fi
 }
 
 # refuse name want args... — the profile must fail to render, saying want.
@@ -64,8 +73,8 @@ render default
 # repository or an agent wrote what it reads. Each listener is reached from its own pool alone, admits
 # the hosts that pool needs, and the coordinator tells the pool where it is.
 policy() { awk -v name="$1" '/^---/ {on=0} $1 == "name:" && $2 == name {on=1} on' "$out"; }
-listener() { awk -v name="$1" '/^---/ {on=0} /name: abom-egress-proxy$/ {on=1} on' "$out" | grep -A6 -- "- name: $1$"; }
-for pool in discovery:3129:worker qlaas-test:3130:test-worker qlaas-run:3131:run-worker authoring:3128:authoring; do
+listener() { awk -v name="$1" '/^---/ {on=0} /name: abom-egress-proxy$/ {on=1} on' "$out" | grep -A7 -- "- name: $1$"; }
+for pool in discovery:3129:worker qlaas-test:3130:test-worker qlaas-run:3131:run-worker authoring:3128:authoring-worker; do
 	IFS=: read -r name port flag <<<"$pool"
 	! policy "abom-worker-$name" | grep -qF '0.0.0.0/0' || note "a $name pod reaches the internet other than through the proxy"
 	policy "abom-worker-$name" | grep -qF "ports: [{port: $port, protocol: TCP}]" || note "a $name pod does not reach its listener"
@@ -87,6 +96,18 @@ done
 # The lock every CodeQL invocation takes is made in the user's cache directory, beneath the
 # read-only HOME unless it is moved onto the coordinator's scratch.
 grep -qF '{name: XDG_CACHE_HOME, value: /tmp/cache}' "$out" || note "the coordinator's cache directory is on its read-only root"
+# Every worker reaches out through the egress proxy alone, so it outranks them as the coordinator does:
+# below them, a proxy rescheduled onto full nodes waits behind the workers it serves.
+deployment() { awk -v name="$1" '/^---/ {on=0} /^kind: Deployment/ {kind=1} $1 == "name:" && $2 == name && kind {on=1; kind=0} on' "$out"; }
+for name in abom-coordinator abom-egress-proxy; do
+	deployment "$name" | grep -qF 'priorityClassName: abom-control' || note "$name does not outrank the workers"
+done
+! grep -qE -- 'nodeSelector:|tolerations:|--worker-placement' "$out" || note "pods are placed with nothing asking"
+# The coordinator watches the Jobs and pods it waits on: asking for each Job in turn spends the client's
+# whole budget of requests at a hundred attempts, and a coordinator refused the watch will not start.
+for resource in jobs pods; do
+	grep -A1 -F "resources: [\"$resource\"]" "$out" | grep -qF '"watch"' || note "the coordinator may not watch the $resource it waits on"
+done
 render eks "${filled[@]}"
 # The key's own region signs, which need not be the bucket's.
 grep -qF 'name: AWS_REGION, value: "eu-west-1"' "$out" || note "decisions are not signed in the KMS key's own region"
@@ -94,9 +115,13 @@ grep -qF 'name: AWS_REGION, value: "eu-west-1"' "$out" || note "decisions are no
 grep -qF '169.254.170.23/32' "$out" || note "on EKS a worker cannot reach the Pod Identity agent for its credentials"
 grep -qF -- '--allow=github.com,abom-state.s3.us-east-1.amazonaws.com' "$out" || note "on EKS no listener admits the bucket"
 grep -qF -- '--worker-no-proxy=169.254.170.23,fd00:ec2::23' "$out" || note "on EKS a worker reaches its credentials through the proxy"
+# The runbook taints the analysis group, so a Job that does not tolerate it never schedules there.
+grep -qF 'tolerations\":[{\"effect\":\"NoSchedule\",\"key\":\"abom.github.com/analysis\"' "$out" ||
+	note "on EKS no Job tolerates the analysis group's taint"
 # Numbers as a values file gives them: 0 lifts a Job's CPU cap, and a priority is written as an integer.
-render numbers --set-json workers.discovery.cpuLimit=0 --set-json priority.control=2000000
-for want in --worker-cpu-limit=0 'value: 2000000'; do
+render numbers --set-json workers.discovery.cpuLimit=0 --set-json priority.control=2000000 \
+	--set workers.attestor.memoryLimit=512Mi
+for want in --worker-cpu-limit=0 'value: 2000000' --attestor-memory-limit=512Mi; do
 	grep -qF -- "$want" "$out" || note "numeric values do not render $want"
 done
 render kind -f infra/tests/kind/values.yaml --set image.tag=dev-0123456789ab --set githubApp.secretName=abom-github-app
@@ -104,10 +129,63 @@ render kind -f infra/tests/kind/values.yaml --set image.tag=dev-0123456789ab --s
 grep -qF -- '--worker-no-proxy=s3.abom-deps' "$out" || note "on kind a worker reaches its object store through the proxy"
 ! grep -qF -- '--test-worker-egress-proxy=' "$out" || note "on kind the test pool, with nothing to reach, is given a proxy"
 ! policy abom-worker-qlaas-test | grep -qF 'port: 3130' || note "on kind the test pool reaches a listener it has not got"
+# A node group set aside for analysis is tainted, so every Job tolerates it, and the control plane
+# keeps to its own.
+render placement --set 'placement.control.nodeSelector.abom\.github\.com/nodes=system' \
+	--set 'placement.control.tolerations[0].key=CriticalAddonsOnly' --set 'placement.control.tolerations[0].operator=Exists' \
+	--set 'placement.workers.nodeSelector.abom\.github\.com/nodes=analysis' \
+	--set 'placement.workers.tolerations[0].key=abom.github.com/analysis' \
+	--set 'placement.workers.tolerations[0].operator=Exists' --set 'placement.workers.tolerations[0].effect=NoSchedule'
+for name in abom-coordinator abom-egress-proxy; do
+	deployment "$name" | grep -A1 -F 'nodeSelector:' | grep -qF 'abom.github.com/nodes: system' ||
+		note "$name is not kept to the control plane's nodes"
+	deployment "$name" | grep -A1 -F 'tolerations:' | grep -qF 'key: CriticalAddonsOnly' ||
+		note "$name does not tolerate the control plane's nodes"
+done
+grep -qF -- '"--worker-placement={\"nodeSelector\":{\"abom.github.com/nodes\":\"analysis\"},\"tolerations\":[{\"effect\":\"NoSchedule\",\"key\":\"abom.github.com/analysis\",\"operator\":\"Exists\"}]}"' "$out" ||
+	note "the coordinator is not told where Jobs run"
 render sessions --set workers.authoring.concurrency=2 --set-json workers.authoring.credits=0 \
 	--set workers.authoring.image=registry.example/agent:1
 for want in --authoring-concurrency=2 --authoring-credits=0 --authoring-agent-image=registry.example/agent:1; do
 	grep -qF -- "$want" "$out" || note "the sessions profile does not render $want"
+done
+# A simulated GitHub is read as GitHub is: every listener that reaches GitHub reaches it, at its
+# private address alone, and no other does; the coordinator and every worker trust its authority, and
+# the coordinator refuses any other world.
+simulation=(-f infra/tests/kind/values.yaml -f infra/tests/kind/simulator/values.yaml --set image.tag=dev-0123456789ab
+	--set githubApp.secretName=abom-github-app --set simulation.world=w-0123456789ab)
+render simulation "${simulation[@]}"
+for pool in discovery qlaas-run; do
+	listener "$pool" | grep -qF -- '--private=abom-sim.abom-sim.svc:443' || note "the $pool listener does not reach the simulated GitHub"
+done
+for pool in qlaas-test authoring; do
+	! listener "$pool" | grep -qF -- '--private=' || note "the $pool listener reaches the simulated GitHub, which it never reads"
+done
+for want in '{name: ABOM_SIMULATED_WORLD, value: "w-0123456789ab"}' \
+	'{name: GITHUB_API_URL, value: "https://abom-sim.abom-sim.svc/api/v3"}' \
+	'{name: SSL_CERT_DIR, value: /etc/ssl/certs:/etc/abom/authority}' '{name: GIT_SSL_CAINFO, value: /etc/abom/authority/ca.crt}' \
+	'--worker-authority=abom-sim-ca' '{name: authority, mountPath: /etc/abom/authority, readOnly: true}' \
+	'configMap: {name: abom-sim-ca}'; do
+	grep -qF -- "$want" "$out" || note "the simulation profile does not render $want"
+done
+policy abom-egress-proxy | grep -A1 -F 'kubernetes.io/metadata.name: abom-sim}' | grep -qF 'ports: [{port: 8443, protocol: TCP}]' ||
+	note "the egress proxy cannot reach the simulated GitHub's pods"
+# The coordinator alone traces, to the collector named; each listener serves what it did on a port of
+# its own, which what scrapes the coordinator alone may reach.
+render tracing --set tracing.endpoint=http://tempo.monitoring.svc:4318 --set 'networkPolicy.scrapeFrom[0].namespaceSelector.matchLabels.name=monitoring'
+for want in --trace-endpoint=http://tempo.monitoring.svc:4318 --trace-slow=30m --trace-ratio=0.01 \
+	--metrics-addr=0.0.0.0:4129 '{name: discovery-m, containerPort: 4129}'; do
+	grep -qF -- "$want" "$out" || note "the tracing profile does not render $want"
+done
+[ "$(grep -c -- '--trace-endpoint' "$out")" = 1 ] || note "something besides the coordinator sends traces"
+policy abom-egress-proxy | grep -A3 -F 'name: monitoring' | grep -qF 'ports: [{port: 4129, protocol: TCP}]' ||
+	note "what scrapes the coordinator cannot read a listener's metrics"
+# Only where the Prometheus Operator is installed: the coordinator and every listener are scraped, and
+# whether analysis keeps up with changes is recorded and alerted on against the objective set.
+render monitoring --api-versions monitoring.coreos.com/v1 --set metrics.lagObjectiveSeconds=900
+for want in '{port: probes, path: /metrics' '{port: discovery-m, path: /metrics' 'record: abom:changes_backlog_slope:rate30m' \
+	'alert: ABOMChangesOutpaceAnalysis' 'abom:change_lag_seconds:p95_30m > 900'; do
+	grep -qF -- "$want" "$out" || note "the monitoring profile does not render $want"
 done
 github=(--set signIn.mode=github --set signIn.clientSecretName=abom-github-signin
 	--set signIn.redirectUrl=https://abom.example/auth/callback --set 'signIn.roleMap=acme/abom-operators=operator\,acme:owners=admin'
@@ -121,13 +199,16 @@ done
 # Every container ABOM runs, the App's init containers too, writes only to the volumes it mounts.
 [ "$(grep -c 'readOnlyRootFilesystem: true' "$out")" = "$(grep -c 'allowPrivilegeEscalation: false' "$out")" ] ||
 	note "a container of the github profile has a writable root filesystem"
+# A pod is told of no Service it was not given: the injected environment names every Service in the namespace.
+[ "$(grep -c 'enableServiceLinks: false' "$out")" = "$(grep -c '^  template:$' "$out")" ] ||
+	note "a pod of the github profile is given the namespace's Services in its environment"
 render oidc "${oidc[@]}" --set ingress.enabled=true --set ingress.host=abom.example \
 	--set 'networkPolicy.webFrom[0].ipBlock.cidr=10.0.0.0/16' \
 	--set publisherApp.secretName=abom-publisher --set decisions.kmsKey=arn:aws:kms:us-east-1:111111111111:key/k
 
 web=(--set 'networkPolicy.webFrom[0].ipBlock.cidr=10.0.0.0/16')
 refuse "the EKS overlay with its placeholders left in" "does not match pattern '^[^<>]*\$'" -f "$eks"
-refuse "a value the chart has no use for" "additional properties 'cpuLimit' not allowed" --set workers.qlaasTest.cpuLimit=3
+refuse "a value the chart has no use for" "additional properties 'image' not allowed" --set workers.qlaasTest.image=agent:1
 refuse "an ingress without sign-in" "set signIn.mode to oidc or github" "${web[@]}" --set ingress.enabled=true --set ingress.host=abom.example
 refuse "GitHub sign-in that grants nobody a role" "signIn.roleMap is required for github" "${github[@]}" --set signIn.roleMap=
 refuse "GitHub sign-in without the App's client secret" "signIn.clientSecretName is required for github" "${github[@]}" \
@@ -142,8 +223,21 @@ refuse "a cluster too old for the attestor's native sidecar" "need Kubernetes 1.
 refuse "a listener admitting a URL rather than a host" "does not match pattern" --set 'egressProxy.allow.discovery[0]=https://github.com'
 refuse "a listener for a pool the chart has not got" "additional properties 'other' not allowed" --set 'egressProxy.allow.other[0]=github.com'
 refuse "a credit limit that is not a number" "does not match pattern" --set-string workers.authoring.credits=lots
+refuse "a toleration the scheduler would not read" "additional properties 'keys' not allowed" \
+	--set 'placement.workers.tolerations[0].keys=abom.github.com/analysis'
+refuse "a simulation naming no world" "simulation.world is required" "${simulation[@]}" --set simulation.world=
+refuse "a simulation naming something other than a world" "does not match pattern" "${simulation[@]}" \
+	--set simulation.world=github
+refuse "a simulation read in the clear" "simulation.apiUrl must be https" "${simulation[@]}" \
+	--set simulation.apiUrl=http://abom-sim.abom-sim.svc/api/v3
+refuse "a simulation whose authority nobody is given" "simulation.caConfigMap is required" "${simulation[@]}" \
+	--set simulation.caConfigMap=
+refuse "a share of changes traced above all of them" "maximum: got 2, want 1" --set tracing.ratio=2
+refuse "a collector named without a scheme" "does not match pattern" --set tracing.endpoint=tempo:4318
+refuse "a collector read in the clear beyond the cluster" "does not match pattern" --set tracing.endpoint=http://tempo.example:4318
+refuse "a lag objective no analysis could meet" "minimum: got 5, want 60" --set metrics.lagObjectiveSeconds=5
 
 if [ $fail -eq 0 ]; then
-	echo "check-chart: the chart lints, renders 7 profiles and refuses 12"
+	echo "check-chart: the chart lints, renders 11 profiles and refuses 21"
 fi
 exit $fail

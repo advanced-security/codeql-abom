@@ -57,7 +57,10 @@ flowchart LR
    event and sweep lag. Run it as the consistency checker's check 10: compare each with the estimate
    its pool shows, and name the pool whose estimate is not one. It needs the checker run often
    enough for disagreements to open and settle; with events disabled, check 4 then measures the lag
-   the 24-hour sweep alone leaves on owned branches.
+   the 24-hour sweep alone leaves on owned branches. The queue's [change
+   ledger](../../docs/architecture.md#the-queue) measures lag from inside, from when ABOM observed a move to
+   when it settled; check 10 is the reading from outside, which also counts the time before ABOM
+   noticed.
 
 ## The constraints that must not be broken
 

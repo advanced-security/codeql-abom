@@ -14,34 +14,45 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
+	"path"
+	"slices"
+	"strings"
+	"time"
 
 	"github.com/advanced-security/codeql-abom/internal/authz"
 	"github.com/advanced-security/codeql-abom/internal/expand"
+	"github.com/advanced-security/codeql-abom/internal/regular"
 	"github.com/advanced-security/codeql-abom/internal/runner"
 )
 
-// Prefix is where every attempt's objects live, under its pool's name, so the object store's
+// attemptsPrefix is where every attempt's objects live, under its pool's name, so the object store's
 // credentials can confine a pool's workers to their own attempts.
-const Prefix = "attempts/"
+const attemptsPrefix = "attempts/"
 
-// ObjectStore holds an attempt's outputs: immutable once written, and never the database. Get answers
-// ErrNotFound for a key nothing has written yet.
+// keptPrefix is where the coordinator keeps what outlives an attempt, out of reach of the lifecycle rule
+// that expires attemptsPrefix.
+const keptPrefix = "sarif/"
+
+// ObjectStore holds an attempt's outputs: immutable once written, and never the database.
 type ObjectStore interface {
 	Put(ctx context.Context, key string, body []byte) error
-	// Get reads what is at key, refusing it with ErrTooLarge if it is longer than limit, which is never
-	// more than maxObject: every read is bounded by what it reads.
+	// Get reads what is at key, refusing it with errTooLarge past limit, which is never more than
+	// maxObject, and answering errNotFound where nothing is written yet.
 	Get(ctx context.Context, key string, limit int64) ([]byte, error)
+	// Delete removes keys, which only the coordinator does, once nothing reads them again.
+	Delete(ctx context.Context, keys []string) error
 }
 
-// ErrNotFound is a key nothing has written yet: a report a worker has not got to, as against one the
-// store could not read.
-var ErrNotFound = errors.New("nothing is written there yet")
-
-// ErrTooLarge is an object longer than its reader takes, which reading again will not change.
-var ErrTooLarge = errors.New("it is longer than may be read")
-
-// ErrStopped is a worker that stopped when asked to, rather than finishing or failing.
-var ErrStopped = errors.New("the worker was stopped")
+var (
+	// errNotFound is a key nothing has written yet: a report a worker has not got to, as against one the
+	// store could not read.
+	errNotFound = errors.New("nothing is written there yet")
+	// errTooLarge is an object longer than its reader takes, which reading again will not change.
+	errTooLarge = errors.New("it is longer than may be read")
+	// errStopped is a worker that stopped when asked to, rather than finishing or failing.
+	errStopped = errors.New("the worker was stopped")
+)
 
 // Grant is what a TaskGrant binds: one attempt, its pool and identity, the task, where its outputs
 // go, and until when.
@@ -90,7 +101,60 @@ const (
 	KindTestResult   = "test-result"
 	KindActual       = "actual"
 	KindTestDatabase = "test-database"
+	// What only a session leaves: its manifest, and each file it changed.
+	KindManifest = "session-manifest"
+	KindFile     = "file"
 )
+
+// The names of the outputs an attempt leaves one of.
+const (
+	sarifName      = "findings.sarif"
+	testResultName = "test/result.json"
+	manifestName   = "session/manifest.json"
+)
+
+// pathNames are how an output naming a path in the pack is named, by its kind: the path between a
+// prefix and a suffix.
+var pathNames = map[string]struct{ prefix, suffix string }{
+	KindActual:       {"actual/", ""},
+	KindTestDatabase: {"database/", ".tgz"},
+	KindFile:         {"files/", ""},
+}
+
+// pathName is the name of an output of kind holding the slash path rel.
+func pathName(kind, rel string) string {
+	n := pathNames[kind]
+	return n.prefix + rel + n.suffix
+}
+
+// pathIn is the plain slash path in the pack an output names, if its kind names one and its name does.
+func pathIn(o Output) (string, bool) {
+	n, ok := pathNames[o.Kind]
+	if !ok {
+		return "", false
+	}
+	rel, ok := strings.CutPrefix(o.Name, n.prefix)
+	if !ok {
+		return "", false
+	}
+	rel, ok = strings.CutSuffix(rel, n.suffix)
+	return rel, ok && regular.Plain(rel)
+}
+
+// What a test run leaves directly beside a test: its output, and its database.
+const (
+	actualSuffix   = ".actual"
+	databaseSuffix = ".testproj"
+)
+
+// leftBeside is whether rel is what a test run leaves directly in one of dirs, as an output of kind
+// holds it: an .actual, or a database.
+func leftBeside(kind, rel string, dirs ...string) bool {
+	suffix := map[string]string{KindActual: actualSuffix, KindTestDatabase: databaseSuffix}[kind]
+	name := path.Base(rel)
+	return suffix != "" && regular.Plain(rel) && strings.HasSuffix(name, suffix) && name != suffix &&
+		slices.Contains(dirs, path.Dir(rel))
+}
 
 // Failure is why a worker produced nothing, in the class the coordinator settles it by.
 type Failure struct {
@@ -119,10 +183,23 @@ type Result struct {
 	Digest   string   `json:"digest,omitempty"`
 	Outputs  []Output `json:"outputs"`
 	Failure  *Failure `json:"failure,omitempty"`
+	// Cost is what the attempt spent, as its worker measured it.
+	Cost *Cost `json:"cost,omitempty"`
+	// Stages are where the attempt's time went, as its worker timed it, in the order each ended.
+	Stages []Timing `json:"stages,omitempty"`
 }
 
-// Receipt is the coordinator's word on one attempt's result: accepted for ingestion, as verified,
-// or refused and why. Signed and logged after the grant it answers, refusals as much as acceptances.
+// Timing is one stage of an attempt, as the worker that ran it timed it.
+type Timing struct {
+	Stage   string    `json:"stage"`
+	Started time.Time `json:"started"`
+	Seconds float64   `json:"seconds"`
+	// CPUSeconds is the CPU the worker's container spent in the stage; nil is unmeasured.
+	CPUSeconds *float64 `json:"cpuSeconds,omitempty"`
+}
+
+// Receipt is the coordinator's word on one attempt's result: accepted for ingestion, as verified, or
+// refused and why. Signed and logged after the grant it answers, refusals as much as acceptances.
 type Receipt struct {
 	Attempt string `json:"attempt"`
 	Grant   string `json:"grant"`
@@ -137,9 +214,14 @@ type Receipt struct {
 	Verdict string `json:"verdict"`
 	// Outcome is the failure the worker reported, for a result that verified and analyzed nothing.
 	Outcome string `json:"outcome,omitempty"`
-	Reason  string `json:"reason,omitempty"`
-	At      string `json:"at"`
+	// Reason is why a result was refused, or why its worker failed, clipped to maxReason.
+	Reason string `json:"reason,omitempty"`
+	At     string `json:"at"`
 }
+
+// maxReason bounds each of a worker's words a receipt records, and its reason: the ledger keeps every
+// receipt.
+const maxReason = 1 << 10
 
 // Receipt verdicts.
 const (
@@ -154,6 +236,19 @@ func attestationKey(prefix, attempt string) string { return prefix + attempt + "
 func grantKey(prefix, attempt string) string { return prefix + attempt + "/grant.json" }
 
 func outputKey(prefix, attempt, name string) string { return prefix + attempt + "/out/" + name }
+
+// snapshotKey is where a session's snapshot of the store is handed over.
+func snapshotKey(prefix, attempt string) string { return prefix + attempt + "/in/snapshot.json" }
+
+// databaseKey is where a draft's database is handed over, by the digest of its archive.
+func databaseKey(prefix, attempt, sum string) string {
+	return prefix + attempt + "/in/databases/" + sum + ".tgz"
+}
+
+// reportKey is where a session's report seq is written: each report once, under its own name.
+func reportKey(prefix, attempt string, seq int64) string {
+	return fmt.Sprintf("%s%s/reports/%08d.json", prefix, attempt, seq)
+}
 
 // packKey is where a pack is read from, by its digest: every attempt granted the same pack reads one copy.
 func packKey(prefix, sha256 string) string { return prefix + "packs/" + sha256 + ".tgz" }
@@ -209,7 +304,7 @@ type Launch struct {
 }
 
 // Launcher starts a worker for an attempt and says when it has finished. Stop asks the worker to stop,
-// giving it time to report what it did; Wait then answers ErrStopped once it has.
+// giving it time to report what it did; Wait then answers errStopped once it has.
 type Launcher interface {
 	Start(ctx context.Context, l Launch) error
 	Wait(ctx context.Context, attempt string) error

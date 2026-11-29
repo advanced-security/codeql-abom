@@ -133,7 +133,7 @@ func usersOfVersions(t *testing.T, s *Store) map[string]int {
 	if err != nil {
 		t.Fatalf("refStates: %v", err)
 	}
-	items, err := s.FrontierSnapshot("", 500)
+	items, err := s.FrontierSnapshot("", 500, DefaultStuckAfter, uncaused)
 	if err != nil {
 		t.Fatalf("FrontierSnapshot: %v", err)
 	}

@@ -2,36 +2,20 @@ using Abom.WebAssembly.Models;
 
 namespace Abom.WebAssembly.Services;
 
-/// <summary>
-/// Whether the declaration on record is one a signed decision allowed, read once for every surface
-/// that counts what is yours. Until it is confirmed the ownership predicate honors none of it, so
-/// each of those figures reads empty; this is what lets them say why instead.
-/// </summary>
+/// <summary>Whether a signed decision allowed the declaration on record, read once for every surface that counts what is yours.</summary>
 public sealed class DeclarationService(AbomApi api)
 {
-    private Task<ScopeDecision?>? _reading;
+    private readonly SharedRead<ScopeDecision> _decision = new(() => api.ReadScopeDecisionAsync());
 
     /// <summary>Raised when the decision is read again, after a save or a confirmation.</summary>
     public event Action? Changed;
 
-    /// <summary>
-    /// The decision on record, or null when it could not be read, which says nothing either way. A
-    /// failed read is tried again by the next caller.
-    /// </summary>
-    public Task<ScopeDecision?> ReadAsync()
-    {
-        if (_reading is null || _reading is { IsCompletedSuccessfully: true, Result: null } || _reading.IsFaulted)
-        {
-            _reading = api.ReadScopeDecisionAsync();
-        }
-        return _reading;
-    }
+    /// <summary>The decision on record, or null when it could not be read, which says nothing either way.</summary>
+    public Task<ScopeDecision?> ReadAsync() => _decision.ReadAsync();
 
-    /// <summary>Reads the decision again, as a save or a confirmation has just changed it.</summary>
     public async Task<ScopeDecision?> RefreshAsync()
     {
-        _reading = api.ReadScopeDecisionAsync();
-        var decision = await _reading;
+        var decision = await _decision.RefreshAsync();
         Changed?.Invoke();
         return decision;
     }
@@ -39,16 +23,13 @@ public sealed class DeclarationService(AbomApi api)
     /// <summary>Whether a declaration is on record that no signed decision, as it now reads, allowed.</summary>
     public static bool Unconfirmed(ScopeDecision? decision) =>
         decision is { State: "unsigned" or "unverified" };
+
+    /// <summary>Whether the declaration on record is unconfirmed, read through the shared decision.</summary>
+    public async Task<bool> UnconfirmedAsync() => Unconfirmed(await ReadAsync());
 }
 
-/// <summary>
-/// How a figure bounded to the declaration says it is waiting on one, in the same words on every
-/// surface. "None" is what nothing declared reads as; this is a declaration nobody confirmed.
-/// </summary>
+/// <summary>How a figure bounded to the declaration says it waits on one, in the same words everywhere.</summary>
 public static class DeclarationWords
 {
     public const string NotConfirmed = "not confirmed";
-
-    public const string Waiting =
-        "Your declaration is not confirmed, so nothing counts as yours and discovery does not act on it.";
 }

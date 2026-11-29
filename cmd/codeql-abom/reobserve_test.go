@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/advanced-security/codeql-abom/internal/frontier"
+	"github.com/advanced-security/codeql-abom/internal/store"
 )
 
 // A server start is not somebody asking for a crawl. It once put every unobserved commit back at
@@ -16,7 +16,7 @@ func TestAServerStartPutsNothingBackToReobserve(t *testing.T) {
 	if n, err := s.UnobservedCommitCount(); err != nil || n != 2 {
 		t.Fatalf("the fixture has %d unobserved commits, %v; want vendor/comp's 2", n, err)
 	}
-	queue := &frontier.Queue{Store: s, MaxDepth: frontier.DefaultMaxDepth}
+	queue := s.Frontier(store.FrontierOptions{MaxDepth: store.DefaultMaxDepth})
 	var out, errs bytes.Buffer
 
 	prepareQueue(s, queue, &out, &errs)
@@ -49,7 +49,7 @@ func TestAServerStartPutsBackWhatAnOutageSettledUnavailable(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	queue := &frontier.Queue{Store: s, MaxDepth: frontier.DefaultMaxDepth}
+	queue := s.Frontier(store.FrontierOptions{MaxDepth: store.DefaultMaxDepth})
 
 	var out, errs bytes.Buffer
 	prepareQueue(s, queue, &out, &errs)

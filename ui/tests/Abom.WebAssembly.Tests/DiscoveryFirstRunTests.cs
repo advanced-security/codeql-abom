@@ -71,8 +71,7 @@ public class DiscoveryFirstRunTests : AbomTestContext
             cut.Markup));
     }
 
-    // Removing what is no longer owned opened by itself on every visit to Settings, with numbers
-    // from startup, one press from removing whatever the scope said by then. It is asked for.
+    // A removal is asked for, never opened by itself one press from removing whatever the scope says by then.
     [Fact]
     public void SettingsNeverOpensARemovalByItself()
     {
@@ -91,8 +90,7 @@ public class DiscoveryFirstRunTests : AbomTestContext
         Assert.Empty(dialogs.FindAll(".mud-dialog"));
     }
 
-    // Measured on the live corpus: the check found only 4 queued dependencies outside the closure,
-    // and the summary said "0 nodes and 0 edges across 0 repositories" — what it would remove, unsaid.
+    // A summary names what it removes, not the zeros beside it.
     [Fact]
     public void TheRemovalSummaryNamesWhatItRemovesAndNothingElse()
     {
@@ -109,7 +107,6 @@ public class DiscoveryFirstRunTests : AbomTestContext
         Assert.DoesNotContain(" 0 ", " " + string.Join(" ", summary.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)) + " ");
     }
 
-    // Measured on the live corpus: "63 nodes and 34 edges across 1 repositories".
     [Fact]
     public void ThePruneSummaryCountsOneOfAnythingInTheSingular()
     {

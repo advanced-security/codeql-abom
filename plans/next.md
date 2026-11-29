@@ -62,19 +62,23 @@ not the graph.
 
 A hosted, scaled-out instance is one body of work, developed and verified as a unit and submitted as a
 series of related pull requests. Of the six requirements a customer raised, two have work left:
-production hosting that runs CodeQL in parallel (3) needs [EKS and scale](tools/kubernetes.md), and
-authentication and authorization (7) needs [what is open](api/access.md).
+production hosting that runs CodeQL in parallel (3) needs [scale](tools/scale.md) and
+[EKS](tools/kubernetes.md), and authentication and authorization (7) needs [what is
+open](api/access.md).
 
 What follows, in order. The first is ranked above everything below by your decision: without it a
 hosted instance has no query authoring.
 
 1. **[Authoring sessions run as their own worker pool](api/authoring-workers.md)** — built and
-   tested; what is left is the authoring image's lock, which waits on ql-mcp's release clearing the
-   npm age policy, and a drill on kind with a real Copilot session and a real draft.
+   tested, and the authoring image builds from its lock; what is left is a drill on kind with a real
+   Copilot session and a real draft, and closing the agent's path to the cluster's DNS.
 2. **[Who may use a hosted instance](api/access.md)** — what only a second account and an EKS
    cluster can show: a role removed within its window, and the KMS signer.
-3. **[ABOM on Kubernetes, past kind](tools/kubernetes.md)** — EKS end to end, scale on a large
-   machine, published images.
+3. **[100,000 repositories: where the time goes, and the next limit](tools/scale.md)** — ranked
+   above EKS by your decision, because a hosted instance is sized from it. The single writer's
+   per-cycle derivation is the next limit, then GitHub's budget; the ramp's knee is yet to be repeated.
+4. **[ABOM on Kubernetes, past kind](tools/kubernetes.md)** — EKS end to end, and published images
+   and chart.
 
 ## Ranked next
 
@@ -189,9 +193,9 @@ ownership by repository property, which the operator ranked ahead of them, is bu
     comes back from Graphviz under another name, so the export never places it.
 11. **[Remediation summarizes two things into their more reassuring halves](ui/remediation-honesty.md)**
     — down to one half, and that half turns out to be **latent rather than live**. The
-    strip-versus-table gap is closed: the advisories unit carries an `unreached` count and states
+    Dashboard-versus-table gap is closed: the advisories unit carries an `unreached` count and states
     it under the table, so **3 reaching you** and **8 reaching nothing** are both on screen and sum
-    to the 11 the strip counts. What is left is `fixable`, one boolean over an advisory whose
+    to the 11 the Dashboard counts. What is left is `fixable`, one boolean over an advisory whose
     ranges include **no fix published**, with 5 repositories sitting in exactly that range — and it
     reaches **no column today**. That makes it cheaper to settle, not safer to ignore: the field is
     on the model, and the next surface wanting a Fix column will find it and believe it.

@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/advanced-security/codeql-abom/internal/audit"
 	"github.com/advanced-security/codeql-abom/internal/authz"
 	"github.com/advanced-security/codeql-abom/internal/store"
 )
@@ -125,13 +126,10 @@ func commandLine() authz.Principal {
 // and every viewer reads it, so a credential reaching it would be published for good.
 const redacted = "REDACTED"
 
-var (
-	secretFlag = regexp.MustCompile(`(?i)secret|token|passw(or)?d|private-key`)
-	secretTerm = regexp.MustCompile(`(?i)\b((?:ssl)?passw(?:or)?d)=[^\s&]*`)
-)
+var secretFlag = regexp.MustCompile(`(?i)secret|token|passw(or)?d|private-key`)
 
 // redactArgs keeps what a command was given readable, and drops the value of any flag named as a
-// secret and the password from any connection URL or string.
+// secret, whoever any URL names before its host, and anything else that reads as a credential.
 func redactArgs(args []string) []string {
 	out := make([]string, 0, len(args))
 	hideNext := false
@@ -155,11 +153,9 @@ func redactArgs(args []string) []string {
 func scrub(v string) string {
 	if strings.Contains(v, "://") {
 		if u, err := url.Parse(v); err == nil && u.User != nil {
-			if _, has := u.User.Password(); has {
-				u.User = url.UserPassword(u.User.Username(), redacted)
-				v = u.String()
-			}
+			u.User = url.User(redacted)
+			v = u.String()
 		}
 	}
-	return secretTerm.ReplaceAllString(v, "${1}="+redacted)
+	return audit.Credentials(v)
 }

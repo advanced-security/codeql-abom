@@ -268,7 +268,7 @@ func TestSQLiteSubmissionClosureFindsWhatADependencyDeclaredByTheNodeDeclaringIt
 	if err := s.CreateIndexes(); err != nil {
 		t.Fatalf("CreateIndexes: %v", err)
 	}
-	plan := explainSteps(t, s, submissionClosureQuery, "octo/app", "[]", "[]", nil)
+	plan := sqlitePlan(t, s, submissionClosureQuery, "octo/app", "[]", "[]", nil)
 	recursive := false
 	for _, step := range plan {
 		if step == "RECURSIVE STEP" {

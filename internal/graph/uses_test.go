@@ -1,6 +1,7 @@
 package graph
 
 import (
+	"context"
 	"maps"
 	"slices"
 	"testing"
@@ -49,7 +50,7 @@ func TestTheUsesTableIsTheStoredReach(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			s := build(t)
 			b := &Builder{Store: s}
-			if err := b.BuildBlastRadius(); err != nil {
+			if _, err := b.Rebuild(); err != nil {
 				t.Fatal(err)
 			}
 			m, err := b.load()
@@ -214,7 +215,7 @@ func TestUpstreamUsesAreHiddenAndCountedUntilAskedFor(t *testing.T) {
 // four starting points the two declared answer origins=owned, and seed still answers all four.
 func TestAUseIsOwnedOnlyWhereTheDeclarationCoversItsRepository(t *testing.T) {
 	f := releasesInUse(t)
-	if err := f.s.SetOwnedScope([]store.DeclaredAccount{{Owner: "octo", Kind: store.AccountOrganization,
+	if err := f.s.DeclareOwnedScope(context.Background(), []store.DeclaredAccount{{Owner: "octo", Kind: store.AccountOrganization,
 		Enabled: true, IncludesOnly: true, Includes: []string{"app", "other"}}}, store.DeclaredByCLI); err != nil {
 		t.Fatal(err)
 	}

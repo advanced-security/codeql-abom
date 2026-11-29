@@ -7,8 +7,10 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/advanced-security/codeql-abom/internal/catalog"
+	"github.com/advanced-security/codeql-abom/internal/ghapp"
 )
 
 type reader struct {
@@ -55,18 +57,18 @@ func TestRemoteSourcingRefusesEligibilityItCannotConfirm(t *testing.T) {
 		{name: "disable supersedes recorded setup", visibility: "private", owned: true, codeSecurity: "disabled",
 			recorded: "default setup is configured", denied: true},
 		{name: "scanning disabled response", visibility: "private", owned: true, denied: true,
-			scanningErr: &catalog.StatusError{Code: 403, Message: "Code scanning is not enabled for this repository"}},
+			scanningErr: &ghapp.StatusError{Code: 403, Message: "Code scanning is not enabled for this repository"}},
 		{name: "setup reports license disabled", visibility: "private", owned: true, denied: true,
-			setupErr: &catalog.StatusError{Code: 403, Message: "Advanced Security must be enabled for this repository"}},
+			setupErr: &ghapp.StatusError{Code: 403, Message: "Advanced Security must be enabled for this repository"}},
 		{name: "permission unknown", visibility: "private", owned: true, denied: true,
-			scanningErr: &catalog.StatusError{Code: 403, Message: "Resource not accessible by integration"}},
+			scanningErr: &ghapp.StatusError{Code: 403, Message: "Resource not accessible by integration"}},
 		{name: "ambiguous missing", visibility: "private", owned: true, denied: true,
-			scanningErr: &catalog.StatusError{Code: 404}},
+			scanningErr: &ghapp.StatusError{Code: 404}},
 		{name: "scanning unreachable", visibility: "private", owned: true, retry: true,
-			scanningErr: &catalog.StatusError{Code: 502, Message: "Bad Gateway"}},
+			scanningErr: &ghapp.StatusError{Code: 502, Message: "Bad Gateway"}},
 		{name: "visibility unreported", owned: true, denied: true},
 		{name: "metadata refused owned", owned: true, denied: true,
-			metaErr: &catalog.StatusError{Code: 403, Message: "Resource not accessible by integration"}},
+			metaErr: &ghapp.StatusError{Code: 403, Message: "Resource not accessible by integration"}},
 		{name: "metadata unreachable owned", owned: true, retry: true, metaErr: errors.New("dial tcp: i/o timeout")},
 		{name: "metadata unknown unowned", denied: true, metaErr: errors.New("rate limited")},
 	} {
@@ -153,5 +155,68 @@ func TestCancelingASourceCheckDoesNotPermitOrCacheIt(t *testing.T) {
 	cancel()
 	if err := p.Check(ctx, "acme/repo"); !errors.Is(err, context.Canceled) {
 		t.Fatal(fmt.Errorf("canceled check = %v", err))
+	}
+}
+
+// Admission reads a declared repository's visibility and Code Security once a day rather than for
+// every analysis, which spent an installation's budget on the same answer again; a read that failed is
+// asked again within minutes, or one transient error would refuse it for a day.
+func TestAnEligibilityReadIsUsedForItsWindowAndAFailedOneIsNot(t *testing.T) {
+	r := &reader{meta: catalog.SourceAccess{Repository: "acme/repo", Visibility: "public"}}
+	now := time.Date(2026, 11, 28, 0, 0, 0, 0, time.UTC)
+	p := &Policy{Read: r, Owned: func(string) (bool, error) { return true, nil }, Now: func() time.Time { return now }}
+	for _, after := range []time.Duration{0, time.Hour, 23 * time.Hour} {
+		now = time.Date(2026, 11, 28, 0, 0, 0, 0, time.UTC).Add(after)
+		if err := p.Check(context.Background(), "acme/repo"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if r.reads != 1 {
+		t.Errorf("checked three times within a day, GitHub was read %d times, want once", r.reads)
+	}
+	now = now.Add(2 * time.Hour)
+	_ = p.Check(context.Background(), "acme/repo")
+	if r.reads != 2 {
+		t.Errorf("checked a day and an hour after the read, GitHub was read %d times, want twice", r.reads)
+	}
+
+	r.metaErr = errors.New("connection reset")
+	p.Invalidate("acme/repo")
+	_ = p.Check(context.Background(), "acme/repo")
+	r.metaErr = nil
+	now = now.Add(10 * time.Minute)
+	if err := p.Check(context.Background(), "acme/repo"); err != nil || r.reads != 4 {
+		t.Errorf("ten minutes after a read failed, the check answered %v having read %d times; want it read again and admitted",
+			err, r.reads)
+	}
+}
+
+// A public repository nobody declared sends no delivery when it goes private, so its admission is read
+// again within minutes rather than kept for a day.
+func TestAPublicRepositoryNobodyDeclaredIsReadAgainWithinMinutes(t *testing.T) {
+	r := &reader{meta: catalog.SourceAccess{Repository: "stranger/action", Visibility: "public"}}
+	now := time.Date(2026, 11, 28, 0, 0, 0, 0, time.UTC)
+	p := &Policy{Read: r, Owned: func(string) (bool, error) { return false, nil }, Now: func() time.Time { return now }}
+	if err := p.Check(context.Background(), "stranger/action"); err != nil {
+		t.Fatal(err)
+	}
+	r.meta.Visibility = "private"
+	now = now.Add(10 * time.Minute)
+
+	if err := p.Check(context.Background(), "stranger/action"); !IsDenied(err) || r.reads != 2 {
+		t.Errorf("ten minutes after it went private the check answered %v having read GitHub %d times; want it read again and refused",
+			err, r.reads)
+	}
+}
+
+// Forgetting a repository the policy never read holds nothing for it: every name a delivery carries
+// is forgotten, old names of renamed and transferred repositories among them.
+func TestForgettingAnUnreadRepositoryHoldsNothing(t *testing.T) {
+	p := &Policy{Read: &reader{}, Owned: func(string) (bool, error) { return false, nil }}
+	p.Invalidate("acme/never-read")
+	held := 0
+	p.entries.Range(func(any, any) bool { held++; return true })
+	if held != 0 {
+		t.Errorf("forgetting a repository never read holds %d entries; want none", held)
 	}
 }

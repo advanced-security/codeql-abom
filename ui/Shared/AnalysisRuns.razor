@@ -6,13 +6,15 @@
 
 @* A run's results open under its own row, never on a panel matched back to it. *@
 <div data-abom-runs>
-    @if (_refusal is { Length: > 0 } refused)
-    {
-        <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-3" ShowCloseIcon="true"
-                  CloseIconClicked="@(() => _refusal = null)" data-abom-runs-refusal>@refused</MudAlert>
-    }
+    <AbomAlert Problem="@_refusal" Class="mb-3" OnClose="@(() => _refusal = null)" data-abom-runs-refusal />
 
-    @if (_runs is null)
+    @if (_runs is null && _unread is not null)
+    {
+        <MudText Typo="Typo.body2" Class="abom-unconfirmed" data-abom-runs-unread>
+            The runs could not be read, which says nothing about whether any were asked for: @_unread
+        </MudText>
+    }
+    else if (_runs is null)
     {
         <MudProgressLinear Indeterminate="true" />
     }
@@ -21,7 +23,7 @@
         <MudPaper Class="pa-6" Outlined="true" data-abom-runs-empty>
             <MudText Typo="Typo.h6">No run has been asked for yet</MudText>
             <MudText Typo="Typo.body2" Class="mt-2 mud-text-secondary">
-                A run is a set of query versions over repositories somebody chose. Choose them in
+                A run is a set of query versions over repositories you chose. Choose them in
                 the <Tip Text="Choose the repositories a run analyzes."><MudLink Href="/inventory?unit=repositories">Inventory</MudLink></Tip>, or press Run
                 on a query in the catalog.
             </MudText>
@@ -54,7 +56,7 @@
                         @if (context.Item.Held)
                         {
                             <MudText Typo="Typo.caption" Class="d-block mud-text-secondary"
-                                     title="What this run's queries report is held until somebody converts it to findings."
+                                     title="What this run's queries report is held until you convert it to findings."
                                      data-abom-run-held>findings off</MudText>
                         }
                     </CellTemplate>
@@ -200,7 +202,8 @@
     [Parameter] public long FocusRun { get; set; }
 
     private IReadOnlyList<AnalysisRun>? _runs;
-    private string? _refusal;
+    private string? _unread;
+    private ApiProblem? _refusal;
     private Timer? _timer;
     private TimeSpan _beat;
 
@@ -215,8 +218,7 @@
         await Load();
         if (_runs?.Any(r => r.ScopeName.Length > 0) == true)
         {
-            _scopeLabels = (await Api.GetViewsAsync())
-                .ToDictionary(v => v.Name, v => v.Label, StringComparer.Ordinal);
+            _scopeLabels = (await Api.GetViewsAsync() ?? []).ToDictionary(v => v.Name, v => v.Label, StringComparer.Ordinal);
         }
     }
 
@@ -227,7 +229,9 @@
 
     private async Task Load()
     {
-        _runs = await Api.GetAnalysisRunsAsync();
+        var runs = await Api.GetAnalysisRunsAsync();
+        _unread = runs is null ? Api.LastError : null;
+        _runs = runs ?? _runs;
         Arm();
     }
 
@@ -260,15 +264,13 @@
 
     private async Task Execute(AnalysisRun run)
     {
-        var (_, refusal) = await Api.ExecuteAnalysisRunAsync(run.RowId);
-        _refusal = refusal;
+        (_, _refusal) = await Api.ExecuteAnalysisRunAsync(run.RowId);
         await Load();
     }
 
     private async Task Cancel(AnalysisRun run)
     {
-        var (_, refusal) = await Api.CancelAnalysisRunAsync(run.RowId);
-        _refusal = refusal;
+        (_, _refusal) = await Api.CancelAnalysisRunAsync(run.RowId);
         await Load();
     }
 
@@ -287,7 +289,7 @@
         "refused" => "It did not start. Run it again once what refused it is fixed.",
         // Nothing is skipped: a stored answer lists findings, and a held run keeps its own list.
         _ when run.Held => "Run it again over the same repositories. Every one is evaluated again, and " +
-            "what it reports replaces what this run held; what somebody converted stays a finding.",
+            "what it reports replaces what this run held; what you converted stays a finding.",
         "interrupted" => "The server stopped while this ran. Run it again: what it already analyzed is skipped.",
         "canceled" => "Run it again: what it already analyzed is skipped.",
         _ => "Run it again over the same repositories. What was analyzed with these versions is skipped; " +
@@ -295,7 +297,7 @@
     };
 
     private static string StartText(AnalysisRun run) => run.Held
-        ? "Start this run over the repositories it names. What it finds is held until somebody converts it."
+        ? "Start this run over the repositories it names. What it finds is held until you convert it."
         : "Start this run over the repositories it names.";
 
     private static Color StateColor(string state) => state switch

@@ -25,11 +25,14 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      - name: Lint - Run golangci-lint
-        uses: golangci/golangci-lint-action@v9.3.0
+      # The version a developer and the agent run, or they disagree about what "clean" means.
+      - name: Lint - Setup golangci-lint
+        uses: $/.github/actions/setup-verify-tools
         with:
-          # Matched to what a developer runs, or the two disagree about what "clean" means.
-          version: v2.11.4
+          tools: golangci-lint
+
+      - name: Lint - Run golangci-lint
+        run: make lint
 
       - name: Lint - Summary
         run: echo "## Lint - golangci-lint clean" >> "$GITHUB_STEP_SUMMARY"

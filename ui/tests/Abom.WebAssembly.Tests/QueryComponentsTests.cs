@@ -37,7 +37,7 @@ public class QueryComponentsTests : AbomTestContext
     }
 
     private static void Choose(IRenderedComponent<QueryComponents> panel, string hook) =>
-        panel.Find($"{hook} .mud-treeview-item-content").Click();
+        panel.Find($"{hook} .abom-component-row").Click();
 
     [Fact]
     public void EveryComponentIsListedOnceUnderItsDirectoryAndWhatIsMissingIsNamedThere()
@@ -150,6 +150,21 @@ public class QueryComponentsTests : AbomTestContext
         Assert.Empty(panel.FindAll("[data-abom-component-export]"));
         // The bundle sent is the one shown, so the server exports only what was reviewed.
         Assert.Contains(Sent, r => r.Method == "POST" && r.Url.Contains("api/queries/export?query=acme%2Fa&bundle=" + Bundle));
+    }
+
+    // The pull request's address is the server's answer, followed only over http(s).
+    [Fact]
+    public void AnExportedPullRequestLinkIsNeverAScript()
+    {
+        AnswerWrite("api/queries/export", """
+            {"url":"javascript:alert(1)","target":"acme/queries","decision":"sha256:dd","bundle":"b"}
+            """);
+        var panel = Panel(exportable: true);
+
+        panel.Find("[data-abom-component-export]").Click();
+
+        panel.WaitForAssertion(() => Assert.NotEmpty(panel.FindAll("[data-abom-component-export-done]")));
+        Assert.All(panel.FindAll("[href]"), a => Assert.DoesNotContain("javascript:", a.GetAttribute("href")));
     }
 
     [Fact]

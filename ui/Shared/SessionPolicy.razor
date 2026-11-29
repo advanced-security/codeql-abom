@@ -89,15 +89,10 @@
         _meta = Metadata;
         _error = null;
         if (_meta is not null) return;
-        try
-        {
-            var meta = await Api.GetAuditSessionAsync(SessionId, token);
-            if (!token.IsCancellationRequested) _meta = meta;
-        }
-        catch (Exception ex) when (ex is HttpRequestException or JsonException or OperationCanceledException)
-        {
-            if (!token.IsCancellationRequested) _error = "Cannot load recorded session limits and permissions. This is not evidence that no session ran.";
-        }
+        var (meta, problem) = await Api.GetAuditSessionAsync(SessionId, token);
+        if (token.IsCancellationRequested) return;
+        _meta = meta;
+        if (problem is not null) _error = "Cannot load recorded session limits and permissions. This is not evidence that no session ran.";
     }
     public void Dispose() { _load?.Cancel(); _load?.Dispose(); }
 }

@@ -408,7 +408,9 @@ the audit distinguishes their observations from runtime calls identified by an e
   the failing one is never answered; one evaluation at a time is also what the session's
   machine-wide lock assumes.
 - There is no shell.
-- Nothing the CLI would load from the machine is loaded.
+- Nothing the CLI would load from the machine is loaded, and no credential the server holds reaches
+  it or ql-mcp: tokens, database and cloud credentials, the tracing collector's headers and the
+  delivery relay are left out of their environment, and the CLI is handed its token directly.
 - A call that cannot be recorded is refused.
 
 A session runs the configured model where the runtime offers it to the session's credential, and the
@@ -634,7 +636,12 @@ whose keys say which setup made them; a full listing also reads the account's co
 configurations. One view, `abom_setup_class`, gives each repository one class with its evidence:
 advanced, conflict, covered, add, enable, blocked by an enforced configuration, a language the write
 refuses, no Actions code, or a state saying it was not read or crawled. The Inventory, the API and
-`codeql-abom code-scanning status` all read it.
+`codeql-abom code-scanning status` all read it. The crawl's own listing queues what it names first
+and reads each repository's setup and protected branches beside the crawl, a request or more each
+that would otherwise hold a large organization's first analysis for hours; a repository an event or
+a resync names is read before it is claimed. Saving a declaration in Settings lists its accounts with
+the loop's options, so it queues each account as it is listed and leaves the readings to the same
+reader.
 
 **Code scanning's configuration is the repository owner's to change, outside ABOM.** What was built
 earlier to add `actions` to default setup from an approved preview remains for a server without an
@@ -748,10 +755,11 @@ from its own crawl, not an import of a SQLite database.
 grant, as a DSSE envelope holding an in-toto Statement, with an ECDSA P-256 key kept in `authz/`
 beside the database (or named with `--authz-dir`) and trusted through the bundle there; a rotation
 retires the old key at the log's head, which the new key checkpoints, and keeps it trusted for a
-window for what is presented now. Every assertion is appended to `abom_authz_log`, with a
-signed checkpoint over the head every hundred entries and when the server stops, and `codeql-abom
-audit verify` re-checks every signature and the chain offline, stopping at the first entry that
-fails and trusting nothing after it. A logged decision a retired key signed is honored only once the
+window for what is presented now, whether the new key is local or in KMS; a process whose key was
+retired signs nothing more. Every assertion is appended to `abom_authz_log`, with a signed
+checkpoint over the head every hundred entries and when the server stops, and `codeql-abom audit
+verify` re-checks every signature and the chain offline, a page at a time, stopping at the first
+entry that fails and trusting nothing after it. A logged decision a retired key signed is honored only once the
 chain from it reaches a checkpoint by a key still deciding, since a copy of that key could otherwise
 rewrite the row unseen; each is walked once per process.
 
@@ -769,14 +777,18 @@ under an allow of `abom/declare-scope`.
 as a registered operation before its handler runs, the decision binding the route, the principal and
 the digest of the request body; a control whose decision cannot be logged is not acted on. Each
 command that writes is decided the same way before it acts, and every command names its operation
-or why it needs none. Tests fail a route or command added without one, a second writer of the
-declaration or the log, and any entry point reaching a different decision about the same
-declaration. Requests the boundary refuses are not logged, so no web page can grow the log.
+or why it needs none. One route table in `internal/serve/routes.go` says what each route is: the
+mux, sign-in, read routing, the Demo policy and the decision all derive from it, and an operation
+nobody registered permits nobody. Tests fail a route or command added without one, a second writer
+of the declaration or the log, and any entry point reaching a different decision about the same
+declaration. Requests the boundary refuses are not logged, so no web page can grow the log; a role
+is checked before a body is read, and one person's signed refusals are rate-limited.
 
 **Who did something is who signed in.** With sign-in on, every record of who acted, such as who
 started a run, filed a request, adopted a policy or advanced a query, is the signed-in person, whatever
 name the request carries; a test refuses a handler that reads a claimed name before replacing it.
-Without sign-in nobody signs in to say otherwise, and the name the interface sends stands. A session
+Without sign-in the record names the GitHub identity the server verified itself, and a control that
+records who acted is refused while it has none. A session
 is kept in `abom_session` by the digest of its cookie, never the cookie, so a restart signs nobody
 out: it lasts an hour through an identity provider, whose roles are read once at sign-in, and eight
 through GitHub, which reads memberships again before a change, and ends after two hours unused.
@@ -784,9 +796,17 @@ Without sign-in the interface listens on loopback alone.
 
 **Analysis is admitted before it is granted.** The source policy decides whether a repository may
 be read: public, or declared owned with evidence that code scanning is licensed there; eligibility
-GitHub cannot confirm is refused, and a read that failed transiently is asked again. A remote task
+GitHub cannot confirm is refused, and a read that failed transiently is asked again within minutes.
+A repository's eligibility is read once a day rather than for every analysis; a `repository` or
+`security_and_analysis` delivery has it read again at once, so only a change whose delivery was lost
+waits for the day to pass. A remote task
 carries why it was admitted inside its signed grant, and a worker refuses one that names no
-admission. Each result is answered by a signed receipt, accepted or refused.
+admission. Each result is answered by a signed receipt, accepted or refused. Once a result has
+landed, its SARIF and the attestation that signed it are kept in the object store under fixed
+names, from the bytes that verified, where the run records them; nothing else a landed attempt left
+is kept, a landed test run or session included, while a refused attempt's objects stay for a day. A
+receipt's reason keeps the head and tail of what the worker said, within a kilobyte, and a failure
+in no class ABOM knows is refused.
 
 **A query's tests and requested runs have pools of their own.** With `--executor=kubernetes`,
 pressing Test grants a Job in the `qlaas-test` pool, and each repository a run holds no database
@@ -804,8 +824,22 @@ its grant, and the object store's credentials. It reads only what the grant bind
 and the result itself, lists only what was written through it, and reads nothing the worker wrote,
 since a worker reads what a repository or an agent wrote and the CLI follows a link in what it
 extracts. A report or result is accepted only signed by both the pool's identity and the attempt's
-key, so no worker signs for another attempt beside it. Each pool reaches out only through its own
-listener of the egress proxy, which admits the hosts that pool needs by name.
+key, so no worker signs for another attempt beside it; the identity must be a leaf certificate for
+client authentication naming exactly one SPIFFE ID. Each pool reaches out only through its own
+listener of the egress proxy, which admits the hosts that pool needs by name, and reads and writes
+the object store with credentials of its own. An attempt's CPU and peak memory are read from its
+container's cgroup, query servers included; a kernel that keeps no peak leaves the attempt unmeasured.
+
+**A round handed to workers does not drain.** Its Jobs need nothing the coordinator holds, so a
+round ends at its budget with the slowest still running and the cycle's bookkeeping runs beside
+them, while the pool goes on claiming as slots free; what settles between rounds is counted in the
+next, and a claim the pool still holds is never taken back as abandoned, however old. A pause claims
+nothing more at once and lets what is held settle. Analysis on this machine claims through the same
+pool, retired at each round's end so the checkout cache is trimmed only while nothing reads it. The
+coordinator watches its pools' Jobs and pods
+rather than asking for each, retrying a refusal once the watch has started, and an attempt is done
+when its worker's container ends, since the attestor wrote the attestation before it answered the
+worker.
 
 ### The queue
 
@@ -860,7 +894,10 @@ ahead of it; then references that moved since they were analyzed, the longest si
 A moved reference does not reopen its depth, so freshness never waits on itself. Only repositories
 the owned closure reaches are claimed, probed, polled, re-observed or counted toward completeness
 and the pools' estimates: a row the closure no longer reaches stays queued and unclaimed until a
-prune removes it, and Settings says how many there are. A row keeps two clocks: `analyzed_at` when
+prune removes it, and Settings says how many there are. The crawl walks the closure, and how each
+dependency comes into the supply chain, once a round or once a minute, and adds what each analysis
+names as it settles: what an analysis adds is claimable at once, and what a declaration or a dropped
+dependency takes away leaves at the next walk. A row keeps two clocks: `analyzed_at` when
 an analysis settled it, and `checked_at` when a probe last asked where its reference is. Nothing
 else writes either, so "probed since it was analyzed" is a measurement rather than a coincidence of
 one write.
@@ -878,6 +915,19 @@ crawl claims, until as many analyzed dependencies are back in the queue as one c
 put back for any other reason holds a place, and so does an attempt that failed, so an outage
 cannot move the backlog into retrying a window at a time. A server start puts nothing back, and
 Settings states how many such commits remain.
+
+**How long a change waits is measured where it waits.** Each row records when its current spell of
+pending work began and what began it: first queued, a webhook, the poller, the recheck sweep, a
+resync, or one of ABOM's own requeues. A claim, a retry or a release keeps the spell, and settling
+ends it. `/metrics` reports the wait by tier, cause and outcome, with arrivals, settles and the
+oldest change still waiting; a spell begun before the ledger existed has no start and is counted
+apart. Each pool's stages and slots are reported too, along with the store's connection wait, the
+Kubernetes client's limiter, GitHub's allowance, object-store bytes and every egress listener's
+tunnels. No series names a repository, a reference or an attempt, so the number of series does not
+grow with the organization, and a scrape reads no store. With `--trace-endpoint`, each slow,
+retried or unavailable change, and a share of the rest, is also sent as an OpenTelemetry trace built
+from those recorded times. A worker's stages come from its signed result, so workers never send
+telemetry themselves.
 
 ### Locks
 
@@ -1085,9 +1135,13 @@ The shared semantic suite runs against SQLite and Docker PostgreSQL; SQLite plan
 file-migration tests remain explicitly backend-specific.
 
 One coordinator holds a renewable database-clock lease. Every fenced write checks ownership in
-its transaction, so a former coordinator cannot publish buffered work after takeover. Durable
-claim IDs and content-bound ingestion receipts distinguish an unfinished attempt from a committed
-replay. Constraints deduplicate evidence; a publication lock orders concurrent transactions.
+its transaction, so a former coordinator cannot publish buffered work after takeover. On PostgreSQL
+the lease is renewed on a connection of its own, outside the publication lock, and a fenced write
+shares the lease's row where a takeover locks it whole: a long write such as a full recompute of
+reach cannot let its holder's lease lapse, and a successor waits for every write still in flight.
+On SQLite every write waits on the file.
+Durable claim IDs and content-bound ingestion receipts distinguish an unfinished attempt from a
+committed replay. Constraints deduplicate evidence; a publication lock orders concurrent transactions.
 
 Read-only API instances require an initialized store and do not acquire the scheduler lease.
 Eligible graph and inventory reads may use a physical PostgreSQL standby, with the source and lag
@@ -1247,7 +1301,8 @@ however far away, its help, the pack's data extensions, and its tests with the t
 postprocess each names, their fixtures, `.expected` and last `.actual`, each with its SHA-256; what
 should exist and does not is named. A component is a regular file inside the directory, and a link
 is refused rather than followed, because an authoring session writes there and a reader downloads
-the bundle. The bundle is a `.tar.gz` of every component but the `.actual`, in path order with fixed
+the bundle; one over 16 MiB is named missing rather than read, the bundle holds at most 64 MiB, and a
+query whose `@id` could not be declared is refused. The bundle is a `.tar.gz` of every component but the `.actual`, in path order with fixed
 ownership and time, so its digest stands for the files. It is source: `codeql pack create` compiles
 a plan whose bytes differ on every run, and builds your query directory only without its nested
 test pack, so CodeQL checks the bundle rather than producing it.
@@ -1265,7 +1320,7 @@ publishes nothing. `infra/qlaas-repo-template/` is a starting point for it.
 
 | Table | |
 | --- | --- |
-| `abom_blast_radius`, `abom_node_reach`, `abom_node_version_reach`, `abom_exposure` | Reach — counted, by repository, by the version each repository runs, and by route. Each cycle derives only what changed; the wholesale rebuild runs on its own schedule — when the queue drains after a cycle changed the graph, when enough dependencies arrive, or after a day — and is the oracle the derivation must equal |
+| `abom_blast_radius`, `abom_node_reach`, `abom_node_version_reach`, `abom_exposure` | Reach — counted, by repository, by the version each repository runs, and by route. Each cycle derives only what changed; the wholesale rebuild runs on its own schedule — when the queue drains after a cycle changed the graph, when enough dependencies arrive, or after a day, and never more than a tenth of the store's time, since it costs the whole graph — and is the oracle the derivation must equal |
 | `abom_reach_mark`, `abom_reach_input` | Which build's walk stored reach answers for, and a digest of what each node's walk read. A node whose digest changed is walked again, with everything it leads to; a missing or foreign mark means a full rebuild, never a guess |
 | `abom_advisory`, `abom_advisory_package` | GHSA records, stored as attributed external statements |
 | `abom_submission` | What was sent to GitHub, because GitHub offers no way to ask |

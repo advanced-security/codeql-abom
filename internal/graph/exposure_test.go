@@ -47,8 +47,8 @@ func TestExposureRecordsDirectUse(t *testing.T) {
 	s := fixture(t)
 	affects(t, s, "GHSA-direct", "actions/checkout", "")
 
-	if err := (&Builder{Store: s}).BuildExposure(); err != nil {
-		t.Fatalf("BuildExposure: %v", err)
+	if _, err := (&Builder{Store: s}).Rebuild(); err != nil {
+		t.Fatalf("Rebuild: %v", err)
 	}
 
 	hops, path, ok := exposureOfRepo(t, s, "octo-org/tool", "GHSA-direct")
@@ -69,8 +69,8 @@ func TestExposureRecordsCrossRepositoryPath(t *testing.T) {
 	s := fixture(t)
 	affects(t, s, "GHSA-transitive", "actions/checkout", "")
 
-	if err := (&Builder{Store: s}).BuildExposure(); err != nil {
-		t.Fatalf("BuildExposure: %v", err)
+	if _, err := (&Builder{Store: s}).Rebuild(); err != nil {
+		t.Fatalf("Rebuild: %v", err)
 	}
 
 	hops, path, ok := exposureOfRepo(t, s, "octo-org/app", "GHSA-transitive")
@@ -129,8 +129,8 @@ func TestExposureKeepsTheShortestRoute(t *testing.T) {
 	}
 
 	affects(t, s, "GHSA-shortest", "actions/checkout", "")
-	if err := (&Builder{Store: s}).BuildExposure(); err != nil {
-		t.Fatalf("BuildExposure: %v", err)
+	if _, err := (&Builder{Store: s}).Rebuild(); err != nil {
+		t.Fatalf("Rebuild: %v", err)
 	}
 
 	hops, _, ok := exposureOfRepo(t, s, "octo-org/app", "GHSA-shortest")
@@ -147,8 +147,8 @@ func TestExposureIgnoresWithdrawnAdvisories(t *testing.T) {
 	s := fixture(t)
 	affects(t, s, "GHSA-withdrawn", "actions/checkout", "2026-01-01T00:00:00Z")
 
-	if err := (&Builder{Store: s}).BuildExposure(); err != nil {
-		t.Fatalf("BuildExposure: %v", err)
+	if _, err := (&Builder{Store: s}).Rebuild(); err != nil {
+		t.Fatalf("Rebuild: %v", err)
 	}
 
 	var n int
@@ -165,8 +165,8 @@ func TestExposureExcludesUpstreamRepositories(t *testing.T) {
 	upstreamUser(t, s, "third-party/tool", "actions/checkout")
 	affects(t, s, "GHSA-upstream", "actions/checkout", "")
 
-	if err := (&Builder{Store: s}).BuildExposure(); err != nil {
-		t.Fatalf("BuildExposure: %v", err)
+	if _, err := (&Builder{Store: s}).Rebuild(); err != nil {
+		t.Fatalf("Rebuild: %v", err)
 	}
 
 	var n int
@@ -184,8 +184,8 @@ func TestExposureCoversOnlyAffectedActions(t *testing.T) {
 	s := fixture(t)
 	affects(t, s, "GHSA-only-checkout", "actions/checkout", "")
 
-	if err := (&Builder{Store: s}).BuildExposure(); err != nil {
-		t.Fatalf("BuildExposure: %v", err)
+	if _, err := (&Builder{Store: s}).Rebuild(); err != nil {
+		t.Fatalf("Rebuild: %v", err)
 	}
 
 	var n int
@@ -203,14 +203,14 @@ func TestExposureIsIdempotent(t *testing.T) {
 	affects(t, s, "GHSA-repeat", "actions/checkout", "")
 	b := &Builder{Store: s}
 
-	if err := b.BuildExposure(); err != nil {
-		t.Fatalf("first BuildExposure: %v", err)
+	if _, err := b.Rebuild(); err != nil {
+		t.Fatalf("first Rebuild: %v", err)
 	}
 	var first int
 	s.DB().QueryRow(`SELECT COUNT(*) FROM abom_exposure`).Scan(&first)
 
-	if err := b.BuildExposure(); err != nil {
-		t.Fatalf("second BuildExposure: %v", err)
+	if _, err := b.Rebuild(); err != nil {
+		t.Fatalf("second Rebuild: %v", err)
 	}
 	var second int
 	s.DB().QueryRow(`SELECT COUNT(*) FROM abom_exposure`).Scan(&second)
@@ -253,8 +253,8 @@ func TestExposureTerminatesOnCycles(t *testing.T) {
 	affects(t, s, "GHSA-cycle", "actions/checkout", "")
 
 	done := make(chan error, 1)
-	go func() { done <- (&Builder{Store: s}).BuildExposure() }()
+	go func() { _, err := (&Builder{Store: s}).Rebuild(); done <- err }()
 	if err := <-done; err != nil {
-		t.Fatalf("BuildExposure: %v", err)
+		t.Fatalf("Rebuild: %v", err)
 	}
 }

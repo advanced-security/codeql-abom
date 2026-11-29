@@ -1,10 +1,5 @@
-// Package querypack reads everything that makes one of your queries run, and bundles it.
-//
-// A query authored in ABOM is useful elsewhere only as a pack, so what a reader is shown and what
-// they take away are the same set of files: the pack's manifest, lock and suite, the query, every
-// library of its own pack it imports, its help, the pack's data extensions, and its tests. Read from
-// the files rather than from `codeql pack create`, which takes the machine-wide lock and compiles a
-// plan that differs on every run; its `inputsDigest` is stable, its bytes are not.
+// Package querypack reads everything that makes one of your queries run, and bundles it. It reads the
+// files rather than running `codeql pack create`, whose output differs byte for byte on every run.
 package querypack
 
 import (
@@ -30,6 +25,7 @@ import (
 
 	"github.com/advanced-security/codeql-abom/internal/authoring"
 	"github.com/advanced-security/codeql-abom/internal/customql"
+	"github.com/advanced-security/codeql-abom/internal/regular"
 	"github.com/advanced-security/codeql-abom/internal/runner"
 )
 
@@ -116,23 +112,35 @@ func (m Manifest) ExportName() string {
 	return strings.NewReplacer("/", "-", "@", "-").Replace(m.Query) + "-" + m.BundleSHA256[:12]
 }
 
+const (
+	// maxComponent bounds one file a bundle holds, and maxBundle all of them: a pack's files are read
+	// into memory to be shown, digested and sent.
+	maxComponent = 16 << 20
+	maxBundle    = 64 << 20
+)
+
 type reader struct {
 	root string
 	fsys *os.Root
 	m    *Manifest
-	seen map[string]bool
+	// read is each component's body, kept so the bundle's digest is taken over what was read.
+	read map[string][]byte
+	size int64
 }
 
 // Read collects the components of q, a query in the pack at root.
 func Read(root string, q authoring.Query) (Manifest, error) {
 	m := Manifest{Query: q.ID, Version: q.Version, Dependencies: []Dependency{}, Outside: []string{},
 		Components: []Component{}, Missing: []Missing{}}
+	if !customql.ValidQueryID(q.ID) {
+		return m, fmt.Errorf("%q is not an @id a query ABOM lays out can declare, so it names no bundle", q.ID)
+	}
 	fsys, err := os.OpenRoot(root)
 	if err != nil {
 		return m, err
 	}
 	defer func() { _ = fsys.Close() }()
-	r := &reader{root: root, fsys: fsys, m: &m, seen: map[string]bool{}}
+	r := &reader{root: root, fsys: fsys, m: &m, read: map[string][]byte{}}
 
 	extensions, err := r.packManifest()
 	if err != nil {
@@ -178,9 +186,11 @@ func Read(root string, q authoring.Query) (Manifest, error) {
 	}
 
 	slices.SortFunc(m.Components, func(a, b Component) int { return strings.Compare(a.Path, b.Path) })
-	files, err := Files(root, m)
-	if err != nil {
-		return m, err
+	var files []File
+	for _, c := range m.Components {
+		if c.Bundled {
+			files = append(files, File{Component: c, Content: r.read[c.Path]})
+		}
 	}
 	h := sha256.New()
 	if err := archive(h, files); err != nil {
@@ -370,16 +380,15 @@ func (r *reader) test(qlref, packDir string) error {
 	})
 }
 
-// add records the file at rel, and names it missing with why when it is not there. A path that
-// leaves the pack, passes through a link or is not a regular file is refused and named: a symbolic
-// link an authoring session left would otherwise put whatever it points at in a download.
+// add records the file at rel, or names it missing with why; one regular.ReadIn refuses is named with
+// its refusal, since a link a session left would otherwise put what it points at in a download.
 func (r *reader) add(role, rel, why string) (bool, error) {
 	rel = path.Clean(rel)
-	if r.seen[rel] {
+	if _, seen := r.read[rel]; seen {
 		return true, nil
 	}
-	body, err := readIn(r.fsys, rel)
-	var refused *Refused
+	body, err := regular.ReadIn(r.fsys, rel, maxComponent)
+	var refused *regular.Refused
 	switch {
 	case errors.As(err, &refused):
 		r.missing(role, rel, refused.Why)
@@ -392,8 +401,11 @@ func (r *reader) add(role, rel, why string) (bool, error) {
 	case err != nil:
 		return false, err
 	}
+	if r.size += int64(len(body)); r.size > maxBundle {
+		return false, fmt.Errorf("%s's components are more than the %d bytes ABOM bundles", r.m.Query, maxBundle)
+	}
 	sum := sha256.Sum256(body)
-	r.seen[rel] = true
+	r.read[rel] = body
 	r.m.Components = append(r.m.Components, Component{Role: role, Path: rel, SHA256: hex.EncodeToString(sum[:]),
 		Size: int64(len(body)), Bundled: role != RoleActual})
 	return true, nil
@@ -421,29 +433,19 @@ func (r *reader) firstExisting(candidates ...string) (string, bool, error) {
 // next names it refused rather than reading the next candidate in its place.
 func (r *reader) exists(rel string) (bool, error) {
 	rel = path.Clean(rel)
-	if !fs.ValidPath(rel) {
+	if !regular.Plain(rel) {
 		return false, nil
 	}
-	_, err := r.fsys.Lstat(filepath.FromSlash(rel))
-	var refused *Refused
+	err := regular.Within(r.fsys, rel)
+	var refused *regular.Refused
 	switch {
-	case err == nil:
+	case err == nil, errors.As(err, &refused):
 		return true, nil
 	case errors.Is(err, fs.ErrNotExist):
 		return false, nil
-	case errors.As(refusal(r.fsys, rel), &refused):
-		return true, nil
 	}
 	return false, err
 }
-
-// Refused is a path the pack does not let out: one outside it, one through a link, or something
-// other than a regular file.
-type Refused struct {
-	Path, Why string
-}
-
-func (e *Refused) Error() string { return e.Path + ": " + e.Why }
 
 // File is a bundled component, read back as its manifest listed it.
 type File struct {
@@ -476,7 +478,7 @@ func Files(root string, m Manifest) ([]File, error) {
 		if !c.Bundled {
 			continue
 		}
-		body, err := readIn(fsys, c.Path)
+		body, err := regular.ReadIn(fsys, c.Path, maxComponent)
 		if err != nil {
 			return nil, &ComponentError{Path: c.Path, Err: err}
 		}
@@ -488,54 +490,28 @@ func Files(root string, m Manifest) ([]File, error) {
 	return out, nil
 }
 
-// ReadFile reads the component at rel in the pack at root. It refuses what Refused names, and reads
-// through an os.Root, so a link swapped in after the check is not followed out of the pack either.
+// ReadFile reads the component at rel in the pack at root, refusing what regular.Within refuses.
 func ReadFile(root, rel string) ([]byte, error) {
 	fsys, err := os.OpenRoot(root)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = fsys.Close() }()
-	return readIn(fsys, path.Clean(rel))
-}
-
-func readIn(fsys *os.Root, rel string) ([]byte, error) {
-	if err := refusal(fsys, rel); err != nil {
-		return nil, err
-	}
-	return fsys.ReadFile(filepath.FromSlash(rel))
-}
-
-// refusal checks every directory on rel's path and then rel itself, nearest the root first.
-func refusal(fsys *os.Root, rel string) error {
-	if !fs.ValidPath(rel) {
-		return &Refused{Path: rel, Why: "it is outside the query directory"}
-	}
-	parts := strings.Split(rel, "/")
-	for i := range parts {
-		info, err := fsys.Lstat(filepath.FromSlash(strings.Join(parts[:i+1], "/")))
-		switch {
-		case err != nil && i < len(parts)-1 && !errors.Is(err, fs.ErrNotExist):
-			return &Refused{Path: rel, Why: "a directory on its path cannot be read inside the pack, so ABOM does not follow it"}
-		case err != nil:
-			return err
-		case info.Mode()&fs.ModeSymlink != 0 && i < len(parts)-1:
-			return &Refused{Path: rel, Why: "a directory on its path is a link, and ABOM never follows a link out of the pack"}
-		case i == len(parts)-1 && !info.Mode().IsRegular():
-			return &Refused{Path: rel, Why: "it is not a regular file, and ABOM never follows a link out of the pack"}
-		}
-	}
-	return nil
+	return regular.ReadIn(fsys, path.Clean(rel), maxComponent)
 }
 
 func (r *reader) missing(role, rel, why string) {
 	r.m.Missing = append(r.m.Missing, Missing{Role: role, Path: rel, Why: why})
 }
 
+// decode reads the YAML at rel as add read it, or says why add could not.
 func (r *reader) decode(rel string, into any) error {
-	body, err := readIn(r.fsys, rel)
-	if err != nil {
-		return err
+	body, ok := r.read[rel]
+	if !ok {
+		var err error
+		if body, err = regular.ReadIn(r.fsys, rel, maxComponent); err != nil {
+			return err
+		}
 	}
 	if err := yaml.Unmarshal(body, into); err != nil {
 		return fmt.Errorf("reading %s: %w", rel, err)
@@ -567,11 +543,7 @@ func (r *reader) postprocessOf(rel string, listed bool) (string, error) {
 	if !listed {
 		return "", nil
 	}
-	body, err := readIn(r.fsys, rel)
-	if err != nil {
-		return "", err
-	}
-	scanner := bufio.NewScanner(bytes.NewReader(body))
+	scanner := bufio.NewScanner(bytes.NewReader(r.read[rel]))
 	for scanner.Scan() {
 		if value, ok := strings.CutPrefix(strings.TrimSpace(scanner.Text()), "postprocess:"); ok {
 			return strings.Trim(strings.TrimSpace(value), `"'`), nil
@@ -582,7 +554,7 @@ func (r *reader) postprocessOf(rel string, listed bool) (string, error) {
 
 // deployed reports whether the deployed suite's include names id.
 func (r *reader) deployed(suite, id string) (bool, error) {
-	body, err := readIn(r.fsys, suite)
+	body, err := regular.ReadIn(r.fsys, suite, maxComponent)
 	if errors.Is(err, fs.ErrNotExist) {
 		return false, nil
 	}
@@ -641,9 +613,8 @@ func globRegexp(pattern string) (*regexp.Regexp, error) {
 // epoch dates every entry, so the archive depends on the files' bytes and nothing else.
 var epoch = time.Unix(0, 0).UTC()
 
-// Write writes the bundle: a gzipped tar of the bundled components in path order, each with fixed
-// ownership, mode and time. A file whose bytes are no longer the ones m recorded is refused rather
-// than bundled under a stale digest.
+// Write writes the bundle, a gzipped tar of m's bundled components, refusing one whose bytes are no
+// longer those m recorded.
 func Write(w io.Writer, root string, m Manifest) error {
 	files, err := Files(root, m)
 	if err != nil {

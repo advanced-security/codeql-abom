@@ -23,7 +23,7 @@ public class HomeTests : AbomTestContext
     private static string Count(IRenderedComponent<Pages.Home> cut, string entry) =>
         cut.Find($"[data-abom-entry='{entry}'] [data-abom-count]").TextContent.Trim();
 
-    // Measured on has-ghas: 32 repositories under an unconfirmed declaration, and Home said none.
+    // An unconfirmed declaration is not an empty one.
     [Fact]
     public void AnUnconfirmedDeclarationIsSaidRatherThanCountedAsNone()
     {

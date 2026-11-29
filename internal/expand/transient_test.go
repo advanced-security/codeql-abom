@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/advanced-security/codeql-abom/internal/frontier"
 	"github.com/advanced-security/codeql-abom/internal/store"
 )
 
@@ -36,8 +35,7 @@ const (
 	refused        = "fatal: unable to access 'https://github.com/octo/lib.git/': The requested URL returned error: 403"
 )
 
-// One resolver outage used to settle a repository unavailable for good. Only an answer a later read
-// would repeat may end coverage; an outage is retried.
+// Only an answer a later read would repeat may end coverage; a resolver outage is retried.
 func TestAFetchThatFailsOnlyForNowIsRetriedRatherThanUnavailable(t *testing.T) {
 	for said, terminal := range map[string]bool{resolverOutage: false, missingBranch: true, refused: true} {
 		c := &Checkout{Git: gitSaying(t, said)}
@@ -55,7 +53,7 @@ func TestAFetchThatFailsOnlyForNowIsRetriedRatherThanUnavailable(t *testing.T) {
 // Through the crawl: the outage leaves the row pending with one attempt spent and a retry
 // scheduled, and the same row fetched from a missing branch is settled unavailable.
 func TestTheCrawlRetriesARepositoryAnOutageStopped(t *testing.T) {
-	for said, want := range map[string]string{resolverOutage: frontier.StatusPending, missingBranch: frontier.StatusUnavailable} {
+	for said, want := range map[string]string{resolverOutage: store.StatusPending, missingBranch: store.StatusUnavailable} {
 		h := newHarness(t)
 		h.expander.Fetcher = &Checkout{Git: gitSaying(t, said)}
 		h.enqueue(item("octo", "lib", "", 1))
@@ -66,7 +64,7 @@ func TestTheCrawlRetriesARepositoryAnOutageStopped(t *testing.T) {
 		if status != want {
 			t.Errorf("git saying %q: status %q, want %q", said, status, want)
 		}
-		if want == frontier.StatusPending && attempts != 1 {
+		if want == store.StatusPending && attempts != 1 {
 			t.Errorf("git saying %q: %d attempts, want 1 with a retry scheduled", said, attempts)
 		}
 	}
@@ -77,13 +75,13 @@ func TestTheCrawlRetriesARepositoryAnOutageStopped(t *testing.T) {
 func TestAProbeThatFailsOnlyForNowLeavesTheAnalysisDone(t *testing.T) {
 	h := newHarness(t)
 	analyzedAtRef(t, h.queue, "octo", "lib", "v4", "1111111111111111111111111111111111111111")
-	r := &Rechecker{Queue: h.queue, Probe: &Checkout{Git: gitSaying(t, resolverOutage)}}
+	r := &Rechecker{Expander: h.expander, Probe: &Checkout{Git: gitSaying(t, resolverOutage)}}
 
 	stats, err := r.Run(context.Background(), -time.Hour, 10)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if status, _, _ := statusOf(t, h.store, "octo/lib"); status != frontier.StatusDone || stats.Unavailable != 0 {
+	if status, _, _ := statusOf(t, h.store, "octo/lib"); status != store.StatusDone || stats.Unavailable != 0 {
 		t.Errorf("after an outage during a probe: status %q, %d unavailable; want done and none", status, stats.Unavailable)
 	}
 }
@@ -108,6 +106,15 @@ func TestARowSettledForAReasonNoLongerTerminalGoesBack(t *testing.T) {
 		{"dependency unavailable: codeql-clone has no commit on its default branch: fatal: You are on a branch yet to be born", 0, false},
 		{"dependency unavailable: lib has no workflows or action manifest", 1, false},
 		{"source policy: octo/private: GitHub reports Code Security/Advanced Security disabled; enable it and retry", 0, false},
+		// A token GitHub revoked early, which a new process replaces with a fresh one.
+		{"dependency unavailable: cloning https://github.com/octo/lib.git at \"main\": Cloning into '.'...\n" +
+			"remote: Invalid username or password.\nfatal: Authentication failed for 'https://github.com/octo/lib.git/'", 1, true},
+		{"source policy: octo/lib: not declared owned and not confirmed public; declare ownership or check public " +
+			"access: https://api.github.com/repos/octo/lib returned 401: {\"message\":\"Bad credentials\"}", 1, true},
+		{"source policy: octo/lib: not declared owned and not confirmed public; declare ownership or check public " +
+			"access: https://api.github.com/repos/octo/lib returned 403: {\"message\":\"Resource protected by SSO\"}", 1, false},
+		{"dependency unavailable: cloning https://github.com/octo/private.git at \"\": " +
+			"fatal: could not read Username for 'https://github.com': terminal prompts disabled", 1, false},
 		{"no source code seen during extraction", 1, false},
 	} {
 		row := store.UnavailableRow{NodeKey: "x/y", Reason: c.reason, Depth: c.depth}
@@ -130,8 +137,8 @@ func TestAnUnavailableReferenceThatAnswersAgainGoesBack(t *testing.T) {
 		"back": refused("back"), "gone": refused("gone"), "flaky": refused("flaky"),
 		"empty": ErrUnavailable.Error() + ": empty has no workflows or action manifest",
 	} {
-		k := frontier.Key{NodeKey: "octo/" + name, Ref: "v1"}
-		if _, err := q.Enqueue([]frontier.Item{{NodeKey: k.NodeKey, Owner: "octo", Repo: name, Ref: "v1", Depth: 1}}); err != nil {
+		k := store.Key{NodeKey: "octo/" + name, Ref: "v1"}
+		if _, err := q.Enqueue([]store.Item{{NodeKey: k.NodeKey, Owner: "octo", Repo: name, Ref: "v1", Depth: 1}}); err != nil {
 			t.Fatal(err)
 		}
 		if err := q.Unavailable(k, reason); err != nil {

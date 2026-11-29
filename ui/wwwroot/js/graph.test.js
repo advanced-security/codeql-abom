@@ -506,10 +506,7 @@ test('a group folds its reference coverage rather than only its boolean', () => 
         'a group is only covered when every reference folded into it is');
 });
 
-// Two labelling systems ran at once: force-graph's HTML tooltip and this view's canvas labels.
-// They drew the same node twice, and once anything was selected the tooltip stayed on whichever
-// node it last saw, because it knows nothing about our selection. The canvas label is the only
-// one now, so it has to carry the reach the tooltip used to add.
+// The canvas label is the only label, so it carries the node's reach as well as its name.
 test('a label names the node and its reach in one string', () => {
     assert.equal(labelFor({ key: 'actions/checkout@v4', dependentRepos: 77 }),
         'actions/checkout@v4 \u00b7 77 repositories');
@@ -784,8 +781,7 @@ test('a node that was never queued is not colored as a discovery state', () => {
     assert.equal(discoveryColor({ key: 'c/d', discovery: 'done' }, palette), '#0c8');
 });
 
-// The only way out of a selection used to be a button and a chip's close icon, both of which
-// have to be found before they can be used.
+// Escape leaves a selection without finding a button first.
 test('escape leaves the selection when nothing else is claiming the key', () => {
     assert.equal(escapesGraph('Escape', { tagName: 'CANVAS' }, false), true);
     assert.equal(escapesGraph('Escape', { tagName: 'BODY' }, false), true);
@@ -1399,11 +1395,7 @@ test('a name too wide for its region goes outside with a line back to it', () =>
     assert.ok(spot.leader, 'a name outside its boundary is a name whose region is unknown');
 });
 
-// They used to be dropped outright on a collision, so in the crowded middle the regions that most
-// needed naming were the ones that went unnamed.
-// A hue tuned to read on near-black washes out to nothing on white, which is where the region
-// names went in the light scheme. The palette carries no flag, and the answer is a property of the
-// background color anyway.
+// A hue tuned for near-black washes out on white, so the scheme is read from the background itself.
 test('the scheme in force is read from the background it paints on', () => {
     assert.equal(isDarkBackground('#1a1b1e'), true);
     assert.equal(isDarkBackground('#ffffff'), false);

@@ -42,8 +42,8 @@ func reachedBy(t *testing.T, s *store.Store, key string) []string {
 // with the list beneath it is worse than either alone.
 func TestTheReachBreakdownAgreesWithTheRollupForEveryNode(t *testing.T) {
 	s := fixture(t)
-	if err := (&Builder{Store: s}).BuildBlastRadius(); err != nil {
-		t.Fatalf("BuildBlastRadius: %v", err)
+	if _, err := (&Builder{Store: s}).Rebuild(); err != nil {
+		t.Fatalf("Rebuild: %v", err)
 	}
 
 	rows, err := s.DB().Query(`
@@ -86,8 +86,8 @@ func TestTheReachBreakdownAgreesWithTheRollupForEveryNode(t *testing.T) {
 // storing it, since a count cannot be filtered.
 func TestTheReachBreakdownNamesTheRepositories(t *testing.T) {
 	s := fixture(t)
-	if err := (&Builder{Store: s}).BuildBlastRadius(); err != nil {
-		t.Fatalf("BuildBlastRadius: %v", err)
+	if _, err := (&Builder{Store: s}).Rebuild(); err != nil {
+		t.Fatalf("Rebuild: %v", err)
 	}
 
 	repos, _, _ := blastRadius(t, s, "actions/checkout")
@@ -107,8 +107,8 @@ func TestTheReachBreakdownNamesTheRepositories(t *testing.T) {
 func TestTheReachBreakdownExcludesUpstreamRepositories(t *testing.T) {
 	s := fixture(t)
 	upstreamUser(t, s, "third-party/tool", "actions/checkout")
-	if err := (&Builder{Store: s}).BuildBlastRadius(); err != nil {
-		t.Fatalf("BuildBlastRadius: %v", err)
+	if _, err := (&Builder{Store: s}).Rebuild(); err != nil {
+		t.Fatalf("Rebuild: %v", err)
 	}
 
 	for _, name := range reachedBy(t, s, "actions/checkout") {
@@ -122,8 +122,8 @@ func TestTheReachBreakdownExcludesUpstreamRepositories(t *testing.T) {
 // rather than only that the repository is affected.
 func TestTheReachBreakdownDistinguishesDirectFromTransitive(t *testing.T) {
 	s := fixture(t)
-	if err := (&Builder{Store: s}).BuildBlastRadius(); err != nil {
-		t.Fatalf("BuildBlastRadius: %v", err)
+	if _, err := (&Builder{Store: s}).Rebuild(); err != nil {
+		t.Fatalf("Rebuild: %v", err)
 	}
 
 	var low, high, total int
@@ -149,13 +149,13 @@ func TestTheReachBreakdownDistinguishesDirectFromTransitive(t *testing.T) {
 func TestRebuildingReplacesTheReachBreakdown(t *testing.T) {
 	s := fixture(t)
 	b := &Builder{Store: s}
-	if err := b.BuildBlastRadius(); err != nil {
-		t.Fatalf("BuildBlastRadius: %v", err)
+	if _, err := b.Rebuild(); err != nil {
+		t.Fatalf("Rebuild: %v", err)
 	}
 	first := reachedBy(t, s, "actions/checkout")
 
-	if err := b.BuildBlastRadius(); err != nil {
-		t.Fatalf("BuildBlastRadius again: %v", err)
+	if _, err := b.Rebuild(); err != nil {
+		t.Fatalf("Rebuild again: %v", err)
 	}
 	second := reachedBy(t, s, "actions/checkout")
 

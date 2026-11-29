@@ -5,10 +5,10 @@ package access
 import (
 	"cmp"
 	"context"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,9 +20,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/advanced-security/codeql-abom/internal/authz"
 	"github.com/coreos/go-oidc/v3/oidc"
 	"golang.org/x/oauth2"
+
+	"github.com/advanced-security/codeql-abom/internal/audit"
+	"github.com/advanced-security/codeql-abom/internal/authz"
 )
 
 // defaultRoleMap reads Entra app role values, as an app registration defines them, as ABOM roles.
@@ -62,8 +64,8 @@ type SessionStore interface {
 	DeleteSession(digest string) error
 }
 
-// maxPendingLogins bounds the attempts held for the provider to answer, since anyone may start one.
-const maxPendingLogins = 1024
+// maxReturn bounds where a browser returns to, which its login cookie carries.
+const maxReturn = 2048
 
 // Config names the provider and this client registration with it.
 type Config struct {
@@ -76,8 +78,7 @@ type Config struct {
 	// RolesClaim is the ID token claim holding app roles; empty is "roles", which is Entra's.
 	RolesClaim string
 	// RoleMap reads claim values as ABOM roles; nil is defaultRoleMap.
-	RoleMap    map[string]string
-	SessionTTL time.Duration
+	RoleMap map[string]string
 	// Sessions keeps who is signed in across restarts; nil holds them in memory alone.
 	Sessions SessionStore
 	// Log is where a refused sign-in's own reason goes; the browser is told only which kind it was.
@@ -117,17 +118,22 @@ func (u User) Called() string { return cmp.Or(u.Username, u.Name, u.ID) }
 // Principal is the person as a decision names them: by ID, with what they were called as evidence.
 func (u User) Principal() authz.Principal { return authz.SignedIn(u.ID, u.Called()) }
 
-type pending struct {
-	state, nonce, verifier, returnTo string
-	expires                          time.Time
+// login is one attempt to sign in. Its own cookie carries it under the server's MAC, so nothing is
+// held for an attempt and however many anybody starts, none gives way to another.
+type login struct {
+	State    string    `json:"s"`
+	Nonce    string    `json:"n"`
+	Verifier string    `json:"v"`
+	ReturnTo string    `json:"r"`
+	Expires  time.Time `json:"e"`
 }
 
 // provider is who vouches for a person: an OpenID Connect issuer, or GitHub through ABOM's App.
 type provider interface {
 	// authorizeURL is where the browser goes to sign in, for one attempt.
-	authorizeURL(p pending) string
+	authorizeURL(l login) string
 	// identify completes an attempt from the code the browser came back with.
-	identify(ctx context.Context, code string, p pending) (User, error)
+	identify(ctx context.Context, code string, l login) (User, error)
 	// reread reads a person's role again; false where a provider's roles cannot change under a session.
 	reread(ctx context.Context, u User) (role string, rereads bool, err error)
 	// name is the provider as a sentence names it.
@@ -159,9 +165,10 @@ type Authenticator struct {
 	log     io.Writer
 	now     func() time.Time
 	keep    SessionStore
+	// mac is the key a login cookie is sealed with, this process's own.
+	mac []byte
 
 	mu       sync.Mutex
-	logins   map[string]pending
 	sessions map[string]held
 }
 
@@ -170,8 +177,22 @@ func authenticate(p provider, redirectURL string, ttl, refresh time.Duration, ke
 	if err != nil || redirect.Host == "" {
 		return nil, fmt.Errorf("access: %q is not an absolute redirect URL", redirectURL)
 	}
+	mac := make([]byte, 32)
+	if _, err := rand.Read(mac); err != nil {
+		return nil, err
+	}
 	return &Authenticator{provider: p, redirect: redirectURL, secure: redirect.Scheme == "https", ttl: ttl,
-		refresh: refresh, keep: keep, log: log, now: time.Now, logins: map[string]pending{}, sessions: map[string]held{}}, nil
+		refresh: refresh, keep: keep, log: log, now: time.Now, mac: mac, sessions: map[string]held{}}, nil
+}
+
+// roles refuses a role map naming no ABOM role, rather than read it as granting nothing.
+func roles(m map[string]string) error {
+	for key, role := range m {
+		if authz.Rank(role) == 0 {
+			return fmt.Errorf("access: %s=%s names no ABOM role; use viewer, analyst, operator or admin", key, role)
+		}
+	}
+	return nil
 }
 
 // oidcProvider signs people in through an OpenID Connect issuer, whose ID token carries their roles.
@@ -183,13 +204,14 @@ type oidcProvider struct {
 	roleMap    map[string]string
 }
 
-// New discovers the provider and readies the client.
+// New discovers the provider and readies the client. A role map naming no ABOM role is refused here,
+// before the provider is asked anything.
 func New(ctx context.Context, cfg Config) (*Authenticator, error) {
 	if cfg.Issuer == "" || cfg.ClientID == "" || cfg.RedirectURL == "" {
 		return nil, errors.New("access: an issuer, a client ID and a redirect URL are required")
 	}
-	if _, err := url.Parse(cfg.RedirectURL); err != nil {
-		return nil, fmt.Errorf("access: %q is not an absolute redirect URL", cfg.RedirectURL)
+	if err := roles(cfg.RoleMap); err != nil {
+		return nil, err
 	}
 	discovered, err := oidc.NewProvider(ctx, cfg.Issuer)
 	if err != nil {
@@ -207,7 +229,7 @@ func New(ctx context.Context, cfg Config) (*Authenticator, error) {
 	if p.roleMap == nil {
 		p.roleMap = defaultRoleMap
 	}
-	return authenticate(p, cfg.RedirectURL, cmp.Or(cfg.SessionTTL, oidcSessionTTL), 0, cfg.Sessions, cfg.Log)
+	return authenticate(p, cfg.RedirectURL, oidcSessionTTL, 0, cfg.Sessions, cfg.Log)
 }
 
 // Host is the name this deployment answers on, from its redirect URL.
@@ -222,39 +244,52 @@ func random() string {
 	return base64.RawURLEncoding.EncodeToString(b)
 }
 
-// Login sends the browser to the provider, remembering this attempt's state, nonce and verifier.
+// Login sends the browser to the provider, carrying this attempt's state, nonce and verifier in a
+// cookie only this server can have sealed.
 func (a *Authenticator) Login(w http.ResponseWriter, r *http.Request) {
-	p := pending{state: random(), nonce: random(), verifier: oauth2.GenerateVerifier(),
-		returnTo: localPath(r.URL.Query().Get("return")), expires: a.now().Add(loginTTL)}
-	id := random()
-	a.mu.Lock()
-	oldest := ""
-	for k, old := range a.logins {
-		if a.now().After(old.expires) {
-			delete(a.logins, k)
-		} else if oldest == "" || old.expires.Before(a.logins[oldest].expires) {
-			oldest = k
-		}
-	}
-	// Full, the oldest attempt gives way: one started seconds ago is still being answered.
-	if len(a.logins) >= maxPendingLogins {
-		delete(a.logins, oldest)
-	}
-	a.logins[id] = p
-	a.mu.Unlock()
-	http.SetCookie(w, &http.Cookie{Name: loginCookie, Value: id, Path: "/auth/", MaxAge: int(loginTTL.Seconds()),
+	l := login{State: random(), Nonce: random(), Verifier: oauth2.GenerateVerifier(),
+		ReturnTo: localPath(r.URL.Query().Get("return")), Expires: a.now().Add(loginTTL)}
+	http.SetCookie(w, &http.Cookie{Name: loginCookie, Value: a.seal(l), Path: "/auth/", MaxAge: int(loginTTL.Seconds()),
 		HttpOnly: true, Secure: a.secure, SameSite: http.SameSiteLaxMode})
-	http.Redirect(w, r, a.provider.authorizeURL(p), http.StatusFound)
+	http.Redirect(w, r, a.provider.authorizeURL(l), http.StatusFound)
 }
 
-func (o *oidcProvider) authorizeURL(p pending) string {
-	return o.oauth.AuthCodeURL(p.state, oidc.Nonce(p.nonce), oauth2.S256ChallengeOption(p.verifier))
+// seal is a login as its cookie carries it: the attempt, then its MAC.
+func (a *Authenticator) seal(l login) string {
+	body, _ := json.Marshal(l)
+	payload := base64.RawURLEncoding.EncodeToString(body)
+	return payload + "." + base64.RawURLEncoding.EncodeToString(a.sum(payload))
+}
+
+func (a *Authenticator) sum(payload string) []byte {
+	m := hmac.New(sha256.New, a.mac)
+	m.Write([]byte(payload))
+	return m.Sum(nil)
+}
+
+// opened is the login a cookie carries, when this server sealed it and it has not expired.
+func (a *Authenticator) opened(cookie string) (login, bool) {
+	payload, mac, ok := strings.Cut(cookie, ".")
+	sum, err := base64.RawURLEncoding.DecodeString(mac)
+	if !ok || err != nil || !hmac.Equal(sum, a.sum(payload)) {
+		return login{}, false
+	}
+	body, err := base64.RawURLEncoding.DecodeString(payload)
+	var l login
+	if err != nil || json.Unmarshal(body, &l) != nil || a.now().After(l.Expires) {
+		return login{}, false
+	}
+	return l, true
+}
+
+func (o *oidcProvider) authorizeURL(l login) string {
+	return o.oauth.AuthCodeURL(l.State, oidc.Nonce(l.Nonce), oauth2.S256ChallengeOption(l.Verifier))
 }
 
 // identify exchanges the code with this attempt's verifier; the ID token must verify for this client
 // and carry the attempt's nonce.
-func (o *oidcProvider) identify(ctx context.Context, code string, p pending) (User, error) {
-	token, err := o.oauth.Exchange(ctx, code, oauth2.VerifierOption(p.verifier))
+func (o *oidcProvider) identify(ctx context.Context, code string, l login) (User, error) {
+	token, err := o.oauth.Exchange(ctx, code, oauth2.VerifierOption(l.Verifier))
 	if err != nil {
 		return User{}, fmt.Errorf("the code could not be exchanged: %w", err)
 	}
@@ -263,7 +298,7 @@ func (o *oidcProvider) identify(ctx context.Context, code string, p pending) (Us
 	if err != nil {
 		return User{}, fmt.Errorf("the provider's ID token does not verify: %w", err)
 	}
-	if idToken.Nonce != p.nonce {
+	if idToken.Nonce != l.Nonce {
 		return User{}, errors.New("the provider's ID token answers another sign-in")
 	}
 	return o.user(idToken)
@@ -282,20 +317,19 @@ func (a *Authenticator) Callback(w http.ResponseWriter, r *http.Request) {
 		a.refuse(w, r, "not-started", "no sign-in was started in this browser")
 		return
 	}
-	a.mu.Lock()
-	p, ok := a.logins[cookie.Value]
-	delete(a.logins, cookie.Value)
-	a.mu.Unlock()
 	http.SetCookie(w, &http.Cookie{Name: loginCookie, Path: "/auth/", MaxAge: -1, HttpOnly: true, Secure: a.secure})
-	if !ok || a.now().After(p.expires) || r.URL.Query().Get("state") != p.state {
+	l, ok := a.opened(cookie.Value)
+	if !ok || r.URL.Query().Get("state") != l.State {
 		a.refuse(w, r, "mismatch", "the callback does not answer the sign-in started here")
 		return
 	}
+	// Quoted: whoever crafts the callback chooses these, and they must not write lines of their own.
 	if problem := r.URL.Query().Get("error"); problem != "" {
-		a.refuse(w, r, "refused", "the provider refused the sign-in: "+problem+" "+r.URL.Query().Get("error_description"))
+		a.refuse(w, r, "refused", fmt.Sprintf("the provider refused the sign-in: %q %q", problem,
+			r.URL.Query().Get("error_description")))
 		return
 	}
-	u, err := a.provider.identify(r.Context(), r.URL.Query().Get("code"), p)
+	u, err := a.provider.identify(r.Context(), r.URL.Query().Get("code"), l)
 	if err != nil {
 		a.refuse(w, r, "failed", err.Error())
 		return
@@ -309,14 +343,12 @@ func (a *Authenticator) Callback(w http.ResponseWriter, r *http.Request) {
 	// request: a redirect would still count as the provider's cross-site navigation.
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
-	target := html.EscapeString(p.returnTo)
+	target := html.EscapeString(l.ReturnTo)
 	fmt.Fprintf(w, `<!doctype html><meta http-equiv="refresh" content="0;url=%s"><a href="%s">Continue to ABOM</a>`, target, target)
 }
 
-// refuse sends the browser to the sign-in page, which says why a sign-in failed from its kind alone:
-// not-started, mismatch, refused or failed. The reason, in the provider's or the library's words,
-// goes to the log, where whoever runs ABOM can read it and a crafted callback cannot write to the
-// page.
+// refuse sends the browser to the sign-in page, which says only which kind of failure it was; the
+// reason goes to the log, where a crafted callback cannot write it onto the page.
 func (a *Authenticator) refuse(w http.ResponseWriter, r *http.Request, kind, reason string) {
 	if a.log != nil {
 		fmt.Fprintf(a.log, "access: a sign-in was refused (%s): %s\n", kind, reason)
@@ -325,10 +357,8 @@ func (a *Authenticator) refuse(w http.ResponseWriter, r *http.Request, kind, rea
 	http.Redirect(w, r, "/auth/?signin="+kind, http.StatusFound)
 }
 
-// Page says where signing in stands for a browser with no session, and offers to sign in. It reads
-// nothing ABOM holds, so it is served before anyone signs in, and it never signs in by itself:
-// otherwise signing out would last only until the provider answered again, and a sign-in that
-// keeps failing would loop.
+// Page says where signing in stands for a browser with no session, and offers to sign in. It never
+// signs in by itself, or signing out would last only until the provider answered again.
 func (a *Authenticator) Page(w http.ResponseWriter, r *http.Request) {
 	said := "Sign in to use ABOM."
 	switch r.URL.Query().Get("signin") {
@@ -395,15 +425,11 @@ func (o *oidcProvider) user(t *oidc.IDToken) (User, error) {
 			continue
 		}
 		u.Claimed = append(u.Claimed, claimed)
-		role := o.roleMap[claimed]
-		if role == "" {
-			continue
-		}
-		u.Grants = append(u.Grants, Grant{By: claimed, Role: role})
-		if authz.Rank(role) > authz.Rank(u.Role) {
-			u.Role = role
+		if role := o.roleMap[claimed]; role != "" {
+			u.Grants = append(u.Grants, Grant{By: claimed, Role: role})
 		}
 	}
+	u.Role = highest(u.Grants)
 	return u, nil
 }
 
@@ -505,10 +531,7 @@ func (a *Authenticator) forget(id string) {
 }
 
 // sessionDigest is how a session is named where it is kept: never by the cookie itself.
-func sessionDigest(id string) string {
-	sum := sha256.Sum256([]byte(id))
-	return hex.EncodeToString(sum[:])
-}
+func sessionDigest(id string) string { return audit.Digest([]byte(id)) }
 
 // changes reports whether a request may change something, which is when a stale role is read again.
 func changes(r *http.Request) bool {
@@ -529,9 +552,18 @@ func (a *Authenticator) Logout(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// highest is the highest role grants grant.
+func highest(grants []Grant) string {
+	roles := make([]string, 0, len(grants))
+	for _, g := range grants {
+		roles = append(roles, g.Role)
+	}
+	return authz.Highest(roles...)
+}
+
 // localPath keeps where a browser returns to on this site: a path, never another host.
 func localPath(p string) string {
-	if !strings.HasPrefix(p, "/") || strings.HasPrefix(p, "//") || strings.HasPrefix(p, "/\\") {
+	if !strings.HasPrefix(p, "/") || strings.HasPrefix(p, "//") || strings.HasPrefix(p, "/\\") || len(p) > maxReturn {
 		return "/"
 	}
 	if u, err := url.Parse(p); err != nil || u.Host != "" || u.Scheme != "" {

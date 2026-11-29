@@ -6,12 +6,23 @@ import (
 	"testing"
 )
 
+// readsForTests are what a test reads back through the concrete store and nothing in production
+// asks, named one by one so leaving one out of the contract is a decision.
+var readsForTests = map[string]bool{
+	"ActionsInventory": true, "ActionsReachedThroughComposites": true, "AuthoringEvents": true,
+	"AuthoringReviews": true, "CatalogCommit": true, "CatalogCoverage": true, "Delivery": true,
+	"KeptObjects": true, "LedgerCounts": true, "ListedFactsOf": true, "LockCoverageCounts": true,
+	"LockGraphAt": true, "PropertyValues": true, "RecentWorkflowRuns": true, "RecordRefResolution": true,
+	"RefsCovered": true, "RepositoriesOverview": true, "RetainedDatabaseAt": true, "RetainedDatabases": true,
+	"SHAForTag": true, "SemverForSHA": true, "SetupLedger": true, "SimulatedWorld": true,
+}
+
 func TestTheBackendContractIncludesEverySQLiteStorageOperation(t *testing.T) {
 	concrete, contract := reflect.TypeFor[*Store](), reflect.TypeFor[Backend]()
 	for i := 0; i < concrete.NumMethod(); i++ {
 		method := concrete.Method(i)
 		// Raw SQLite fixtures are not portable persistence capabilities.
-		if method.Name == "DB" || method.Name == "SnapshotInto" {
+		if method.Name == "DB" || method.Name == "SnapshotInto" || readsForTests[method.Name] {
 			continue
 		}
 		if _, ok := contract.MethodByName(method.Name); !ok {

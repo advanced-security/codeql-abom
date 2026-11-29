@@ -391,12 +391,11 @@ func (e *Executor) carryOutRemote(
 	if err != nil {
 		return fail(err)
 	}
-	admitted, err := e.Crawl.admit(ctx, member.Repository)
+	task, err := e.Crawl.remoteTask(ctx, owner, repo, member.Commit)
 	if err != nil {
 		return fail(err)
 	}
-	task := RemoteTask{Owner: owner, Repo: repo, Ref: member.Commit,
-		Findings: planned.findings, Admitted: admitted}
+	task.Findings = planned.findings
 	scratch := filepath.Join(dir, cacheName(member.Repository))
 	// Only the findings are kept, moved out below; the rest goes as a member built here does.
 	defer func() { _ = os.RemoveAll(scratch) }()
@@ -647,9 +646,9 @@ func (e *Executor) report(repository, stage string, err error) {
 	}
 }
 
-// cacheName makes a repository safe to use as a file name, refusing nothing: unlike a cache key
-// this only has to be unique and readable, and the separator is the one thing that must not
-// survive.
+// cacheName makes a repository or a reference safe to use as a file name, refusing nothing: unlike a
+// cache key this only has to be unique and readable, and a separator is the one thing that must not
+// survive into a path.
 func cacheName(repository string) string {
 	name := make([]rune, 0, len(repository))
 	for _, r := range repository {

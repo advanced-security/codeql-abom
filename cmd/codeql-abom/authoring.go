@@ -45,8 +45,9 @@ type authoringOptions struct {
 func (o *authoringOptions) register(fs *flag.FlagSet) {
 	// Never looked up on PATH: on a workstation running VS Code the first `copilot` there is an
 	// editor's shim, which answers that it cannot find the CLI and then waits for input.
-	fs.StringVar(&o.copilotCLI, "copilot-cli", os.Getenv("COPILOT_CLI_PATH"),
+	fs.StringVar(&o.copilotCLI, "copilot-cli", "",
 		"Copilot CLI that runs authoring sessions (default: $COPILOT_CLI_PATH; off when empty)")
+	o.copilotCLI = os.Getenv("COPILOT_CLI_PATH")
 	fs.StringVar(&o.model, "authoring-model", harness.DefaultModel, "model authoring sessions run")
 	fs.StringVar(&o.qlmcp, "ql-mcp", harness.DefaultQLMCP,
 		"command line that starts ql-mcp for authoring sessions")
@@ -138,7 +139,12 @@ func newAuthoring(s store.Backend, o authoringOptions, x *expand.Expander, workD
 		token = func(ctx context.Context) (string, error) { return ghauth.Token(ctx, ghauth.Exec) }
 	}
 	agentFor := func(cli string) harness.Agent {
-		if info, err := os.Stat(cli); cli == "" || err != nil || info.IsDir() || info.Mode()&0o111 == 0 {
+		// Only a path that names its executable outright: a relative one would resolve against wherever
+		// the server happened to start.
+		if cli == "" || !filepath.IsAbs(cli) || strings.Contains(cli, "..") {
+			return nil
+		}
+		if info, err := os.Stat(cli); err != nil || info.IsDir() || info.Mode()&0o111 == 0 {
 			return nil
 		}
 		return &harness.Copilot{
@@ -213,7 +219,7 @@ func newToolchain(s store.Backend, cfg *serveConfig, stderr io.Writer) *toolchai
 // codeqlLibraries is where the CLI keeps downloaded packs, whose sources a query is written against.
 func codeqlLibraries() []string {
 	home, err := os.UserHomeDir()
-	if err != nil {
+	if err != nil || !filepath.IsAbs(home) || strings.Contains(home, "..") {
 		return nil
 	}
 	return []string{filepath.Join(home, ".codeql", "packages")}

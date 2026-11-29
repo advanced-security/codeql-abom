@@ -17,10 +17,13 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/advanced-security/codeql-abom/internal/waittest"
 )
 
 // anywhere dials whatever address a name resolves to, as these tests' targets are on loopback.
@@ -47,7 +50,7 @@ func TestEgressTunnelsOnlyToAllowedHosts(t *testing.T) {
 	defer target.Close()
 	_, port, _ := net.SplitHostPort(strings.TrimPrefix(target.URL, "https://"))
 	var log bytes.Buffer
-	proxy := egressProxy(t, &Proxy{Allow: []string{"localhost"}, Ports: []string{port}, Log: &log})
+	proxy := egressProxy(t, &Proxy{Allow: []string{"localhost"}, port: port, Log: &log})
 	client := &http.Client{Transport: &http.Transport{
 		Proxy:           http.ProxyURL(proxy),
 		TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, //nolint:gosec // the test server's own certificate
@@ -124,9 +127,8 @@ func TestEgressForwardsOnlyCopilotPathsOnAnInspectedHost(t *testing.T) {
 	var log bytes.Buffer
 	e := &Proxy{
 		Inspect: map[string][]string{"localhost": {"/copilot_internal/"}}, Authority: authority,
-		Ports: []string{port}, Log: &log,
-		Upstream: &http.Transport{TLSClientConfig: &tls.Config{
-			RootCAs: certPool(upstream.Certificate()), ServerName: "example.com"}},
+		port: port, Log: &log,
+		upstream: &tls.Config{RootCAs: certPool(upstream.Certificate()), ServerName: "example.com"},
 	}
 	proxy := egressProxy(t, e)
 	trusted := x509.NewCertPool()
@@ -212,9 +214,8 @@ func TestEgressAnswersInTheProtocolTheClientSpoke(t *testing.T) {
 		t.Fatal(err)
 	}
 	proxy := egressProxy(t, &Proxy{
-		Inspect: map[string][]string{"localhost": {"/copilot_internal/"}}, Authority: authority, Ports: []string{port},
-		Upstream: &http.Transport{ForceAttemptHTTP2: true, TLSClientConfig: &tls.Config{
-			RootCAs: certPool(upstream.Certificate()), ServerName: "example.com"}},
+		Inspect: map[string][]string{"localhost": {"/copilot_internal/"}}, Authority: authority, port: port,
+		upstream: &tls.Config{RootCAs: certPool(upstream.Certificate()), ServerName: "example.com"},
 	})
 	trusted := x509.NewCertPool()
 	trusted.AppendCertsFromPEM(authority.CertPEM())
@@ -248,9 +249,8 @@ func TestEgressRelaysAnAnswerOfUnknownLengthSoItEnds(t *testing.T) {
 		t.Fatal(err)
 	}
 	proxy := egressProxy(t, &Proxy{
-		Inspect: map[string][]string{"localhost": {"/copilot_internal/"}}, Authority: authority, Ports: []string{port},
-		Upstream: &http.Transport{ForceAttemptHTTP2: true, TLSClientConfig: &tls.Config{
-			RootCAs: certPool(upstream.Certificate()), ServerName: "example.com"}},
+		Inspect: map[string][]string{"localhost": {"/copilot_internal/"}}, Authority: authority, port: port,
+		upstream: &tls.Config{RootCAs: certPool(upstream.Certificate()), ServerName: "example.com"},
 	})
 	trusted := x509.NewCertPool()
 	trusted.AppendCertsFromPEM(authority.CertPEM())
@@ -277,7 +277,7 @@ func TestTheProxyReachesAnAllowedNameOnlyAtPublicAddresses(t *testing.T) {
 	defer target.Close()
 	_, port, _ := net.SplitHostPort(strings.TrimPrefix(target.URL, "https://"))
 	var log bytes.Buffer
-	e := &Proxy{Allow: []string{"localhost"}, Ports: []string{port}, Log: &log}
+	e := &Proxy{Allow: []string{"localhost"}, port: port, Log: &log}
 	srv := httptest.NewServer(e)
 	defer srv.Close()
 	proxy, _ := url.Parse(srv.URL)
@@ -299,6 +299,8 @@ func TestOnlyAnAddressOnThePublicInternetIsPublic(t *testing.T) {
 		"169.254.169.254": false, "100.64.0.1": false, "198.18.0.1": false, "192.0.0.170": false,
 		"224.0.0.1": false, "::1": false, "fd00::1": false, "fe80::1": false, "fd00:ec2::254": false,
 		"::ffff:10.0.0.1": false, "::ffff:100.64.0.1": false, "64:ff9b::a00:1": false, "2002:a00:1::": false,
+		"0.1.2.3": false, "::ffff:0.1.2.3": false, "240.0.0.1": false, "255.255.255.255": false, "fec0::1": false,
+		"2001::1": false, "2001:0:4136:e378::1": false, "2001:4860:4860::8888": true,
 	} {
 		if got := public(netip.MustParseAddr(addr)); got != want {
 			t.Errorf("public(%s) = %v, want %v", addr, got, want)
@@ -324,9 +326,6 @@ func TestTheProxyAnswersOnlyTheClientsItAdmits(t *testing.T) {
 	if resp.StatusCode != http.StatusForbidden {
 		t.Errorf("a client the proxy does not admit was answered %d", resp.StatusCode)
 	}
-	if !Loopback("127.0.0.1:1") || Loopback("10.0.0.1:1") || Loopback("nonsense") {
-		t.Error("Loopback admits other than loopback clients")
-	}
 }
 
 // One session's agent cannot hold every tunnel the proxy can open: past its bound a tunnel is refused,
@@ -347,42 +346,20 @@ func TestTheProxyHoldsNoMoreTunnelsThanItsBound(t *testing.T) {
 		}
 	}()
 	_, port, _ := net.SplitHostPort(target.Addr().String())
-	proxy := egressProxy(t, &Proxy{Allow: []string{"localhost"}, Ports: []string{port}, MaxTunnels: 1})
-	connect := func() (net.Conn, int) {
-		conn, err := net.Dial("tcp", proxy.Host)
-		if err != nil {
-			t.Fatal(err)
-		}
-		_, _ = conn.Write([]byte("CONNECT localhost:" + port + " HTTP/1.1\r\nHost: localhost:" + port + "\r\n\r\n"))
-		// A tunnel's answer has no end: its body is the tunnel, closed with the connection.
-		resp, err := http.ReadResponse(bufio.NewReader(conn), nil) //nolint:bodyclose // closed with conn
-		if err != nil {
-			t.Fatal(err)
-		}
-		return conn, resp.StatusCode
-	}
-	first, code := connect()
+	proxy := egressProxy(t, &Proxy{Allow: []string{"localhost"}, port: port, tunnels: 1})
+	first, code := connect(t, proxy, "localhost:"+port)
 	if code != http.StatusOK {
 		t.Fatalf("the first tunnel answered %d", code)
 	}
-	second, code := connect()
-	second.Close()
-	if code != http.StatusServiceUnavailable {
+	if _, code := connect(t, proxy, "localhost:"+port); code != http.StatusServiceUnavailable {
 		t.Errorf("a tunnel past the bound answered %d", code)
 	}
 	first.Close()
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		third, code := connect()
-		third.Close()
-		if code == http.StatusOK {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("a tunnel after the first closed still answered %d", code)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	waittest.Until(t, "room for another tunnel", func() bool {
+		c, code := connect(t, proxy, "localhost:"+port)
+		c.Close()
+		return code == http.StatusOK
+	})
 }
 
 // The chart names each pool's hosts, the authoring pool's among them; a host Copilot comes to need is
@@ -403,4 +380,166 @@ func TestTheChartsAuthoringListenerAdmitsTheHostsCopilotNeeds(t *testing.T) {
 	if got := values.EgressProxy.Allow["authoring"]; !slices.Equal(got, CopilotHosts) {
 		t.Errorf("the chart's authoring listener admits %v; Copilot needs %v", got, CopilotHosts)
 	}
+}
+
+// A simulated GitHub sits inside the cluster, so the proxy reaches it at a private address: only the
+// destination named, exactly, and each time recorded as the private one it is.
+func TestAPrivateDestinationIsReachedExactlyAndRecorded(t *testing.T) {
+	target := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("simulated"))
+	}))
+	defer target.Close()
+	_, port, _ := net.SplitHostPort(strings.TrimPrefix(target.URL, "https://"))
+	var log bytes.Buffer
+	proxy := egressProxy(t, &Proxy{Allow: []string{"api.githubcopilot.com"}, Private: []string{"LocalHost:" + port},
+		Log: &log})
+	client := &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(proxy),
+		TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}} //nolint:gosec // the test server's own certificate
+	resp, err := client.Get("https://localhost:" + port + "/")
+	if err != nil {
+		t.Fatalf("the private destination: %v", err)
+	}
+	resp.Body.Close()
+	if !strings.Contains(log.String(), "allowed CONNECT localhost:"+port+", a private destination") {
+		t.Errorf("the admission was not recorded as private: %q", log.String())
+	}
+	other := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer other.Close()
+	_, otherPort, _ := net.SplitHostPort(strings.TrimPrefix(other.URL, "https://"))
+	for _, denied := range []string{"https://127.0.0.1:" + port + "/", "https://localhost:" + otherPort + "/"} {
+		if resp, err := client.Get(denied); err == nil {
+			resp.Body.Close()
+			t.Errorf("%s was tunneled to, though only localhost:%s is named", denied, port)
+		}
+	}
+}
+
+// Even a destination named for a simulation is never the node's loopback, a link-local address such
+// as a cloud's metadata service, or no address at all.
+func TestAPrivateDestinationIsNeverLoopbackOrLinkLocal(t *testing.T) {
+	for addr, want := range map[string]bool{
+		"10.96.0.10": true, "172.18.0.4": true, "192.168.1.1": true, "140.82.112.3": true, "fd00::1": true,
+		"127.0.0.1": false, "::1": false, "169.254.169.254": false, "fe80::1": false, "0.0.0.0": false,
+		"::": false, "224.0.0.1": false, "::ffff:127.0.0.1": false, "::ffff:0.0.0.0": false,
+		"::ffff:169.254.169.254": false, "::ffff:224.0.0.1": false, "::ffff:10.96.0.10": true,
+	} {
+		if got := privateReachable(netip.MustParseAddr(addr)); got != want {
+			t.Errorf("privateReachable(%s) = %v, want %v", addr, got, want)
+		}
+	}
+	listening, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listening.Close()
+	_, port, _ := net.SplitHostPort(listening.Addr().String())
+	conn, err := dialPrivate(context.Background(), "tcp", "localhost:"+port)
+	if err == nil {
+		conn.Close()
+	}
+	if err == nil || !strings.Contains(err.Error(), "a private destination may never be") {
+		t.Errorf("a private destination listening on loopback was dialed: %v", err)
+	}
+}
+
+// inspecting is a proxy reading localhost as it reads api.github.com, in front of upstream.
+func inspecting(t *testing.T, upstream *httptest.Server, tunnels int) (*url.URL, string) {
+	t.Helper()
+	_, port, _ := net.SplitHostPort(strings.TrimPrefix(upstream.URL, "https://"))
+	authority, err := NewAuthority([]string{"localhost"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return egressProxy(t, &Proxy{Inspect: map[string][]string{"localhost": {"/copilot_internal/"}}, Authority: authority,
+		port: port, tunnels: tunnels, upstream: &tls.Config{RootCAs: certPool(upstream.Certificate()), ServerName: "example.com"}}), port
+}
+
+// connect asks proxy for a tunnel to target, answering the connection and the status it was given.
+func connect(t *testing.T, proxy *url.URL, target string) (net.Conn, int) {
+	t.Helper()
+	conn, err := net.Dial("tcp", proxy.Host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { conn.Close() })
+	_, _ = conn.Write([]byte("CONNECT " + target + " HTTP/1.1\r\nHost: " + target + "\r\n\r\n"))
+	// A tunnel's answer has no end: its body is the tunnel, closed with the connection.
+	resp, err := http.ReadResponse(bufio.NewReader(conn), nil) //nolint:bodyclose // closed with conn
+	if err != nil {
+		t.Fatal(err)
+	}
+	return conn, resp.StatusCode
+}
+
+// A connection the proxy reads is a tunnel as much as one it passes through: it counts against the
+// bound, and makes room once it closes.
+func TestAnInspectedConnectionCountsAgainstTheTunnelBound(t *testing.T) {
+	upstream := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer upstream.Close()
+	proxy, port := inspecting(t, upstream, 1)
+	first, code := connect(t, proxy, "localhost:"+port)
+	if code != http.StatusOK {
+		t.Fatalf("the first inspected connection answered %d", code)
+	}
+	if _, code := connect(t, proxy, "localhost:"+port); code != http.StatusServiceUnavailable {
+		t.Errorf("an inspected connection past the bound answered %d", code)
+	}
+	first.Close()
+	waittest.Until(t, "room for another connection", func() bool {
+		c, code := connect(t, proxy, "localhost:"+port)
+		c.Close()
+		return code == http.StatusOK
+	})
+}
+
+// A name with its root's trailing dot is the same host, read as the host is, not refused as another.
+func TestAnInspectedHostIsReadWithItsTrailingDot(t *testing.T) {
+	upstream := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer upstream.Close()
+	proxy, port := inspecting(t, upstream, 0)
+	if _, code := connect(t, proxy, "LocalHost.:"+port); code != http.StatusOK {
+		t.Errorf("an inspected host with a trailing dot answered %d", code)
+	}
+}
+
+// What the proxy opened upstream for a connection it read closes once that connection does, rather
+// than waiting idle for a client that is gone.
+func TestWhatAnInspectedConnectionOpenedUpstreamClosesWithIt(t *testing.T) {
+	var mu sync.Mutex
+	open := 0
+	upstream := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("ok"))
+	}))
+	upstream.Config.ConnState = func(_ net.Conn, s http.ConnState) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch s {
+		case http.StateNew:
+			open++
+		case http.StateClosed, http.StateHijacked:
+			open--
+		}
+	}
+	upstream.StartTLS()
+	defer upstream.Close()
+	proxy, port := inspecting(t, upstream, 0)
+	conn, code := connect(t, proxy, "localhost:"+port)
+	if code != http.StatusOK {
+		t.Fatalf("the inspected connection answered %d", code)
+	}
+	client := tls.Client(conn, &tls.Config{InsecureSkipVerify: true}) //nolint:gosec // the proxy's own leaf
+	if _, err := client.Write([]byte("GET /copilot_internal/user HTTP/1.1\r\nHost: localhost\r\n\r\n")); err != nil {
+		t.Fatal(err)
+	}
+	if resp, err := http.ReadResponse(bufio.NewReader(client), nil); err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("the Copilot path answered %v, %v", resp, err)
+	} else {
+		resp.Body.Close()
+	}
+	client.Close()
+	waittest.Until(t, "the upstream connection to close", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return open == 0
+	})
 }

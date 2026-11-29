@@ -77,7 +77,7 @@ func TestAClosureRunMovesNoReaderOfTheRegularLedger(t *testing.T) {
 	s, closure := closureOverARegularAnalysis(t)
 	read := func() string {
 		t.Helper()
-		frontier, err := s.FrontierSnapshot("", 0)
+		frontier, err := s.FrontierSnapshot("", 0, DefaultStuckAfter, uncaused)
 		if err != nil {
 			t.Fatal(err)
 		}

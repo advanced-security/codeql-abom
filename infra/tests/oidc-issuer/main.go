@@ -38,6 +38,8 @@ func main() {
 	addr := flag.String("addr", "127.0.0.1:9400", "where to listen")
 	issuer := flag.String("issuer", "", "the issuer URL ABOM and the browser both reach this at (default: http://<addr>)")
 	clientID := flag.String("client-id", "abom", "the one client this signs people in for")
+	redirect := flag.String("redirect", "http://127.0.0.1:8080/auth/callback",
+		"the client's registered redirect URI, the only place a code is sent")
 	who := people{}
 	flag.Var(who, "person", "someone who can sign in, as name=Role+Role (repeatable)")
 	flag.Parse()
@@ -53,7 +55,7 @@ func main() {
 		fmt.Fprintf(os.Stderr, "oidc-issuer: --issuer %q is not an absolute URL\n", base)
 		os.Exit(2)
 	}
-	srv := &http.Server{Addr: *addr, Handler: oidctest.New(strings.TrimSuffix(base, "/"), *clientID, who),
+	srv := &http.Server{Addr: *addr, Handler: oidctest.New(strings.TrimSuffix(base, "/"), *clientID, []string{*redirect}, who),
 		ReadHeaderTimeout: 10 * time.Second}
 	log.Printf("oidc-issuer: %s for client %s, signing in %d people", base, *clientID, len(who))
 	log.Fatal(srv.ListenAndServe())

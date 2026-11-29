@@ -2,7 +2,6 @@ package execution
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -226,56 +225,16 @@ func TestAWorkerRunsNoSessionOnASnapshotOtherThanTheOneGranted(t *testing.T) {
 		return SessionOutcome{}, nil
 	})
 	worker := f.launch.Worker
-	f.launch.Worker = func(secrets map[string]string) (*Worker, error) {
-		w, err := worker(secrets)
-		if w != nil {
-			w.Objects = swappingSnapshot{w.Objects}
+	f.launch.Worker = func(lent map[string]string) (Secrets, *Worker, error) {
+		s, w, err := worker(lent)
+		if err == nil {
+			s.Objects = swapped{s.Objects, "/in/snapshot.json"}
 		}
-		return w, err
+		return s, w, err
 	}
 	_, err := f.runSession(t, pack(t), SessionCalls{})
 	if err == nil || !strings.Contains(err.Error(), "not the snapshot granted") || ran {
 		t.Errorf("a swapped snapshot answered %v, and the session ran: %v", err, ran)
-	}
-}
-
-// swappingSnapshot hands a worker another snapshot than the one the coordinator put.
-type swappingSnapshot struct{ ObjectStore }
-
-func (s swappingSnapshot) Get(ctx context.Context, key string, limit int64) ([]byte, error) {
-	if strings.HasSuffix(key, "/in/snapshot.json") {
-		return []byte(`{"session":8}`), nil
-	}
-	return s.ObjectStore.Get(ctx, key, limit)
-}
-
-// A worker's identity may sign anything, so what it says a session changed is accepted only as a
-// whole that agrees with itself: a file it did not list, or what a run left outside the bound test
-// directory, refuses the result, and nothing is landed.
-func TestASessionResultThatDisagreesWithItselfIsRefusedWhole(t *testing.T) {
-	for name, forged := range map[string]struct {
-		kind  string
-		extra map[string]string
-	}{
-		"a file it did not list":          {KindFile, map[string]string{"files/src/B.ql": "select 3\n"}},
-		"a run's output outside the test": {KindActual, map[string]string{"actual/test/B/B.actual": "| 3 |\n"}},
-		"a second manifest":               {KindManifest, map[string]string{"session/other.json": "{}"}},
-	} {
-		t.Run(name, func(t *testing.T) {
-			var seen SessionTask
-			var read []string
-			f := sessionFixture(t, changing(&seen, &read))
-			f.launch.After = func(objects ObjectStore, attempt string) {
-				forgeAs(t, f, objects, attempt, forged.kind, forged.extra)
-			}
-			run, err := f.runSession(t, pack(t), SessionCalls{})
-			if err == nil || run.landed != nil {
-				t.Errorf("a result with %s answered %v, landed: %v", name, err, run.landed != nil)
-			}
-			if r := receiptOf(t, f.ledger.entries[len(f.ledger.entries)-1]); r.Verdict != ReceiptRefused {
-				t.Errorf("receipt = %+v; want it refused", r)
-			}
-		})
 	}
 }
 
@@ -303,7 +262,7 @@ func TestAWorkerThatRunsNoSessionsRefusesASessionGrant(t *testing.T) {
 
 // resignWith signs the result a worker signed for attempt again, as the pool's identity and, unless it
 // is nil, with key.
-func resignWith(t *testing.T, f *fixture, objects ObjectStore, attempt string, key *AttemptKey) {
+func resignWith(t *testing.T, f *fixture, objects ObjectStore, attempt string, key *authz.ECDSAKey) {
 	t.Helper()
 	resignAs(t, f, objects, attempt, key, func(*Result) {})
 }
@@ -315,35 +274,44 @@ func resign(t *testing.T, f *fixture, objects ObjectStore, attempt string, chang
 	resignAs(t, f, objects, attempt, f.keyOf(t, attempt), change)
 }
 
-func resignAs(t *testing.T, f *fixture, objects ObjectStore, attempt string, key *AttemptKey, change func(*Result)) {
+func resignAs(t *testing.T, f *fixture, objects ObjectStore, attempt string, key *authz.ECDSAKey, change func(*Result)) {
 	t.Helper()
-	ctx := context.Background()
-	signed, err := objects.Get(ctx, attestationKey(f.runner.prefix(), attempt), maxSigned)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var env authz.Envelope
-	if err := json.Unmarshal(signed, &env); err != nil {
-		t.Fatal(err)
-	}
-	payload, _ := base64.StdEncoding.DecodeString(env.Payload)
-	var st struct {
-		Predicate Result `json:"predicate"`
-	}
-	if err := json.Unmarshal(payload, &st); err != nil {
-		t.Fatal(err)
-	}
-	r := st.Predicate
+	at := attestationKey(f.runner.prefix(), attempt)
+	r := unsigned[Result](t, mustGet(t, objects, at), authz.PredicateResultAttestation)
 	change(&r)
 	id, err := f.ca.Issue(f.identity, time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
 	r.Chain = id.ChainPEM()
-	h := &held{s: Secrets{Identity: id, AttemptKey: key, Objects: objects}}
-	if err := h.attest(ctx, Grant{Attempt: attempt, Prefix: f.runner.prefix()}, r); err != nil {
+	if err := objects.Put(context.Background(), at, signedAs(t, id, key, authz.PredicateResultAttestation, r,
+		authz.Subject{Name: attempt, Digest: map[string]string{"sha256": r.Grant}})); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// signedAs is predicate as a statement of predicateType about subject, signed by id and, unless it is
+// nil, by key.
+func signedAs(t *testing.T, id *Identity, key *authz.ECDSAKey, predicateType string, predicate any,
+	subject authz.Subject) []byte {
+	t.Helper()
+	body, err := json.Marshal(predicate)
+	if err != nil {
+		t.Error(err)
+		return nil
+	}
+	signers := []authz.Signer{id}
+	if key != nil {
+		signers = append(signers, key)
+	}
+	env, err := authz.SealBy(context.Background(), authz.Statement{PredicateType: predicateType, Predicate: body,
+		Subject: []authz.Subject{subject}}, signers...)
+	if err != nil {
+		t.Error(err)
+		return nil
+	}
+	signed, _ := json.Marshal(env)
+	return signed
 }
 
 // forgeManifest rewrites the manifest a session's worker signed, and signs the result again.
@@ -375,33 +343,6 @@ func forgeManifest(t *testing.T, f *fixture, objects ObjectStore, attempt string
 	})
 }
 
-// What a session changed lands only once every report it made is kept, ending with the one its worker
-// says it made last: a result claiming more reports, fewer, or another last one lands nothing, since
-// landing it would keep work nobody can audit.
-func TestASessionLandsOnlyOnceEveryReportItMadeIsKept(t *testing.T) {
-	for name, change := range map[string]func(*SessionManifest){
-		"a report nobody kept":   func(m *SessionManifest) { m.Reports++ },
-		"one report fewer":       func(m *SessionManifest) { m.Reports-- },
-		"another report as last": func(m *SessionManifest) { m.Head = digest([]byte("elsewhere")) },
-	} {
-		t.Run(name, func(t *testing.T) {
-			var seen SessionTask
-			var read []string
-			f := sessionFixture(t, changing(&seen, &read))
-			f.launch.After = func(objects ObjectStore, attempt string) {
-				forgeManifest(t, f, objects, attempt, change)
-			}
-			run, err := f.runSession(t, pack(t), SessionCalls{})
-			if err == nil || run.landed != nil {
-				t.Errorf("a result with %s answered %v, landed: %v", name, err, run.landed != nil)
-			}
-			if r := receiptOf(t, f.ledger.entries[len(f.ledger.entries)-1]); r.Verdict != ReceiptRefused {
-				t.Errorf("receipt = %+v; want it refused", r)
-			}
-		})
-	}
-}
-
 // A report deleted before the coordinator read it leaves a gap nothing after it is read across, so
 // nothing the session changed lands.
 func TestASessionWhoseReportWentMissingLandsNothing(t *testing.T) {
@@ -421,33 +362,51 @@ func TestASessionWhoseReportWentMissingLandsNothing(t *testing.T) {
 	}
 }
 
-// A manifest is accepted only as one change to each plain path inside the pack, each change that left
-// a file having it come back: a forged one is refused before anything lands.
-func TestASessionManifestThatDoesNotHoldIsRefused(t *testing.T) {
-	for name, change := range map[string]func(*SessionManifest){
-		"a change outside the pack": func(m *SessionManifest) {
+// A worker's identity may sign anything, so what it says a session left is accepted only as a whole
+// that agrees with itself and with the reports kept: a file it did not list, what a run left outside
+// the bound test, a manifest that does not hold, or one naming other reports than were kept refuses
+// the result, records it refused and lands nothing, since landing it would keep work nobody can audit.
+func TestAForgedSessionResultIsRefusedWhole(t *testing.T) {
+	extra := func(kind string, outputs map[string]string) func(*testing.T, *fixture, ObjectStore, string) {
+		return func(t *testing.T, f *fixture, objects ObjectStore, attempt string) {
+			forgeAs(t, f, objects, attempt, kind, outputs)
+		}
+	}
+	manifest := func(change func(*SessionManifest)) func(*testing.T, *fixture, ObjectStore, string) {
+		return func(t *testing.T, f *fixture, objects ObjectStore, attempt string) {
+			forgeManifest(t, f, objects, attempt, change)
+		}
+	}
+	for name, forge := range map[string]func(t *testing.T, f *fixture, objects ObjectStore, attempt string){
+		"a file it did not list":          extra(KindFile, map[string]string{"files/src/B.ql": "select 3\n"}),
+		"a run's output outside the test": extra(KindActual, map[string]string{"actual/test/B/B.actual": "| 3 |\n"}),
+		"a second manifest":               extra(KindManifest, map[string]string{"session/other.json": "{}"}),
+		"a report nobody kept":            manifest(func(m *SessionManifest) { m.Reports++ }),
+		"one report fewer":                manifest(func(m *SessionManifest) { m.Reports-- }),
+		"another report as last":          manifest(func(m *SessionManifest) { m.Head = digest([]byte("elsewhere")) }),
+		"a change outside the pack": manifest(func(m *SessionManifest) {
 			m.Changed = append(m.Changed, Changed{Path: "../outside", Before: digest([]byte("x"))})
-		},
-		"one file changed twice": func(m *SessionManifest) {
+		}),
+		"one file changed twice": manifest(func(m *SessionManifest) {
 			m.Changed = append(m.Changed, Changed{Path: "src/A.ql", After: digest([]byte("select 3\n"))})
-		},
-		"a listed file that did not come back": func(m *SessionManifest) {
+		}),
+		"a listed file that did not come back": manifest(func(m *SessionManifest) {
 			m.Changed = append(m.Changed, Changed{Path: "src/C.ql", After: digest([]byte("x"))})
-		},
-		"a change that changes nothing": func(m *SessionManifest) {
-			m.Changed = append(m.Changed, Changed{Path: "src/D.ql"})
-		},
-		"a test directory outside the pack": func(m *SessionManifest) { m.Tests = "../test" },
+		}),
+		"a change that changes nothing":     manifest(func(m *SessionManifest) { m.Changed = append(m.Changed, Changed{Path: "src/D.ql"}) }),
+		"a test directory outside the pack": manifest(func(m *SessionManifest) { m.Tests = "../test" }),
 	} {
 		t.Run(name, func(t *testing.T) {
 			var seen SessionTask
 			var read []string
 			f := sessionFixture(t, changing(&seen, &read))
-			f.launch.After = func(objects ObjectStore, attempt string) {
-				forgeManifest(t, f, objects, attempt, change)
+			f.launch.After = func(objects ObjectStore, attempt string) { forge(t, f, objects, attempt) }
+			run, err := f.runSession(t, pack(t), SessionCalls{})
+			if err == nil || run.landed != nil {
+				t.Errorf("a result with %s answered %v, landed: %v", name, err, run.landed != nil)
 			}
-			if run, err := f.runSession(t, pack(t), SessionCalls{}); err == nil || run.landed != nil {
-				t.Errorf("a manifest with %s answered %v, landed: %v", name, err, run.landed != nil)
+			if r := receiptOf(t, f.ledger.entries[len(f.ledger.entries)-1]); r.Verdict != ReceiptRefused {
+				t.Errorf("receipt = %+v; want it refused", r)
 			}
 		})
 	}
@@ -464,7 +423,9 @@ func TestWhatASessionsTestRunsLeftLandsBesideItsTest(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(db, "db-actions", "fresh"), []byte("db"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	archive, err := tarGz(db, []string{filepath.Join(db, "db-actions", "fresh")}, databaseLimit)
+	archive, err := archive("A.testproj", []string{"db-actions/fresh"}, func(int, int64) ([]byte, error) {
+		return []byte("db"), nil
+	}, databaseLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -598,11 +559,12 @@ func TestARestartedCoordinatorReadsAnAttemptsKeyFromTheGrantItKept(t *testing.T)
 	var read []string
 	f := sessionFixture(t, changing(&seen, &read))
 	var attempt, grant string
+	// The coordinator stops before it lands what the session left, as a restart leaves it.
 	if _, err := f.runSession(t, pack(t), SessionCalls{Began: func(a, g string) error {
 		attempt, grant = a, g
 		return nil
-	}}); err != nil {
-		t.Fatal(err)
+	}, Land: func(SessionLanding) error { return errors.New("the coordinator stopped") }}); err == nil {
+		t.Fatal("a session the coordinator did not land landed")
 	}
 	restarted := func() *Runner {
 		return &Runner{Point: f.runner.Point, Objects: f.objects, Launch: f.launch, Roots: f.runner.Roots,
@@ -617,7 +579,7 @@ func TestARestartedCoordinatorReadsAnAttemptsKeyFromTheGrantItKept(t *testing.T)
 	}
 
 	// A worker swaps the grant for one naming a key it holds, and signs every report again with it.
-	another, _, err := NewAttemptKey()
+	another, err := authz.NewECDSAKey(attemptKeyPrefix)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -664,26 +626,11 @@ func mustGet(t *testing.T, objects ObjectStore, key string) []byte {
 
 // reportAs is a report for attempt signed by id and, unless it is nil, the attempt key key, for grant,
 // at seq after prev. It runs in a worker's goroutine, so it fails the test without stopping it.
-func reportAs(t *testing.T, id *Identity, key *AttemptKey, attempt, grant string, seq int64, prev string, body string) []byte {
+func reportAs(t *testing.T, id *Identity, key *authz.ECDSAKey, attempt, grant string, seq int64, prev string, body string) []byte {
 	t.Helper()
-	predicate, err := json.Marshal(SessionReport{Attempt: attempt, Grant: grant, Identity: id.ID, Chain: id.ChainPEM(),
-		Seq: seq, Prev: prev, Body: json.RawMessage(body)})
-	if err != nil {
-		t.Error(err)
-		return nil
-	}
-	signers := []authz.Signer{id}
-	if key != nil {
-		signers = append(signers, key)
-	}
-	env, err := authz.SealBy(context.Background(), authz.Statement{PredicateType: authz.PredicateSessionReport,
-		Predicate: predicate, Subject: []authz.Subject{{Name: attempt, Digest: map[string]string{"sha256": grant}}}}, signers...)
-	if err != nil {
-		t.Error(err)
-		return nil
-	}
-	signed, _ := json.Marshal(env)
-	return signed
+	return signedAs(t, id, key, authz.PredicateSessionReport, SessionReport{Attempt: attempt, Grant: grant,
+		Identity: id.ID, Chain: id.ChainPEM(), Seq: seq, Prev: prev, Body: json.RawMessage(body)},
+		authz.Subject{Name: attempt, Digest: map[string]string{"sha256": grant}})
 }
 
 // A worker's identity can sign anything, and every authoring worker shares it, so a report is kept only
@@ -695,7 +642,7 @@ func TestAReportThatIsNotTheNextOfThisAttemptsChainIsRefused(t *testing.T) {
 	// issued by the roots the coordinator trusts; this attempt's key, and another attempt's.
 	type signers struct {
 		pool, another *Identity
-		key, other    *AttemptKey
+		key, other    *authz.ECDSAKey
 	}
 	for name, forge := range map[string]func(t *testing.T, by signers, first []byte, attempt, grant string) []byte{
 		"well formed, as a control": func(t *testing.T, by signers, first []byte, attempt, grant string) []byte {
@@ -764,7 +711,7 @@ func TestAReportThatIsNotTheNextOfThisAttemptsChainIsRefused(t *testing.T) {
 			if by.another, err = f.ca.Issue(discovery, time.Hour); err != nil {
 				t.Fatal(err)
 			}
-			if by.other, _, err = NewAttemptKey(); err != nil {
+			if by.other, err = authz.NewECDSAKey(attemptKeyPrefix); err != nil {
 				t.Fatal(err)
 			}
 			// A report 2 that is kept stops the session, which is all a well-formed one leads to here.
@@ -788,7 +735,7 @@ func TestAReportThatIsNotTheNextOfThisAttemptsChainIsRefused(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), "report 2") || run.landed != nil {
 				t.Errorf("a report %s answered %v, landed: %v", name, err, run.landed != nil)
 			}
-			if name == "longer than a report may be" && !errors.Is(err, ErrTooLarge) {
+			if name == "longer than a report may be" && !errors.Is(err, errTooLarge) {
 				t.Errorf("a report longer than may be was refused as %v, not for its length", err)
 			}
 			if kept := run.reports(); len(kept) != 1 || kept[0].Seq != 1 {
@@ -859,7 +806,7 @@ func TestWhatASessionLeftIsReadOnlyAsItLeftIt(t *testing.T) {
 		"a directory linked out of the pack": {func(t *testing.T, root string) {
 			write(t, filepath.Dir(outside), "A.ql", "select 2\n")
 			link(t, filepath.Dir(outside), filepath.Join(root, "src"))
-		}, packLimit, "escapes"},
+		}, packLimit, "is a link"},
 		"a pipe the agent holds open": {func(t *testing.T, root string) {
 			fifo := filepath.Join(root, "src", "A.ql")
 			if err := os.MkdirAll(filepath.Dir(fifo), 0o755); err != nil {
@@ -1032,6 +979,35 @@ func TestUnpackingFollowsNoLinkOutOfItsDirectory(t *testing.T) {
 	}
 }
 
+// An archive is bounded by what unpacking it costs as well as by its bytes: each side unpacks what the
+// other made, and an archive of empty entries holds nothing while it costs a file each. Writing one is
+// bounded the same, so nothing a coordinator bundles is refused by the worker that unpacks it.
+func TestAnArchiveIsBoundedByItsEntriesAsWellAsItsBytes(t *testing.T) {
+	const limit = 64 << 10
+	for entries, within := range map[int]bool{limit/entryCost - 1: true, limit/entryCost + 1: false} {
+		names := make([]string, entries)
+		for i := range names {
+			names[i] = fmt.Sprintf("empty/%d", i)
+		}
+		empty := func(int, int64) ([]byte, error) { return nil, nil }
+		if _, err := archive("pack", names, empty, limit); (err == nil) != within {
+			t.Errorf("archiving %d empty files within %d bytes answered %v", entries, limit, err)
+		}
+		written, err := archive("pack", names, empty, 1<<30)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dir := t.TempDir()
+		err = untarGz(written, dir, limit)
+		if (err == nil) != within {
+			t.Errorf("unpacking %d empty files within %d bytes answered %v", entries, limit, err)
+		}
+		if left, _ := os.ReadDir(filepath.Join(dir, "empty")); len(left) > limit/entryCost {
+			t.Errorf("unpacking wrote %d files, more than %d bytes hold", len(left), limit)
+		}
+	}
+}
+
 // Preparing the pack runs the CLI over the pack's own files, and the CLI quotes a file it cannot read as
 // the file it should be, a link to the worker's key included; so the pack is prepared where the agent
 // beside the worker cannot write, and what preparing it made is then shared, less a cache.
@@ -1041,8 +1017,8 @@ func TestASessionsPackIsPreparedWhereTheAgentCannotWriteThenShared(t *testing.T)
 	f := sessionFixture(t, changing(&seen, &read))
 	var prepared string
 	worker := f.launch.Worker
-	f.launch.Worker = func(secrets map[string]string) (*Worker, error) {
-		w, err := worker(secrets)
+	f.launch.Worker = func(lent map[string]string) (Secrets, *Worker, error) {
+		s, w, err := worker(lent)
 		if w != nil {
 			w.Pack = func(_ context.Context, root string) error {
 				prepared = root
@@ -1051,7 +1027,7 @@ func TestASessionsPackIsPreparedWhereTheAgentCannotWriteThenShared(t *testing.T)
 					os.WriteFile(filepath.Join(root, ".codeql", "cache", "big"), []byte("cache"), 0o644))
 			}
 		}
-		return w, err
+		return s, w, err
 	}
 	if _, err := f.runSession(t, pack(t), SessionCalls{}); err != nil {
 		t.Fatal(err)
@@ -1270,7 +1246,7 @@ func TestADraftReadsTheDatabasesItsGrantBindsWhereTheAgentDoesNot(t *testing.T) 
 		}
 		return SessionOutcome{}, report([]byte(`{}`))
 	})
-	archive, err := draftDatabase(database(t), databaseLimit)
+	archive, err := draftDatabase(database(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1334,18 +1310,6 @@ func TestOnlyADraftsPodIsSealed(t *testing.T) {
 	}
 }
 
-// swappingDatabase hands a worker another database than the one the coordinator put.
-type swappingDatabase struct{ ObjectStore }
-
-func (s swappingDatabase) Get(ctx context.Context, key string, limit int64) ([]byte, error) {
-	if strings.Contains(key, "/in/databases/") {
-		return archive("swapped", []string{"codeql-database.yml"}, func(int, int64) ([]byte, error) {
-			return []byte("sourceLocationPrefix: /elsewhere\n"), nil
-		}, databaseLimit)
-	}
-	return s.ObjectStore.Get(ctx, key, limit)
-}
-
 // A worker runs no draft on a database other than the one granted.
 func TestADraftDatabaseSwappedInTheStoreIsRefused(t *testing.T) {
 	ran := false
@@ -1354,14 +1318,14 @@ func TestADraftDatabaseSwappedInTheStoreIsRefused(t *testing.T) {
 		return SessionOutcome{}, nil
 	})
 	worker := f.launch.Worker
-	f.launch.Worker = func(secrets map[string]string) (*Worker, error) {
-		w, err := worker(secrets)
-		if w != nil {
-			w.Objects = swappingDatabase{w.Objects}
+	f.launch.Worker = func(lent map[string]string) (Secrets, *Worker, error) {
+		s, w, err := worker(lent)
+		if err == nil {
+			s.Objects = swapped{s.Objects, "/in/databases/"}
 		}
-		return w, err
+		return s, w, err
 	}
-	archive, err := draftDatabase(database(t), databaseLimit)
+	archive, err := draftDatabase(database(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1378,7 +1342,7 @@ func TestADraftDatabaseSwappedInTheStoreIsRefused(t *testing.T) {
 // the repository whose database passes the bound is named.
 func TestADraftsDatabasesTogetherAreBounded(t *testing.T) {
 	where := map[string]string{"octo/app": database(t), "octo/lib": database(t)}
-	one, err := draftDatabase(where["octo/app"], databaseLimit)
+	one, err := draftDatabase(where["octo/app"])
 	if err != nil {
 		t.Fatal(err)
 	}

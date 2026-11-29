@@ -7,6 +7,7 @@
 package corpus
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -110,7 +111,7 @@ func buildWith(o Options) error {
 		return fmt.Errorf("no fixtures under %q; run scripts/regenerate-corpus-fixtures.sh", fixtures)
 	}
 
-	if err := s.SetOwnedScope(declaredAccounts(repos), store.DeclaredByCLI); err != nil {
+	if err := s.DeclareOwnedScope(context.Background(), declaredAccounts(repos), store.DeclaredByCLI); err != nil {
 		return fmt.Errorf("declaring the fixture accounts: %w", err)
 	}
 	if err := ingestFixtureRepositories(s, fixtures, repos, without); err != nil {
@@ -183,7 +184,7 @@ func rebuildCorpusGraph(s store.Backend) error {
 	if _, err := s.LinkFindingsToNodes(); err != nil {
 		return fmt.Errorf("linking findings: %w", err)
 	}
-	if err := (&graph.Builder{Store: s}).RebuildAggregates(); err != nil {
+	if _, err := (&graph.Builder{Store: s}).Rebuild(); err != nil {
 		return fmt.Errorf("rebuilding aggregates: %w", err)
 	}
 	return nil
