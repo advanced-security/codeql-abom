@@ -112,83 +112,50 @@ type LabeledCount struct {
 }
 
 func (s *Store) SeedRepositoryIDs() ([]int64, error) {
-	rows, err := s.db.Query(`SELECT row_id FROM repository WHERE origin = ?`, OriginSeed)
-	if err != nil {
-		return nil, fmt.Errorf("loading repositories: %w", err)
-	}
-	return collectRows(rows, func(r *sql.Rows) (int64, error) {
-		var id int64
-		if err := r.Scan(&id); err != nil {
-			return 0, fmt.Errorf("scanning repository: %w", err)
-		}
-		return id, nil
-	})
+	return queryAll(s, "loading repositories", func(r *sql.Rows) (id int64, err error) {
+		err = r.Scan(&id)
+		return id, err
+	}, `SELECT row_id FROM repository WHERE origin = ?`, OriginSeed)
 }
 
 func (s *Store) TraversalNodes() ([]TraversalNode, error) {
-	rows, err := s.db.Query(`SELECT row_id, node_key, node_kind, repository_row_id,
+	return queryAll(s, "loading nodes", func(r *sql.Rows) (n TraversalNode, err error) {
+		err = r.Scan(&n.ID, &n.Key, &n.Kind, &n.RepositoryID, &n.ContainerID, &n.External, &n.Job)
+		return n, err
+	}, `SELECT row_id, node_key, node_kind, repository_row_id,
 		container_node_row_id, is_external, COALESCE(job_id, '') FROM abom_node_live`)
-	if err != nil {
-		return nil, fmt.Errorf("loading nodes: %w", err)
-	}
-	return collectRows(rows, func(r *sql.Rows) (TraversalNode, error) {
-		var n TraversalNode
-		if err := r.Scan(&n.ID, &n.Key, &n.Kind, &n.RepositoryID, &n.ContainerID, &n.External, &n.Job); err != nil {
-			return n, fmt.Errorf("scanning node: %w", err)
-		}
-		return n, nil
-	})
+}
+
+func scanNamedRepository(r *sql.Rows) (n NamedRepository, err error) {
+	err = r.Scan(&n.ID, &n.Name)
+	return n, err
 }
 
 func (s *Store) TraversalRepositories(seedOnly bool) ([]NamedRepository, error) {
 	query := `SELECT row_id, LOWER(repository_full_name) FROM repository`
-	what, scan := "loading repositories", "scanning a repository"
+	what := "loading repositories"
 	var args []any
 	if seedOnly {
 		query += ` WHERE origin = ?`
 		args = append(args, OriginSeed)
-		what, scan = "loading repositories under review", "scanning a repository under review"
+		what = "loading repositories under review"
 	}
-	rows, err := s.db.Query(query, args...)
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", what, err)
-	}
-	return collectRows(rows, func(r *sql.Rows) (NamedRepository, error) {
-		var n NamedRepository
-		if err := r.Scan(&n.ID, &n.Name); err != nil {
-			return n, fmt.Errorf("%s: %w", scan, err)
-		}
-		return n, nil
-	})
+	return queryAll(s, what, scanNamedRepository, query, args...)
 }
 
 func (s *Store) FrontierResolutions() ([]ResolvedReference, error) {
-	rows, err := s.db.Query(`SELECT node_key, COALESCE(ref, ''), resolved_sha
+	return queryAll(s, "loading reference resolutions", func(r *sql.Rows) (ref ResolvedReference, err error) {
+		err = r.Scan(&ref.Key, &ref.Ref, &ref.SHA)
+		return ref, err
+	}, `SELECT node_key, COALESCE(ref, ''), resolved_sha
 		FROM abom_frontier WHERE COALESCE(resolved_sha, '') <> ''`)
-	if err != nil {
-		return nil, fmt.Errorf("loading reference resolutions: %w", err)
-	}
-	return collectRows(rows, func(r *sql.Rows) (ResolvedReference, error) {
-		var ref ResolvedReference
-		if err := r.Scan(&ref.Key, &ref.Ref, &ref.SHA); err != nil {
-			return ref, fmt.Errorf("scanning reference resolution: %w", err)
-		}
-		return ref, nil
-	})
 }
 
 func (s *Store) StepConditions() ([]NodeCondition, error) {
-	rows, err := s.db.Query(ConditionObservationsQuery, SubjectNode, ObservationCondition)
-	if err != nil {
-		return nil, fmt.Errorf("loading step conditions: %w", err)
-	}
-	return collectRows(rows, func(r *sql.Rows) (NodeCondition, error) {
-		var c NodeCondition
-		if err := r.Scan(&c.ID, &c.Condition); err != nil {
-			return c, fmt.Errorf("scanning step condition: %w", err)
-		}
-		return c, nil
-	})
+	return queryAll(s, "loading step conditions", func(r *sql.Rows) (c NodeCondition, err error) {
+		err = r.Scan(&c.ID, &c.Condition)
+		return c, err
+	}, ConditionObservationsQuery, SubjectNode, ObservationCondition)
 }
 
 func (s *Store) NodeID(key string) (int64, error) {
@@ -200,30 +167,15 @@ func (s *Store) NodeID(key string) (int64, error) {
 }
 
 func (s *Store) OrderedRepositories() ([]NamedRepository, error) {
-	rows, err := s.db.Query(`SELECT row_id, repository_full_name FROM repository ORDER BY repository_full_name`)
-	if err != nil {
-		return nil, fmt.Errorf("loading repositories: %w", err)
-	}
-	return collectRows(rows, func(r *sql.Rows) (NamedRepository, error) {
-		var n NamedRepository
-		err := r.Scan(&n.ID, &n.Name)
-		return n, err
-	})
+	return queryAll(s, "loading repositories", scanNamedRepository,
+		`SELECT row_id, repository_full_name FROM repository ORDER BY repository_full_name`)
 }
 
 func (s *Store) RepositoryMembership() ([]RepositoryMember, error) {
-	rows, err := s.db.Query(`SELECT r.row_id, r.repository_full_name, COALESCE(r.origin, ''), ` +
-		ownedRepositoryFilter + ` FROM repository r`)
-	if err != nil {
-		return nil, fmt.Errorf("naming repositories: %w", err)
-	}
-	return collectRows(rows, func(r *sql.Rows) (RepositoryMember, error) {
-		var n RepositoryMember
-		if err := r.Scan(&n.ID, &n.Name, &n.Origin, &n.Owned); err != nil {
-			return n, fmt.Errorf("scanning a repository: %w", err)
-		}
-		return n, nil
-	})
+	return queryAll(s, "naming repositories", func(r *sql.Rows) (n RepositoryMember, err error) {
+		err = r.Scan(&n.ID, &n.Name, &n.Origin, &n.Owned)
+		return n, err
+	}, `SELECT r.row_id, r.repository_full_name, COALESCE(r.origin, ''), `+ownedRepositoryFilter+` FROM repository r`)
 }
 
 func (s *Store) RepositoryDependencies() ([]RepositoryDependency, error) {
@@ -236,7 +188,10 @@ func (s *Store) RepositoryDependenciesOf(repository string) ([]RepositoryDepende
 }
 
 func (s *Store) repositoryDependencies(which string, args ...any) ([]RepositoryDependency, error) {
-	rows, err := s.db.Query(`
+	return queryAll(s, "loading dependency edges", func(r *sql.Rows) (d RepositoryDependency, err error) {
+		err = r.Scan(&d.From, &d.To)
+		return d, err
+	}, `
 		SELECT r.repository_full_name, dst.owner || '/' || dst.repo
 		FROM abom_edge_regular e
 		JOIN abom_node_live dst ON dst.row_id = e.dst_node_row_id
@@ -245,17 +200,6 @@ func (s *Store) repositoryDependencies(which string, args ...any) ([]RepositoryD
 		  AND dst.owner IS NOT NULL AND dst.repo IS NOT NULL
 		  AND dst.owner <> '' AND dst.repo <> ''
 		GROUP BY r.repository_full_name, dst.owner || '/' || dst.repo`, args...)
-	if err != nil {
-		return nil, fmt.Errorf("loading dependency edges: %w", err)
-	}
-	out, err := collectRows(rows, func(r *sql.Rows) (RepositoryDependency, error) {
-		var d RepositoryDependency
-		if err := r.Scan(&d.From, &d.To); err != nil {
-			return d, fmt.Errorf("scanning a dependency edge: %w", err)
-		}
-		return d, nil
-	})
-	return out, err
 }
 
 func (s *Store) DependencyCalls() ([]DependencyCall, error) {
@@ -268,7 +212,10 @@ func (s *Store) DependencyCallsOf(repository string) ([]DependencyCall, error) {
 }
 
 func (s *Store) dependencyCalls(which string, args ...any) ([]DependencyCall, error) {
-	rows, err := s.db.Query(`
+	return queryAll(s, "loading dependency calls", func(r *sql.Rows) (c DependencyCall, err error) {
+		err = r.Scan(&c.Container, &c.Target, &c.Key, &c.Origin)
+		return c, err
+	}, `
 		SELECT COALESCE(src.container_node_row_id, src.row_id), e.dst_node_row_id,
 		       dst.node_key, r.origin
 		FROM abom_edge_regular e
@@ -276,20 +223,13 @@ func (s *Store) dependencyCalls(which string, args ...any) ([]DependencyCall, er
 		JOIN abom_node_live dst ON dst.row_id = e.dst_node_row_id
 		JOIN repository r ON r.row_id = e.repository_row_id
 		WHERE `+DependencyEdgeFilter+` AND `+which, args...)
-	if err != nil {
-		return nil, fmt.Errorf("loading dependency calls: %w", err)
-	}
-	return collectRows(rows, func(r *sql.Rows) (DependencyCall, error) {
-		var c DependencyCall
-		if err := r.Scan(&c.Container, &c.Target, &c.Key, &c.Origin); err != nil {
-			return c, fmt.Errorf("scanning dependency call: %w", err)
-		}
-		return c, nil
-	})
 }
 
 func (s *Store) AdvisoryTargets() ([]AdvisoryTarget, error) {
-	rows, err := s.db.Query(`
+	return queryAll(s, "listing affected nodes", func(r *sql.Rows) (a AdvisoryTarget, err error) {
+		err = r.Scan(&a.GHSAID, &a.NodeID)
+		return a, err
+	}, `
 		SELECT DISTINCT a.ghsa_id, n.row_id
 		FROM abom_advisory a
 		JOIN abom_advisory_package p ON p.advisory_row_id = a.row_id
@@ -297,16 +237,6 @@ func (s *Store) AdvisoryTargets() ([]AdvisoryTarget, error) {
 		  ON n.owner IS NOT NULL AND n.repo IS NOT NULL
 		 AND n.owner || '/' || n.repo = p.package_name
 		WHERE a.withdrawn_at IS NULL`)
-	if err != nil {
-		return nil, fmt.Errorf("listing affected nodes: %w", err)
-	}
-	return collectRows(rows, func(r *sql.Rows) (AdvisoryTarget, error) {
-		var a AdvisoryTarget
-		if err := r.Scan(&a.GHSAID, &a.NodeID); err != nil {
-			return a, fmt.Errorf("scanning affected node: %w", err)
-		}
-		return a, nil
-	})
 }
 
 // dependencyTarget preserves remote owned references alongside external nodes.
@@ -316,46 +246,37 @@ const dependencyTarget = `((n.is_external = 1 AND n.owner IS NOT NULL AND n.repo
 	    AND e.ref_raw NOT LIKE 'docker://%'))`
 
 func (s *Store) SeedDependencies() ([]Item, error) {
-	rows, err := s.db.Query(`
+	return queryAll(s, "reading seed dependencies", func(r *sql.Rows) (it Item, err error) {
+		err = r.Scan(&it.NodeKey, &it.Owner, &it.Repo, &it.Subpath, &it.DiscoveredFrom, &it.Ref)
+		return it, err
+	}, `
 		SELECT n.node_key, COALESCE(n.owner,''), COALESCE(n.repo,''), COALESCE(n.path,''),
 		       MIN(r.repository_full_name), COALESCE(e.ref_value, '')
 		FROM abom_edge_regular e
 		JOIN abom_node_live n ON n.row_id = e.dst_node_row_id
 		JOIN repository r ON r.row_id = e.repository_row_id
-		WHERE ` + ownedRepositoryFilter + ` AND ` + dependencyTarget + `
+		WHERE `+ownedRepositoryFilter+` AND `+dependencyTarget+`
 		GROUP BY n.node_key, n.owner, n.repo, n.path, COALESCE(e.ref_value, '')
 		ORDER BY n.node_key, COALESCE(e.ref_value, '')`)
-	if err != nil {
-		return nil, fmt.Errorf("reading seed dependencies: %w", err)
-	}
-	return collectRows(rows, func(r *sql.Rows) (Item, error) {
-		var it Item
-		if err := r.Scan(&it.NodeKey, &it.Owner, &it.Repo, &it.Subpath, &it.DiscoveredFrom, &it.Ref); err != nil {
-			return it, fmt.Errorf("scanning seed dependency: %w", err)
-		}
-		return it, nil
-	})
 }
 
 func (s *Store) DiscoverySources() ([]DiscoverySource, error) {
-	rows, err := s.db.Query(`
+	return queryAll(s, "listing analyzed repositories", func(r *sql.Rows) (src DiscoverySource, err error) {
+		err = r.Scan(&src.Repository, &src.Depth)
+		return src, err
+	}, `
 		SELECT r.repository_full_name, COALESCE(MIN(f.depth), 0)
 		FROM repository r
 		LEFT JOIN abom_frontier f ON f.owner || '/' || f.repo = r.repository_full_name
 		GROUP BY r.repository_full_name
 		ORDER BY r.repository_full_name`)
-	if err != nil {
-		return nil, fmt.Errorf("listing analyzed repositories: %w", err)
-	}
-	return collectRows(rows, func(r *sql.Rows) (DiscoverySource, error) {
-		var src DiscoverySource
-		err := r.Scan(&src.Repository, &src.Depth)
-		return src, err
-	})
 }
 
 func (s *Store) DependenciesToQueue(repository string) ([]Item, error) {
-	rows, err := s.db.Query(`
+	return queryAll(s, "reading discoveries for "+repository, func(r *sql.Rows) (it Item, err error) {
+		err = r.Scan(&it.NodeKey, &it.Owner, &it.Repo, &it.Subpath, &it.Ref)
+		return it, err
+	}, `
 		SELECT n.node_key, COALESCE(n.owner,''), COALESCE(n.repo,''), COALESCE(n.path,''),
 		       COALESCE(e.ref_value, '')
 		FROM abom_edge_regular e
@@ -364,14 +285,6 @@ func (s *Store) DependenciesToQueue(repository string) ([]Item, error) {
 		WHERE r.repository_full_name = ? AND `+dependencyTarget+`
 		GROUP BY n.node_key, n.owner, n.repo, n.path, COALESCE(e.ref_value, '')
 		ORDER BY n.node_key, COALESCE(e.ref_value, '')`, repository)
-	if err != nil {
-		return nil, fmt.Errorf("reading discoveries for %s: %w", repository, err)
-	}
-	return collectRows(rows, func(r *sql.Rows) (Item, error) {
-		var it Item
-		err := r.Scan(&it.NodeKey, &it.Owner, &it.Repo, &it.Subpath, &it.Ref)
-		return it, err
-	})
 }
 
 func (s *Store) AggregateCounts() (map[string]int, error) {

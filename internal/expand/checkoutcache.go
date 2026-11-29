@@ -14,14 +14,9 @@ import (
 )
 
 // CheckoutCache retains fetched source trees under the commit they came from, so a commit is
-// fetched once however many references name it.
-//
-// The identity is the commit and the filter it was fetched under, never the reference: tags
-// move, two tags can name one commit, and a branch names a different commit every week. A hit
-// says only that the bytes are already here. Whether the analysis runs is decided separately, by
-// the ledger, which is why reusing a tree cannot quietly skip work.
-//
-// A nil *CheckoutCache is a disabled cache, and every method tolerates one.
+// fetched once however many references name it. Identity is the commit and filter, never the
+// reference (tags move). A hit says only that the bytes are here; the ledger decides whether the
+// analysis runs. A nil *CheckoutCache is a disabled cache, and every method tolerates one.
 type CheckoutCache struct {
 	// Dir holds the cache, outside WorkDir so entries outlive the round that fetched them.
 	Dir string

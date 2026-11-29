@@ -1,6 +1,7 @@
 package store
 
 import (
+	"database/sql"
 	"fmt"
 	"sort"
 )
@@ -68,12 +69,7 @@ func (s *Store) overview(opts SubgraphOptions) (Subgraph, error) {
 		sort.Strings(e.Refs)
 		out.Edges = append(out.Edges, *e)
 	}
-	sort.Slice(out.Edges, func(i, j int) bool {
-		if out.Edges[i].Source != out.Edges[j].Source {
-			return out.Edges[i].Source < out.Edges[j].Source
-		}
-		return out.Edges[i].Target < out.Edges[j].Target
-	})
+	sortEdges(out.Edges)
 
 	keys := make([]string, 0, len(kept))
 	for k := range kept {
@@ -123,13 +119,16 @@ func busiest(degree map[string]int, max int) map[string]bool {
 }
 
 func (s *Store) nodesByKey(keys []string, mode string) ([]SubgraphNode, error) {
-	out := []SubgraphNode{}
 	if len(keys) == 0 {
-		return out, nil
+		return []SubgraphNode{}, nil
 	}
 
 	list, args := inValues(keys)
-	rows, err := s.db.Query(`
+	out, err := queryAll(s, "reading overview nodes", func(r *sql.Rows) (n SubgraphNode, err error) {
+		err = r.Scan(&n.Key, &n.Kind, &n.Repository, &n.Origin, &n.Path, &n.IsExternal,
+			&n.DependentRepos, &n.Findings)
+		return n, err
+	}, `
 		SELECT n.node_key, n.node_kind, COALESCE(r.repository_full_name, ''),
 		       COALESCE(r.origin, ''), COALESCE(n.path, ''), n.is_external,
 		       COALESCE(b.dependent_repos, 0),
@@ -139,20 +138,7 @@ func (s *Store) nodesByKey(keys []string, mode string) ([]SubgraphNode, error) {
 		LEFT JOIN abom_blast_radius b ON b.node_row_id = n.row_id
 		WHERE n.node_key IN `+list, args...)
 	if err != nil {
-		return out, fmt.Errorf("reading overview nodes: %w", err)
-	}
-	defer rows.Close()
-
-	for rows.Next() {
-		var n SubgraphNode
-		if err := rows.Scan(&n.Key, &n.Kind, &n.Repository, &n.Origin, &n.Path, &n.IsExternal,
-			&n.DependentRepos, &n.Findings); err != nil {
-			return out, fmt.Errorf("scanning overview node: %w", err)
-		}
-		out = append(out, n)
-	}
-	if err := rows.Err(); err != nil {
-		return out, fmt.Errorf("reading overview nodes: %w", err)
+		return nil, err
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Key < out[j].Key })
 	return out, nil

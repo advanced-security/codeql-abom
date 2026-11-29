@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -15,10 +16,8 @@ import (
 	"github.com/advanced-security/codeql-abom/internal/work"
 )
 
-// DefaultBatchSize is how many packages one query names.
-//
-// The API accepts far more, but the whole batch travels in the query string, so batches are
-// kept small enough that a long list of owner/repo names cannot overrun a URL length limit.
+// DefaultBatchSize is how many packages one query names: the batch travels in the query string, so
+// it is kept small enough that a long list of owner/repo names cannot overrun a URL length limit.
 const DefaultBatchSize = 50
 
 // DefaultBaseURL is the public API.
@@ -52,12 +51,10 @@ func (c *Client) batchSize() int {
 	return c.BatchSize
 }
 
-// Fetch returns every advisory affecting the given packages.
-//
-// Packages must be repository-scoped names such as "actions/checkout"; the API does not know
-// about subpath actions.
+// Fetch returns every advisory affecting the given packages, which must be repository-scoped names
+// such as "actions/checkout"; the API does not know about subpath actions.
 func (c *Client) Fetch(ctx context.Context, packages []string) ([]Advisory, error) {
-	batches := Batch(packages, c.batchSize())
+	batches := slices.Collect(slices.Chunk(packages, c.batchSize()))
 
 	seen := map[string]bool{}
 	var out []Advisory
@@ -161,20 +158,4 @@ func (c *Client) account(code int, header http.Header) {
 		seen.ResetAt = time.Unix(reset, 0)
 	}
 	c.Pace.Observe(seen)
-}
-
-// Batch splits packages into query-sized groups.
-func Batch(packages []string, size int) [][]string {
-	if size <= 0 {
-		size = DefaultBatchSize
-	}
-	var out [][]string
-	for start := 0; start < len(packages); start += size {
-		end := start + size
-		if end > len(packages) {
-			end = len(packages)
-		}
-		out = append(out, packages[start:end])
-	}
-	return out
 }

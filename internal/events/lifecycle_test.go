@@ -52,8 +52,7 @@ func drainWith(t *testing.T, p *Processor) {
 }
 
 // Only a full listing records what is gone, and a deletion, an archive, a rename or a transfer is
-// exactly that. Anything else changed one repository, which a sweep of a large account would not
-// name for a day.
+// exactly that; anything else changed one repository, which a sweep would not name for a day.
 func TestARepositoryLifecycleEventReadsTheRepositoryOrListsItsAccountWhole(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
@@ -107,8 +106,7 @@ func TestARepositoryLifecycleEventReadsTheRepositoryOrListsItsAccountWhole(t *te
 	})
 }
 
-// A repository's custom property values place it in the groups a property defines, and no sweep
-// of its account names a repository whose values changed.
+// A sweep does not name a repository whose custom property values changed.
 func TestACustomPropertyValueChangeReadsThatRepository(t *testing.T) {
 	f := newFixture(t)
 	var a asked
@@ -132,7 +130,7 @@ func TestAnOrganizationWideChangeListsTheOrganizationWhole(t *testing.T) {
 	p := a.hook(f.processor())
 	f.deliver("c-1", "custom_property", propertyDefinitionPayload("updated", "acme"))
 	f.deliver("c-2", "custom_property", propertyDefinitionPayload("created", "other"))
-	f.deliver("r-1", "repository_ruleset", rulesetPayload("", "other"))
+	f.deliver("r-1", "repository_ruleset", orgRuleset("other", "edited", nil, nil))
 	drainWith(t, p)
 
 	if d := f.settled("c-1", store.EventDone, ReasonFullListingRequested); !strings.Contains(d.Detail, "team") {

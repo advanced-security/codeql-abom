@@ -15,19 +15,11 @@ type RefProbe interface {
 	Resolve(ctx context.Context, owner, repo, ref string) (string, error)
 }
 
-// Resolve reports the commit a ref points at without fetching any objects. An empty ref means
-// the default branch.
-//
-// This is what makes drift detection affordable: a ref lookup costs a fraction of the clone and
-// database build it decides whether to spend.
-//
-// The ref is not optional. Probing the default branch for a row that asked about `v4` compares
-// two unrelated commits, so an unmoved tag reads as drifted, re-analyzes to the identical result
-// and is due again next pass — a treadmill indistinguishable from real drift.
-//
-// An annotated tag reaches the same treadmill by its own route: it has an object of its own, and
-// `ls-remote` reports that object, not the commit under it. `^{}` is asked for alongside the ref
-// so the answer is comparable with the commit a checkout produces.
+// Resolve reports the commit a ref points at without fetching objects (an empty ref is the default
+// branch), which is what makes drift detection cheaper than the build it gates. The ref must be the
+// one the row asked about: probing the default branch for `v4` compares unrelated commits, so an
+// unmoved tag reads as drifted forever. An annotated tag has an object of its own that `ls-remote`
+// reports, so `^{}` is asked for alongside it to be comparable with a checkout's commit.
 func (c *Checkout) Resolve(ctx context.Context, owner, repo, ref string) (string, error) {
 	if ref == "" {
 		ref = "HEAD"

@@ -105,15 +105,14 @@ type Spend struct {
 	Pool   string
 	Unit   string
 	Bucket time.Time
-	// Requests counts round trips; Charged is what the provider charged for them, which a
-	// conditional read answered unchanged makes smaller and a GraphQL query makes larger.
+	// Charged is what the provider charged for the Requests round trips: less for an unchanged
+	// conditional read, more for a GraphQL query.
 	Requests int
 	Charged  int
 	Reading  Reading
 }
 
-// Ceiling is a provider's allowance, shared by every pool that spends it and by anybody else
-// holding the same token, so it is read from answers and never assumed to be ours alone.
+// Ceiling is a provider's allowance, shared with anybody holding the same token, so it is read from answers, never assumed ours alone.
 type Ceiling struct {
 	now   func() time.Time
 	sleep func(context.Context, time.Duration) error
@@ -275,8 +274,9 @@ func (p *TokenPool) Exhausted() (time.Time, bool) {
 }
 
 // bucket is the current minute's row; the caller holds p.mu.
-func (p *TokenPool) bucket() *Spend {
-	at := p.now().UTC().Truncate(time.Minute)
+func (p *TokenPool) bucket() *Spend { return p.bucketAt(p.now().UTC().Truncate(time.Minute)) }
+
+func (p *TokenPool) bucketAt(at time.Time) *Spend {
 	if p.pending == nil {
 		p.pending = map[time.Time]*Spend{}
 	}
@@ -351,8 +351,7 @@ func (ps *TokenPools) Drain() []Spend {
 	return out
 }
 
-// Restore puts back spend a recorder could not write, so a failed write delays it instead of
-// losing it.
+// Restore puts back spend a recorder could not write, so a failed write delays it instead of losing it.
 func (ps *TokenPools) Restore(rows []Spend) {
 	for _, r := range rows {
 		p := ps.Pool(r.Pool, r.Unit)
@@ -360,14 +359,7 @@ func (ps *TokenPools) Restore(rows []Spend) {
 			continue
 		}
 		p.mu.Lock()
-		if p.pending == nil {
-			p.pending = map[time.Time]*Spend{}
-		}
-		s, ok := p.pending[r.Bucket]
-		if !ok {
-			s = &Spend{Pool: r.Pool, Unit: r.Unit, Bucket: r.Bucket}
-			p.pending[r.Bucket] = s
-		}
+		s := p.bucketAt(r.Bucket)
 		s.Requests += r.Requests
 		s.Charged += r.Charged
 		if !s.Reading.Known {

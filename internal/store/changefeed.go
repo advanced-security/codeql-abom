@@ -22,42 +22,36 @@ func (s *Store) installChangeFeed() error {
 			return fmt.Errorf("creating the commit-ordered change feed: %w", err)
 		}
 	}
+	big, add := "INTEGER", " ADD COLUMN "
 	if s.db.postgres {
-		if _, err := s.db.raw.Exec(`ALTER TABLE abom_graph_change
-			ADD COLUMN IF NOT EXISTS created_sequence BIGINT NOT NULL DEFAULT 0`); err != nil {
-			return err
-		}
-		if _, err := s.db.raw.Exec(`ALTER TABLE abom_commit_sequence
-			ADD COLUMN IF NOT EXISTS reset_at BIGINT NOT NULL DEFAULT 0`); err != nil {
-			return err
-		}
-		if _, err := s.db.raw.Exec(`ALTER TABLE abom_graph_generation
-			ADD COLUMN IF NOT EXISTS commit_watermark BIGINT`); err != nil {
-			return err
-		}
-		if err := s.adoptCommitCursor(); err != nil {
-			return err
-		}
-		return s.postgresChangeTriggers()
+		big, add = "BIGINT", " ADD COLUMN IF NOT EXISTS "
 	}
 	for _, column := range []struct{ table, name, declaration string }{
-		{"abom_graph_generation", "commit_watermark", "INTEGER"},
-		{"abom_commit_sequence", "reset_at", "INTEGER NOT NULL DEFAULT 0"},
-		{"abom_graph_change", "created_sequence", "INTEGER NOT NULL DEFAULT 0"},
+		{"abom_graph_generation", "commit_watermark", big},
+		{"abom_commit_sequence", "reset_at", big + " NOT NULL DEFAULT 0"},
+		{"abom_graph_change", "created_sequence", big + " NOT NULL DEFAULT 0"},
 	} {
 		has, err := s.hasColumn(column.table, column.name)
 		if err != nil {
 			return err
 		}
-		if !has {
-			if _, err := s.db.Exec("ALTER TABLE " + column.table + " ADD COLUMN " + column.name + " " + column.declaration); err != nil {
-				return err
-			}
+		if has {
+			continue
+		}
+		if _, err := s.db.raw.Exec("ALTER TABLE " + column.table + add + column.name + " " + column.declaration); err != nil {
+			return err
 		}
 	}
 	if err := s.adoptCommitCursor(); err != nil {
 		return err
 	}
+	if s.db.postgres {
+		return s.postgresChangeTriggers()
+	}
+	return s.sqliteChangeTriggers()
+}
+
+func (s *Store) sqliteChangeTriggers() error {
 	tx, err := s.db.raw.Begin()
 	if err != nil {
 		return err
@@ -251,11 +245,7 @@ func (s *Store) lockCommitWatermark(tx *transaction) (int64, error) {
 	if s.db.postgres {
 		query += " FOR UPDATE"
 	}
-	var sequence int64
-	if err := tx.QueryRow(query).Scan(&sequence); err != nil {
-		return 0, fmt.Errorf("reading committed graph changes: %w", err)
-	}
-	return sequence, nil
+	return scalarInt64(tx, "reading committed graph changes", query)
 }
 
 func (s *Store) nextCommitWatermark(tx *transaction, reset bool) (int64, error) {

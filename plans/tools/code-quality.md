@@ -10,18 +10,16 @@ A supply-chain analysis tool that does not analyze itself is making a claim it h
 the one codebase it can always reach. That gate is on, and the count it enforces is zero.
 
 What the gate cannot see is complexity: it counts problem results, and no query in those suites
-reports complexity as one. **207 production functions exceed cyclomatic complexity 10, total
-excess 734** (`gocyclo -over 10`, non-test Go) — worst `Processor.probe` at 30,
-`Store.Migrate` at 29, `findingReviewPlan` at 28 and `setup.Runner.Run` at 26.
-Three complexity linters run as a ratchet and
-report zero at their defaults.
+reports complexity as one. **337 production functions exceed cyclomatic complexity 10, total
+excess 1,240** (`gocyclo -over 10`, non-test Go). The Go complexity ceiling is 20, tests included;
+nesting and duplication keep their existing ratchets.
 
 ## Pending
 
 1. **Reduce Go complexity**, led by excess rather than by the worst single function. The next
-   tranche is the 185 functions between 11 and 16. **`Supervisor.cycle` is blocked:** its ordering
-   is load-bearing — reclassification runs before the sweep — and extracting phases reorders error
-   paths no unit test exercises, so it needs a session that can run a real crawl. **`Store.Migrate`
+   tranche is the 283 functions between 11 and 16. **`Supervisor.cycle` needs a real-crawl check**
+   for further changes: its ordering is load-bearing — reclassification runs before the sweep —
+   and extracting phases must preserve error paths. **`Store.Migrate`
    and the migration helpers** run against real older databases and move only with a migration
    test per branch. The lock-binding rule in `walk.go` (`admits`, `versionsRun`) moves only with
    the agreement tests. The ~40 two-line serve handlers are **not** part of it: a wrapper would trade

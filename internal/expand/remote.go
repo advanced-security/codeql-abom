@@ -236,7 +236,8 @@ func (e *Expander) prepareRemote(
 		}
 		return alreadyRecorded(b, out.Commit, out.Ref), nil
 	}
-	p := work.Prepared{Job: work.Job{Repository: b.key()}, Commit: out.Commit, AnalyzedRef: out.Ref}
+	p := work.Prepared{Job: work.Job{Repository: b.key()}, Commit: out.Commit, AnalyzedRef: out.Ref,
+		Extra: map[string]string{}}
 	wanted := map[string]bool{}
 	for _, q := range now.bqrs {
 		wanted[q.id] = true
@@ -246,9 +247,6 @@ func (e *Expander) prepareRemote(
 	}
 	for id, path := range out.Extra {
 		if wanted[id] {
-			if p.Extra == nil {
-				p.Extra = map[string]string{}
-			}
 			p.Extra[id] = path
 		}
 	}

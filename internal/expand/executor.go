@@ -15,13 +15,9 @@ import (
 	"github.com/advanced-security/codeql-abom/internal/store"
 )
 
-// Executor carries out a run somebody asked for: an explicit list of queries against the
-// databases a scope resolved to.
-//
-// Apart from the crawl, which decides for itself what to analyze from the frontier. This runs
-// what it was told to, over a set that was resolved and shown to a reader before anything
-// started. It shares the CodeQL lock with the crawl rather than racing it: every `codeql`
-// invocation on this machine contends for one compilation cache.
+// Executor carries out a run somebody asked for: an explicit list of queries against the databases
+// a scope resolved to, shown to a reader before anything started. Unlike the crawl it decides
+// nothing itself, and it shares the CodeQL lock with it rather than racing its compilation cache.
 type Executor struct {
 	Store    store.Backend
 	Resolver Resolver
@@ -46,12 +42,10 @@ type Executor struct {
 	Install func(context.Context) error
 }
 
-// Run analyzes every member, building the database a member lacks, and says what became of each.
-//
-// A member that fails does not stop the others: stopping would discard the work already done and
-// leave a reader unable to tell a broken query from a broken repository. One whose database cannot
-// be built says why, so a complete run never reads as a clean result for a repository nothing ran
-// against.
+// Run analyzes every member, building the database a member lacks, and says what became of each. A
+// failing member does not stop the others (that would discard work and blur a broken query with a
+// broken repository), and one whose database cannot be built says why, so a complete run never
+// reads as clean for a repository nothing ran against.
 func (e *Executor) Run(ctx context.Context, runID int64) error {
 	run, err := e.Store.AnalysisRun(runID)
 	if err != nil {
@@ -447,12 +441,10 @@ func (e *Executor) record(
 	return e.Store.RecordAnalysisMemberResult(runID, member.DatabaseIdentity, result)
 }
 
-// ingest records the evaluation and stores what it found, returning the count in the SARIF and
-// the ledger row it was stored under.
-//
-// The count is what the document holds, not what the write returned: findings are unique on their
-// location and fingerprint, so a rule that has fired here before stores nothing and a member that
-// reported two results would otherwise read as having found none.
+// ingest records the evaluation and stores what it found, returning the count in the SARIF and the
+// ledger row it was stored under. The count is what the document holds, not what the write
+// returned: findings are unique on location and fingerprint, so a rule that fired before stores
+// nothing and would otherwise read as found none.
 func (e *Executor) ingest(
 	path string, member store.AnalysisMember, want []store.AnalysisQuery, planned tierPlan,
 ) (int, map[string]int, int64, error) {
@@ -531,12 +523,9 @@ func readHeld(path string, member store.AnalysisMember, planned tierPlan) ([]sto
 	})
 }
 
-// memberRun is the ledger row for analyzing one member.
-//
-// Keyed on the query *ids* the request named rather than on the paths the crawl's lane joins: the
-// catalog and `abom_analysis_query` both speak ids, and a row keyed on a path could not be
-// attributed to the version somebody asked to run. Identity comes from the crawl's own
-// `identifyFindings`, because a second implementation of it would drift.
+// memberRun is the ledger row for analyzing one member, keyed on the query *ids* the request named
+// (the catalog and `abom_analysis_query` speak ids; a path could not be attributed to the version
+// asked for). Identity comes from the crawl's `identifyFindings`, so there is one implementation.
 func memberRun(
 	member store.AnalysisMember, want []store.AnalysisQuery, planned tierPlan,
 ) store.QueryRun {

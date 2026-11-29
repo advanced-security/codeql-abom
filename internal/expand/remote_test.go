@@ -80,16 +80,10 @@ func TestABatchAnalyzedByAWorkerSettlesAsOneAnalyzedHere(t *testing.T) {
 			t.Errorf("%s = %s at %s", key, status, sha)
 		}
 	}
-	var content, runs, locks int
-	for query, n := range map[string]*int{
-		`SELECT COUNT(*) FROM abom_commit_content WHERE repository = 'gradle/actions'`: &content,
-		`SELECT COUNT(*) FROM abom_query_run WHERE repository = 'gradle/actions'`:      &runs,
-		`SELECT COUNT(*) FROM abom_lock_coverage WHERE repository = 'gradle/actions'`:  &locks,
-	} {
-		if err := h.store.DB().QueryRow(query).Scan(n); err != nil {
-			t.Fatal(err)
-		}
-	}
+	const own = ` WHERE repository = 'gradle/actions'`
+	content := countRows(t, h.store, `SELECT COUNT(*) FROM abom_commit_content`+own)
+	runs := countRows(t, h.store, `SELECT COUNT(*) FROM abom_query_run`+own)
+	locks := countRows(t, h.store, `SELECT COUNT(*) FROM abom_lock_coverage`+own)
 	if content != 1 || runs == 0 || locks == 0 {
 		t.Errorf("recorded content %d, runs %d, lock readings %d; want each from the worker's output", content, runs, locks)
 	}
@@ -101,8 +95,7 @@ func TestABatchAnalyzedByAWorkerSettlesAsOneAnalyzedHere(t *testing.T) {
 	if again := h.run(2); again.Skipped != 1 {
 		t.Errorf("a second analysis of the same commit was not skipped from the ledger: %+v", again)
 	}
-	var rerun int
-	if err := h.store.DB().QueryRow(`SELECT COUNT(*) FROM abom_query_run WHERE repository = 'gradle/actions'`).Scan(&rerun); err != nil || rerun != runs {
+	if rerun := countRows(t, h.store, `SELECT COUNT(*) FROM abom_query_run`+own); rerun != runs {
 		t.Errorf("gradle/actions has %d runs after the second analysis, want the %d it had", rerun, runs)
 	}
 }

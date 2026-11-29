@@ -206,16 +206,20 @@ type ingest struct {
 }
 
 func (in *ingest) apply(e AuthoringEntry) error {
-	switch {
-	case in.run != 0 && (e.Kind == EntryTarget || e.Kind == EntryTree || e.Kind == EntryTest):
+	if in.run != 0 && (e.Kind == EntryTarget || e.Kind == EntryTree || e.Kind == EntryTest) {
 		return fmt.Errorf("a %s, which a session drafting from a run does not make", e.Kind)
-	case e.Kind == EntryEvent && e.Event != nil:
+	}
+	if !e.carriesItsKind() {
+		return fmt.Errorf("an entry of kind %q carries nothing it can keep", e.Kind)
+	}
+	switch e.Kind {
+	case EntryEvent:
 		event := *e.Event
 		// The policy an event ran under is the one its session recorded last, found at replay.
 		event.SessionID, event.PolicyID = in.session, 0
 		_, err := recordAuthoringEvent(in.tx, event)
 		return err
-	case e.Kind == EntryTree && e.Tree != nil:
+	case EntryTree:
 		tree := *e.Tree
 		if tree.QueryID != "" && tree.QueryID != in.target {
 			return fmt.Errorf("a tree printed for %s, which the session is not about", tree.QueryID)
@@ -223,28 +227,32 @@ func (in *ingest) apply(e AuthoringEntry) error {
 		tree.SessionID, tree.PrintedBy = in.session, ""
 		_, err := recordAuthoringAST(in.tx, tree)
 		return err
-	case e.Kind == EntrySpend && e.Spend != nil:
+	case EntrySpend:
 		return addAuthoringSpend(in.tx, in.session, *e.Spend)
-	case e.Kind == EntryModel && e.Model != "":
+	case EntryModel:
 		return setAuthoringSessionModel(in.tx, in.session, e.Model)
-	case e.Kind == EntryTarget && e.Target != nil:
+	case EntryTarget:
 		if err := decideTarget(in.tx, in.request, e.Target.QueryID, e.Target.Rationale); err != nil {
 			return err
 		}
 		in.target = e.Target.QueryID
-		return nil
-	case e.Kind == EntryTest && e.Test != nil:
+	case EntryTest:
 		if in.target == "" || e.Test.QueryID != in.target {
 			return fmt.Errorf("a test of %q, which the session is not about", e.Test.QueryID)
 		}
 		return recordQueryTest(in.tx, *e.Test)
-	case e.Kind == EntryDraft && e.Draft != nil:
+	case EntryDraft:
 		draft := *e.Draft
 		draft.SessionID = in.session
 		_, err := recordRequestDraft(in.tx, draft)
 		return err
-	case e.Kind == EntryEnd:
-		return nil
 	}
-	return fmt.Errorf("an entry of kind %q carries nothing it can keep", e.Kind)
+	return nil
+}
+
+// carriesItsKind is whether the entry holds the field its kind names.
+func (e AuthoringEntry) carriesItsKind() bool {
+	return map[string]bool{EntryEvent: e.Event != nil, EntryTree: e.Tree != nil, EntrySpend: e.Spend != nil,
+		EntryModel: e.Model != "", EntryTarget: e.Target != nil, EntryTest: e.Test != nil,
+		EntryDraft: e.Draft != nil, EntryEnd: true}[e.Kind]
 }

@@ -27,11 +27,12 @@ func TestAPrintedTreeIsKeptAndListedWithoutItsBody(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(listed) != 1 || listed[0].RowID != id || listed[0].RequestID != request ||
-		listed[0].SessionID != session || listed[0].Size != len(tree) || listed[0].Body != "" ||
-		listed[0].QueryID != "acme/checkout-tag-pin" || listed[0].TestDigest != "abc123" ||
-		listed[0].CLIVersion != testCLI {
-		t.Errorf("listed %+v", listed)
+	want := AuthoringAST{RowID: id, SessionID: session, RequestID: request, QueryID: "acme/checkout-tag-pin",
+		PrintedAt: "2026-09-23T12:00:00Z", Query: "PrintAST", Database: "test/CheckoutTagPin/CheckoutTagPin.testproj",
+		SourceFiles: ".github/workflows/checkout.yml", TestDigest: "abc123", CLIVersion: testCLI,
+		Size: len(tree), Digest: TreeDigest(tree)}
+	if len(listed) != 1 || listed[0] != want {
+		t.Errorf("listed %+v, want %+v without its body", listed, want)
 	}
 	body, _ := json.Marshal(listed[0])
 	if strings.Contains(string(body), `"body"`) {
@@ -42,9 +43,8 @@ func TestAPrintedTreeIsKeptAndListedWithoutItsBody(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Body != tree || got.Database != "test/CheckoutTagPin/CheckoutTagPin.testproj" ||
-		got.SourceFiles != ".github/workflows/checkout.yml" || got.Truncated {
-		t.Errorf("read back %+v", got)
+	if want.Body = tree; got != want {
+		t.Errorf("read back %+v, want %+v", got, want)
 	}
 	if _, err := s.AuthoringAST(id + 1); !errors.Is(err, ErrNoAuthoringAST) {
 		t.Errorf("a tree nobody printed: %v, want ErrNoAuthoringAST", err)
@@ -97,9 +97,10 @@ func TestATreeABOMPrintedIsListedByItsQueryAndCountsForItsStep(t *testing.T) {
 	}
 
 	listed, err := s.QueryASTs("acme/a")
-	if err != nil || len(listed) != 2 || listed[0].RowID != id || listed[0].PrintedBy != "operator" ||
-		listed[0].SessionID != 0 || listed[0].RequestID != 0 || listed[0].Body != "" ||
-		listed[1].SessionID != session || listed[1].PrintedBy != "" {
+	if err != nil || len(listed) != 2 || listed[0] != (AuthoringAST{RowID: id, PrintedBy: "operator",
+		QueryID: "acme/a", PrintedAt: base.PrintedAt, Query: "PrintAST", Database: base.Database,
+		SourceFiles: base.SourceFiles, TestDigest: "new", CLIVersion: testCLI, Size: len("from ABOM"),
+		Digest: TreeDigest("from ABOM")}) || listed[1].SessionID != session || listed[1].PrintedBy != "" {
 		t.Errorf("the query's trees %+v %v", listed, err)
 	}
 	if newest, err := s.NewestASTs(); err != nil || newest["acme/a"].RowID != id {

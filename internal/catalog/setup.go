@@ -201,18 +201,13 @@ func (c *Client) FileContent(ctx context.Context, repository, path, ref string) 
 	if ref != "" {
 		target += "?ref=" + url.QueryEscape(ref)
 	}
-	resp, err := c.do(ctx, target, jsonAccept)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
 	var p struct {
 		Type     string `json:"type"`
 		Encoding string `json:"encoding"`
 		Content  string `json:"content"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&p); err != nil {
-		return nil, fmt.Errorf("decoding %s in %s: %w", path, repository, err)
+	if _, err := c.getJSON(ctx, target, &p, path+" in "+repository); err != nil {
+		return nil, err
 	}
 	if p.Type != "file" || p.Encoding != "base64" {
 		return nil, fmt.Errorf("%s in %s is a %s, not a file this can read", path, repository, p.Type)
@@ -243,16 +238,6 @@ func (c *Client) RepositoryConfiguration(ctx context.Context, repository string)
 	if err != nil {
 		return RepositoryConfiguration{}, err
 	}
-	resp, err := c.do(ctx, fmt.Sprintf("%s/repos/%s/%s/code-security-configuration",
-		c.baseURL, url.PathEscape(owner), url.PathEscape(name)), jsonAccept)
-	var status *ghapp.StatusError
-	if errors.As(err, &status) && status.Code == http.StatusNoContent {
-		return RepositoryConfiguration{}, nil
-	}
-	if err != nil {
-		return RepositoryConfiguration{}, err
-	}
-	defer resp.Body.Close()
 	var p struct {
 		Status        string `json:"status"`
 		Configuration *struct {
@@ -263,8 +248,14 @@ func (c *Client) RepositoryConfiguration(ctx context.Context, repository string)
 			DefaultSetup string `json:"code_scanning_default_setup"`
 		} `json:"configuration"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&p); err != nil {
-		return RepositoryConfiguration{}, fmt.Errorf("decoding the configuration of %s: %w", repository, err)
+	_, err = c.getJSON(ctx, fmt.Sprintf("%s/repos/%s/%s/code-security-configuration",
+		c.baseURL, url.PathEscape(owner), url.PathEscape(name)), &p, "the configuration of "+repository)
+	var status *ghapp.StatusError
+	if errors.As(err, &status) && status.Code == http.StatusNoContent {
+		return RepositoryConfiguration{}, nil
+	}
+	if err != nil {
+		return RepositoryConfiguration{}, err
 	}
 	out := RepositoryConfiguration{Status: p.Status}
 	if cfg := p.Configuration; cfg != nil {
@@ -296,35 +287,24 @@ func (c *Client) ActionsPermissions(ctx context.Context, repository string) (Act
 		return ActionsPermissions{}, err
 	}
 	base := fmt.Sprintf("%s/repos/%s/%s/actions/permissions", c.baseURL, url.PathEscape(owner), url.PathEscape(name))
-	resp, err := c.do(ctx, base, jsonAccept)
-	if err != nil {
-		return ActionsPermissions{}, err
-	}
 	var p struct {
 		Enabled        bool   `json:"enabled"`
 		AllowedActions string `json:"allowed_actions"`
 	}
-	err = json.NewDecoder(resp.Body).Decode(&p)
-	resp.Body.Close()
-	if err != nil {
-		return ActionsPermissions{}, fmt.Errorf("decoding the Actions policy of %s: %w", repository, err)
+	if _, err := c.getJSON(ctx, base, &p, "the Actions policy of "+repository); err != nil {
+		return ActionsPermissions{}, err
 	}
 	out := ActionsPermissions{Enabled: p.Enabled, AllowedActions: p.AllowedActions}
 	if !p.Enabled || p.AllowedActions != "selected" {
 		return out, nil
 	}
-	resp, err = c.do(ctx, base+"/selected-actions", jsonAccept)
-	if err != nil {
-		return ActionsPermissions{}, err
-	}
-	defer resp.Body.Close()
 	var s struct {
 		GitHubOwnedAllowed bool     `json:"github_owned_allowed"`
 		VerifiedAllowed    bool     `json:"verified_allowed"`
 		PatternsAllowed    []string `json:"patterns_allowed"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&s); err != nil {
-		return ActionsPermissions{}, fmt.Errorf("decoding the allowed actions of %s: %w", repository, err)
+	if _, err := c.getJSON(ctx, base+"/selected-actions", &s, "the allowed actions of "+repository); err != nil {
+		return ActionsPermissions{}, err
 	}
 	if s.PatternsAllowed == nil {
 		s.PatternsAllowed = []string{}

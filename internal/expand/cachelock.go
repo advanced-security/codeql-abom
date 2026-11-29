@@ -14,17 +14,10 @@ const cacheLockName = ".lock"
 // ErrCacheInUse reports that another process already owns the cache directory.
 var ErrCacheInUse = errors.New("checkout cache: already claimed by another process")
 
-// Claim takes this process's exclusive ownership of the cache directory.
-//
-// Hold serializes this process's own workers and nothing beyond them. A cache directory is
-// persistent and named on the command line, so a crawl and a hand-run expand-all can be pointed
-// at one: they would miss, promote and evict the same entries with nothing between them, and a
-// Trim in one can remove the tree the other is building a database from. There is no
-// cross-process protocol here, so sharing is refused rather than half-protected.
-//
-// The lock is advisory and held by the kernel, so a process that dies releases it. A lock file
-// created with O_EXCL would need a liveness rule of its own, and a crashed crawl would lock its
-// cache out until somebody deleted the file by hand.
+// Claim takes this process's exclusive ownership of the cache directory. Two processes pointed at
+// one directory would miss, promote and evict the same entries (a Trim can remove a tree the other
+// is building from) and there is no cross-process protocol, so sharing is refused. The lock is
+// advisory and kernel-held, so a crashed crawl does not lock its cache out as an O_EXCL file would.
 func (c *CheckoutCache) Claim() error {
 	if c == nil || c.Dir == "" {
 		return nil

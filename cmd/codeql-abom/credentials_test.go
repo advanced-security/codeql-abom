@@ -114,15 +114,7 @@ func TestWithAnAppEveryReaderReadsThroughItsInstallations(t *testing.T) {
 		t.Errorf("a reader with an App sent %q, want the token source's", seen())
 	}
 
-	for given, ok := range map[string]bool{"": true, secret: true, "another-secret": false} {
-		got, err := eventSecret(app, dir, []byte(given))
-		if ok && (err != nil || string(got) != secret) {
-			t.Errorf("with %q given, the receiver's secret = %q, %v; want the App's", given, got, err)
-		}
-		if !ok && err == nil {
-			t.Errorf("a secret other than the App's was accepted beside it: %q", got)
-		}
-	}
+	theReceiverSecretIsTheAppsOrRefused(t, app, dir, secret)
 
 	fetcher, prober := checkoutsOf(t, openStore(t), ghapptest.Installed{Lent: "lent-designated"})
 	if fetcher.Tokens == nil || prober.Tokens == nil {
@@ -141,6 +133,20 @@ func TestWithAnAppEveryReaderReadsThroughItsInstallations(t *testing.T) {
 	}
 	if _, err := readerApp(dir, "", ghapp.DefaultAPIURL); err == nil || !strings.Contains(err.Error(), "chmod 600") {
 		t.Errorf("a configured App whose key others can read = %v; want the command stopped", err)
+	}
+}
+
+// theReceiverSecretIsTheAppsOrRefused: none, or the App's own, gives the App's secret; any other is refused.
+func theReceiverSecretIsTheAppsOrRefused(t *testing.T, app *ghapp.App, dir, secret string) {
+	t.Helper()
+	for given, ok := range map[string]bool{"": true, secret: true, "another-secret": false} {
+		got, err := eventSecret(app, dir, []byte(given))
+		if ok && (err != nil || string(got) != secret) {
+			t.Errorf("with %q given, the receiver's secret = %q, %v; want the App's", given, got, err)
+		}
+		if !ok && err == nil {
+			t.Errorf("a secret other than the App's was accepted beside it: %q", got)
+		}
 	}
 }
 

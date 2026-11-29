@@ -329,42 +329,58 @@ func (s *Server) guardRequests(t routing, next http.Handler) http.Handler {
 			return
 		}
 		if s.Access != nil && (!known || rt.access != signIn) {
-			u, ok := s.Access.User(r)
-			if !ok {
-				if pattern == "/" && safe(r.Method) && s.entry(r.URL.Path) {
-					w.Header().Set("Cache-Control", "no-store")
-					http.Redirect(w, r, "/auth/login?return="+url.QueryEscape(r.URL.RequestURI()), http.StatusFound)
-					return
-				}
-				writeProblem(w, problemSignInRequired, "sign in to use ABOM", withLogin("/auth/login"))
+			var ok bool
+			if r, ok = s.signedIn(w, r, pattern); !ok {
 				return
 			}
-			// Who you are is answered without a role, so the interface can say why nothing else is.
-			if u.Role == "" && pattern != "GET /api/me" {
-				writeProblem(w, problemNoRole, u.Called()+" holds no ABOM app role; ask an administrator to assign one")
-				return
-			}
-			r = r.WithContext(withUser(r.Context(), u))
 		}
 		if known && controlled(r, rt) {
-			if r.Header.Get(controlHeader) == "" {
-				writeProblem(w, problemControlHeaderMissing, "missing "+controlHeader)
+			var ok bool
+			if r, ok = s.decidedControl(w, r, rt); !ok {
 				return
 			}
-			if rt.attributed && s.actor(r) == "" {
-				writeProblem(w, problemIdentityRequired, "this is recorded as yours, and this server has not "+
-					"verified who you are on GitHub; refresh your accounts in Settings")
-				return
-			}
-			decision, ok := s.recordControl(w, r, rt)
-			if !ok {
-				return
-			}
-			r = r.WithContext(authz.WithRequester(r.Context(),
-				authz.Requester{Principal: decision.Principal(), Route: decision.Digest()}))
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// signedIn answers who is asking, or refuses the request and answers false.
+func (s *Server) signedIn(w http.ResponseWriter, r *http.Request, pattern string) (*http.Request, bool) {
+	u, ok := s.Access.User(r)
+	if !ok {
+		if pattern == "/" && safe(r.Method) && s.entry(r.URL.Path) {
+			w.Header().Set("Cache-Control", "no-store")
+			http.Redirect(w, r, "/auth/login?return="+url.QueryEscape(r.URL.RequestURI()), http.StatusFound)
+			return r, false
+		}
+		writeProblem(w, problemSignInRequired, "sign in to use ABOM", withLogin("/auth/login"))
+		return r, false
+	}
+	// Who you are is answered without a role, so the interface can say why nothing else is.
+	if u.Role == "" && pattern != "GET /api/me" {
+		writeProblem(w, problemNoRole, u.Called()+" holds no ABOM app role; ask an administrator to assign one")
+		return r, false
+	}
+	return r.WithContext(withUser(r.Context(), u)), true
+}
+
+// decidedControl signs the decision a control is, or refuses the request and answers false.
+func (s *Server) decidedControl(w http.ResponseWriter, r *http.Request, rt route) (*http.Request, bool) {
+	if r.Header.Get(controlHeader) == "" {
+		writeProblem(w, problemControlHeaderMissing, "missing "+controlHeader)
+		return r, false
+	}
+	if rt.attributed && s.actor(r) == "" {
+		writeProblem(w, problemIdentityRequired, "this is recorded as yours, and this server has not "+
+			"verified who you are on GitHub; refresh your accounts in Settings")
+		return r, false
+	}
+	decision, ok := s.recordControl(w, r, rt)
+	if !ok {
+		return r, false
+	}
+	return r.WithContext(authz.WithRequester(r.Context(),
+		authz.Requester{Principal: decision.Principal(), Route: decision.Digest()})), true
 }
 
 // crossSite reports whether a browser says another site sent the request.

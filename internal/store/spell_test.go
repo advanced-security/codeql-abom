@@ -33,6 +33,34 @@ func family(t *testing.T, name string, labels ...string) (count, sum float64) {
 	return s.Value, s.Sum
 }
 
+// rose returns how far a family's count and sum have risen since it was called.
+func rose(t *testing.T, name string, labels ...string) func() (count, sum float64) {
+	t.Helper()
+	count0, sum0 := family(t, name, labels...)
+	return func() (float64, float64) {
+		count, sum := family(t, name, labels...)
+		return count - count0, sum - sum0
+	}
+}
+
+// claim claims one row from the queue, failing the test if that errs.
+func claim(t *testing.T, q Frontier) int {
+	t.Helper()
+	got, err := q.Claim(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return len(got)
+}
+
+// wantSpell fails unless the row's spell began at the given time, by the given route.
+func wantSpell(t *testing.T, s *Store, k Key, at time.Time, via string) {
+	t.Helper()
+	if since, got := spellOf(t, s, k); !since.Equal(at) || got != via {
+		t.Fatalf("the spell began at %v by %q, want %v by %q", since, got, at, via)
+	}
+}
+
 type clock struct{ now time.Time }
 
 // declareOcto declares the octo account owned, which is what puts a repository's protected branches
@@ -55,66 +83,54 @@ func TestASpellRunsFromWhatBeganItToTheSettleThatEndedIt(t *testing.T) {
 	c := &clock{now: time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)}
 	q := s.Frontier(FrontierOptions{Now: func() time.Time { return c.now }})
 	k := Key{NodeKey: "octo/lib", Ref: "v1"}
-	arrived, _ := family(t, "abom_changes_arrived_total", "via", ViaNew)
-	settled, lag := family(t, "abom_change_lag_seconds", "tier", TierDirect, "via", ViaNew, "outcome", OutcomeAnalyzed)
+	arrived := rose(t, "abom_changes_arrived_total", "via", ViaNew)
+	settled := rose(t, "abom_change_lag_seconds", "tier", TierDirect, "via", ViaNew, "outcome", OutcomeAnalyzed)
 
 	began := c.now
 	if _, err := q.Enqueue([]Item{{NodeKey: k.NodeKey, Ref: k.Ref, Owner: "octo", Repo: "lib", Depth: 1}}); err != nil {
 		t.Fatal(err)
 	}
-	if since, via := spellOf(t, s, k); !since.Equal(began) || via != ViaNew {
-		t.Fatalf("a new row's spell began at %v by %q, want %v by %q", since, via, began, ViaNew)
-	}
+	wantSpell(t, s, k, began, ViaNew)
 	c.tick(time.Minute)
-	if _, err := q.Claim(1); err != nil {
-		t.Fatal(err)
-	}
+	claim(t, q)
 	c.tick(time.Minute)
 	if err := q.Fail(k, "the clone timed out"); err != nil {
 		t.Fatal(err)
 	}
 	c.tick(10 * time.Minute)
-	if got, err := q.Claim(1); err != nil || len(got) != 1 {
-		t.Fatalf("claiming the retry: %v, %v", got, err)
+	if claim(t, q) != 1 {
+		t.Fatal("the retry was not claimed")
 	}
-	if since, _ := spellOf(t, s, k); !since.Equal(began) {
-		t.Fatalf("a retry moved the spell's start to %v, want %v", since, began)
-	}
+	wantSpell(t, s, k, began, ViaNew)
 	c.tick(time.Minute)
 	if err := q.Complete(k, Resolution{Ref: "v1", SHA: "abc"}); err != nil {
 		t.Fatal(err)
 	}
 
-	if got, _ := family(t, "abom_changes_arrived_total", "via", ViaNew); got-arrived != 1 {
-		t.Errorf("new spells begun rose by %v, want 1", got-arrived)
+	if n, _ := arrived(); n != 1 {
+		t.Errorf("new spells begun rose by %v, want 1", n)
 	}
-	n, sum := family(t, "abom_change_lag_seconds", "tier", TierDirect, "via", ViaNew, "outcome", OutcomeAnalyzed)
-	if n-settled != 1 || sum-lag != (13*time.Minute).Seconds() {
-		t.Errorf("settled %v spells taking %vs, want 1 taking the 780s from queueing to settling", n-settled, sum-lag)
+	if n, sum := settled(); n != 1 || sum != (13*time.Minute).Seconds() {
+		t.Errorf("settled %v spells taking %vs, want 1 taking the 780s from queueing to settling", n, sum)
 	}
 
 	c.tick(time.Hour)
-	moved := c.now
-	polled, _ := family(t, "abom_changes_arrived_total", "via", ViaPoll)
+	polled := rose(t, "abom_changes_arrived_total", "via", ViaPoll)
+	pollSettled := rose(t, "abom_change_lag_seconds", "tier", TierDirect, "via", ViaPoll, "outcome", OutcomeAnalyzed)
 	if err := q.MarkStale(k, "def", Cause{Via: ViaPoll}); err != nil {
 		t.Fatal(err)
 	}
-	if since, via := spellOf(t, s, k); !since.Equal(moved) || via != ViaPoll {
-		t.Fatalf("a polled move began a spell at %v by %q, want %v by %q", since, via, moved, ViaPoll)
-	}
-	if got, _ := family(t, "abom_changes_arrived_total", "via", ViaPoll); got-polled != 1 {
-		t.Errorf("polled spells begun rose by %v, want 1", got-polled)
+	wantSpell(t, s, k, c.now, ViaPoll)
+	if n, _ := polled(); n != 1 {
+		t.Errorf("polled spells begun rose by %v, want 1", n)
 	}
 	c.tick(5 * time.Minute)
-	if _, err := q.Claim(1); err != nil {
-		t.Fatal(err)
-	}
-	pollSettled, pollLag := family(t, "abom_change_lag_seconds", "tier", TierDirect, "via", ViaPoll, "outcome", OutcomeAnalyzed)
+	claim(t, q)
 	if err := q.Complete(k, Resolution{Ref: "v1", SHA: "def"}); err != nil {
 		t.Fatal(err)
 	}
-	if n, sum := family(t, "abom_change_lag_seconds", "tier", TierDirect, "via", ViaPoll, "outcome", OutcomeAnalyzed); n-pollSettled != 1 || sum-pollLag != 300 {
-		t.Errorf("the polled spell settled %v times taking %vs, want once taking 300s", n-pollSettled, sum-pollLag)
+	if n, sum := pollSettled(); n != 1 || sum != 300 {
+		t.Errorf("the polled spell settled %v times taking %vs, want once taking 300s", n, sum)
 	}
 }
 

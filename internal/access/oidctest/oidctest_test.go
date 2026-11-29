@@ -73,6 +73,16 @@ func TestABrowserChoosesWhoSignsInAndGetsThatPersonsToken(t *testing.T) {
 		t.Fatalf("the exchange answered %v, %v", token, err)
 	}
 	defer token.Body.Close()
+	claims := claimsOf(t, i, token)
+	if claims["sub"] != "otto" || claims["name"] != "Otto Operator" || claims["nonce"] != "n1" || claims["iss"] != srv.URL ||
+		!strings.Contains(claims["preferred_username"].(string), "otto@") {
+		t.Errorf("claims = %v; want Otto's, for this sign-in", claims)
+	}
+}
+
+// claimsOf decodes the ID token a token endpoint answered with and verifies it with the issuer's key.
+func claimsOf(t *testing.T, i *Issuer, token *http.Response) map[string]any {
+	t.Helper()
 	var answer struct {
 		IDToken string `json:"id_token"`
 	}
@@ -87,10 +97,7 @@ func TestABrowserChoosesWhoSignsInAndGetsThatPersonsToken(t *testing.T) {
 	if err := parsed.Claims(&i.Key.PublicKey, &claims); err != nil {
 		t.Fatalf("the ID token does not verify with the issuer's key: %v", err)
 	}
-	if claims["sub"] != "otto" || claims["name"] != "Otto Operator" || claims["nonce"] != "n1" || claims["iss"] != srv.URL ||
-		!strings.Contains(claims["preferred_username"].(string), "otto@") {
-		t.Errorf("claims = %v; want Otto's, for this sign-in", claims)
-	}
+	return claims
 }
 
 // A provider sends a code only to a redirect registered for its client, as every real one does: an

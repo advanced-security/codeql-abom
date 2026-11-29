@@ -1,21 +1,9 @@
 package store
 
-import "testing"
-
-// The default branch is a current fact and must be absent until somebody observes it. A gate that
-// reads "main" from a repository nobody enumerated is acting on a guess.
-func TestARepositoryNobodyEnumeratedHasNoDefaultBranch(t *testing.T) {
-	s := newTestStore(t)
-	seedOwnedRepo(t, s, "acme/service")
-
-	branch, known, err := s.DefaultBranch("acme/service")
-	if err != nil {
-		t.Fatalf("DefaultBranch: %v", err)
-	}
-	if known || branch != "" {
-		t.Errorf("DefaultBranch = %q (known=%v), want nothing on record", branch, known)
-	}
-}
+import (
+	"slices"
+	"testing"
+)
 
 // A listing batch says what each repository was before it, promotes one first seen as a dependency, and
 // leaves alone what this listing did not say: a branch it did not name, values it did not carry.
@@ -41,7 +29,7 @@ func TestABatchOfListedRepositoriesChangesOnlyWhatTheListingSaid(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if want := []string{"", OriginUpstream, OriginSeed}; len(before) != 3 || before[0] != want[0] || before[1] != want[1] || before[2] != want[2] {
+	if want := []string{"", OriginUpstream, OriginSeed}; !slices.Equal(before, want) {
 		t.Errorf("before = %q; want %q", before, want)
 	}
 	if origin, err := s.RepositoryOrigin("acme/dependency"); err != nil || origin != OriginSeed {
@@ -53,28 +41,28 @@ func TestABatchOfListedRepositoriesChangesOnlyWhatTheListingSaid(t *testing.T) {
 	if branch, _, err := s.DefaultBranch("acme/new"); err != nil || branch != "main" {
 		t.Errorf("acme/new builds from %q (%v); want main", branch, err)
 	}
-	if values, err := s.PropertyValues("acme/service"); err != nil || len(values) != 1 || values[0].Value != "red" {
-		t.Errorf("acme/service carries %+v (%v); want red kept, the listing did not carry its values", values, err)
-	}
-	if values, err := s.PropertyValues("acme/new"); err != nil || len(values) != 1 || values[0].Value != "blue" {
-		t.Errorf("acme/new carries %+v (%v); want blue", values, err)
+	// red is kept because the listing did not carry the repository's values; blue is new.
+	for repo, team := range map[string]string{"acme/service": "red", "acme/new": "blue"} {
+		if values, err := s.PropertyValues(repo); err != nil || len(values) != 1 || values[0].Value != team {
+			t.Errorf("%s carries %+v (%v); want %s", repo, values, err, team)
+		}
 	}
 }
 
-func TestTheDefaultBranchIsReadBackAsRecorded(t *testing.T) {
+// The default branch is read back as recorded, and a repository nobody enumerated has none: a gate
+// that reads "main" from it is acting on a guess.
+func TestARepositoryNobodyEnumeratedHasNoDefaultBranch(t *testing.T) {
 	s := newTestStore(t)
 	seedOwnedRepo(t, s, "acme/service")
 
+	if branch, known, err := s.DefaultBranch("acme/service"); err != nil || known || branch != "" {
+		t.Errorf("DefaultBranch = %q (known=%v, %v), want nothing on record", branch, known, err)
+	}
 	if err := s.SetDefaultBranch("acme/service", "trunk"); err != nil {
 		t.Fatalf("SetDefaultBranch: %v", err)
 	}
-
-	branch, known, err := s.DefaultBranch("acme/service")
-	if err != nil {
-		t.Fatalf("DefaultBranch: %v", err)
-	}
-	if !known || branch != "trunk" {
-		t.Errorf("DefaultBranch = %q (known=%v), want trunk", branch, known)
+	if branch, known, err := s.DefaultBranch("acme/service"); err != nil || !known || branch != "trunk" {
+		t.Errorf("DefaultBranch = %q (known=%v, %v), want trunk", branch, known, err)
 	}
 }
 
@@ -85,32 +73,14 @@ func TestARepositoryNobodyAskedAboutIsNotReportedAsUnprotected(t *testing.T) {
 	s := newTestStore(t)
 	seedOwnedRepo(t, s, "acme/service")
 
-	branches, asked, err := s.ProtectedBranches("acme/service")
-	if err != nil {
-		t.Fatalf("ProtectedBranches: %v", err)
+	if branches, asked, err := s.ProtectedBranches("acme/service"); err != nil || asked {
+		t.Errorf("reported as asked (%v) with %v, want the question recorded as unasked", err, branches)
 	}
-	if asked {
-		t.Errorf("reported as asked with %v, want the question recorded as unasked", branches)
-	}
-}
-
-func TestARepositoryThatProtectsNothingIsDistinguishableFromOneNobodyAsked(t *testing.T) {
-	s := newTestStore(t)
-	seedOwnedRepo(t, s, "acme/service")
-
 	if _, err := s.SetProtectedBranches("acme/service", nil); err != nil {
 		t.Fatalf("SetProtectedBranches: %v", err)
 	}
-
-	branches, asked, err := s.ProtectedBranches("acme/service")
-	if err != nil {
-		t.Fatalf("ProtectedBranches: %v", err)
-	}
-	if !asked {
-		t.Error("a repository that was asked about reports as unasked")
-	}
-	if len(branches) != 0 {
-		t.Errorf("branches = %v, want none", branches)
+	if branches, asked, err := s.ProtectedBranches("acme/service"); err != nil || !asked || len(branches) != 0 {
+		t.Errorf("a repository asked about and found unprotected reads asked=%v with %v (%v)", asked, branches, err)
 	}
 }
 

@@ -35,6 +35,11 @@ func installationEvidence(t *testing.T, s *Store, owners ...string) map[string]*
 	return got
 }
 
+// unknownBecause reports whether e says the account's installation is unknown, for reason.
+func unknownBecause(e *InstallationEvidence, reason string) bool {
+	return e != nil && e.State == InstallationUnknown && e.Reason == reason
+}
+
 // An installation never alters a declaration, or ownership would follow wherever somebody installed the App.
 func TestInstallationsAreEvidenceBesideTheDeclarationNeverReplacingIt(t *testing.T) {
 	s := newTestStore(t)
@@ -80,8 +85,7 @@ func TestInstallationsAreEvidenceBesideTheDeclarationNeverReplacingIt(t *testing
 		!slices.Equal(selected.Repositories, []string{"codeql-abom-test1", "codeql-abom-test2"}) {
 		t.Errorf("advanced-security = %+v, want installed on exactly the two test repositories", selected)
 	}
-	if other := got["octo-org"]; other == nil || other.State != InstallationUnknown ||
-		other.Reason != InstallationNotInstalled {
+	if other := got["octo-org"]; !unknownBecause(other, InstallationNotInstalled) {
 		t.Errorf("octo-org = %+v, want unknown because it is not installed", other)
 	}
 }
@@ -102,12 +106,12 @@ func TestARevokedOrUnreadInstallationLeavesTheAccountUnknown(t *testing.T) {
 			RepositorySelection: "selected", RepositoriesUnread: "GitHub answered 401"},
 	}})
 	got := installationEvidence(t, s, "has-ghas", "advanced-security")
-	if e := got["has-ghas"]; e == nil || e.State != InstallationUnknown || e.Reason != InstallationNoLongerInstalled ||
+	if e := got["has-ghas"]; !unknownBecause(e, InstallationNoLongerInstalled) ||
 		e.SeenAt == nil || *e.SeenAt != t0.Format(time.RFC3339Nano) {
 		t.Errorf("revoked has-ghas = %+v, want unknown, no longer installed, last seen at the first read", e)
 	}
-	if e := got["advanced-security"]; e == nil || e.State != InstallationUnknown ||
-		e.Reason != InstallationRepositoriesUnread || !slices.Equal(e.Repositories, []string{"codeql-abom-test1"}) {
+	if e := got["advanced-security"]; !unknownBecause(e, InstallationRepositoriesUnread) ||
+		!slices.Equal(e.Repositories, []string{"codeql-abom-test1"}) {
 		t.Errorf("unread advanced-security = %+v, want unknown and the last list kept", e)
 	}
 
@@ -115,15 +119,14 @@ func TestARevokedOrUnreadInstallationLeavesTheAccountUnknown(t *testing.T) {
 		{Owner: "advanced-security", Kind: "organization", InstallationID: 12,
 			RepositorySelection: "selected", Suspended: true},
 	}})
-	if e := installationEvidence(t, s, "advanced-security")["advanced-security"]; e == nil ||
-		e.State != InstallationUnknown || e.Reason != InstallationSuspended {
+	if e := installationEvidence(t, s, "advanced-security")["advanced-security"]; !unknownBecause(e, InstallationSuspended) {
 		t.Errorf("suspended = %+v, want unknown because it is suspended", e)
 	}
 
 	recordSync(t, s, InstallationSync{AppID: 7, At: t0.Add(3 * time.Hour), Unread: "GitHub answered 401: A JSON web token could not be decoded"})
 	got = installationEvidence(t, s, "has-ghas", "advanced-security", "never-installed")
 	for owner, e := range got {
-		if e == nil || e.State != InstallationUnknown || e.Reason != InstallationListUnread || e.Detail == "" {
+		if !unknownBecause(e, InstallationListUnread) || e.Detail == "" {
 			t.Errorf("%s after a failed read = %+v, want unknown because the listing could not be read", owner, e)
 		}
 	}

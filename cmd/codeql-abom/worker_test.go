@@ -34,13 +34,6 @@ func TestAWorkerJobsCommandLineIsTheWorkersOwn(t *testing.T) {
 	if len(pod.InitContainers) == 0 || len(pod.Containers) == 0 {
 		t.Fatalf("the Job runs %d sidecars and %d containers", len(pod.InitContainers), len(pod.Containers))
 	}
-	mounted := func(c corev1.Container) map[string]string {
-		out := map[string]string{}
-		for _, m := range c.VolumeMounts {
-			out[m.Name] = m.MountPath
-		}
-		return out
-	}
 	worker, attestor := pod.Containers[0], pod.InitContainers[0]
 	if len(worker.Args) == 0 || worker.Args[0] != "worker" || len(attestor.Args) == 0 || attestor.Args[0] != "attestor" {
 		t.Fatalf("the Job runs %v beside %v; want the worker and its attestor", worker.Args, attestor.Args)
@@ -49,17 +42,26 @@ func TestAWorkerJobsCommandLineIsTheWorkersOwn(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the worker cannot read the Job's arguments %v: %v", worker.Args[1:], err)
 	}
-	if wm := mounted(worker); c.attestor != wm["attest"]+"/attestor.sock" || c.workDir != wm["scratch"] || c.threads != 2 || c.ram != 3072 {
+	if wm := mountsOf(worker); c.attestor != wm["attest"]+"/attestor.sock" || c.workDir != wm["scratch"] || c.threads != 2 || c.ram != 3072 {
 		t.Errorf("the worker reads %+v from a container that mounts %v", c, wm)
 	}
 	a, err := parseAttestorArgs(attestor.Args[1:], io.Discard)
 	if err != nil {
 		t.Fatalf("the attestor cannot read the Job's arguments %v: %v", attestor.Args[1:], err)
 	}
-	if am := mounted(attestor); a.grant != am["grant"]+"/grant.json" || a.trust != am["trust"] || a.svid != am["spiffe"] ||
+	if am := mountsOf(attestor); a.grant != am["grant"]+"/grant.json" || a.trust != am["trust"] || a.svid != am["spiffe"] ||
 		a.socket != c.attestor {
 		t.Errorf("the attestor reads %+v from a container that mounts %v", a, am)
 	}
+}
+
+// mountsOf maps each of the container's volumes to where it is mounted.
+func mountsOf(c corev1.Container) map[string]string {
+	out := map[string]string{}
+	for _, m := range c.VolumeMounts {
+		out[m.Name] = m.MountPath
+	}
+	return out
 }
 
 // What an attempt is lent reaches its pod in the environment, which every process it starts would

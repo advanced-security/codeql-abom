@@ -161,6 +161,14 @@ func (f *fixture) pass() Pass {
 	return pass
 }
 
+// wantAsked fails unless exactly these references were asked about, across every query.
+func (f *fixture) wantAsked(want ...string) {
+	f.t.Helper()
+	if got := slices.Concat(f.resolver.queries...); !slices.Equal(got, want) {
+		f.t.Errorf("asked %v, want %v", got, want)
+	}
+}
+
 // A commit cannot move, so a poll of one is budget spent learning nothing.
 func TestCommitPinsAreNeverPolled(t *testing.T) {
 	f := newFixture(t)
@@ -169,9 +177,7 @@ func TestCommitPinsAreNeverPolled(t *testing.T) {
 
 	f.pass()
 
-	if got := slices.Concat(f.resolver.queries...); !slices.Equal(got, []string{"vendor/tagged@v1"}) {
-		t.Errorf("only the tag is asked about; asked %v", got)
-	}
+	f.wantAsked("vendor/tagged@v1")
 }
 
 // The budget goes first to what the most starting points run, then to what moves most often.
@@ -251,7 +257,7 @@ func TestAMovedReferenceIsRequeuedAndAnUnmovedOneOnlyRecordsTheProbe(t *testing.
 }
 
 // An answer nobody could read is not an answer that nothing moved: it writes nothing, and one
-// failure does not make a repository unavailable.
+// failure does not make a repository unavailable. Asking again within the floor buys nothing but cost.
 func TestAnUnreadAnswerLeavesTheReferenceUnknownWithNothingWritten(t *testing.T) {
 	f := newFixture(t)
 	f.analyzed("vendor/deleted", "v1", shaA)
@@ -264,6 +270,10 @@ func TestAnUnreadAnswerLeavesTheReferenceUnknownWithNothingWritten(t *testing.T)
 	}
 
 	pass := f.pass()
+	f.pass()
+	if len(f.resolver.queries) != 1 {
+		t.Errorf("asked %d times within the floor; want once", len(f.resolver.queries))
+	}
 	f.resolver.err = errors.New("502 Bad Gateway")
 	f.poller.unreadUntil = nil
 	refused, err := f.poller.Pass(context.Background(), 0)
@@ -284,19 +294,6 @@ func TestAnUnreadAnswerLeavesTheReferenceUnknownWithNothingWritten(t *testing.T)
 				t.Errorf("%s: an unread answer changed %s from %v to %v", key, col, was, after[col])
 			}
 		}
-	}
-}
-
-// Asking again within the floor about a reference nobody could read buys nothing but cost.
-func TestAnUnreadReferenceIsNotAskedAgainWithinTheFloor(t *testing.T) {
-	f := newFixture(t)
-	f.analyzed("vendor/deleted", "v1", shaA)
-
-	f.pass()
-	f.pass()
-
-	if len(f.resolver.queries) != 1 {
-		t.Errorf("asked %d times within the floor; want once", len(f.resolver.queries))
 	}
 }
 
@@ -329,18 +326,16 @@ func TestThePollerSpendsWhatGitHubChargedFromItsPool(t *testing.T) {
 
 	pass := f.pass()
 
-	spent := map[string]work.Spend{}
+	var requests, charged int
 	for _, s := range pools.Drain() {
-		got := spent[s.Pool+"/"+s.Unit]
-		got.Requests += s.Requests
-		got.Charged += s.Charged
-		spent[s.Pool+"/"+s.Unit] = got
+		if s.Pool != work.PoolPolling || s.Unit != work.UnitGraphQL {
+			t.Errorf("polling spends from its own pool only; got %+v", s)
+		}
+		requests += s.Requests
+		charged += s.Charged
 	}
-	if got := spent[work.PoolPolling+"/"+work.UnitGraphQL]; got.Requests != 2 || got.Charged != 2 {
-		t.Errorf("two queries charged a point each to the polling pool; got %+v", got)
-	}
-	if len(spent) != 1 {
-		t.Errorf("polling spends from its own pool only; got %+v", spent)
+	if requests != 2 || charged != 2 {
+		t.Errorf("two queries charged a point each to the polling pool; got %d requests, %d charged", requests, charged)
 	}
 	if pass.Queries != 2 || pass.Charged != 2 {
 		t.Errorf("the pass records what each query cost; got %+v", pass)
@@ -380,7 +375,5 @@ func TestOnlyReferencesInsideTheOwnedClosureArePolled(t *testing.T) {
 
 	f.pass()
 
-	if got := slices.Concat(f.resolver.queries...); !slices.Equal(got, []string{"vendor/kept@v1"}) {
-		t.Errorf("asked %v, want only vendor/kept@v1", got)
-	}
+	f.wantAsked("vendor/kept@v1")
 }

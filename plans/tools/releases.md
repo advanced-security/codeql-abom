@@ -17,10 +17,8 @@ query packs. [PackRoot](../../internal/runner/suites.go) is `ql`, relative to th
 starts outside a checkout has not thereby demonstrated that it can analyze anything.
 
 Verified GitHub Release installations are the releasable milestone; source installation remains
-supported beside them. Running on Kubernetes is [its own plan](kubernetes.md). This is one workstream
-with sequencing, not a separate ranked entry for each phase. Its
-[parallel priority](../next.md#parallel-priority) is to proceed alongside shared-runtime work,
-without demoting that work or waiting for the ranked list to finish.
+supported beside them. Running on Kubernetes is [its own plan](kubernetes.md). This workstream
+proceeds in [parallel](../next.md#parallel-priority) with shared-runtime work.
 
 ## Decisions and scope
 
@@ -35,18 +33,6 @@ Windows, multi-cluster federation, a Kubernetes operator,
 generic arbitrary-command execution, bundled cluster/storage provisioning, package-manager
 distributions and automatic updates are outside this workstream. So are new GitHub publication
 modes and new UI pages.
-
-### Parallel delivery
-
-Organize most documentation and deployment packaging under `docs/`, `plans/` and the new `infra/`
-directory so it can proceed independently of other implementation efforts. The README entry point,
-Make targets and release workflows are necessary integration points, not a reason to block the
-isolated work. Prefer separate, narrowly scoped changes for those shared files.
-
-| Work | Parallel delivery boundary |
-| --- | --- |
-| Onboarding and documentation | Source instructions, configuration reference and release recipes can be authored alongside implementation. Publish support claims only when the corresponding route works. |
-| Release packaging | Fix the asset/version contract, then develop archive assembly and native build matrices independently of unrelated product features. Runtime asset lookup is a coordinated CLI/runner change. |
 
 ### Separate pre-release prerequisites
 
@@ -254,11 +240,10 @@ organization-wide crawl merely to validate the instructions.
    Test unrelated working directories, symlinks, spaces and read-only installations, and resolve
    workspace pack dependencies without rewriting installed files. Then make the smoke test start
    the server from elsewhere.
-2. **Publish the first regular release, `v2.27.1`.** Every stage has run for the release
-   candidates except the one a regular release takes: publishing with `--prerelease=false
-   --latest` in [release-publish.yml](../../.github/workflows/release-publish.yml). Correct this
-   plan with anything that run refutes. Independent of item 1: the release notes already say to
-   start the server from the archive root.
+2. **Publish the first regular release, `v2.27.1`.** The one stage not yet run is the one a regular
+   release takes: publishing with `--prerelease=false --latest` in
+   [release-publish.yml](../../.github/workflows/release-publish.yml). Independent of item 1: the
+   release notes already say to start the server from the archive root.
 3. **Qualify the platform floors.** Linux archives are built on Ubuntu 22.04 images and record
    their newest glibc symbol; macOS archives target 12.0, Go's own floor. Run each archive on its
    recorded floor with the pinned CodeQL, including the Xcode requirements on Apple silicon, before
@@ -308,23 +293,10 @@ Kubernetes work.
   extended evidence no derived number reads, and that settles staged-source semantics. Carry their
   mode and source identities through tasks; do not implement or reinterpret staging here.
 
-## Implementation surfaces
+## Where the work lands
 
 Keep edits at the owning boundaries and reuse neighboring tests. New packages are justified by
 the real local/remote execution and artifact contracts, not by a generic plugin framework.
-
-| Surface | Intended work |
-| --- | --- |
-| [README](../../README.md), [docs index](../../docs/index.md), [architecture](../../docs/architecture.md) | Short onboarding, supplemental links and implemented runtime facts; no future support claims. |
-| [Makefile](../../Makefile), [CLI entry point](../../cmd/codeql-abom/main.go) | Complete packaging, version/diagnostic/worker entry points and explicit source asset roots. |
-| [Serve lifecycle](../../cmd/codeql-abom/serve.go), [discovery wiring](../../cmd/codeql-abom/discovery.go), [authoring wiring](../../cmd/codeql-abom/authoring.go) | Backend configuration, restart behavior, capabilities and worker orchestration. |
-| [Runner suite discovery](../../internal/runner/suites.go), [pack search](../../internal/runner/packsearch.go) | One installed/source/custom-pack resolution contract. |
-| [Preparation and ingestion](../../internal/expand/expand.go), [requested runs](../../internal/expand/executor.go), [work pool](../../internal/work/pool.go) | Typed local/remote execution while preserving evidence and serialized persistence. |
-| [Frontier](../../internal/store/frontierqueue.go), [store schema](../../internal/store/schema.go) | Attempt/receipt persistence, reconciliation and fenced acceptance; new SQL through store APIs. |
-| [HTTP server](../../internal/serve/serve.go), [route table](../../internal/serve/routes.go), [AST](../../internal/serve/queryast.go) | Separate internal worker protocol, health/status and existing browser/API integration. |
-| [Authoring sessions](../../internal/harness/session.go), [Copilot adapter](../../internal/harness/copilot.go), [confinement](../../internal/harness/confine.go) | Remote optional execution without losing workspace or credential boundaries. |
-| [UI project](../../ui/Abom.WebAssembly.csproj), [browser tests](../../ui/tests/e2e/) | Static image publication and existing-view state/interaction coverage. |
-
 Release/deployment workflows belong under `.github/workflows/`; infrastructure files remain under
 `infra/`. New Actions dependencies must follow the repository's native workflow-lock tooling and
 regenerate its lock; never hand-author generated lock entries. Source/binary runtime must not need
@@ -363,8 +335,8 @@ runner/protocol changes and `make selfcheck` for real CLI validation. Do not rep
 gate with an asserted hand-assembled equivalent.
 
 Take real-corpus baselines with SQLite's online backup on a normal connection, never `cp` or a
-live source opened through `immutable=1`. Tests and comparisons use copies, not the working store.
-Generate BQRS/SARIF fixtures through the real CLI; do not hand-write output shapes.
+live source opened through `immutable=1`. Tests use copies, not the working store.
+Generate BQRS/SARIF fixtures through the real CLI.
 
 | Gate | Required evidence |
 | --- | --- |

@@ -66,10 +66,10 @@ func (h *harness) databasesBuilt() int {
 	return len(h.built)
 }
 
-func countRows(t *testing.T, s *store.Store, query string) int {
+func countRows(t *testing.T, s *store.Store, query string, args ...any) int {
 	t.Helper()
 	var n int
-	if err := s.DB().QueryRow(query).Scan(&n); err != nil {
+	if err := s.DB().QueryRow(query, args...).Scan(&n); err != nil {
 		t.Fatalf("%s: %v", query, err)
 	}
 	return n

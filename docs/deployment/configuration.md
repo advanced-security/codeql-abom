@@ -15,13 +15,8 @@ flowchart LR
 
 ## Authentication
 
-Use an authenticated GitHub CLI session for interactive setup:
-
-```bash
-gh auth login --hostname github.com --git-protocol https --scopes read:org
-gh auth setup-git --hostname github.com
-gh auth status --hostname github.com
-```
+Use an authenticated GitHub CLI session for interactive setup; [source
+setup](source.md#configure-authentication) has the commands.
 
 The normal GitHub CLI login requests repository access. Private repositories and organizations
 with SSO also require the corresponding access and authorization. The `read:org` scope lets ABOM
@@ -269,9 +264,9 @@ choice explicit. Do not add `--expand` to installation commands merely to prove 
 | Resource limits | `--expand-concurrency`, `--expand-threads`, `--expand-ram` and `--rate-limit-per-hour`. Set budgets appropriate to the host; no universal organization-size default is promised. |
 | Custom queries | `--custom-ql-dir` names a writable operator pack and scaffolds it if empty. Preserve it as authored state, not as a disposable cache. |
 | AI authoring | Custom-query workspace plus `--copilot-cli` or `COPILOT_CLI_PATH`, an absolute path, supported Copilot CLI credentials and the configured ql-mcp/Node command. It is off without an executable explicitly named. Use authoring time and credit limits. Settings → *What agent sessions run on* lists the server's own check of each dependency (`GET /api/authoring/readiness`, `?fresh=1` to probe again) and can name the CodeQL and Copilot CLIs (`PUT /api/authoring/tools/{codeql\|copilot}`). Settings takes only an absolute path to a file named `codeql` or `copilot` that no other account can change, since the server runs it as itself; name any other program with the flag or variable. A saved path is run before it is kept, and is used ahead of `--codeql`, `--copilot-cli` and `COPILOT_CLI_PATH`; an empty one returns to them. A Copilot CLI applies from the next session, a CodeQL CLI from the next start. |
-| AI authoring in a cluster | With `--executor=kubernetes` each session is a Job: `--authoring-worker-{service-account,cpu,cpu-limit,memory,timeout}` size it, `--authoring-agent-image` names the image built with `--target authoring`, `--authoring-worker-egress-proxy` the proxy its pod reaches Copilot through, and `--ql-mcp` the ql-mcp that image runs. `--authoring-concurrency` sessions work at once and the rest wait their turn; `--authoring-credits` is 500 per session unless given. A session needs a GitHub App, which mints a Copilot token for it and revokes it when it is done. |
+| AI authoring in a cluster | With `--executor=kubernetes` each session is a Job: `--authoring-worker-{service-account,cpu,cpu-limit,memory,timeout}` size it, `--authoring-agent-image` names its image, `--authoring-worker-egress-proxy` the proxy its pod reaches Copilot through, and `--ql-mcp` the ql-mcp that image runs. `--authoring-concurrency` sessions work at once; `--authoring-credits` is 500 per session unless given. A session needs a GitHub App, which mints a Copilot token for it and revokes it when it is done. See [Deploy on Kubernetes](kubernetes.md#what-runs). |
 | Jobs' egress in a cluster | Each pool's Jobs reach out through their own listener of the egress proxy: `--worker-egress-proxy`, `--test-worker-egress-proxy`, `--run-worker-egress-proxy` and `--authoring-worker-egress-proxy`, each a URL; a pool given none reaches out directly, as its NetworkPolicy allows. `--worker-no-proxy` names the hosts every Job reaches directly instead, such as an object store in the cluster. The chart sets them all from `egressProxy`. |
-| Jobs' object store in a cluster | Each pool's attestors use their own credentials: `--worker-s3-secret`, `--test-worker-s3-secret`, `--run-worker-s3-secret` and `--authoring-worker-s3-secret` name a Secret (the chart's `objectStore.workerSecrets`). Leave them empty on EKS, where each pool's ServiceAccount role reaches only its own prefix; the coordinator's `objectStore.secretName` reaches no Job. |
+| Jobs' object store in a cluster | Each pool's attestors use their own credentials: `--worker-s3-secret`, `--test-worker-s3-secret`, `--run-worker-s3-secret` and `--authoring-worker-s3-secret` name a Secret (the chart's `objectStore.workerSecrets`). Leave them empty on EKS, where each pool's ServiceAccount role reaches only its own prefix. |
 | Query export | A second GitHub App, created with `codeql-abom app create --publisher` and installed on the one repository exports go to; `serve` finds it in `github-app-publisher` beside `--db`, or in `--publisher-app-dir` (the chart's `publisherApp.secretName`). `app status --publisher` names that repository or why it is refused. Off without one. See [`infra/qlaas-repo-template/`](../../infra/qlaas-repo-template/README.md) for the repository's workflows. |
 | Explicit workflow-lock verification | The `gh actions-lock` extension; use the supported tool version and contracts described by the [lock-tooling plan](../../plans/tools/actions-lock.md). It is distinct from ABOM reading lockfiles during analysis. |
 | Diagnostics | `--diagnostics` serves `/debug/pprof/`, which reads the heap; keep it on this machine. It cannot be combined with `--auth`. |

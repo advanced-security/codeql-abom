@@ -8,6 +8,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -25,8 +26,8 @@ type github struct {
 	refs          []map[string]any
 	moved         []map[string]any
 	pulls         []map[string]any
-	// branches and open hold what the repository already has: branch names, and the open pull
-	// requests' head branches with their addresses.
+	// branches is the repository's branch names, and open its open pull requests' head branches
+	// with their addresses.
 	branches map[string]bool
 	open     map[string]string
 }
@@ -133,6 +134,18 @@ func publisher(t *testing.T, g *github) (*Publisher, *ghapptest.App) {
 	return &Publisher{App: app.App()}, app
 }
 
+// publishing serves g with the publisher installed on the one repository, and reads its target.
+func publishing(t *testing.T, g *github) (*Publisher, Target, *ghapptest.App) {
+	t.Helper()
+	g.installations = []ghapptest.Installation{installation(exact, "selected", "queries")}
+	p, app := publisher(t, g)
+	target, err := p.Target(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p, target, app
+}
+
 // The publisher writes to exactly one repository with exactly the permissions it needs: anything
 // broader is refused before anything is written, naming what to change.
 func TestThePublisherIsRefusedUnlessItHoldsExactlyOneRepositoryAndItsPermissions(t *testing.T) {
@@ -182,13 +195,9 @@ func TestAnUnreadableListingIsNotAMisinstall(t *testing.T) {
 // An export is one commit on a branch of its own, holding every file, and a pull request you
 // merges; the token it writes with carries the publisher's permissions and no more.
 func TestAnExportIsOneCommitOnItsOwnBranchAndAPullRequest(t *testing.T) {
-	g := &github{installations: []ghapptest.Installation{installation(exact, "selected", "queries")}}
-	p, app := publisher(t, g)
-	target, err := p.Target(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if target.Owner != "acme" || target.Repo != "queries" {
+	g := &github{}
+	p, target, app := publishing(t, g)
+	if target != (Target{Owner: "acme", Repo: "queries"}) {
 		t.Fatalf("target = %+v", target)
 	}
 
@@ -202,12 +211,11 @@ func TestAnExportIsOneCommitOnItsOwnBranchAndAPullRequest(t *testing.T) {
 	if len(g.trees) != 1 || g.trees[0]["base_tree"] != "head-tree" || len(g.trees[0]["tree"].([]any)) != 2 {
 		t.Errorf("trees = %+v; want one tree of both files on the default branch's", g.trees)
 	}
-	if len(g.refs) != 1 || g.refs[0]["ref"] != "refs/heads/abom/export/unpinned-v3" || g.refs[0]["sha"] != "new-commit" {
-		t.Errorf("refs = %+v", g.refs)
+	if want := []map[string]any{{"ref": "refs/heads/abom/export/unpinned-v3", "sha": "new-commit"}}; !reflect.DeepEqual(g.refs, want) {
+		t.Errorf("refs = %+v, want %+v", g.refs, want)
 	}
-	if len(g.pulls) != 1 || g.pulls[0]["head"] != "abom/export/unpinned-v3" || g.pulls[0]["base"] != "main" ||
-		!strings.Contains(g.pulls[0]["body"].(string), "sha256:abc") {
-		t.Errorf("pulls = %+v", g.pulls)
+	if want := []map[string]any{{"title": unpinned.Title, "head": unpinned.Branch, "base": "main", "body": unpinned.Body}}; !reflect.DeepEqual(g.pulls, want) {
+		t.Errorf("pulls = %+v, want %+v", g.pulls, want)
 	}
 	mints := app.Mints()
 	if token := mints[len(mints)-1]; !maps.Equal(token.Permissions, exact) || !slices.Equal(token.Repositories, []string{"queries"}) {
@@ -225,38 +233,34 @@ var unpinned = Export{Title: "Add abom/unpinned v3", Body: "decision sha256:abc"
 // The branch is named after the bundle, so exporting the same bundle again is the same proposal: the
 // pull request already open for it is the answer, and nothing is written twice.
 func TestExportingTheSameBundleAgainAnswersItsOpenPullRequest(t *testing.T) {
-	g := &github{installations: []ghapptest.Installation{installation(exact, "selected", "queries")}}
-	p, _ := publisher(t, g)
-	target, err := p.Target(context.Background())
+	g := &github{}
+	p, target, _ := publishing(t, g)
+	written := func() [4]int { return [4]int{len(g.trees), len(g.refs), len(g.pulls), len(g.moved)} }
+	ctx := context.Background()
+
+	first, _, err := p.Open(ctx, target, unpinned)
 	if err != nil {
 		t.Fatal(err)
 	}
-	first, _, err := p.Open(context.Background(), target, unpinned)
-	if err != nil {
-		t.Fatal(err)
-	}
-	again, reused, err := p.Open(context.Background(), target, unpinned)
+	again, reused, err := p.Open(ctx, target, unpinned)
 	if err != nil || again != first || !reused {
 		t.Errorf("exporting again = %q, reused %v, %v; want the open pull request %q", again, reused, err, first)
 	}
-	if len(g.trees) != 1 || len(g.refs) != 1 || len(g.pulls) != 1 {
-		t.Errorf("exporting again wrote %d trees, %d refs and %d pull requests; want one of each in all",
-			len(g.trees), len(g.refs), len(g.pulls))
+	if got := written(); got != [4]int{1, 1, 1, 0} {
+		t.Errorf("exporting again wrote %v trees, refs, pulls and moves; want one of each in all and no move", got)
 	}
 
 	// Exported again after its pull request closed, under a decision of its own: the branch holds the
 	// bundle already, and its record is brought up to this decision on top of it.
 	delete(g.open, unpinned.Branch)
-	again2 := unpinned
-	again2.Files = append([]File{}, unpinned.Files...)
-	again2.Files[len(again2.Files)-1] = File{Path: again2.Files[len(again2.Files)-1].Path, Content: []byte("{\"decision\":\"second\"}\n")}
-	reopened, reused, err := p.Open(context.Background(), target, again2)
+	second := unpinned
+	second.Files = []File{unpinned.Files[0], {Path: unpinned.Files[1].Path, Content: []byte("{\"decision\":\"second\"}\n")}}
+	reopened, reused, err := p.Open(ctx, target, second)
 	if err != nil || reopened == first || reused {
 		t.Errorf("exporting after its pull request closed = %q, reused %v, %v; want a new pull request", reopened, reused, err)
 	}
-	if len(g.refs) != 1 || len(g.pulls) != 2 || len(g.trees) != 2 || len(g.moved) != 1 {
-		t.Fatalf("reopening wrote %d trees, created %d refs and moved %d; want the branch moved to a commit holding this decision",
-			len(g.trees), len(g.refs), len(g.moved))
+	if got := written(); got != [4]int{2, 1, 2, 1} {
+		t.Fatalf("reopening left %v trees, refs, pulls and moves; want the branch moved to a commit holding this decision", got)
 	}
 	if g.trees[1]["base_tree"] != "export-tree" || !strings.Contains(fmt.Sprint(g.trees[1]["tree"]), "second") {
 		t.Errorf("the re-export's tree is %+v; want this decision's record on the branch's own tree", g.trees[1])
@@ -269,13 +273,8 @@ func TestExportingTheSameBundleAgainAnswersItsOpenPullRequest(t *testing.T) {
 // A branch is named after the query, so each segment of a ref is escaped: unescaped, a "#" ends the
 // path, and the export would read and move another export's branch.
 func TestAnExportWritesOnlyItsOwnBranchWhateverItIsNamed(t *testing.T) {
-	g := &github{installations: []ghapptest.Installation{installation(exact, "selected", "queries")},
-		branches: map[string]bool{"abom/export/other": true}}
-	p, _ := publisher(t, g)
-	target, err := p.Target(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
+	g := &github{branches: map[string]bool{"abom/export/other": true}}
+	p, target, _ := publishing(t, g)
 	odd := unpinned
 	odd.Branch = "abom/export/other#a?b%2F"
 	if _, _, err := p.Open(context.Background(), target, odd); err != nil {

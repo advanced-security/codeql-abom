@@ -81,15 +81,7 @@ func TestAnExportOpensAPullRequestOfTheQueryAndItsDecision(t *testing.T) {
 		answer.Target != "acme/queries" || answer.Decision == "" || answer.Bundle == "" {
 		t.Fatalf("answer = %+v, %v", answer, err)
 	}
-	if !slices.Contains(pr.written, "src/A.ql") || !slices.Contains(pr.written, "test/A/A.qlref") {
-		t.Errorf("wrote %v; want the query and its test", pr.written)
-	}
-	if slices.ContainsFunc(pr.written, func(p string) bool { return strings.HasSuffix(p, ".actual") }) {
-		t.Errorf("wrote %v; a test's output is not part of the query", pr.written)
-	}
-	if !slices.ContainsFunc(pr.written, func(p string) bool { return strings.HasPrefix(p, "abom-exports/") }) {
-		t.Errorf("wrote %v; want the export's record", pr.written)
-	}
+	checkExportedFiles(t, pr.written)
 	body := pr.opened[0].Body
 	if !strings.Contains(body, answer.Decision) || !strings.Contains(body, answer.Bundle) {
 		t.Errorf("the pull request does not cite its decision and bundle:\n%s", body)
@@ -104,6 +96,19 @@ func TestAnExportOpensAPullRequestOfTheQueryAndItsDecision(t *testing.T) {
 	before, err := st.Assertions(seq-2, 1)
 	if err != nil || len(before) != 1 || !strings.Contains(string(d.Evidence()), `"route":"`+before[0].Digest+`"`) {
 		t.Errorf("the export's evidence %s does not cite the route decision before it (%v)", d.Evidence(), err)
+	}
+}
+
+func checkExportedFiles(t *testing.T, written []string) {
+	t.Helper()
+	if !slices.Contains(written, "src/A.ql") || !slices.Contains(written, "test/A/A.qlref") {
+		t.Errorf("wrote %v; want the query and its test", written)
+	}
+	if slices.ContainsFunc(written, func(p string) bool { return strings.HasSuffix(p, ".actual") }) {
+		t.Errorf("wrote %v; a test's output is not part of the query", written)
+	}
+	if !slices.ContainsFunc(written, func(p string) bool { return strings.HasPrefix(p, "abom-exports/") }) {
+		t.Errorf("wrote %v; want the export's record", written)
 	}
 }
 

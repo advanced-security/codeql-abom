@@ -14,11 +14,8 @@ import (
 	"github.com/advanced-security/codeql-abom/internal/ghapp"
 )
 
-// permissions is everything the publisher may hold, and what each of its tokens carries.
-var permissions = ghapp.PublisherPermissions
-
 // Misinstalled is a publisher GitHub reports installed somewhere other than exactly one repository
-// with exactly permissions; failing to read the installations at all is not one.
+// with exactly ghapp.PublisherPermissions; failing to read the installations at all is not one.
 type Misinstalled struct{ Reason string }
 
 func (e *Misinstalled) Error() string { return e.Reason }
@@ -48,16 +45,17 @@ type Publisher struct {
 }
 
 // Target reads where the publisher is installed and refuses unless it is exactly one repository with
-// exactly permissions. Read each time, so a widened installation is refused at the next export.
+// exactly ghapp.PublisherPermissions. Read each time, so a widened installation is refused at the
+// next export.
 func (p *Publisher) Target(ctx context.Context) (Target, error) {
 	sync := p.App.ReadInstallations(ctx)
 	if sync.Unread != "" {
 		return Target{}, fmt.Errorf("the publisher App's installations cannot be read: %s", sync.Unread)
 	}
-	var active []int
-	for i, inst := range sync.Installations {
+	active := sync.Installations[:0]
+	for _, inst := range sync.Installations {
 		if !inst.Suspended {
-			active = append(active, i)
+			active = append(active, inst)
 		}
 	}
 	switch len(active) {
@@ -68,7 +66,7 @@ func (p *Publisher) Target(ctx context.Context) (Target, error) {
 		return Target{}, &Misinstalled{fmt.Sprintf("the publisher App is installed on %d accounts; it may write to one repository only",
 			len(active))}
 	}
-	inst := sync.Installations[active[0]]
+	inst := active[0]
 	switch {
 	case inst.RepositorySelection != "selected":
 		return Target{}, &Misinstalled{fmt.Sprintf("the publisher App is installed on every repository of %s; "+
@@ -79,7 +77,7 @@ func (p *Publisher) Target(ctx context.Context) (Target, error) {
 		return Target{}, &Misinstalled{fmt.Sprintf("the publisher App is installed on %d repositories of %s; it may write to one only",
 			len(inst.Repositories), inst.Owner)}
 	}
-	if wrong := permissions.Diff(inst.Permissions); len(wrong) > 0 {
+	if wrong := ghapp.PublisherPermissions.Diff(inst.Permissions); len(wrong) > 0 {
 		return Target{}, &Misinstalled{fmt.Sprintf("the publisher App's permissions differ: %s; it may hold contents and "+
 			"pull requests write and metadata read, and nothing else", strings.Join(wrong, "; "))}
 	}
@@ -94,7 +92,7 @@ func (p *Publisher) Open(ctx context.Context, t Target, e Export) (url string, r
 			return "", false, fmt.Errorf("%s is not text, and an export writes text only", f.Path)
 		}
 	}
-	token, err := p.App.RepositoryTokenWith(ctx, t.Owner, t.Repo, permissions)
+	token, err := p.App.RepositoryTokenWith(ctx, t.Owner, t.Repo, ghapp.PublisherPermissions)
 	if err != nil {
 		return "", false, fmt.Errorf("minting the publisher's token: %w", err)
 	}
@@ -119,18 +117,16 @@ func (p *Publisher) Open(ctx context.Context, t Target, e Export) (url string, r
 	if err := c(http.MethodGet, repo, nil, &meta); err != nil {
 		return "", false, err
 	}
+	base := meta.DefaultBranch
 	switch err := c(http.MethodGet, repo+"/git/ref/heads/"+ref(e.Branch), nil, nil); {
 	case err == nil:
 		// Named after the bundle, the branch holds these files from an export whose pull request
 		// closed; its record names that export's decision, so this one's is committed on top.
-		if err := commit(c, repo, e.Branch, e); err != nil {
-			return "", false, err
-		}
-	case errors.Is(err, ghapp.ErrNotFound):
-		if err := commit(c, repo, meta.DefaultBranch, e); err != nil {
-			return "", false, err
-		}
-	default:
+		base = e.Branch
+	case !errors.Is(err, ghapp.ErrNotFound):
+		return "", false, err
+	}
+	if err := commit(c, repo, base, e); err != nil {
 		return "", false, err
 	}
 	var pull struct {

@@ -238,29 +238,36 @@ func (s *Server) queueBound() (store.QueueBound, error) {
 	return store.BoundTo(names), nil
 }
 
+// whenZero is the reason an empty queue gives, or nothing while work waits.
+func whenZero(n int, why string) string {
+	if n == 0 {
+		return why
+	}
+	return ""
+}
+
 // estimate derives how long a pool's queued work takes at its rate, or says why it cannot.
 func (e estimator) estimate(k work.PoolKind, perHour *int) (*Estimate, string) {
 	var why string
-	switch {
-	case k.Pool == work.PoolProbing && e.queued.MovingReferences == 0:
-		why = "No analyzed reference can move yet, so the sweep has nothing to ask about."
-	case k.Pool == work.PoolFetching && k.Unit == work.UnitGit && e.queued.QueuedReferences == 0:
-		why = "Nothing is waiting to be fetched."
-	case k.Pool == work.PoolAdvisories && e.packages == 0:
-		why = "The graph names no action to read advisories for yet."
-	case k.Pool == work.PoolPolling && e.polling.References == 0:
-		why = "No external reference that can move has been analyzed yet, so polling has nothing to ask about."
-	case k.Pool == work.PoolProbing, k.Pool == work.PoolFetching && k.Unit == work.UnitGit,
-		k.Pool == work.PoolAdvisories, k.Pool == work.PoolPolling:
-	case k.Pool == work.PoolEvents:
+	switch k.Pool {
+	case work.PoolProbing:
+		why = whenZero(e.queued.MovingReferences, "No analyzed reference can move yet, so the sweep has nothing to ask about.")
+	case work.PoolFetching:
+		if k.Unit != work.UnitGit {
+			return nil, "No estimate: a listing is read only where it could replace a clone, which is not known before the reference is looked up."
+		}
+		why = whenZero(e.queued.QueuedReferences, "Nothing is waiting to be fetched.")
+	case work.PoolAdvisories:
+		why = whenZero(e.packages, "The graph names no action to read advisories for yet.")
+	case work.PoolPolling:
+		why = whenZero(e.polling.References, "No external reference that can move has been analyzed yet, so polling has nothing to ask about.")
+	case work.PoolEvents:
 		return nil, "No estimate: an event is followed up when it arrives, so no queue waits behind this rate."
-	case k.Pool == work.PoolEnumeration:
+	case work.PoolEnumeration:
 		return nil, "No estimate: what reading an account costs is known only once it has been read."
-	case k.Pool == work.PoolFetching:
-		return nil, "No estimate: a listing is read only where it could replace a clone, which is not known before the reference is looked up."
-	case k.Pool == work.PoolLocks:
+	case work.PoolLocks:
 		return nil, "No estimate: a verification runs only when somebody asks for one."
-	case k.Pool == work.PoolConsistency:
+	case work.PoolConsistency:
 		return nil, "No estimate: the checker reads a sample each run rather than draining a queue, so its rate " +
 			"sets how often a run can go, not when anything finishes."
 	default:
@@ -372,10 +379,10 @@ func about(d time.Duration) string {
 }
 
 func spell(n int, unit string) string {
-	return strconv.Itoa(n) + " " + plural(int64(n), unit, unit+"s")
+	return strconv.Itoa(n) + " " + plural(n, unit, unit+"s")
 }
 
-func plural(n int64, one, many string) string {
+func plural(n int, one, many string) string {
 	if n == 1 {
 		return one
 	}

@@ -73,7 +73,6 @@ type coverageCache struct {
 	taken    time.Time
 	took     time.Duration
 	reading  bool
-	count    int
 	failures int
 }
 
@@ -82,12 +81,6 @@ func (c *coverageCache) clock() time.Time {
 		return c.now()
 	}
 	return time.Now()
-}
-
-func (c *coverageCache) readings() int {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.count
 }
 
 // currentCoverage is what a scrape serves, never waiting for the store: a reading past its period, or
@@ -118,7 +111,6 @@ func (s *Server) readCoverage() {
 	took := time.Since(started)
 	c.mu.Lock()
 	c.reading = false
-	c.count++
 	if err != nil {
 		c.failures++
 	} else {
@@ -188,6 +180,13 @@ func (s *Server) serveMetrics(w http.ResponseWriter, r *http.Request) {
 	s.metricsHandler().ServeHTTP(w, r)
 }
 
+// gauges collects the series of one reading.
+type gauges []prometheus.Metric
+
+func (g *gauges) add(d *prometheus.Desc, v float64, labels ...string) {
+	*g = append(*g, prometheus.MustNewConstMetric(d, prometheus.GaugeValue, v, labels...))
+}
+
 // coverageMetrics reads what an alert needs about coverage: the queue by tier and state, unavailable
 // rows by cause with the oldest one's settling time, and which declared accounts discovery could not
 // read.
@@ -195,22 +194,27 @@ func (s *Server) serveMetrics(w http.ResponseWriter, r *http.Request) {
 // A time nobody recorded is no series at all, never a zero, which an alert on age would read as
 // fifty years.
 func (s *Server) coverageMetrics() ([]prometheus.Metric, error) {
-	var out []prometheus.Metric
-	gauge := func(d *prometheus.Desc, v float64, labels ...string) {
-		out = append(out, prometheus.MustNewConstMetric(d, prometheus.GaugeValue, v, labels...))
+	var out gauges
+	for _, read := range []func(*gauges) error{s.frontierGauges, s.spellGauges, s.unavailableGauges, s.accountGauges} {
+		if err := read(&out); err != nil {
+			return nil, err
+		}
 	}
+	return out, nil
+}
 
+func (s *Server) frontierGauges(g *gauges) error {
 	tallies, err := s.Store.FrontierTallies(s.queue().StuckAfterAttempts())
-	if err != nil {
-		return nil, err
-	}
 	for _, t := range tallies {
-		gauge(frontierRowsDesc, float64(t.Rows), t.Tier, t.State)
+		g.add(frontierRowsDesc, float64(t.Rows), t.Tier, t.State)
 	}
+	return err
+}
 
+func (s *Server) spellGauges(g *gauges) error {
 	spells, err := s.Store.SpellTallies(s.queue().StuckAfterAttempts())
 	if err != nil {
-		return nil, err
+		return err
 	}
 	type grid struct{ tier, via, state string }
 	waiting, oldestSpell := map[grid]int{}, map[[2]string]time.Time{}
@@ -224,17 +228,20 @@ func (s *Server) coverageMetrics() ([]prometheus.Metric, error) {
 	for _, tier := range spellTiers {
 		for _, via := range spellCauses {
 			for _, state := range spellStates {
-				gauge(changesPendingDesc, float64(waiting[grid{tier, via, state}]), tier, via, state)
+				g.add(changesPendingDesc, float64(waiting[grid{tier, via, state}]), tier, via, state)
 			}
 			if at := oldestSpell[[2]string{tier, via}]; !at.IsZero() {
-				gauge(changesOldestDesc, float64(at.UnixMilli())/1000, tier, via)
+				g.add(changesOldestDesc, float64(at.UnixMilli())/1000, tier, via)
 			}
 		}
 	}
+	return nil
+}
 
+func (s *Server) unavailableGauges(g *gauges) error {
 	unavailable, err := s.Store.UnavailableRows()
 	if err != nil {
-		return nil, err
+		return err
 	}
 	type key struct{ tier, cause string }
 	rows, oldest := map[key]int{}, map[key]time.Time{}
@@ -248,22 +255,23 @@ func (s *Server) coverageMetrics() ([]prometheus.Metric, error) {
 			oldest[k] = at
 		}
 	}
-	tiers := []string{store.TierOwned, store.TierDirect, store.TierTransitive}
-	causes := []string{expand.CauseAccess, expand.CauseAbsent, causeOther}
-	for _, tier := range tiers {
-		for _, cause := range causes {
-			gauge(unavailableRowsDesc, float64(rows[key{tier, cause}]), tier, cause)
+	for _, tier := range spellTiers {
+		for _, cause := range []string{expand.CauseAccess, expand.CauseAbsent, causeOther} {
+			g.add(unavailableRowsDesc, float64(rows[key{tier, cause}]), tier, cause)
 			if at := oldest[key{tier, cause}]; !at.IsZero() {
-				gauge(unavailableOldestDesc, float64(at.Unix()), tier, cause)
+				g.add(unavailableOldestDesc, float64(at.Unix()), tier, cause)
 			}
 		}
 	}
+	return nil
+}
 
-	// Every declared account, not only those a decision verifies: an undecided one is still one
-	// nothing reads, which is what this reports.
+// accountGauges covers every declared account, not only those a decision verifies: an undecided one
+// is still one nothing reads, which is what this reports.
+func (s *Server) accountGauges(g *gauges) error {
 	declared, err := s.Store.OwnedScope()
 	if err != nil {
-		return nil, err
+		return err
 	}
 	slices.SortFunc(declared, func(a, b store.DeclaredAccount) int { return strings.Compare(a.Owner, b.Owner) })
 	for _, a := range declared {
@@ -272,7 +280,7 @@ func (s *Server) coverageMetrics() ([]prometheus.Metric, error) {
 		}
 		marks, _, err := s.Store.EnumerationState(a.Owner)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		read := marks.ListedAt
 		if marks.SweptAt.After(read) {
@@ -282,10 +290,10 @@ func (s *Server) coverageMetrics() ([]prometheus.Metric, error) {
 		if read.IsZero() || len(marks.Failures) > 0 {
 			unread = 1
 		}
-		gauge(accountUnreadDesc, unread, a.Owner)
+		g.add(accountUnreadDesc, unread, a.Owner)
 		if !read.IsZero() {
-			gauge(accountReadDesc, float64(read.Unix()), a.Owner)
+			g.add(accountReadDesc, float64(read.Unix()), a.Owner)
 		}
 	}
-	return out, nil
+	return nil
 }

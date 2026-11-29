@@ -372,9 +372,9 @@ func lastReport(r recording, name string) (string, error) {
 	return "", fmt.Errorf("nothing ran %s before its report was accepted", name)
 }
 
-// recordQueries runs the corpus query directory's tests and prints its tree with the CLI, and
+// RecordQueries runs the corpus query directory's tests and prints its tree with the CLI, and
 // writes what CodeQL said to path.
-func recordQueries(path string) error {
+func RecordQueries(path string) error {
 	dir, err := os.MkdirTemp("", "abom-corpus-queries-")
 	if err != nil {
 		return err

@@ -15,19 +15,12 @@ type Region struct {
 	EndColumn   int
 }
 
-// ResultHash identifies a finding by its content, independent of the run and the repository that
-// produced it.
-//
-// Two things follow from that. A rebuild of an unchanged corpus produces the same hashes, which
-// is the only real test of "verifiable". And one defect reached through many repositories is a
-// group-by rather than a traversal, which is why the repository is a column beside this value and
-// never inside it.
-//
-// The line number is deliberately absent: a finding does not become a different finding because
-// unrelated lines were inserted above it, and CodeQL's primaryLocationLineHash already carries
-// the location's identity as content. Without that hash there is nothing content-addressed left,
-// so the region stands in for it under a different tag, which is what stops the two forms
-// colliding.
+// ResultHash identifies a finding by its content, independent of the run and the repository: a
+// rebuild of an unchanged corpus yields the same hashes, and one defect reached through many
+// repositories is a group-by, so the repository is a column beside this value, never inside it.
+// The line number is absent (inserted lines above must not make a new finding): CodeQL's
+// primaryLocationLineHash carries the location, and without it the region stands in under a
+// different tag so the two forms cannot collide.
 func ResultHash(ruleID, path, lineHash string, region Region) string {
 	h := sha256.New()
 	write := func(tag, value string) {

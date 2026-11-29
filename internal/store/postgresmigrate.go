@@ -206,20 +206,8 @@ func (s *Store) trackPostgresWrites() error {
 	if err != nil {
 		return err
 	}
-	var tablesWithTriggers []string
-	for rows.Next() {
-		var name string
-		if err := rows.Scan(&name); err != nil {
-			_ = rows.Close()
-			return err
-		}
-		tablesWithTriggers = append(tablesWithTriggers, name)
-	}
-	if err := rows.Err(); err != nil {
-		_ = rows.Close()
-		return err
-	}
-	if err := rows.Close(); err != nil {
+	tablesWithTriggers, err := collectRows(rows, func(r *sql.Rows) (name string, err error) { return name, r.Scan(&name) })
+	if err != nil {
 		return err
 	}
 	for _, table := range tablesWithTriggers {

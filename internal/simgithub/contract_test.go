@@ -98,7 +98,7 @@ func TestABOMsOwnReadersReadTheWorldAsTheSimulatorServesIt(t *testing.T) {
 			t.Errorf("%s/%s@%s resolves to %+v; want %q", qs[i].Owner, qs[i].Repo, qs[i].Ref, a, wantRefs[i])
 		}
 	}
-	if refused := sim.Refused(); len(refused) != 0 {
+	if refused := sim.refusedShapes(); len(refused) != 0 {
 		t.Errorf("the simulator refused reads ABOM makes: %v", refused)
 	}
 }
@@ -235,24 +235,17 @@ func TestARepositoryIsReadOnlyByATokenThatMayReadIt(t *testing.T) {
 		_, err := c.Fetch(ctx, filepath.Join(t.TempDir(), "src"), r.Owner, r.Name, "")
 		return err
 	}
-	if err := fetch(private, lent); err != nil {
-		t.Errorf("the token lent for %s cannot clone it: %v", private.FullName(), err)
-	}
-	if err := fetch(other, lent); err == nil {
-		t.Errorf("the token lent for %s cloned %s", private.FullName(), other.FullName())
-	}
-	if err := fetch(other, whole); err != nil {
-		t.Errorf("%s's own installation cannot clone %s: %v", private.Owner, other.FullName(), err)
-	}
-	if err := fetch(elsewhere, whole); err == nil {
-		t.Errorf("%s's installation cloned %s, in another organization", private.Owner, elsewhere.FullName())
-	}
-	if err := fetch(private, ""); err == nil {
-		t.Errorf("%s, a %s repository, was cloned with no token", private.FullName(), private.Visibility)
-	}
-	public := sim.World.Publishers()[0]
-	if err := fetch(public.Repo, ""); err != nil {
-		t.Errorf("the public %s could not be cloned without a token: %v", public.FullName(), err)
+	for _, tc := range []struct {
+		repo    *synthetic.Repo
+		token   string
+		allowed bool
+	}{
+		{private, lent, true}, {other, lent, false}, {other, whole, true},
+		{elsewhere, whole, false}, {private, "", false}, {sim.World.Publishers()[0].Repo, "", true},
+	} {
+		if err := fetch(tc.repo, tc.token); (err == nil) != tc.allowed {
+			t.Errorf("cloning %s: %v, want allowed=%v", tc.repo.FullName(), err, tc.allowed)
+		}
 	}
 }
 

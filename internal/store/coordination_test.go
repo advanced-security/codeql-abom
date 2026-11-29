@@ -40,6 +40,12 @@ func TestSchedulerOwnershipAndIngestionReceiptsAreFenced(t *testing.T) {
 	if err != nil || !acquired || second.Fence <= first.Fence {
 		t.Fatalf("takeover did not advance the fence: %+v %v %v", second, acquired, err)
 	}
+	checkFormerCoordinatorIsFenced(t, s, first, writer)
+	checkTakeoverRecoversTheAttempt(t, s, second)
+}
+
+func checkFormerCoordinatorIsFenced(t *testing.T, s Backend, first Lease, writer GraphWriter) {
+	t.Helper()
 	if _, ok, err := s.RenewLease(first, time.Minute); err != nil || ok {
 		t.Fatalf("a former coordinator renewed somebody else's lease: %v %v", ok, err)
 	}
@@ -52,6 +58,10 @@ func TestSchedulerOwnershipAndIngestionReceiptsAreFenced(t *testing.T) {
 	if _, err := s.NodeID("stale/producer"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("the rejected producer's graph facts were persisted: %v", err)
 	}
+}
+
+func checkTakeoverRecoversTheAttempt(t *testing.T, s Backend, second Lease) {
+	t.Helper()
 	if began, err := s.BeginReceipt("attempt-two", "digest-two", second); err != nil || !began {
 		t.Fatalf("takeover did not recover the incomplete attempt: %v %v", began, err)
 	}

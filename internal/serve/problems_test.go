@@ -72,7 +72,27 @@ func TestAServerFailureNamesNoGoPackage(t *testing.T) {
 // The codes are a closed list, each with one status: a call naming a code outside it, or a code
 // nothing names, fails here rather than reaching a client that cannot switch on it.
 func TestEveryProblemNamesAListedCodeAndEveryCodeIsUsed(t *testing.T) {
-	listed := map[string]problemCode{} // constant name -> code, as problems.go declares them
+	listed := listedProblemCodes(t)
+	used := usedProblemCodes(t, listed)
+	for code, p := range problems {
+		if p.status == 0 || p.title == "" {
+			t.Errorf("%s has no status or title", code)
+		}
+		if !used[code] && !p.generic {
+			t.Errorf("%s is listed and nothing answers it", code)
+		}
+	}
+	for name, code := range listed {
+		if _, ok := problems[code]; !ok {
+			t.Errorf("%s is %q, which has no entry in the list", name, code)
+		}
+	}
+}
+
+// listedProblemCodes reads problems.go's constants: constant name -> code.
+func listedProblemCodes(t *testing.T) map[string]problemCode {
+	t.Helper()
+	listed := map[string]problemCode{}
 	tree, err := parser.ParseFile(token.NewFileSet(), "problems.go", nil, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -92,13 +112,20 @@ func TestEveryProblemNamesAListedCodeAndEveryCodeIsUsed(t *testing.T) {
 			}
 		}
 	}
+	return listed
+}
+
+// usedProblemCodes is every listed code some call outside problems.go names.
+func usedProblemCodes(t *testing.T, listed map[string]problemCode) map[problemCode]bool {
+	t.Helper()
 	files, err := filepath.Glob("*.go")
 	if err != nil {
 		t.Fatal(err)
 	}
 	used := map[problemCode]bool{}
 	for _, file := range files {
-		if strings.HasSuffix(file, "_test.go") {
+		// problems.go answers writeError's statuses with codes chosen from the list itself.
+		if strings.HasSuffix(file, "_test.go") || file == "problems.go" {
 			continue
 		}
 		tree, err := parser.ParseFile(token.NewFileSet(), file, nil, 0)
@@ -110,38 +137,22 @@ func TestEveryProblemNamesAListedCodeAndEveryCodeIsUsed(t *testing.T) {
 			if !ok {
 				return true
 			}
-			id, ok := call.Fun.(*ast.Ident)
-			at, named := map[string]int{"writeProblem": 1, "newProblem": 0}[func() string {
-				if ok {
-					return id.Name
-				}
-				return ""
-			}()]
-			// problems.go answers writeError's statuses with codes chosen from the list itself.
-			if !named || len(call.Args) <= at || file == "problems.go" {
+			fn, _ := call.Fun.(*ast.Ident)
+			if fn == nil {
 				return true
 			}
-			name, ok := call.Args[at].(*ast.Ident)
-			code, known := listed[name.Name]
-			if !ok || !known {
+			at, named := map[string]int{"writeProblem": 1, "newProblem": 0}[fn.Name]
+			if !named || len(call.Args) <= at {
+				return true
+			}
+			name, _ := call.Args[at].(*ast.Ident)
+			if name == nil || listed[name.Name] == "" {
 				t.Errorf("%s: writeProblem names its code with something other than a constant problems.go lists", file)
 				return true
 			}
-			used[code] = true
+			used[listed[name.Name]] = true
 			return true
 		})
 	}
-	for code, p := range problems {
-		if p.status == 0 || p.title == "" {
-			t.Errorf("%s has no status or title", code)
-		}
-		if !used[code] && !p.generic {
-			t.Errorf("%s is listed and nothing answers it", code)
-		}
-	}
-	for name, code := range listed {
-		if _, ok := problems[code]; !ok {
-			t.Errorf("%s is %q, which has no entry in the list", name, code)
-		}
-	}
+	return used
 }

@@ -29,7 +29,7 @@ func controlServer(t *testing.T, authzDir string) (*Server, *store.Store, string
 		t.Fatal(err)
 	}
 	verifiedAs(t, s, "operator")
-	return &Server{Store: s}, s, authzDir
+	return &Server{Store: s, coverage: coverageCache{settled: make(chan struct{}, 64)}}, s, authzDir
 }
 
 // newStore is somewhere for a server's controls to be decided, for a test about something else.

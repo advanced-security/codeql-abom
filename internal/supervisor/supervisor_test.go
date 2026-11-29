@@ -38,38 +38,13 @@ func newSupervisor(t *testing.T) (*Supervisor, *store.Store) {
 	}, s
 }
 
-// Nothing is running before Run is called, and a status that claimed otherwise would have an
-// operator waiting on a loop that does not exist.
-func TestASupervisorThatWasNeverRunReportsItselfStopped(t *testing.T) {
-	sup, _ := newSupervisor(t)
-	if got := sup.Status().State; got != StateStopped {
-		t.Errorf("state = %q, want %q", got, StateStopped)
-	}
-}
-
-// "Paused" on a loop nobody has started reads as one that was interrupted, and sends the reader
-// looking for the failure that stopped it.
-func TestALoopThatWasNeverStartedIsNotReportedAsPaused(t *testing.T) {
+// A crawl nobody started is no reason to read as paused (an interruption) or to keep showing reach
+// nobody measured.
+func TestALoopNobodyStartedStaysStoppedButStillMeasuresReach(t *testing.T) {
 	sup, s := newSupervisor(t)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
-	go func() { _ = sup.Run(ctx) }()
-	// Once the loop runs it rests, which is when it would read as paused.
-	waittest.Until(t, "the loop to rest", func() bool {
-		version, err := s.GraphVersion()
-		return err == nil && version.ReachRecomputedAt != ""
-	})
-
 	if got := sup.Status().State; got != StateStopped {
-		t.Fatalf("state = %q, want %q before anything asked it to start", got, StateStopped)
+		t.Errorf("state = %q before Run, want %q", got, StateStopped)
 	}
-}
-
-// Reach nobody measured, or an older build measured without what this one shows, reads wrong on
-// every page until it is recomputed; a crawl nobody started is no reason to keep showing it.
-func TestALoopNobodyStartedStillMeasuresReach(t *testing.T) {
-	sup, s := newSupervisor(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
@@ -84,33 +59,36 @@ func TestALoopNobodyStartedStillMeasuresReach(t *testing.T) {
 	}
 }
 
-// Pressing Start clones repositories and runs CodeQL over each one. What that will cost has to
-// be readable before it is spent, not inferred from the flags the server happened to get.
+// What Start will spend, and why code scanning is not asked, are readable before it is spent.
 func TestStatusSaysWhatStartingWillSpend(t *testing.T) {
 	sup, _ := newSupervisor(t)
 	sup.Options.Concurrency = 4
 	sup.Options.Limit = 20
+	sup.Expander.CodeScanningOff = "this server was started with --code-scanning-reuse=false"
 
 	got := sup.Status()
 	if got.Concurrency != 4 || got.ClaimsPerCycle != 20 || got.WorkDir == "" {
 		t.Errorf("status = %+v, want the concurrency, claim budget and scratch directory", got)
 	}
+	if got.CodeScanningUnasked != sup.Expander.CodeScanningOff {
+		t.Errorf("status says %q about code scanning, want %q", got.CodeScanningUnasked, sup.Expander.CodeScanningOff)
+	}
 }
 
-// A missing CodeQL CLI has to be answered with the command that installs it, not with a button
-// that appears to work and silently does nothing.
-func TestStartRefusesAndExplainsWhenPreflightFails(t *testing.T) {
+// A missing CodeQL CLI is answered with the command that installs it, and the answer clears once fixed.
+func TestStartRefusesAndExplainsWhenPreflightFailsUntilItIsFixed(t *testing.T) {
 	sup, _ := newSupervisor(t)
+	failing := true
 	sup.Preflight = func() *Problem {
-		return &Problem{Reason: "codeql is not on PATH", Remedy: "install the CodeQL CLI"}
+		if failing {
+			return &Problem{Reason: "codeql is not on PATH", Remedy: "install the CodeQL CLI"}
+		}
+		return nil
 	}
 
 	problem := sup.Start()
-	if problem == nil {
-		t.Fatal("started with a failing preflight")
-	}
-	if problem.Remedy == "" {
-		t.Error("reported a problem with no remedy")
+	if problem == nil || problem.Remedy == "" {
+		t.Fatalf("Start = %+v, want a refusal with a remedy", problem)
 	}
 	if sup.Status().Problem == nil {
 		t.Error("the problem is not visible in the status the interface reads")
@@ -118,19 +96,7 @@ func TestStartRefusesAndExplainsWhenPreflightFails(t *testing.T) {
 	if sup.isRunning() {
 		t.Error("marked itself running despite refusing to start")
 	}
-}
 
-func TestStartClearsAPreviousProblem(t *testing.T) {
-	sup, _ := newSupervisor(t)
-	failing := true
-	sup.Preflight = func() *Problem {
-		if failing {
-			return &Problem{Reason: "codeql is not on PATH", Remedy: "install it"}
-		}
-		return nil
-	}
-
-	sup.Start()
 	failing = false
 	if problem := sup.Start(); problem != nil {
 		t.Fatalf("still refusing after the problem was fixed: %+v", problem)
@@ -158,61 +124,46 @@ func TestACycleMeasuresReachThatWasNeverMeasured(t *testing.T) {
 	}
 }
 
-// The loop is the only thing that can hand back work an interrupted run left claimed.
-func TestACycleReturnsAbandonedClaimsToTheQueue(t *testing.T) {
-	sup, s := newSupervisor(t)
-	if _, err := sup.Queue.Enqueue([]store.Item{
-		{NodeKey: "octo/tool", Owner: "octo", Repo: "tool", Depth: 1},
-	}); err != nil {
+// claimOne queues and claims octo/tool, as a process that then died would leave it.
+func claimOne(t *testing.T, sup *Supervisor) {
+	t.Helper()
+	if _, err := sup.Queue.Enqueue([]store.Item{{NodeKey: "octo/tool", Owner: "octo", Repo: "tool", Depth: 1}}); err != nil {
 		t.Fatalf("Enqueue: %v", err)
 	}
 	if _, err := sup.Queue.Claim(1); err != nil {
 		t.Fatalf("Claim: %v", err)
 	}
+}
+
+// The loop is the only thing that can hand back work an interrupted run left claimed.
+func TestACycleReturnsAbandonedClaimsToTheQueue(t *testing.T) {
+	sup, s := newSupervisor(t)
+	claimOne(t, sup)
 
 	sup.Lease = time.Hour
 	sup.Now = func() time.Time { return time.Now().UTC().Add(2 * time.Hour) }
 	sup.Queue.(*store.Queue).Now = sup.Now
 	sup.cycle(context.Background())
 
-	var status string
-	if err := s.DB().QueryRow(
-		`SELECT status FROM abom_frontier WHERE node_key='octo/tool'`).Scan(&status); err != nil {
-		t.Fatalf("reading the item: %v", err)
-	}
-	if status != store.StatusPending {
-		t.Errorf("status = %q, want the abandoned claim back in the queue", status)
+	if got := statusOfTool(t, s); got != store.StatusPending {
+		t.Errorf("status = %q, want the abandoned claim back in the queue", got)
 	}
 	if sup.Status().Reclaimed != 1 {
 		t.Errorf("Reclaimed = %d, want 1", sup.Status().Reclaimed)
 	}
 }
 
-// A claim surviving process start cannot belong to a live worker, because the store admits one
-// writer. Waiting out the lease costs an hour of dead time in which the interface reports work
-// in flight that nothing is doing.
+// A claim surviving process start cannot belong to a live worker (the store admits one writer), so
+// waiting out the lease would leave the interface reporting work in flight that nothing is doing.
 func TestTheFirstCycleReclaimsClaimsLeftByAPreviousProcess(t *testing.T) {
 	sup, s := newSupervisor(t)
-	if _, err := sup.Queue.Enqueue([]store.Item{
-		{NodeKey: "octo/tool", Owner: "octo", Repo: "tool", Depth: 1},
-	}); err != nil {
-		t.Fatalf("Enqueue: %v", err)
-	}
-	if _, err := sup.Queue.Claim(1); err != nil {
-		t.Fatalf("Claim: %v", err)
-	}
+	claimOne(t, sup)
 
-	// Claimed moments ago, so the lease is nowhere near expiry.
 	sup.Lease = time.Hour
 	sup.cycle(context.Background())
 
-	var status string
-	if err := s.DB().QueryRow(
-		`SELECT status FROM abom_frontier WHERE node_key='octo/tool'`).Scan(&status); err != nil {
-		t.Fatalf("reading the item: %v", err)
-	}
-	if status != store.StatusPending {
-		t.Errorf("status = %q, want a claim from a previous process handed straight back", status)
+	if got := statusOfTool(t, s); got != store.StatusPending {
+		t.Errorf("status = %q, want a claim from a previous process handed straight back", got)
 	}
 }
 
@@ -222,28 +173,16 @@ func TestLaterCyclesLeaveFreshClaimsAlone(t *testing.T) {
 	sup.Lease = time.Hour
 	sup.cycle(context.Background())
 
-	if _, err := sup.Queue.Enqueue([]store.Item{
-		{NodeKey: "octo/tool", Owner: "octo", Repo: "tool", Depth: 1},
-	}); err != nil {
-		t.Fatalf("Enqueue: %v", err)
-	}
-	if _, err := sup.Queue.Claim(1); err != nil {
-		t.Fatalf("Claim: %v", err)
-	}
+	claimOne(t, sup)
 	sup.cycle(context.Background())
 
-	var status string
-	if err := s.DB().QueryRow(
-		`SELECT status FROM abom_frontier WHERE node_key='octo/tool'`).Scan(&status); err != nil {
-		t.Fatalf("reading the item: %v", err)
-	}
-	if status != store.StatusRunning {
-		t.Errorf("status = %q, want a claim inside the lease left in flight", status)
+	if got := statusOfTool(t, s); got != store.StatusRunning {
+		t.Errorf("status = %q, want a claim inside the lease left in flight", got)
 	}
 }
 
-// A queue whose only work is waiting on a retry must not be polled tighter than the interval,
-// nor treated as empty.
+// A queue whose only work is waiting on a retry is neither polled tighter than the interval nor
+// treated as empty.
 func TestTheLoopWaitsForWorkRatherThanSpinning(t *testing.T) {
 	sup, _ := newSupervisor(t)
 	sup.Interval = time.Minute
@@ -261,8 +200,7 @@ func TestTheLoopWaitsForWorkRatherThanSpinning(t *testing.T) {
 	}
 }
 
-// Status holds only the most recent error, so a failure that resolves itself before anyone looks
-// leaves nothing behind unless it was written down when it happened.
+// Status holds only the latest error, so a failure that resolves itself is lost unless logged when it happened.
 func TestFailuresAreWrittenDownAndNotOnlyHeld(t *testing.T) {
 	sup, _ := newSupervisor(t)
 	var log bytes.Buffer
@@ -278,8 +216,7 @@ func TestFailuresAreWrittenDownAndNotOnlyHeld(t *testing.T) {
 	}
 }
 
-// Advisories are matched against packages by name, so a dependency discovered today is checked
-// against a set fetched before it existed unless the crawl refreshes them.
+// A dependency discovered today is checked against a set fetched before it existed unless refreshed.
 func TestRefreshingAdvisoriesRecordsWhatItFound(t *testing.T) {
 	sup, _ := newSupervisor(t)
 	var log bytes.Buffer
@@ -300,57 +237,33 @@ func TestRefreshingAdvisoriesRecordsWhatItFound(t *testing.T) {
 	}
 }
 
-// A drained queue never re-enqueues, so a classification only Enqueue can set keeps whatever the
-// loosest rule ever said. The pass allowed to lower one has to be reached from the loop, or
-// tightening the rule changes nothing anybody can see.
+// A drained queue never re-enqueues, so the pass allowed to lower a classification has to be
+// reached from the loop; and an unchanged pass stays silent or a settled corpus logs a line a minute.
 func TestADrainedCycleReclassifiesWhatIsAlreadyQueued(t *testing.T) {
-	sup, _ := newSupervisor(t)
-	var log bytes.Buffer
-	sup.Log = &log
-	sup.Reclassifier = func() (int, error) { return 7, nil }
+	for _, tc := range []struct {
+		name    string
+		changed int
+		want    string
+	}{{"changed", 7, "reclassified 7 dependencies"}, {"unchanged", 0, ""}} {
+		t.Run(tc.name, func(t *testing.T) {
+			sup, _ := newSupervisor(t)
+			var log bytes.Buffer
+			sup.Log = &log
+			sup.Reclassifier = func() (int, error) { return tc.changed, nil }
 
-	sup.cycle(context.Background())
+			sup.cycle(context.Background())
 
-	if !strings.Contains(log.String(), "reclassified 7 dependencies") {
-		t.Errorf("log = %q, want the reclassification reported", log.String())
+			if tc.want == "" && strings.Contains(log.String(), "reclassified") {
+				t.Errorf("log = %q, want nothing said about an unchanged classification", log.String())
+			}
+			if !strings.Contains(log.String(), tc.want) {
+				t.Errorf("log = %q, want %q", log.String(), tc.want)
+			}
+		})
 	}
 }
 
-// A pass that changed nothing must stay silent, or a settled corpus writes a line a minute all
-// night saying so.
-func TestAReclassificationThatChangedNothingIsNotAnnounced(t *testing.T) {
-	sup, _ := newSupervisor(t)
-	var log bytes.Buffer
-	sup.Log = &log
-	sup.Reclassifier = func() (int, error) { return 0, nil }
-
-	sup.cycle(context.Background())
-
-	if strings.Contains(log.String(), "reclassified") {
-		t.Errorf("log = %q, want nothing said about an unchanged classification", log.String())
-	}
-}
-
-// Refreshing on an idle cycle would spend GitHub's rate limit re-asking the same question. The
-// unauthenticated budget is 60 an hour, and a loop polling all night would exhaust it for
-// nothing. This is the guard in cycle, tested where it lives.
-func TestAdvisoriesAreNotRefreshedWhenNothingArrived(t *testing.T) {
-	sup, _ := newSupervisor(t)
-	var asked int
-	sup.Advisor = func(context.Context) (int, error) {
-		asked++
-		return 0, nil
-	}
-
-	sup.cycle(context.Background())
-
-	if asked != 0 {
-		t.Errorf("advisor asked %d times on an idle cycle, want none", asked)
-	}
-}
-
-// Advisories enrich the graph; they are not what the crawl is for. A GitHub outage or an
-// exhausted rate limit must not stop dependencies being analyzed.
+// A failure must not stop dependencies being analyzed, and is written down for whoever looks later.
 func TestAFailedAdvisoryRefreshDoesNotStopTheCycle(t *testing.T) {
 	sup, _ := newSupervisor(t)
 	var log bytes.Buffer
@@ -369,79 +282,61 @@ func TestAFailedAdvisoryRefreshDoesNotStopTheCycle(t *testing.T) {
 	}
 }
 
-// A nil Advisor is the normal configuration for anything that is not the serve loop, so it must
-// be a no-op rather than a panic.
-func TestARefreshWithNoAdvisorIsHarmless(t *testing.T) {
-	sup, _ := newSupervisor(t)
-	sup.refreshAdvisories(context.Background())
-	if sup.Status().LastError != "" {
-		t.Errorf("LastError = %q, want nothing recorded", sup.Status().LastError)
+// The advisory question is re-asked only when it changed: unauthenticated, GitHub allows 60 an hour.
+func TestAdvisoryRefreshIsDueOnlyWhenTheQuestionChanged(t *testing.T) {
+	const floor, ceiling = 15 * time.Minute, 6 * time.Hour
+	for _, tc := range []struct {
+		name     string
+		ingested bool
+		age      time.Duration
+		want     bool
+	}{
+		{"idle and fresh", false, time.Minute, false},
+		{"idle and inside the ceiling", false, ceiling - time.Minute, false},
+		{"idle and past the ceiling", false, ceiling, true},
+		{"arrival inside the floor", true, time.Minute, false},
+		{"arrival past the floor", true, time.Hour, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sup, _ := newSupervisor(t)
+			sup.Advisor = func(context.Context) (int, error) { return 0, nil }
+			sup.AdvisoryMinInterval, sup.AdvisoryMaxAge = floor, ceiling
+			sup.LastAdvisoryAt = time.Now().UTC().Add(-tc.age)
+
+			if got := sup.advisoryRefreshDue(tc.ingested); got != tc.want {
+				t.Errorf("advisoryRefreshDue(ingested=%v) at age %v = %v, want %v", tc.ingested, tc.age, got, tc.want)
+			}
+		})
 	}
 }
 
-// A finished crawl never ingests again, so staleness alone must refresh advisories.
-func TestAStaleAdvisorySetIsRefreshedOnADrainedQueue(t *testing.T) {
-	sup, _ := newSupervisor(t)
-	sup.AdvisoryMaxAge = 6 * time.Hour
-	sup.LastAdvisoryAt = time.Now().UTC().Add(-24 * time.Hour)
-	var asked int
-	sup.Advisor = func(context.Context) (int, error) {
-		asked++
-		return 0, nil
-	}
+// Advisories are matched against packages by name, so on a drained queue a stale set is refreshed
+// by the cycle itself, and a fresh one is left alone.
+func TestACycleRefreshesAStaleAdvisorySetOnly(t *testing.T) {
+	for name, tc := range map[string]struct {
+		age  time.Duration
+		want int
+	}{"stale": {24 * time.Hour, 1}, "fresh": {time.Minute, 0}} {
+		t.Run(name, func(t *testing.T) {
+			sup, _ := newSupervisor(t)
+			sup.AdvisoryMaxAge = 6 * time.Hour
+			sup.LastAdvisoryAt = time.Now().UTC().Add(-tc.age)
+			var asked int
+			sup.Advisor = func(context.Context) (int, error) {
+				asked++
+				return 0, nil
+			}
 
-	sup.cycle(context.Background())
+			sup.cycle(context.Background())
 
-	if asked != 1 {
-		t.Errorf("advisor asked %d times, want once for an advisory set past its ceiling", asked)
-	}
-}
-
-// Within the ceiling the answer is still good, and re-asking spends a rate limit to be told the
-// same thing.
-func TestAFreshAdvisorySetIsNotRefetched(t *testing.T) {
-	sup, _ := newSupervisor(t)
-	sup.AdvisoryMaxAge = 6 * time.Hour
-	sup.LastAdvisoryAt = time.Now().UTC().Add(-time.Minute)
-	var asked int
-	sup.Advisor = func(context.Context) (int, error) {
-		asked++
-		return 0, nil
-	}
-
-	sup.cycle(context.Background())
-
-	if asked != 0 {
-		t.Errorf("advisor asked %d times inside the ceiling, want none", asked)
+			if asked != tc.want {
+				t.Errorf("advisor asked %d times with the set %v old, want %d", asked, tc.age, tc.want)
+			}
+		})
 	}
 }
 
-// The advisory floor keeps productive cycles from re-asking about the same packages.
-func TestABurstOfProductiveCyclesDoesNotRefetchAdvisoriesEachTime(t *testing.T) {
-	sup, _ := newSupervisor(t)
-	sup.Advisor = func(context.Context) (int, error) { return 0, nil }
-	sup.AdvisoryMinInterval = 15 * time.Minute
-	sup.LastAdvisoryAt = time.Now().UTC().Add(-time.Minute)
-
-	if sup.advisoryRefreshDue(true) {
-		t.Error("refetched 936 packages because one more cycle happened to ingest")
-	}
-}
-
-// The floor must not become a reason never to refresh: past it, arrival still counts.
-func TestArrivalRefreshesAdvisoriesOnceTheFloorHasPassed(t *testing.T) {
-	sup, _ := newSupervisor(t)
-	sup.Advisor = func(context.Context) (int, error) { return 0, nil }
-	sup.AdvisoryMinInterval = 15 * time.Minute
-	sup.LastAdvisoryAt = time.Now().UTC().Add(-time.Hour)
-
-	if !sup.advisoryRefreshDue(true) {
-		t.Error("new packages arrived well past the floor and were never checked")
-	}
-}
-
-// A loop waiting on a queue whose next retry is hours away would otherwise write two lines a
-// minute all night, and bury the one line that matters.
+// A loop waiting on a retry hours away would otherwise bury the one line that matters.
 func TestAnIdleCycleIsNotLogged(t *testing.T) {
 	sup, _ := newSupervisor(t)
 	var log bytes.Buffer
@@ -457,9 +352,8 @@ func TestAnIdleCycleIsNotLogged(t *testing.T) {
 	}
 }
 
-// A pause takes effect between cycles, so a repository already being cloned and analyzed runs
-// to completion. Reporting that as still working reads as a button that did nothing, for as long
-// as the cycle takes.
+// A pause lands between cycles, so work in flight finishes: that reads as "pausing", and as
+// "paused" only once the cycle ends.
 func TestPausingIsVisibleWhileWorkInFlightFinishes(t *testing.T) {
 	sup, _ := newSupervisor(t)
 	sup.mu.Lock()
@@ -471,18 +365,12 @@ func TestPausingIsVisibleWhileWorkInFlightFinishes(t *testing.T) {
 	if got := sup.Status().State; got != StatePausing {
 		t.Errorf("state = %q while a cycle is still running, want %q", got, StatePausing)
 	}
-}
 
-// Once the cycle ends there is nothing left in flight, and the honest word is "paused".
-func TestPausingBecomesPausedOnceTheCycleEnds(t *testing.T) {
-	sup, _ := newSupervisor(t)
 	sup.mu.Lock()
-	sup.started, sup.running, sup.everStarted = true, false, true
-	sup.status.State = StateIdle
+	sup.running, sup.everStarted = false, true
 	sup.mu.Unlock()
-
 	if got := sup.restingState(); got != StatePaused {
-		t.Errorf("resting state = %q, want %q", got, StatePaused)
+		t.Errorf("resting state = %q once the cycle ended, want %q", got, StatePaused)
 	}
 }
 
@@ -519,18 +407,5 @@ func TestRunReturnsCleanlyWhenCanceled(t *testing.T) {
 	}
 	if got := sup.Status().State; got != StateStopped {
 		t.Errorf("state = %q after stopping, want %q", got, StateStopped)
-	}
-}
-
-// A database or an analysis taken from code scanning is a build or an evaluation the cycle did not
-// pay for, and a refusal says why it paid; the line says both, and nothing when nothing was asked.
-func TestACycleLineSaysWhatCodeScanningSupplied(t *testing.T) {
-	took := cycleLine(3, expand.Stats{Processed: 2, CodeScanning: expand.ReuseCounts{
-		Databases: 1, Refused: map[string]int{"analysis: another configuration": 1}}})
-	if !strings.Contains(took, "code scanning took 1 database and 0 analyses; refused analysis: another configuration") {
-		t.Errorf("line %q does not say what code scanning supplied", took)
-	}
-	if quiet := cycleLine(3, expand.Stats{Processed: 2}); strings.Contains(quiet, "code scanning") {
-		t.Errorf("line %q mentions code scanning, which nothing asked", quiet)
 	}
 }

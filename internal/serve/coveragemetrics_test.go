@@ -78,19 +78,11 @@ func valueOf(all []series, name string, labels ...string) (float64, bool) {
 	return 0, false
 }
 
-// settled hears of each reading of coverage srv takes from now on.
-func settled(srv *Server) chan struct{} {
-	if srv.coverage.settled == nil {
-		srv.coverage.settled = make(chan struct{}, 64)
-	}
-	return srv.coverage.settled
-}
-
 // awaitReading waits for the next reading of coverage to settle.
 func awaitReading(t *testing.T, srv *Server) {
 	t.Helper()
 	select {
-	case <-settled(srv):
+	case <-srv.coverage.settled:
 	case <-time.After(30 * time.Second):
 		t.Fatal("no reading of coverage settled")
 	}
@@ -99,10 +91,12 @@ func awaitReading(t *testing.T, srv *Server) {
 // read waits for the first reading of coverage, which the first scrape a process answers only starts.
 func read(t *testing.T, srv *Server, scrape func()) {
 	t.Helper()
-	if srv.coverage.readings() > 0 {
+	srv.coverage.mu.Lock()
+	read := !srv.coverage.taken.IsZero()
+	srv.coverage.mu.Unlock()
+	if read {
 		return
 	}
-	settled(srv)
 	scrape()
 	awaitReading(t, srv)
 }
@@ -207,13 +201,15 @@ func TestMetricsCarryTheProcessInstrumentsBesideCoverage(t *testing.T) {
 // while failing is.
 type countingStore struct {
 	store.Backend
-	reads   atomic.Int32
-	blocked atomic.Pointer[chan struct{}]
-	failing atomic.Bool
+	reads    atomic.Int32
+	readings atomic.Int32
+	blocked  atomic.Pointer[chan struct{}]
+	failing  atomic.Bool
 }
 
 func (c *countingStore) FrontierTallies(stuckAfter int) ([]store.FrontierTally, error) {
 	c.reads.Add(1)
+	c.readings.Add(1)
 	if hold := c.blocked.Load(); hold != nil {
 		<-*hold
 	}
@@ -247,7 +243,7 @@ func TestAScrapeAnswersFromTheLastReadingAndNeverWaitsForTheStore(t *testing.T) 
 	for range 5 {
 		scrape(t, srv)
 	}
-	if n := srv.coverage.readings(); n != 1 {
+	if n := counted.readings.Load(); n != 1 {
 		t.Fatalf("a burst of five scrapes took %d readings of the store, want 1", n)
 	}
 	first := counted.reads.Load()
@@ -298,7 +294,6 @@ func TestTheFirstScrapeDoesNotWaitForTheStoreEither(t *testing.T) {
 	srv, s := newServer(t)
 	counted := &countingStore{Backend: s}
 	srv.Store = counted
-	settled(srv)
 	if _, err := s.DB().Exec(`INSERT INTO abom_frontier (node_key, owner, repo, ref, depth, status, score, enqueued_at)
 		VALUES ('c/first','c','first','',1,'pending',1,'2026-01-01')`); err != nil {
 		t.Fatal(err)

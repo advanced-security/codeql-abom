@@ -46,6 +46,21 @@ func Land(workspace, target string, changes []Change, check func(tests string) e
 			return "", err
 		}
 	}
+	tests, err := rehearse(workspace, target, changes, check)
+	if err != nil {
+		return "", err
+	}
+	for _, c := range changes {
+		if err := c.apply(pack); err != nil {
+			return "", fmt.Errorf("landing %s: %w", c.Path, err)
+		}
+	}
+	return tests, nil
+}
+
+// rehearse lands the changes in a copy of the pack and answers the session's test directory there, once
+// the copy binds the session as the pack as read did and check accepts it.
+func rehearse(workspace, target string, changes []Change, check func(tests string) error) (string, error) {
 	staged, err := os.MkdirTemp("", "abom-landing-")
 	if err != nil {
 		return "", err
@@ -93,11 +108,6 @@ func Land(workspace, target string, changes []Change, check func(tests string) e
 	if check != nil {
 		if err := check(filepath.ToSlash(rel)); err != nil {
 			return "", err
-		}
-	}
-	for _, c := range changes {
-		if err := c.apply(pack); err != nil {
-			return "", fmt.Errorf("landing %s: %w", c.Path, err)
 		}
 	}
 	return filepath.ToSlash(rel), nil

@@ -369,32 +369,11 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) (res
 		return err
 	}
 	var st started
-	// Every details page draws with Graphviz, so without it this is a broken installation. Asked
-	// apart from ctx, which a caller may cancel before serving to run only the open-time work.
-	if st.graphviz, err = layout.Require(context.WithoutCancel(ctx)); err != nil {
-		return fmt.Errorf("serve: %w", err)
-	}
-	fmt.Fprintf(stdout, "serve: drawing with Graphviz %s\n", st.graphviz)
-	stopTracing, err := telemetry.StartTracing(ctx, cfg.tracing)
-	if err != nil {
-		return fmt.Errorf("serve: tracing to %s: %w", redactURL(cfg.tracing.Endpoint), err)
-	}
-	defer func() {
-		flush, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-		defer cancel()
-		_ = stopTracing(flush)
-	}()
-	if cfg.tracing.Endpoint != "" {
-		fmt.Fprintf(stdout, "serve: the trace of every cycle, of every change waiting %s or more, of every "+
-			"retried or unavailable one, and of %.0f%% of the rest, goes to %s\n",
-			cfg.tracing.Slow, cfg.tracing.Ratio*100, redactURL(cfg.tracing.Endpoint))
-	}
-	if reason := volatileDatabase(cfg.dbPath); reason != "" {
-		fmt.Fprintf(stderr, "serve: %s\n", reason)
-	}
-	if err := readsWorld(ctx, cfg); err != nil {
+	var stopTracing func()
+	if st.graphviz, stopTracing, err = beforeServing(ctx, cfg, stdout, stderr); err != nil {
 		return err
 	}
+	defer stopTracing()
 
 	s, err := openServeStore(cfg, stdout, stderr)
 	if err != nil {
@@ -417,23 +396,10 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) (res
 	if decisions != nil {
 		defer func() { result = errors.Join(result, decisions.Checkpoint(context.WithoutCancel(ctx))) }()
 	}
-	app, err := readerApp(cfg.appDir, cfg.appPublicReads, cfg.apiURL)
+	app, err := st.readAs(ctx, &cfg, s, stderr)
 	if err != nil {
-		return fmt.Errorf("serve: %w", err)
-	}
-	st.tokens = readerTokens(app)
-	st.credentials = newCredentials(app, cfg.authoring.org)
-	if err := st.credentials.refuseWrites(cfg); err != nil {
 		return err
 	}
-	if err := seedDeclaration(ctx, s, cfg.declareFile, st.credentials.roleReader(), stderr); err != nil {
-		return err
-	}
-	st.credentials.copilot(&cfg.authoring)
-	if st.webhookSecret, err = eventSecret(app, cfg.appDir, cfg.webhookSecret); err != nil {
-		return err
-	}
-
 	st.toolchain = newToolchain(s, &cfg, stderr)
 	openCustomQueries(cfg.discovery.customQLDir, cfg.discovery.codeqlPath, stdout, stderr)
 
@@ -486,21 +452,80 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) (res
 
 	loopCtx, stopLoop := context.WithCancel(ctx)
 	defer stopLoop()
+	startDiscovery(loopCtx, loop, s, cfg.discovery.autostart, stdout, stderr)
+
+	return serveWithProbes(ctx, cfg, srv, stdout)
+}
+
+// beforeServing checks what serving needs before it opens anything, and starts tracing; the stop it
+// answers flushes the traces.
+func beforeServing(ctx context.Context, cfg serveConfig, stdout, stderr io.Writer) (graphviz string, stop func(), err error) {
+	// Every details page draws with Graphviz, so without it this is a broken installation. Asked
+	// apart from ctx, which a caller may cancel before serving to run only the open-time work.
+	if graphviz, err = layout.Require(context.WithoutCancel(ctx)); err != nil {
+		return "", nil, fmt.Errorf("serve: %w", err)
+	}
+	fmt.Fprintf(stdout, "serve: drawing with Graphviz %s\n", graphviz)
+	stopTracing, err := telemetry.StartTracing(ctx, cfg.tracing)
+	if err != nil {
+		return "", nil, fmt.Errorf("serve: tracing to %s: %w", redactURL(cfg.tracing.Endpoint), err)
+	}
+	stop = func() {
+		flush, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		_ = stopTracing(flush)
+	}
+	if cfg.tracing.Endpoint != "" {
+		fmt.Fprintf(stdout, "serve: the trace of every cycle, of every change waiting %s or more, of every "+
+			"retried or unavailable one, and of %.0f%% of the rest, goes to %s\n",
+			cfg.tracing.Slow, cfg.tracing.Ratio*100, redactURL(cfg.tracing.Endpoint))
+	}
+	if reason := volatileDatabase(cfg.dbPath); reason != "" {
+		fmt.Fprintf(stderr, "serve: %s\n", reason)
+	}
+	if err := readsWorld(ctx, cfg); err != nil {
+		stop()
+		return "", nil, err
+	}
+	return graphviz, stop, nil
+}
+
+// readAs settles what this server reads GitHub as, and what verifies the deliveries it is sent.
+func (st *started) readAs(ctx context.Context, cfg *serveConfig, s store.Backend, stderr io.Writer) (*ghapp.App, error) {
+	app, err := readerApp(cfg.appDir, cfg.appPublicReads, cfg.apiURL)
+	if err != nil {
+		return nil, fmt.Errorf("serve: %w", err)
+	}
+	st.tokens = readerTokens(app)
+	st.credentials = newCredentials(app, cfg.authoring.org)
+	if err := st.credentials.refuseWrites(*cfg); err != nil {
+		return nil, err
+	}
+	if err := seedDeclaration(ctx, s, cfg.declareFile, st.credentials.roleReader(), stderr); err != nil {
+		return nil, err
+	}
+	st.credentials.copilot(&cfg.authoring)
+	if st.webhookSecret, err = eventSecret(app, cfg.appDir, cfg.webhookSecret); err != nil {
+		return nil, err
+	}
+	return app, nil
+}
+
+// startDiscovery runs the supervisor until ctx ends, and starts it when the last run is to resume.
+func startDiscovery(ctx context.Context, loop *supervisor.Supervisor, s store.Backend, autostart bool, stdout, stderr io.Writer) {
 	go func() {
-		if err := loop.Run(loopCtx); err != nil {
+		if err := loop.Run(ctx); err != nil {
 			fmt.Fprintf(stderr, "serve: discovery stopped: %v\n", err)
 		}
 	}()
-	if shouldResume(s, cfg.discovery.autostart, stdout, stderr) {
-		if problem := loop.Start(); problem != nil {
-			fmt.Fprintf(stderr, "serve: discovery cannot start: %s\n  %s\n",
-				problem.Reason, problem.Remedy)
-		} else {
-			fmt.Fprintln(stdout, "serve: discovery running")
-		}
+	if !shouldResume(s, autostart, stdout, stderr) {
+		return
 	}
-
-	return serveWithProbes(ctx, cfg, srv, stdout)
+	if problem := loop.Start(); problem != nil {
+		fmt.Fprintf(stderr, "serve: discovery cannot start: %s\n  %s\n", problem.Reason, problem.Remedy)
+		return
+	}
+	fmt.Fprintln(stdout, "serve: discovery running")
 }
 
 func parseServeArgs(args []string, stderr io.Writer) (serveConfig, error) {

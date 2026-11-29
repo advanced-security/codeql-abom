@@ -101,9 +101,8 @@ Run these under the same operating-system account that will run ABOM, **before**
 server reads its GitHub token once, at startup. Organization SSO and repository access still have
 to authorize the reads your deployment needs.
 
-Then confirm Git can read a private repository in your organization without asking for anything.
-ABOM's clones never prompt, and a repository it cannot fetch is recorded as unavailable and waits
-there until you retry it:
+Then confirm Git can read a private repository in your organization without asking for anything;
+a repository ABOM's clones cannot fetch is recorded as unavailable and waits there until you retry it:
 
 ```bash
 GIT_TERMINAL_PROMPT=0 GIT_ASKPASS= git ls-remote https://github.com/YOUR_ORG/PRIVATE_REPOSITORY.git HEAD

@@ -3,6 +3,7 @@ package store
 import (
 	"errors"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -317,10 +318,11 @@ func TestAFindingIsTracedToEveryEvaluationThatReportedIt(t *testing.T) {
 		t.Fatalf("traced to %d evaluations, want the lane and the custom run: %+v", len(got.Evaluations), got.Evaluations)
 	}
 	lane, custom := got.Evaluations[0], got.Evaluations[1]
-	if lane.Invoked != "abom-findings.qls" || !reflect.DeepEqual(lane.Packs, []string{upstreamFindings, abomFindings}) ||
-		lane.RuleVersion != "u1" || lane.Pack != upstreamFindings || lane.PackVersion != "0.6.36" ||
-		lane.PackDigest != "d-up" || lane.Source != QuerySourceUpstream || lane.CLIVersion != "2.27.1" ||
-		lane.Mode != AnalysisModeRegular || lane.Commit != "c-app" || lane.RecordedBy != RecordedByCrawl ||
+	laneFields := []string{lane.Invoked, lane.RuleVersion, lane.Pack, lane.PackVersion, lane.PackDigest, lane.Source,
+		lane.CLIVersion, lane.Mode, lane.Commit, lane.RecordedBy}
+	wantFields := []string{"abom-findings.qls", "u1", upstreamFindings, "0.6.36", "d-up", QuerySourceUpstream,
+		"2.27.1", AnalysisModeRegular, "c-app", RecordedByCrawl}
+	if !slices.Equal(laneFields, wantFields) || !reflect.DeepEqual(lane.Packs, []string{upstreamFindings, abomFindings}) ||
 		lane.RanAt == "" || len(lane.Runs) != 0 || lane.Runs == nil {
 		t.Errorf("the lane reads %+v", lane)
 	}

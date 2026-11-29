@@ -1,6 +1,6 @@
 package store
 
-import "fmt"
+import "database/sql"
 
 // maxCompositeDepth bounds the walk. Composite actions nest, and a ring of them is a real shape
 // rather than corruption, so the traversal terminates by depth instead of assuming a tree.
@@ -32,7 +32,12 @@ type ReachedAction struct {
 // through the recursion instead re-walks the same subtree once per caller, which on the reference
 // corpus is 4,970 callers over 201 composites and did not finish in five and a half minutes.
 func (s *Store) ActionsReachedThroughComposites() ([]ReachedAction, error) {
-	rows, err := s.db.Query(`
+	return queryAll(s, "walking composite references", func(rows *sql.Rows) (ReachedAction, error) {
+		var r ReachedAction
+		err := rows.Scan(&r.Repository, &r.FilePath, &r.StartLine, &r.Through, &r.ThroughRef,
+			&r.Reached, &r.ReachedRef, &r.Depth)
+		return r, err
+	}, `
 		WITH RECURSIVE
 		-- The composite a caller reaches is the one its subpath names, so a holder is a repository
 		-- *and* a directory. Keying on the repository alone had a plain github/codeql-action
@@ -97,19 +102,4 @@ func (s *Store) ActionsReachedThroughComposites() ([]ReachedAction, error) {
 		-- An action the workflow also names directly is GitHub's to police, not ours.
 		WHERE r.reached <> t.through
 		ORDER BY t.repository, t.file_path, t.start_line, r.reached`, maxCompositeDepth)
-	if err != nil {
-		return nil, fmt.Errorf("walking composite references: %w", err)
-	}
-	defer rows.Close()
-
-	var out []ReachedAction
-	for rows.Next() {
-		var r ReachedAction
-		if err := rows.Scan(&r.Repository, &r.FilePath, &r.StartLine, &r.Through, &r.ThroughRef,
-			&r.Reached, &r.ReachedRef, &r.Depth); err != nil {
-			return nil, fmt.Errorf("scanning a reached action: %w", err)
-		}
-		out = append(out, r)
-	}
-	return out, rows.Err()
 }

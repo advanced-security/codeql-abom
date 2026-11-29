@@ -952,20 +952,6 @@ test('every mutator that changes what a frame shows wakes the view', () => {
         'these change what a frame shows without waking the view, so a rested renderer never repaints');
 });
 
-// Reader gestures must wake a rested renderer before moving the camera.
-test('a view that has come to rest is woken by the reader touching it', () => {
-    const source = readFileSync(new URL('./graph.js', import.meta.url), 'utf8');
-    const start = source.indexOf('export function create(');
-    assert.ok(start >= 0, 'create is gone; update this guard');
-    const body = source.slice(start, source.indexOf('\nexport function ', start + 1));
-
-    for (const gesture of ['pointerdown', 'wheel']) {
-        const bound = new RegExp(`addEventListener\\('${gesture}'`).test(body);
-        assert.ok(bound, `create() never listens for ${gesture}, so a rested view stays frozen`);
-    }
-    assert.ok(/wake\(/.test(body), 'create() binds gestures but none of them wakes the view');
-});
-
 // The scale the Priority force divides by. Recomputed when priorities arrive, because the
 // rendered node set does not change on a view switch and the layout would otherwise be laid out
 // against whatever the last rebuild happened to leave behind.

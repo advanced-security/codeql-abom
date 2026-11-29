@@ -287,38 +287,7 @@ func TestCheck9CatchesEachPlantedViolation(t *testing.T) {
 		part, subject string
 		plant         func(*testing.T, *store.Store)
 	}{
-		{"9a", "dependencies", func(t *testing.T, s *store.Store) {
-			// A composite only a closure database observed: the Actions unit lists regular evidence.
-			id, err := s.RecordQueryRun(store.QueryRun{AnalysisMode: store.AnalysisModeExtended,
-				QueryID: "abom/edges", Repository: "octo/app", DBCommit: "a1"})
-			if err != nil {
-				t.Fatal(err)
-			}
-			app, err := s.UpsertRepository("octo/app", "")
-			if err != nil {
-				t.Fatal(err)
-			}
-			w := store.NewWriter(s, 0)
-			local := "octo/app/.github/actions/setup"
-			for _, n := range []store.Node{
-				{Key: local, Kind: "composite_action", RepositoryID: app, Path: ".github/actions/setup"},
-				{Key: local + ":step:3", Kind: "step", RepositoryID: app, ContainerKey: local},
-				{Key: "actions/cache", Kind: "action", Owner: "actions", Repo: "cache", IsExternal: true},
-			} {
-				if err := w.AddNode(n); err != nil {
-					t.Fatal(err)
-				}
-			}
-			if err := w.AddEdge(store.Edge{Key: "octo/app:setup:3:9", SrcKey: local + ":step:3",
-				DstKey: "actions/cache", Kind: store.EdgeKindCompositeStepUsesAction,
-				RefValue: "v4", RepositoryID: app, QueryRunID: id,
-				FilePath: ".github/actions/setup/action.yml", StartLine: 3}); err != nil {
-				t.Fatal(err)
-			}
-			if err := w.Flush(); err != nil {
-				t.Fatal(err)
-			}
-		}},
+		{"9a", "dependencies", plantClosureOnlyComposite},
 		{"9b", "actions/cache", func(t *testing.T, s *store.Store) {
 			exec(t, s, `UPDATE abom_blast_radius SET dependent_repos = 5 WHERE node_row_id =
 				(SELECT row_id FROM abom_node_live WHERE node_key = 'actions/cache')`)
@@ -380,6 +349,40 @@ func TestCheck9CatchesEachPlantedViolation(t *testing.T) {
 					got.Compared, c.subject)
 			}
 		})
+	}
+}
+
+// plantClosureOnlyComposite is a composite only a closure database observed: the Actions unit lists regular evidence.
+func plantClosureOnlyComposite(t *testing.T, s *store.Store) {
+	t.Helper()
+	id, err := s.RecordQueryRun(store.QueryRun{AnalysisMode: store.AnalysisModeExtended,
+		QueryID: "abom/edges", Repository: "octo/app", DBCommit: "a1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, err := s.UpsertRepository("octo/app", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := store.NewWriter(s, 0)
+	local := "octo/app/.github/actions/setup"
+	for _, n := range []store.Node{
+		{Key: local, Kind: "composite_action", RepositoryID: app, Path: ".github/actions/setup"},
+		{Key: local + ":step:3", Kind: "step", RepositoryID: app, ContainerKey: local},
+		{Key: "actions/cache", Kind: "action", Owner: "actions", Repo: "cache", IsExternal: true},
+	} {
+		if err := w.AddNode(n); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := w.AddEdge(store.Edge{Key: "octo/app:setup:3:9", SrcKey: local + ":step:3",
+		DstKey: "actions/cache", Kind: store.EdgeKindCompositeStepUsesAction,
+		RefValue: "v4", RepositoryID: app, QueryRunID: id,
+		FilePath: ".github/actions/setup/action.yml", StartLine: 3}); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Flush(); err != nil {
+		t.Fatal(err)
 	}
 }
 

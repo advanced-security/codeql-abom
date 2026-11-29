@@ -1058,16 +1058,12 @@ func (s *Server) actions(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) inventoryQuery(w http.ResponseWriter, r *http.Request, cursors ...string) (store.InventoryQuery, bool) {
-	spec, err := s.graphPredicate(r, append([]string{"top", "offset", "sort", "desc"}, cursors...)...)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+	req, ok := s.unitRequest(w, r, viewspec.Spec.UnenforceableAsInventory, cursors...)
+	if !ok {
 		return store.InventoryQuery{}, false
 	}
-	if refused := spec.UnenforceableAsInventory(); len(refused) > 0 {
-		writeError(w, http.StatusBadRequest, unlistable(refused))
-		return store.InventoryQuery{}, false
-	}
-	query := store.InventoryQuery{
+	spec := req.Spec
+	return store.InventoryQuery{
 		Search:   spec.Search,
 		Kinds:    spec.Kinds,
 		Origins:  spec.Origins,
@@ -1088,15 +1084,14 @@ func (s *Server) inventoryQuery(w http.ResponseWriter, r *http.Request, cursors 
 		SecuritySeverities: spec.SecuritySeverities,
 		Repositories:       spec.Repositories,
 
-		Sort:     r.URL.Query().Get("sort"),
-		Desc:     r.URL.Query().Get("desc") == "true",
-		Offset:   intParam(r, "offset", 0),
-		Limit:    intParam(r, "top", 50),
-		Grouping: scopeFromSpec(spec),
+		Sort:     req.Sort,
+		Desc:     req.Desc,
+		Offset:   req.Offset,
+		Limit:    req.Limit,
+		Grouping: req.Grouping,
 
 		GroupProperty: s.GroupProperty,
-	}
-	return query, true
+	}, true
 }
 
 // relationships lists one page of declared relationships, ordered across the whole match.
@@ -1105,16 +1100,12 @@ func (s *Server) inventoryQuery(w http.ResponseWriter, r *http.Request, cursors 
 // boundary, a reference style and a route are facts about the line between two of them. Containment
 // is absent because nothing declares it, so the total here counts what a reader could go and edit.
 func (s *Server) relationships(w http.ResponseWriter, r *http.Request) {
-	spec, err := s.graphPredicate(r, "top", "offset", "sort", "desc")
-	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+	req, ok := s.unitRequest(w, r, viewspec.Spec.UnenforceableAsRelationships)
+	if !ok {
 		return
 	}
-	if refused := spec.UnenforceableAsRelationships(); len(refused) > 0 {
-		writeError(w, http.StatusBadRequest, unlistable(refused))
-		return
-	}
-	query := store.RelationshipsQuery{
+	spec := req.Spec
+	page, err := s.Store.RelationshipsPage(store.RelationshipsQuery{
 		Search:    spec.Search,
 		EdgeKinds: spec.EdgeKinds,
 		Boundary:  spec.Boundary,
@@ -1123,13 +1114,12 @@ func (s *Server) relationships(w http.ResponseWriter, r *http.Request) {
 		NotRules:  spec.NotRules,
 		Scope:     spec.Scope,
 		Mode:      spec.Mode,
-		Sort:      r.URL.Query().Get("sort"),
-		Desc:      r.URL.Query().Get("desc") == "true",
-		Offset:    intParam(r, "offset", 0),
-		Limit:     intParam(r, "top", 50),
-		Grouping:  scopeFromSpec(spec),
-	}
-	page, err := s.Store.RelationshipsPage(query)
+		Sort:      req.Sort,
+		Desc:      req.Desc,
+		Offset:    req.Offset,
+		Limit:     req.Limit,
+		Grouping:  req.Grouping,
+	})
 	writeJSON(w, page, err)
 }
 
@@ -1143,53 +1133,39 @@ func unlistable(terms []string) string {
 // A unit of its own rather than a kind in the node listing: a repository's measurements are its
 // own, and a `repo:` node carries none of them.
 func (s *Server) repositories(w http.ResponseWriter, r *http.Request) {
-	spec, err := s.graphPredicate(r, "top", "offset", "sort", "desc")
-	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+	req, ok := s.unitRequest(w, r, viewspec.Spec.UnenforceableAsRepositories)
+	if !ok {
 		return
 	}
-	if refused := spec.UnenforceableAsRepositories(); len(refused) > 0 {
-		writeError(w, http.StatusBadRequest, unlistable(refused))
-		return
-	}
-	query := repositoriesQuery(spec)
-	query.Sort = r.URL.Query().Get("sort")
-	query.Desc = r.URL.Query().Get("desc") == "true"
-	query.Offset = intParam(r, "offset", 0)
-	query.Limit = intParam(r, "top", 50)
+	query := repositoriesQuery(req.Spec)
+	query.Sort, query.Desc, query.Offset, query.Limit = req.Sort, req.Desc, req.Offset, req.Limit
 	page, err := s.Store.RepositoriesPage(query)
 	writeJSON(w, page, err)
 }
 
-// workflows and jobs list the units whose columns are their own.
-//
-// Separate endpoints rather than a unit parameter on /api/actions, because a unit asks for its own
-// columns: a workflow has jobs, steps and triggers, and none of them fits the shape a caller
-// expecting an action summary would parse.
+// Separate endpoints rather than a unit parameter on /api/actions: a workflow has jobs, steps and
+// triggers, and none of them fits the shape a caller expecting an action summary would parse.
 func (s *Server) workflows(w http.ResponseWriter, r *http.Request) {
-	req, ok := s.unitRequest(w, r, viewspec.Spec.UnenforceableAsWorkflows)
-	if !ok {
-		return
-	}
-	page, err := s.Store.WorkflowsPage(store.WorkflowsQuery{
-		Search: req.Spec.Search, Scope: req.Spec.Scope, Flags: req.Spec.Flags,
-		Sort: req.Sort, Desc: req.Desc,
-		Offset: req.Offset, Limit: req.Limit, Grouping: req.Grouping,
-	})
-	writeJSON(w, page, err)
+	listUnit(s, w, r, viewspec.Spec.UnenforceableAsWorkflows, s.Store.WorkflowsPage)
 }
 
 func (s *Server) jobs(w http.ResponseWriter, r *http.Request) {
-	req, ok := s.unitRequest(w, r, viewspec.Spec.UnenforceableAsJobs)
+	listUnit(s, w, r, viewspec.Spec.UnenforceableAsJobs, s.Store.JobsPage)
+}
+
+// listUnit answers a unit whose columns are its own and whose query is only the shared terms.
+func listUnit[Q store.WorkflowsQuery | store.JobsQuery, P any](
+	s *Server, w http.ResponseWriter, r *http.Request, refuse func(viewspec.Spec) []string, page func(Q) (P, error),
+) {
+	req, ok := s.unitRequest(w, r, refuse)
 	if !ok {
 		return
 	}
-	page, err := s.Store.JobsPage(store.JobsQuery{
+	out, err := page(Q(store.WorkflowsQuery{
 		Search: req.Spec.Search, Scope: req.Spec.Scope, Flags: req.Spec.Flags,
-		Sort: req.Sort, Desc: req.Desc,
-		Offset: req.Offset, Limit: req.Limit, Grouping: req.Grouping,
-	})
-	writeJSON(w, page, err)
+		Sort: req.Sort, Desc: req.Desc, Offset: req.Offset, Limit: req.Limit, Grouping: req.Grouping,
+	}))
+	writeJSON(w, out, err)
 }
 
 // unitRequest is everything a unit listing reads from a request, parsed once.
@@ -1206,9 +1182,9 @@ type unitRequest struct {
 // once it has written the refusal, so a handler that ignored the flag could not accidentally serve
 // an unscoped answer.
 func (s *Server) unitRequest(
-	w http.ResponseWriter, r *http.Request, refuse func(viewspec.Spec) []string,
+	w http.ResponseWriter, r *http.Request, refuse func(viewspec.Spec) []string, cursors ...string,
 ) (unitRequest, bool) {
-	spec, err := s.graphPredicate(r, "top", "offset", "sort", "desc")
+	spec, err := s.graphPredicate(r, append([]string{"top", "offset", "sort", "desc"}, cursors...)...)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return unitRequest{}, false
@@ -1217,15 +1193,15 @@ func (s *Server) unitRequest(
 		writeError(w, http.StatusBadRequest, unlistable(refused))
 		return unitRequest{}, false
 	}
-	req := unitRequest{
+	q := r.URL.Query()
+	return unitRequest{
 		Spec:     spec,
-		Sort:     r.URL.Query().Get("sort"),
-		Desc:     r.URL.Query().Get("desc") == "true",
+		Sort:     q.Get("sort"),
+		Desc:     q.Get("desc") == "true",
 		Offset:   intParam(r, "offset", 0),
 		Limit:    intParam(r, "top", 50),
 		Grouping: scopeFromSpec(spec),
-	}
-	return req, true
+	}, true
 }
 
 // repositoryScope reads the grouping terms through the shared parser, so a malformed one is

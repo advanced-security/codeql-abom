@@ -2,6 +2,7 @@ package authz
 
 import (
 	"context"
+	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/sha256"
 	"errors"
@@ -63,13 +64,9 @@ func OpenKMS(ctx context.Context, client kmsClient, key, dir string, ledger Ledg
 	if err != nil {
 		return nil, fmt.Errorf("authz: reading the public key of %s: %w", key, err)
 	}
-	if out.KeySpec != types.KeySpecEccNistP256 || out.KeyUsage != types.KeyUsageTypeSignVerify {
-		return nil, fmt.Errorf("authz: %s is a %s key for %s; decisions need an ECC_NIST_P256 key for SIGN_VERIFY",
-			key, out.KeySpec, out.KeyUsage)
-	}
-	public, err := parsePublicKey(out.PublicKey)
-	if err != nil || public.Curve != elliptic.P256() {
-		return nil, fmt.Errorf("authz: %s did not answer an ECDSA P-256 public key", key)
+	public, err := signingKey(key, out)
+	if err != nil {
+		return nil, err
 	}
 	id, err := keyID(public)
 	if err != nil {
@@ -116,6 +113,19 @@ func OpenKMS(ctx context.Context, client kmsClient, key, dir string, ledger Ledg
 		}
 	}
 	return signer, nil
+}
+
+// signingKey is the public half of what KMS answered for key, once it is an ECDSA P-256 key that signs.
+func signingKey(key string, out *kms.GetPublicKeyOutput) (*ecdsa.PublicKey, error) {
+	if out.KeySpec != types.KeySpecEccNistP256 || out.KeyUsage != types.KeyUsageTypeSignVerify {
+		return nil, fmt.Errorf("authz: %s is a %s key for %s; decisions need an ECC_NIST_P256 key for SIGN_VERIFY",
+			key, out.KeySpec, out.KeyUsage)
+	}
+	public, err := parsePublicKey(out.PublicKey)
+	if err != nil || public.Curve != elliptic.P256() {
+		return nil, fmt.Errorf("authz: %s did not answer an ECDSA P-256 public key", key)
+	}
+	return public, nil
 }
 
 // OpenSigner opens the key decisions are signed with: the KMS key KMSKeyEnv names, read with the

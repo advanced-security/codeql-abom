@@ -88,6 +88,14 @@ func handedOver(t *testing.T, r *Readings) ReadingsProgress {
 	return r.Progress()
 }
 
+// readBranches enumerates the listings, then reads what they handed to the readings.
+func readBranches(t *testing.T, s *store.Store, p *protections, listings map[string]catalog.Listing) ReadingsProgress {
+	t.Helper()
+	readings := &Readings{Store: s, Branches: p.read}
+	mustRun(t, Options{Store: s, Read: byAccount(listings), Readings: readings})
+	return handedOver(t, readings)
+}
+
 // alreadyProtected is a repository a previous enumeration recorded as protecting main and hotfix.
 func alreadyProtected(t *testing.T, s *store.Store, repository string) {
 	t.Helper()
@@ -110,11 +118,7 @@ func TestEnumerationRecordsAndQueuesWhatEachOwnedRepositoryProtects(t *testing.T
 	listings := map[string]catalog.Listing{"has-ghas": {
 		Repositories: onMain("has-ghas/one"), Route: catalog.RouteGraphQL, Full: true}}
 
-	readings := &Readings{Store: s, Branches: p.read}
-	if _, err := Run(context.Background(), Options{Store: s, Read: byAccount(listings), Readings: readings}); err != nil {
-		t.Fatal(err)
-	}
-	progress := handedOver(t, readings)
+	progress := readBranches(t, s, p, listings)
 
 	branches, asked, err := s.ProtectedBranches("has-ghas/one")
 	if err != nil {
@@ -144,11 +148,7 @@ func TestABranchReadThatFailsLeavesWhatWasRecorded(t *testing.T) {
 	listings := map[string]catalog.Listing{"has-ghas": {
 		Repositories: onMain("has-ghas/one", "has-ghas/two"), Route: catalog.RouteGraphQL, Full: true}}
 
-	readings := &Readings{Store: s, Branches: p.read}
-	if _, err := Run(context.Background(), Options{Store: s, Read: byAccount(listings), Readings: readings}); err != nil {
-		t.Fatal(err)
-	}
-	progress := handedOver(t, readings)
+	progress := readBranches(t, s, p, listings)
 
 	if branches, _, _ := s.ProtectedBranches("has-ghas/two"); !slices.Equal(branches, []string{"hotfix", "main"}) {
 		t.Errorf("has-ghas/two records %v after a failed read, want hotfix and main kept", branches)
@@ -179,11 +179,7 @@ func TestARepositoryTheListingDidNotNameIsNotAsked(t *testing.T) {
 		Repositories: onMain("has-ghas/new"), Route: catalog.RouteGraphQL,
 		Marks: catalog.Marks{HighPushed: time.Now()}}}
 
-	readings := &Readings{Store: s, Branches: p.read}
-	if _, err := Run(context.Background(), Options{Store: s, Read: byAccount(listings), Readings: readings}); err != nil {
-		t.Fatal(err)
-	}
-	handedOver(t, readings)
+	readBranches(t, s, p, listings)
 
 	if !slices.Equal(p.asked, []string{"has-ghas/new"}) {
 		t.Errorf("asked about %v, want only the repository the sweep named", p.asked)
@@ -198,12 +194,7 @@ func TestARepositoryTheListingDidNotNameIsNotAsked(t *testing.T) {
 // that would make it the operator's own work.
 func TestOnlyRepositoriesTheDeclarationOwnsAreAsked(t *testing.T) {
 	s := newStore(t)
-	if err := s.DeclareOwnedScope(context.Background(), []store.DeclaredAccount{
-		{Owner: "has-ghas", Kind: store.AccountOrganization, Enabled: true},
-		{Owner: "stranger", Kind: store.AccountOrganization, Enabled: true},
-	}, store.DeclaredByCLI); err != nil {
-		t.Fatal(err)
-	}
+	declare(t, s, org("has-ghas"), org("stranger"))
 	if err := s.ReplaceAccounts(store.Verification{
 		Login: "operator", Host: "github.com", VerifiedAt: time.Now().UTC(),
 		Scopes: []string{"repo", "read:org"},
@@ -223,11 +214,7 @@ func TestOnlyRepositoriesTheDeclarationOwnsAreAsked(t *testing.T) {
 		"stranger": {Repositories: onMain("stranger/app"), Route: catalog.RouteGraphQL, Full: true},
 	}
 
-	readings := &Readings{Store: s, Branches: p.read}
-	if _, err := Run(context.Background(), Options{Store: s, Read: byAccount(listings), Readings: readings}); err != nil {
-		t.Fatal(err)
-	}
-	handedOver(t, readings)
+	readBranches(t, s, p, listings)
 
 	if !slices.Equal(p.asked, []string{"has-ghas/one"}) {
 		t.Errorf("asked about %v, want only has-ghas/one", p.asked)

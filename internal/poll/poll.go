@@ -2,6 +2,7 @@
 package poll
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"io"
@@ -66,26 +67,11 @@ func (p *Poller) now() time.Time {
 	return time.Now().UTC()
 }
 
-func (p *Poller) batch() int {
-	if p.Batch <= 0 {
-		return DefaultBatch
-	}
-	return p.Batch
-}
+func (p *Poller) batch() int { return cmp.Or(p.Batch, DefaultBatch) }
 
-func (p *Poller) floor() time.Duration {
-	if p.Floor <= 0 {
-		return DefaultFloor
-	}
-	return p.Floor
-}
+func (p *Poller) floor() time.Duration { return cmp.Or(p.Floor, DefaultFloor) }
 
-func (p *Poller) every() time.Duration {
-	if p.Every <= 0 {
-		return DefaultEvery
-	}
-	return p.Every
-}
+func (p *Poller) every() time.Duration { return cmp.Or(p.Every, DefaultEvery) }
 
 func (p *Poller) active() bool { return p.Active == nil || p.Active() }
 

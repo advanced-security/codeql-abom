@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -20,6 +21,20 @@ import (
 	"github.com/advanced-security/codeql-abom/internal/store"
 	"github.com/advanced-security/codeql-abom/internal/synthetic"
 )
+
+// refused are the shapes of requests nothing answered.
+func (s *Server) refusedShapes() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Sorted(maps.Keys(s.refused))
+}
+
+// reading is how many streams read the relay's channel.
+func (r *relay) reading() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.readers)
+}
 
 // recording keeps what a setup.Reader writes, and writes it through.
 type recording struct {
@@ -97,7 +112,7 @@ func TestABOMReadsTheWorldsCodeScanningSetupAsTheWorldHoldsIt(t *testing.T) {
 			t.Errorf("no repository is %s: %v", k, counts)
 		}
 	}
-	if refused := sim.Refused(); len(refused) > 0 {
+	if refused := sim.refusedShapes(); len(refused) > 0 {
 		t.Errorf("the simulator refused %v", refused)
 	}
 }
@@ -290,7 +305,7 @@ func TestARefusedReadIsNamedByWhatItAsks(t *testing.T) {
 	}
 	want := []string{"GET /api/v3/orgs/*/a-new/read", "GET /api/v3/repos/*/*/a-new-read",
 		"GET /api/v3/repos/*/*/code-scanning/a-new-read/*"}
-	if got := sim.Refused(); !slices.Equal(got, want) {
+	if got := sim.refusedShapes(); !slices.Equal(got, want) {
 		t.Errorf("refused %v, want %v", got, want)
 	}
 }

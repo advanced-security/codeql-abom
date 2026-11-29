@@ -1,8 +1,6 @@
 package ingest
 
 import (
-	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/advanced-security/codeql-abom/internal/store"
@@ -12,14 +10,8 @@ import (
 // fixture can stand in for many repositories sharing similar workflows.
 func ingestAs(t *testing.T, s *store.Store, repository string) {
 	t.Helper()
-	f, err := os.Open(filepath.Join("testdata", "abom-edges.json"))
-	if err != nil {
-		t.Fatalf("opening fixture: %v", err)
-	}
-	defer f.Close()
-
 	w := store.NewWriter(s, 0)
-	if _, err := New(s, w).EdgesFromBQRS(f, Options{Repository: repository}); err != nil {
+	if _, err := New(s, w).EdgesFromBQRS(fixture(t), Options{Repository: repository}); err != nil {
 		t.Fatalf("EdgesFromBQRS(%s): %v", repository, err)
 	}
 	if err := w.Flush(); err != nil {

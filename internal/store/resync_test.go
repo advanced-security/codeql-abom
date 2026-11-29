@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -166,16 +167,13 @@ func TestResyncingPutsBackOnlyTheChosenRowsAsTheirStateAllows(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ResyncRows: %v", err)
 	}
-	if got.Requeued != 4 || got.Queued != 1 || got.Waiting != 1 || got.Running != 1 ||
-		got.NamesNoRepository != 1 || got.NotFound != 1 {
-		t.Errorf("resync = %+v, want 4 put back, 1 already queued, 1 held, 1 running, 1 naming no repository, 1 missing", got)
-	}
-	if want := []string{"octo/analyzed", "octo/empty", "octo/held"}; !slices.Equal(got.Owned, want) {
-		t.Errorf("owned = %v, want %v: those are read again before they are analyzed", got.Owned, want)
-	}
-	if want := []string{"octo/analyzed", "octo/empty", "octo/held", "other/busy", "other/flaky", "other/private",
-		"other/queued"}; !slices.Equal(got.Repositories, want) {
-		t.Errorf("repositories = %v, want every chosen repository that names one: %v", got.Repositories, want)
+	// The owned are read again before they are analyzed; the repositories are every chosen row that names one.
+	want := Resync{Requeued: 4, Queued: 1, Waiting: 1, Running: 1, NamesNoRepository: 1, NotFound: 1,
+		Owned: []string{"octo/analyzed", "octo/empty", "octo/held"},
+		Repositories: []string{"octo/analyzed", "octo/empty", "octo/held", "other/busy", "other/flaky",
+			"other/private", "other/queued"}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("resync = %+v, want %+v", got, want)
 	}
 
 	after := rowStates(t, s)

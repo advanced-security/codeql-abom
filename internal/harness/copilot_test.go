@@ -154,6 +154,24 @@ func TestQLMCPHoldsNoGitHubCredential(t *testing.T) {
 func TestASessionReadsNoInstructionsAndKeepsNothing(t *testing.T) {
 	s := aSetup(t)
 	cfg := aCopilot().config(s)
+	theRuntimeReadsAndKeepsNothing(t, cfg)
+	if cfg.WorkingDirectory != s.Workspace || cfg.Model != "claude-opus-5" {
+		t.Errorf("works in %s with %s", cfg.WorkingDirectory, cfg.Model)
+	}
+	if cfg.SystemMessage == nil || cfg.SystemMessage.Mode != "append" || cfg.SystemMessage.Content != "the rules" {
+		t.Errorf("system message %+v, want the rules appended to the SDK's own", cfg.SystemMessage)
+	}
+	if cfg.OnPermissionRequest == nil || cfg.Hooks == nil || cfg.Hooks.OnPreToolUse == nil {
+		t.Error("the gate is not wired")
+	}
+	if cfg.SessionLimits == nil || cfg.SessionLimits.MaxAiCredits == nil || *cfg.SessionLimits.MaxAiCredits != 25 {
+		t.Errorf("credits %+v, want the configured 25", cfg.SessionLimits)
+	}
+}
+
+// theRuntimeReadsAndKeepsNothing fails for each way the CLI could read the machine or keep anything between sessions.
+func theRuntimeReadsAndKeepsNothing(t *testing.T, cfg *copilot.SessionConfig) {
+	t.Helper()
 	off := map[string]*bool{
 		"config discovery":   cfg.EnableConfigDiscovery,
 		"skills":             cfg.EnableSkills,
@@ -175,18 +193,6 @@ func TestASessionReadsNoInstructionsAndKeepsNothing(t *testing.T) {
 	}
 	if cfg.InfiniteSessions == nil || cfg.InfiniteSessions.Enabled == nil || *cfg.InfiniteSessions.Enabled {
 		t.Error("infinite sessions are on")
-	}
-	if cfg.WorkingDirectory != s.Workspace || cfg.Model != "claude-opus-5" {
-		t.Errorf("works in %s with %s", cfg.WorkingDirectory, cfg.Model)
-	}
-	if cfg.SystemMessage == nil || cfg.SystemMessage.Mode != "append" || cfg.SystemMessage.Content != "the rules" {
-		t.Errorf("system message %+v, want the rules appended to the SDK's own", cfg.SystemMessage)
-	}
-	if cfg.OnPermissionRequest == nil || cfg.Hooks == nil || cfg.Hooks.OnPreToolUse == nil {
-		t.Error("the gate is not wired")
-	}
-	if cfg.SessionLimits == nil || cfg.SessionLimits.MaxAiCredits == nil || *cfg.SessionLimits.MaxAiCredits != 25 {
-		t.Errorf("credits %+v, want the configured 25", cfg.SessionLimits)
 	}
 }
 

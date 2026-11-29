@@ -85,12 +85,6 @@ func (r *relay) leave(stream chan []byte) {
 	delete(r.readers, stream)
 }
 
-func (r *relay) reading() int {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return len(r.readers)
-}
-
 // publish sends a delivery of event, signed with the App's webhook secret over its exact body, to
 // every stream reading the channel.
 func (s *Server) publish(event, delivery string, body []byte) {

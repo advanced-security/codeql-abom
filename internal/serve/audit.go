@@ -1,10 +1,12 @@
 package serve
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -25,16 +27,17 @@ func auditFilter(r *http.Request) (store.AuditFilter, error) {
 	f := store.AuditFilter{Query: q.Get("query"), Version: q.Get("version"), Purpose: q.Get("purpose"), Hook: q.Get("hook"), Tool: q.Get("tool"),
 		Decision: q.Get("decision"), Step: q.Get("step"), Actor: q.Get("actor"), From: q.Get("from"), To: q.Get("to"), Text: q.Get("text"), Order: q.Get("order"), Cursor: q.Get("cursor")}
 	for key, p := range map[string]*int64{"event": &f.Event, "request": &f.Request, "run": &f.Run, "session": &f.Session, "through": &f.Through} {
-		if raw := q.Get(key); raw != "" {
-			n, err := strconv.ParseInt(raw, 10, 64)
-			if err != nil || n < 0 || n == 0 && key != "through" {
-				return f, fmt.Errorf("%s must be a positive integer", key)
-			}
-			*p = n
-			if key == "through" {
-				f.FixedCutoff = true
-			}
+		raw := q.Get(key)
+		if raw == "" {
+			continue
 		}
+		n, err := strconv.ParseInt(raw, 10, 64)
+		// A cutoff of zero is an empty snapshot; every other number names a row.
+		if err != nil || n < 0 || n == 0 && key != "through" {
+			return f, fmt.Errorf("%s must be a positive integer", key)
+		}
+		*p = n
+		f.FixedCutoff = f.FixedCutoff || key == "through"
 	}
 	if raw := q.Get("limit"); raw != "" {
 		n, err := strconv.Atoi(raw)
@@ -43,30 +46,28 @@ func auditFilter(r *http.Request) (store.AuditFilter, error) {
 		}
 		f.Limit = n
 	}
-	if f.Purpose != "" && f.Purpose != "authoring" && f.Purpose != "sealed drafting" {
-		return f, errors.New("purpose is authoring or sealed drafting")
+	return f, checkAuditTerms(f)
+}
+
+// checkAuditTerms refuses a term outside what the audit reads, in the order a reader would fix them.
+func checkAuditTerms(f store.AuditFilter) error {
+	from, errFrom := time.Parse(time.RFC3339Nano, f.From)
+	to, errTo := time.Parse(time.RFC3339Nano, f.To)
+	switch {
+	case !slices.Contains([]string{"", "authoring", "sealed drafting"}, f.Purpose):
+		return errors.New("purpose is authoring or sealed drafting")
+	case !slices.Contains([]string{"", "asc", "desc"}, f.Order):
+		return errors.New("order is asc or desc")
+	case f.From != "" && errFrom != nil:
+		return errors.New("from must be an RFC3339 timestamp")
+	case f.To != "" && errTo != nil:
+		return errors.New("to must be an RFC3339 timestamp")
+	case f.From != "" && f.To != "" && from.After(to):
+		return errors.New("from must precede to")
+	case len(f.Text) > 4096 || len(f.Cursor) > 4096:
+		return errors.New("audit search or cursor is too long")
 	}
-	if f.Order != "" && f.Order != "asc" && f.Order != "desc" {
-		return f, errors.New("order is asc or desc")
-	}
-	for _, key := range []string{"from", "to"} {
-		if raw := q.Get(key); raw != "" {
-			if _, err := time.Parse(time.RFC3339Nano, raw); err != nil {
-				return f, fmt.Errorf("%s must be an RFC3339 timestamp", key)
-			}
-		}
-	}
-	if f.From != "" && f.To != "" {
-		from, _ := time.Parse(time.RFC3339Nano, f.From)
-		to, _ := time.Parse(time.RFC3339Nano, f.To)
-		if from.After(to) {
-			return f, errors.New("from must precede to")
-		}
-	}
-	if len(f.Text) > 4096 || len(f.Cursor) > 4096 {
-		return f, errors.New("audit search or cursor is too long")
-	}
-	return f, nil
+	return nil
 }
 
 // scopeToSession narrows a filter to the session its route names. A request, run or other session
@@ -167,23 +168,31 @@ func (s *Server) auditExport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	count := 0
-	// Cutoff zero denotes an empty snapshot, not a later reading of newly appended events.
-	if page.Through > 0 {
-		err = s.Store.WalkAudit(f, func(e store.AuthoringEvent) error {
-			if err := r.Context().Err(); err != nil {
-				return err
-			}
-			if err := enc.Encode(map[string]any{"type": "event", "event": e}); err != nil {
-				return err
-			}
-			count++
-			return nil
-		})
-	}
+	err = s.walkSnapshot(r.Context(), f, page, func(e store.AuthoringEvent) error {
+		if err := enc.Encode(map[string]any{"type": "event", "event": e}); err != nil {
+			return err
+		}
+		count++
+		return nil
+	})
 	if err != nil || r.Context().Err() != nil || count != page.Total {
 		return
 	}
 	_ = enc.Encode(map[string]any{"type": "completion", "complete": true, "events": count, "through": page.Through})
+}
+
+// walkSnapshot visits the events of a fixed-cutoff snapshot, stopping when the request ends. A cutoff
+// of zero is an empty snapshot, not a later reading of newly appended events.
+func (s *Server) walkSnapshot(ctx context.Context, f store.AuditFilter, page store.AuditPage, visit func(store.AuthoringEvent) error) error {
+	if page.Through == 0 {
+		return nil
+	}
+	return s.Store.WalkAudit(f, func(e store.AuthoringEvent) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return visit(e)
+	})
 }
 
 const reproductionLimits = "This is recorded evidence, not a replay or an authorship claim. Digests cannot recover files. Source, patches and scratch are not archived. Obtain matching query, pack dependencies, fixtures, expected results and toolchain independently; unavailable or changed inputs prevent a claim of exact reproduction. Model messages and successful tool returns do not prove a CodeQL test passed. Events, policies and observed coverage use the stated cutoff; session status and non-event relations describe the current record."

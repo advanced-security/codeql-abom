@@ -139,26 +139,8 @@ func TestASessionRunsInAWorkerAndComesBackAsWhatItChanged(t *testing.T) {
 		t.Fatal("nothing landed")
 	}
 	landed := *run.landed
-	if seen.Session != 7 || seen.Request != 3 || !strings.HasSuffix(seen.Workspace, "custom-queries") ||
-		seen.PackSHA256 == "" {
-		t.Errorf("the worker ran %+v", seen)
-	}
-	slices.Sort(read)
-	if want := []string{"qlpack.yml", "src/A.ql", "test/A/.github/workflows/ci.yml", "test/A/A.expected",
-		"test/A/A.qlref", "test/B/B.qlref", "test/qlpack.yml"}; !slices.Equal(read, want) {
-		t.Errorf("the session read %v; want the pack without outputs or caches %v", read, want)
-	}
-	kept := run.reports()
-	if len(kept) != 2 || string(kept[0].Body) != `{"read":{"session":7}}` || string(kept[1].Body) != `{"ended":"finished"}` {
-		t.Fatalf("the reports kept are %+v", kept)
-	}
-	if kept[0].Seq != 1 || kept[0].Prev != "" || kept[1].Seq != 2 || kept[1].Prev != kept[0].Digest {
-		t.Errorf("the reports kept are not one chain: %+v", kept)
-	}
-	if m := landed.Manifest; m.Reports != 2 || m.Head != kept[1].Digest || run.landedAfter != 2 {
-		t.Errorf("the manifest names %d reports ending %s, and it landed after %d were kept", m.Reports, m.Head,
-			run.landedAfter)
-	}
+	theWorkerRanOnThePack(t, seen, read)
+	theReportsFormOneChain(t, run)
 	if landed.Manifest.Tests != "test/A" {
 		t.Errorf("the session's test is %s", landed.Manifest.Tests)
 	}
@@ -174,6 +156,36 @@ func TestASessionRunsInAWorkerAndComesBackAsWhatItChanged(t *testing.T) {
 	}
 	if r := receiptOf(t, f.ledger.entries[1]); r.Verdict != ReceiptAccepted || r.Session != 7 {
 		t.Errorf("receipt = %+v; want the session's result accepted", r)
+	}
+}
+
+// theWorkerRanOnThePack checks what the worker was told to run, and what of the pack it could read.
+func theWorkerRanOnThePack(t *testing.T, seen SessionTask, read []string) {
+	t.Helper()
+	if seen.Session != 7 || seen.Request != 3 || !strings.HasSuffix(seen.Workspace, "custom-queries") ||
+		seen.PackSHA256 == "" {
+		t.Errorf("the worker ran %+v", seen)
+	}
+	slices.Sort(read)
+	if want := []string{"qlpack.yml", "src/A.ql", "test/A/.github/workflows/ci.yml", "test/A/A.expected",
+		"test/A/A.qlref", "test/B/B.qlref", "test/qlpack.yml"}; !slices.Equal(read, want) {
+		t.Errorf("the session read %v; want the pack without outputs or caches %v", read, want)
+	}
+}
+
+// theReportsFormOneChain checks the reports the coordinator kept, and that the manifest names their head.
+func theReportsFormOneChain(t *testing.T, run *sessionRun) {
+	t.Helper()
+	kept := run.reports()
+	if len(kept) != 2 || string(kept[0].Body) != `{"read":{"session":7}}` || string(kept[1].Body) != `{"ended":"finished"}` {
+		t.Fatalf("the reports kept are %+v", kept)
+	}
+	if kept[0].Seq != 1 || kept[0].Prev != "" || kept[1].Seq != 2 || kept[1].Prev != kept[0].Digest {
+		t.Errorf("the reports kept are not one chain: %+v", kept)
+	}
+	if m := run.landed.Manifest; m.Reports != 2 || m.Head != kept[1].Digest || run.landedAfter != 2 {
+		t.Errorf("the manifest names %d reports ending %s, and it landed after %d were kept", m.Reports, m.Head,
+			run.landedAfter)
 	}
 }
 
@@ -732,23 +744,30 @@ func TestAReportThatIsNotTheNextOfThisAttemptsChainIsRefused(t *testing.T) {
 				}
 				return
 			}
-			if err == nil || !strings.Contains(err.Error(), "report 2") || run.landed != nil {
-				t.Errorf("a report %s answered %v, landed: %v", name, err, run.landed != nil)
-			}
-			if name == "longer than a report may be" && !errors.Is(err, errTooLarge) {
-				t.Errorf("a report longer than may be was refused as %v, not for its length", err)
-			}
-			if kept := run.reports(); len(kept) != 1 || kept[0].Seq != 1 {
-				t.Errorf("kept %+v; want the first report alone", kept)
-			}
-			if !stopped {
-				t.Error("the worker whose report was refused was not stopped")
-			}
-			if r := receiptOf(t, f.ledger.entries[len(f.ledger.entries)-1]); r.Verdict != ReceiptRefused ||
-				!strings.Contains(r.Reason, "report 2") {
-				t.Errorf("receipt = %+v; want the report refused", r)
-			}
+			aForgedReportIsRefused(t, name, f, run, err, stopped)
 		})
+	}
+}
+
+// aForgedReportIsRefused checks that report 2, forged as name says, stopped the worker and landed
+// nothing, kept the first report alone, and was recorded refused.
+func aForgedReportIsRefused(t *testing.T, name string, f *fixture, run *sessionRun, err error, stopped bool) {
+	t.Helper()
+	if err == nil || !strings.Contains(err.Error(), "report 2") || run.landed != nil {
+		t.Errorf("a report %s answered %v, landed: %v", name, err, run.landed != nil)
+	}
+	if name == "longer than a report may be" && !errors.Is(err, errTooLarge) {
+		t.Errorf("a report longer than may be was refused as %v, not for its length", err)
+	}
+	if kept := run.reports(); len(kept) != 1 || kept[0].Seq != 1 {
+		t.Errorf("kept %+v; want the first report alone", kept)
+	}
+	if !stopped {
+		t.Error("the worker whose report was refused was not stopped")
+	}
+	if r := receiptOf(t, f.ledger.entries[len(f.ledger.entries)-1]); r.Verdict != ReceiptRefused ||
+		!strings.Contains(r.Reason, "report 2") {
+		t.Errorf("receipt = %+v; want the report refused", r)
 	}
 }
 

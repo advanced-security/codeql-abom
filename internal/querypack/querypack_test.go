@@ -153,6 +153,15 @@ func TestAQuerysComponentsAreEverythingThatMakesItRunAndNothingElse(t *testing.T
 	if len(m.Missing) != 0 {
 		t.Errorf("a complete query is missing %+v", m.Missing)
 	}
+}
+
+// What a query was compiled against and where it is selected, read from its lock and suites.
+func TestAQuerysIdentityIsItsPackItsLockAndTheSuitesThatSelectIt(t *testing.T) {
+	dir, q := pack(t)
+	m, err := Read(dir, q)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if m.Query != "acme/q" || m.Version != q.Version || m.Pack != customql.Pack || m.PackVersion != "2.27.0" {
 		t.Errorf("identity = %s %s %s %s", m.Query, m.Version, m.Pack, m.PackVersion)
 	}

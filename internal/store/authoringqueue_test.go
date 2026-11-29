@@ -198,10 +198,55 @@ var picks = []DraftPick{
 }
 
 // A draft past the limit waits its turn in the same queue as sessions on requests, with the picks it
-// was asked for from and the decision that asked, and a run has one draft waiting or working at a time.
+// was asked for from and the decision that asked.
 func TestADraftWaitsItsTurnWithWhatItDraftsFrom(t *testing.T) {
 	s := newTestStore(t)
 	_, first := queued(t, s, "")
+	run := startedRun(t, s)
+	draft, err := s.QueueDraftSession(run, "actions/unpinned-tag", "operator", "claude-opus-5", "d1", picks)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waiting, err := s.QueuedAuthoringSessions()
+	if err != nil || len(waiting) != 2 || waiting[0].RowID != first || waiting[1].RowID != draft ||
+		waiting[1].RunID != run || waiting[1].QueryID != "actions/unpinned-tag" || waiting[1].RequestID != 0 {
+		t.Fatalf("waiting %+v %v; want the request's session, then the draft on its run", waiting, err)
+	}
+	drafts, err := s.DraftSessions(run)
+	if err != nil || len(drafts) != 1 || drafts[0].State != SessionQueued || drafts[0].Ahead != 1 ||
+		drafts[0].QueuedAt == "" || drafts[0].StartedAt != "" {
+		t.Errorf("the run's drafts read %+v %v; want it waiting with one ahead", drafts, err)
+	}
+	if decision, err := s.SessionDecision(draft); err != nil || decision != "d1" {
+		t.Errorf("the draft's decision reads %q %v", decision, err)
+	}
+}
+
+// A draft that begins is handed the picks it was asked for from and the run they came from.
+func TestABegunDraftIsSnapshotWithItsPicksAndItsRun(t *testing.T) {
+	s := newTestStore(t)
+	run := startedRun(t, s)
+	draft, err := s.QueueDraftSession(run, "actions/unpinned-tag", "operator", "claude-opus-5", "d1", picks)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.BeginQueuedSession(draft); err != nil {
+		t.Fatal(err)
+	}
+	snap, err := s.AuthoringSnapshot(draft)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(snap.Picks, picks) || snap.Run == nil || snap.Run.RowID != run ||
+		snap.Session.QueryID != "actions/unpinned-tag" {
+		t.Errorf("the draft's snapshot reads picks %+v, run %+v, query %q", snap.Picks, snap.Run, snap.Session.QueryID)
+	}
+}
+
+// A draft is asked for from picks on a run that exists, and a run has one draft waiting or working
+// at a time.
+func TestADraftNeedsPicksAndARunAndARunHasOneAtATime(t *testing.T) {
+	s := newTestStore(t)
 	run := startedRun(t, s)
 	if _, err := s.QueueDraftSession(run, "actions/unpinned-tag", "operator", "claude-opus-5", "d1", nil); err == nil {
 		t.Error("a draft was asked for from no picks")
@@ -219,29 +264,14 @@ func TestADraftWaitsItsTurnWithWhatItDraftsFrom(t *testing.T) {
 	if _, err := s.StartDraftSession(run, "actions/unpinned-tag", "operator", "claude-opus-5"); !errors.Is(err, ErrSessionUnderWay) {
 		t.Errorf("a draft started beside one waiting on its run answered %v", err)
 	}
-	waiting, err := s.QueuedAuthoringSessions()
-	if err != nil || len(waiting) != 2 || waiting[0].RowID != first || waiting[1].RowID != draft ||
-		waiting[1].RunID != run || waiting[1].QueryID != "actions/unpinned-tag" || waiting[1].RequestID != 0 {
-		t.Fatalf("waiting %+v %v; want the request's session, then the draft on its run", waiting, err)
-	}
-	drafts, err := s.DraftSessions(run)
-	if err != nil || len(drafts) != 1 || drafts[0].State != SessionQueued || drafts[0].Ahead != 1 ||
-		drafts[0].QueuedAt == "" || drafts[0].StartedAt != "" {
-		t.Errorf("the run's drafts read %+v %v; want it waiting with one ahead", drafts, err)
-	}
-	if decision, err := s.SessionDecision(draft); err != nil || decision != "d1" {
-		t.Errorf("the draft's decision reads %q %v", decision, err)
-	}
 	if err := s.BeginQueuedSession(draft); err != nil {
 		t.Fatal(err)
 	}
-	snap, err := s.AuthoringSnapshot(draft)
-	if err != nil {
-		t.Fatal(err)
+	if _, err := s.StartDraftSession(run, "actions/unpinned-tag", "operator", "claude-opus-5"); !errors.Is(err, ErrSessionUnderWay) {
+		t.Errorf("a second draft while one runs answered %v", err)
 	}
-	if !slices.Equal(snap.Picks, picks) || snap.Run == nil || snap.Run.RowID != run ||
-		snap.Session.QueryID != "actions/unpinned-tag" {
-		t.Errorf("the draft's snapshot reads picks %+v, run %+v, query %q", snap.Picks, snap.Run, snap.Session.QueryID)
+	if _, err := s.StartDraftSession(run+100, "actions/unpinned-tag", "operator", "claude-opus-5"); err == nil {
+		t.Error("a draft was started from a run that does not exist")
 	}
 }
 

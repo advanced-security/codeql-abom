@@ -166,56 +166,34 @@ func (s *Store) QueryTestFor(queryID, version, cli string) (QueryTest, bool, err
 	return t, true, nil
 }
 
-// QueryTestsOf reads what is on record for every version of one query, under every CodeQL.
-// allQueryTests is every test on record, each query's in the order QueryTestsOf reads them.
-func (s *Store) allQueryTests() ([]QueryTest, error) {
-	rows, err := s.db.Query(`SELECT ` + queryTestColumns + ` FROM abom_query_test
-		ORDER BY query_id, ran_at, query_version, cli_version`)
-	if err != nil {
-		return nil, fmt.Errorf("reading the tests on record: %w", err)
-	}
-	return collectRows(rows, func(rows *sql.Rows) (QueryTest, error) {
-		t, err := scanQueryTest(rows)
-		if err != nil {
-			return QueryTest{}, fmt.Errorf("scanning a test: %w", err)
-		}
-		return t, nil
-	})
+// queryTestRows reads the tests on record, tail picking and ordering them.
+func (s *Store) queryTestRows(what, tail string, args ...any) ([]QueryTest, error) {
+	return queryAll(s, what, func(r *sql.Rows) (QueryTest, error) { return scanQueryTest(r) },
+		`SELECT `+queryTestColumns+` FROM abom_query_test `+tail, args...)
 }
 
+// allQueryTests is every test on record, each query's in the order QueryTestsOf reads them.
+func (s *Store) allQueryTests() ([]QueryTest, error) {
+	return s.queryTestRows("reading the tests on record", `ORDER BY query_id, ran_at, query_version, cli_version`)
+}
+
+// QueryTestsOf reads what is on record for every version of one query, under every CodeQL.
 func (s *Store) QueryTestsOf(queryID string) ([]QueryTest, error) {
-	rows, err := s.db.Query(`SELECT `+queryTestColumns+` FROM abom_query_test
-		WHERE query_id = ? ORDER BY ran_at, query_version, cli_version`, queryID)
-	if err != nil {
-		return nil, fmt.Errorf("reading the tests of %s: %w", queryID, err)
-	}
-	return collectRows(rows, func(rows *sql.Rows) (QueryTest, error) {
-		t, err := scanQueryTest(rows)
-		if err != nil {
-			return QueryTest{}, fmt.Errorf("scanning a test of %s: %w", queryID, err)
-		}
-		return t, nil
-	})
+	return s.queryTestRows("reading the tests of "+queryID,
+		`WHERE query_id = ? ORDER BY ran_at, query_version, cli_version`, queryID)
 }
 
 // queryTests reads the newest outcome of each version, keyed the way the catalog joins.
 func (s *Store) queryTests() (map[string]QueryTest, error) {
-	out := map[string]QueryTest{}
-	rows, err := s.db.Query(`SELECT ` + queryTestColumns + ` FROM abom_query_test
-		ORDER BY ran_at, cli_version`)
+	tests, err := s.queryTestRows("reading recorded tests", `ORDER BY ran_at, cli_version`)
 	if err != nil {
-		return nil, fmt.Errorf("reading recorded tests: %w", err)
+		return nil, err
 	}
-	defer rows.Close()
-
-	for rows.Next() {
-		t, err := scanQueryTest(rows)
-		if err != nil {
-			return nil, fmt.Errorf("scanning a recorded test: %w", err)
-		}
+	out := map[string]QueryTest{}
+	for _, t := range tests {
 		out[t.QueryID+"\x00"+t.QueryVersion] = t
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // migrateQueryTestKey rebuilds a query test table keyed by version alone, from before the CodeQL

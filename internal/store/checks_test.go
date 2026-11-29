@@ -47,7 +47,12 @@ func TestADisagreementSeenByTwoBuildsIsOneQueueEntryFirstSeenAtTheFirst(t *testi
 		got.Class != "derivation" || got.Claim != "octo/app|1" || got.Independent != "octo/app|2" {
 		t.Errorf("the entry does not reproduce what was seen: %+v", got)
 	}
+	checkTwoBuildTrend(t, s)
+}
 
+// checkTwoBuildTrend reads the trend of the two builds, two runs each, that saw one disagreement.
+func checkTwoBuildTrend(t *testing.T, s *Store) {
+	t.Helper()
 	trend, err := s.CheckTrend()
 	if err != nil {
 		t.Fatal(err)

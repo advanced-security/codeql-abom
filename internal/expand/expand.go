@@ -556,20 +556,12 @@ func (p pending) without(sent pending) []string {
 	return out
 }
 
-// pendingWork reports which lanes still have something to prove against this exact database.
-//
-// Per lane rather than per repository, because the lanes come from different packs with different
-// digests and nothing about running one requires running the other, and the lanes cost far more
-// than the database build.
-//
-// An unknown commit leaves everything outstanding: an empty one would collide with every other
-// unknown, so it can never be treated as a match.
-//
-// The digest is the same argument one level down. A release moves a tag over a rebuilt `dist/`
-// and touches nothing the extractor reads, so the commit is new but the database is not; where
-// the content is known to match, an earlier commit's run answers for this one. Every other part
-// of the run identity still has to match, and nothing is written for the new commit — the run
-// stays recorded where it happened.
+// pendingWork reports which lanes still have something to prove against this exact database. It is
+// per lane because the lanes come from different packs and digests, and cost far more than the
+// database build. An unknown commit leaves everything outstanding (an empty one would collide with
+// every other unknown). Where the content digest matches, an earlier commit's run answers for this
+// one (a moved tag over a rebuilt `dist/`), nothing is written for the new commit, and every other
+// part of the run identity must still match.
 func (e *Expander) pendingWork(
 	planned tierPlan, repository, commit, digest string,
 ) (pending, error) {
@@ -854,11 +846,8 @@ func sparsePatternsOf(f Fetcher) []string {
 	return filter.SparsePatterns()
 }
 
-// filterID names a pattern set in something short enough to be a path segment and stable enough
-// to be an identity.
-//
-// Fetching nothing in particular is a filter too, with an id of its own: "no patterns" is what a
-// whole-repository fetch means, and it has to be told apart from a narrowed one rather than read
+// filterID names a pattern set in something short enough to be a path segment and stable enough to
+// be an identity. "No patterns" (a whole-repository fetch) has an id of its own, so it is not read
 // as an absence that matches anything.
 func filterID(patterns []string) string {
 	h := sha256.New()
@@ -951,12 +940,9 @@ func (e *Expander) settleWithoutFetching(
 	return alreadyRecorded(b, sha, analyzedRef(b.ref)), true, nil, nil
 }
 
-// listedDigest says what a never-fetched commit holds by reading its tree listing, or nothing.
-//
-// Read only where it could match: the digest is computable from a listing in one scheme alone,
-// and a repository with no commit recorded in that scheme under this filter has nothing it could
-// equal. A listing that cannot be read, or that GitHub cut short, is unknown, and unknown settles
-// nothing; the clone it would have saved goes ahead.
+// listedDigest says what a never-fetched commit holds by reading its tree listing, or nothing. It
+// reads only where it could match (one digest scheme, a commit recorded in it under this filter);
+// a listing that cannot be read or that GitHub cut short is unknown, and unknown settles nothing.
 func (e *Expander) listedDigest(ctx context.Context, b batch, sha string) (string, error) {
 	if e.Trees == nil {
 		return "", nil
@@ -979,12 +965,10 @@ func (e *Expander) listedDigest(ctx context.Context, b batch, sha string) (strin
 }
 
 // lockCovered reports whether a commit's lock has been read, carrying the reading of an identical
-// commit where the digest vouches for everything the lock reader reads.
-//
-// Lock coverage is read from a checkout, so settling here is the one path that can skip it
-// indefinitely. A digest in the listing scheme covers links as well as files, so where its filter
-// takes the whole directory the reader reads, two identical digests are two identical readings.
-// Anywhere else the commit is read once from a checkout to say what its lock holds.
+// commit where the digest vouches for everything the lock reader reads. A digest in the listing
+// scheme covers links as well as files, so where its filter takes the whole directory the reader
+// reads, equal digests are equal readings; anywhere else the commit is read once from a checkout.
+// Settling here is the one path that could otherwise skip coverage indefinitely.
 func (e *Expander) lockCovered(repository, sha, digest string) (bool, error) {
 	covered, err := e.Store.HasLockCoverage(repository, sha, lockfile.Reader)
 	if err != nil || covered {
@@ -1136,19 +1120,14 @@ func (e *Expander) consume(
 	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
-	if p.AlreadyRecorded {
-		stats.Skipped++
-		if err := e.attachRefs(b, p, planned); err != nil {
+	var finish func(bool) error
+	if !p.AlreadyRecorded {
+		var err error
+		if finish, p.AlreadyRecorded, err = e.beginReceipt(b, p, opts, planned); err != nil {
 			return 0, err
 		}
-		return 0, e.settle(b, p, opts, stats)
 	}
-	finish, recorded, err := e.beginReceipt(b, p, opts, planned)
-	if err != nil {
-		return 0, err
-	}
-	if recorded {
-		p.AlreadyRecorded = true
+	if p.AlreadyRecorded {
 		stats.Skipped++
 		if err := e.attachRefs(b, p, planned); err != nil {
 			return 0, err
@@ -1159,15 +1138,12 @@ func (e *Expander) consume(
 	if finish != nil {
 		defer func() { result = errors.Join(result, finish(result == nil && complete)) }()
 	}
-	// The repository is being analyzed because something depends on it, not because it is
-	// under review, so its own CI must not register as dependency pressure.
+	// Analyzed because something depends on it, not because it is under review, so its own CI is not dependency pressure.
 	if _, err := e.Store.InsertUpstreamRepository(b.full()); err != nil {
 		return 0, err
 	}
 
-	// A suite decides which query supplied the edges, so the ledger records that query rather
-	// than whatever --query-id happened to say. There may be none: a round that had only the
-	// findings lane left to prove built a database and never ran an edges query.
+	// A suite decides which query supplied the edges; a round that had only the findings lane left ran none.
 	at := b.revision(p, e.sourceFilter())
 	if err := e.recordDatabase(p, at, planned); err != nil {
 		return 0, err
@@ -1177,19 +1153,16 @@ func (e *Expander) consume(
 		return 0, err
 	}
 
-	// Everything else the suite produced. A query that fails to ingest must not lose the
-	// dependency edges already written for this repository, so these are reported and skipped
-	// rather than aborting the round.
-	for queryID, path := range p.Extra {
-		err := e.ingestExtra(queryID, path, at, planned)
+	// A query that fails to ingest must not lose the edges already written, so it is reported and skipped.
+	note := func(query string, err error) {
 		complete = complete && err == nil
-		e.report(at.repository, queryID, err)
+		e.report(at.repository, query, err)
 	}
-
+	for queryID, path := range p.Extra {
+		note(queryID, e.ingestExtra(queryID, path, at, planned))
+	}
 	if p.SarifPath != "" || p.TakenSarifPath != "" {
-		err := e.ingestFindings(p, at, planned)
-		complete = complete && err == nil
-		e.report(at.repository, "findings", err)
+		note("findings", e.ingestFindings(p, at, planned))
 	}
 
 	if err := e.Writer.Flush(); err != nil {
@@ -1206,11 +1179,8 @@ func (e *Expander) consume(
 }
 
 // trimDatabases evicts retained databases, least recently used first, until the cache is inside
-// its ceiling. It reports how many it dropped.
-//
-// The index goes first and the directory second. An interrupted trim then leaves a directory
-// nothing refers to, which is reclaimable; the other order leaves a row naming a database that
-// is gone, which is a hit nothing can serve.
+// its ceiling, and reports how many it dropped. The index goes first, so an interrupted trim leaves
+// a reclaimable directory, never a row naming a database that is gone.
 func (e *Expander) trimDatabases() (int, error) {
 	if e.Databases == nil {
 		return 0, nil
@@ -1236,12 +1206,10 @@ func (e *Expander) trimDatabases() (int, error) {
 	return reclaimed + len(dropped), nil
 }
 
-// recordDatabase indexes the database a round's results came from, when one was retained.
-//
-// The directory is promoted first and indexed here, so an interrupted round leaves a directory
-// nothing refers to rather than a row naming a build that never finished. Reuse only moves the
-// row's recency: the size belongs to the build that measured it, and re-measuring a database on
-// every hit would walk the whole corpus for nothing.
+// recordDatabase indexes the database a round's results came from, when one was retained. The
+// directory is promoted first, so an interrupted round leaves an unreferenced directory, not a row
+// naming a build that never finished. Reuse only moves the row's recency: the size belongs to the
+// build that measured it.
 func (e *Expander) recordDatabase(p work.Prepared, at revision, planned tierPlan) error {
 	if p.DatabasePath == "" {
 		return nil
@@ -1383,12 +1351,10 @@ func ReclassifySupplyChain(s store.Backend, q store.Frontier) (int, error) {
 	return q.Reclassify(chain)
 }
 
-// SweepDiscoveries re-applies the discovery rule to every repository already analyzed.
-//
-// enqueueDiscoveries runs only at the moment a repository is analyzed, so a change to what
-// counts as a dependency reaches an existing database only when something is re-analyzed — and
-// on a drained queue nothing ever is. Enqueue ignores what it already holds, so this settles to
-// zero once the rule and the stored graph agree.
+// SweepDiscoveries re-applies the discovery rule to every repository already analyzed:
+// enqueueDiscoveries runs only as a repository is analyzed, so a rule change reaches an existing
+// database only on re-analysis, which a drained queue never does. It settles to zero once the rule
+// and the stored graph agree.
 func SweepDiscoveries(s store.Backend, q store.Frontier) (int, error) {
 	chain, err := (&graph.Builder{Store: s}).ClassifyDependencies()
 	if err != nil {
@@ -1427,19 +1393,11 @@ func SweepDiscoveries(s store.Backend, q store.Frontier) (int, error) {
 // discoveriesOf lists the external dependencies one analyzed repository names, classified by
 // whether anything under review executes them.
 //
-// What contains a `uses:` is decided by CodeQL, not here: `AbomEdges.qll` emits
-// `composite-step-uses-action` for a step inside a `runs:` block and `step-uses-action` for one
-// inside a workflow job. Re-deriving that from file paths would reinvent the parser and get it
-// wrong — an earlier gate required the container to be referenced from *another* repository,
-// which dropped every composite action called only by its own repository's workflows, and with
-// it dependencies that run whenever the organization uses the parent action.
-//
-// Classification is a whole-graph question and is answered by graph.ClassifyDependencies, not
-// from the rows below: what this repository can see is whether it names a dependency, never
-// whether anyone under review reaches the file that names it.
-//
-// A dependency a lock selects is also queued at the commit it selects, beside its declared ref
-// rather than instead of it: every reader that describes the source as written is keyed on the
+// CodeQL decides what contains a `uses:` (`AbomEdges.qll`); re-deriving it from file paths dropped
+// every composite action called only by its own repository's workflows. Classification is a
+// whole-graph question (graph.ClassifyDependencies): a repository sees what it names, never whether
+// anyone under review reaches the file that names it. A dependency a lock selects is queued at that
+// commit beside its declared ref, not instead: readers describing the source as written key on the
 // declared ref, and an unlocked consumer of the same pin still runs what the tag names.
 func discoveriesOf(
 	s store.Backend, classify func(nodeKey string) (runtime, known bool), full string, depth int, analyzed string,

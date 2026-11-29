@@ -7,16 +7,9 @@ import (
 	"strings"
 )
 
-// Digest identifies what a snapshot would publish, so a later run can tell whether the supply
-// chain has moved.
-//
-// Over content, not over count. The ledger first recorded only how many packages were sent, and a
-// version bump keeps that number identical while changing what every consumer is told — the same
-// failure as reading an absent value as zero. Over sorted purls, not the order SQL returned them
-// in, or every check reports a change.
-//
-// The commit and the scan time are deliberately excluded: they move on every run and say nothing
-// about whether the dependencies did.
+// Digest identifies what a snapshot would publish. It hashes the sorted purls — content, not a
+// count a version bump leaves unchanged, and not SQL order — and leaves out the commit and scan
+// time, which move on every run.
 func Digest(snap Snapshot) string {
 	var purls []string
 	for _, m := range snap.Manifests {
@@ -26,9 +19,7 @@ func Digest(snap Snapshot) string {
 	}
 	sort.Strings(purls)
 
-	// Prefixed so a release digests to a value of its own. Hashing nothing would make "we handed
-	// the path back" and "we have never submitted" the same answer, and a repository whose
-	// transitive dependencies disappeared would then never be released.
+	// Prefixed so a release digests to a value of its own, distinct from never having submitted.
 	sum := sha256.Sum256([]byte("abom-snapshot-v1\n" + strings.Join(purls, "\n")))
 	return hex.EncodeToString(sum[:])
 }

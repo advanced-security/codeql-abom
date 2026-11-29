@@ -137,12 +137,10 @@ func (s *Store) ResyncRows(refs []NodeRef) (Resync, error) {
 		}
 		ref := NodeRef{NodeKey: it.key, Ref: it.ref}
 		switch {
-		case it.status == StatusDone || it.status == StatusNothing:
+		case it.status == StatusDone, it.status == StatusNothing, it.status == StatusUnavailable && named:
 			back[it.status] = append(back[it.status], ref)
-		case it.status == StatusUnavailable && !named:
-			out.NamesNoRepository++
 		case it.status == StatusUnavailable:
-			back[it.status] = append(back[it.status], ref)
+			out.NamesNoRepository++
 		case it.status == StatusPending && it.held:
 			out.Waiting++
 		case it.status == StatusPending && it.attempts > 0:
@@ -154,9 +152,19 @@ func (s *Store) ResyncRows(refs []NodeRef) (Resync, error) {
 		}
 	}
 
+	if out.Requeued, err = s.putBackChosen(back, retrying); err != nil {
+		return out, fmt.Errorf("resyncing chosen rows: %w", err)
+	}
+	out.Repositories = slices.Sorted(maps.Keys(repositories))
+	out.Owned = slices.Sorted(maps.Keys(owned))
+	return out, nil
+}
+
+// putBackChosen writes what ResyncRows read in one transaction and counts the rows put back.
+func (s *Store) putBackChosen(back map[string][]NodeRef, retrying []NodeRef) (requeued int, err error) {
 	tx, err := s.db.Begin()
 	if err != nil {
-		return out, fmt.Errorf("resyncing chosen rows: %w", err)
+		return 0, err
 	}
 	defer func() { _ = tx.Rollback() }()
 	for _, status := range []string{StatusDone, StatusNothing} {
@@ -167,30 +175,25 @@ func (s *Store) ResyncRows(refs []NodeRef) (Resync, error) {
 		n, err := putBack(tx, Cause{Via: ViaResync}, "", `status = ? AND (node_key, ref) IN `+list,
 			append([]any{status}, args...)...)
 		if err != nil {
-			return out, fmt.Errorf("resyncing chosen rows: %w", err)
+			return requeued, err
 		}
-		out.Requeued += n
+		requeued += n
 	}
 	n, err := putBackUnavailable(tx, ViaResync, back[StatusUnavailable])
 	if err != nil {
-		return out, fmt.Errorf("resyncing chosen rows: %w", err)
+		return requeued, err
 	}
-	out.Requeued += n
+	requeued += n
 	if len(retrying) > 0 {
 		list, args := inValues(retrying)
 		res, err := tx.Exec(`UPDATE abom_frontier SET attempts = 0, next_attempt_at = NULL, reason = NULL
 			WHERE status = 'pending' AND (node_key, ref) IN `+list, args...)
 		if err != nil {
-			return out, fmt.Errorf("resyncing chosen rows: %w", err)
+			return requeued, err
 		}
-		out.Requeued += affectedRows(res)
+		requeued += affectedRows(res)
 	}
-	if err := tx.Commit(); err != nil {
-		return out, fmt.Errorf("resyncing chosen rows: %w", err)
-	}
-	out.Repositories = slices.Sorted(maps.Keys(repositories))
-	out.Owned = slices.Sorted(maps.Keys(owned))
-	return out, nil
+	return requeued, tx.Commit()
 }
 
 // UnavailableRow is one unavailable queue row, with what the store knows that bears on whether its

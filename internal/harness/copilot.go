@@ -133,22 +133,8 @@ func (c *Copilot) Run(ctx context.Context, s Setup) (string, error) {
 		s.Runtime["copilot-cli"] = status.Version
 	}
 	cfg := c.config(s)
-	var listed []string
-	models, listErr := client.ListModels(ctx)
-	for _, m := range models {
-		listed = append(listed, m.ID)
-	}
-	model, err := modelFor(cfg.Model, listed, listErr)
-	if err != nil {
+	if err := pickModel(ctx, client, s, cfg); err != nil {
 		return "", err
-	}
-	if model != cfg.Model {
-		_, why := chooseModel(cfg.Model, listed)
-		cfg.Model = model
-		s.Runtime["model"] = why
-		if err := s.Gate.ranOn(model); err != nil {
-			return "", fmt.Errorf("recording the session's model: %w", err)
-		}
 	}
 	if err := s.Gate.startPolicy(ctx, s, cfg, c); err != nil {
 		return "", err
@@ -165,12 +151,38 @@ func (c *Copilot) Run(ctx context.Context, s Setup) (string, error) {
 		_, _ = session.RPC.UI.HandlePendingSessionLimitsExhausted(answer, &r)
 	}}
 	cfg.OnEvent = func(e copilot.SessionEvent) { s.Gate.Observe(e); limit.observe(e) }
-	session, err = client.CreateSession(ctx, cfg)
+	session, err := client.CreateSession(ctx, cfg)
 	close(ready)
 	if err != nil {
 		return "", fmt.Errorf("creating the session: %w", err)
 	}
 	defer func() { _ = session.Disconnect() }()
+	return converse(ctx, session, s, limit)
+}
+
+// pickModel settles cfg.Model on one the runtime offers this credential, recording where it is not the
+// configured one.
+func pickModel(ctx context.Context, client *copilot.Client, s Setup, cfg *copilot.SessionConfig) error {
+	models, listErr := client.ListModels(ctx)
+	listed := make([]string, len(models))
+	for i, m := range models {
+		listed[i] = m.ID
+	}
+	model, err := modelFor(cfg.Model, listed, listErr)
+	if err != nil || model == cfg.Model {
+		return err
+	}
+	_, why := chooseModel(cfg.Model, listed)
+	cfg.Model = model
+	s.Runtime["model"] = why
+	if err := s.Gate.ranOn(model); err != nil {
+		return fmt.Errorf("recording the session's model: %w", err)
+	}
+	return nil
+}
+
+// converse sends the prompt and then what Next says at each idle, and answers what the agent said last.
+func converse(ctx context.Context, session *copilot.Session, s Setup, limit *creditLimit) (string, error) {
 	var last string
 	for send := s.Prompt; send != ""; {
 		reply, err := session.SendAndWait(ctx, copilot.MessageOptions{Prompt: send})

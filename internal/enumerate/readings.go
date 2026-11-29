@@ -11,12 +11,9 @@ import (
 )
 
 // Readings reads, beside the crawl, what each repository a listing named protects and how code
-// scanning is set up for it.
-//
-// Those are a request or more per owned repository, so read before the queue they would hold a large
-// organization's first analysis behind its budget: handed here, the listing queues at once and the
-// crawl analyzes while they are read. A read that fails is counted and left for the next listing to
-// hand over again, because not asked is not unprotected.
+// scanning is set up for it. Those cost a request or more per repository, so reading them before the
+// queue would hold a large organization's first analysis behind its budget. A failed read is counted
+// and left for the next listing to hand over again, because not asked is not unprotected.
 type Readings struct {
 	Store    store.Backend
 	Branches ReadBranches

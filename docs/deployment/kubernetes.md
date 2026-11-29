@@ -14,7 +14,7 @@ registry.
 | `discovery` Jobs | One per repository the crawl analyzes. |
 | `qlaas-test` Jobs | One per Test of a query in your pack. |
 | `qlaas-run` Jobs | One per repository a requested run holds no database for. |
-| `authoring` Jobs | One per authoring session or draft, `workers.authoring.concurrency` at once (one by default), the rest waiting their turn. The worker runs beside the Copilot CLI, from the image built with `--target authoring`. A session begins only with a GitHub App that can mint its Copilot token. |
+| `authoring` Jobs | One per authoring session or draft, `workers.authoring.concurrency` at once (one by default), the rest waiting their turn. The worker runs beside the Copilot CLI, from the image built with `--target authoring`. |
 | Attestor | One beside every Job's worker. It alone holds the attempt's grant, the decision bundle, the pool's SPIFFE identity, the attempt's own key and the object store's credentials; it reads only what the grant binds, signs each report and the result, and reads nothing the worker or an agent wrote. The worker reaches it over a socket only the two mount. |
 | Egress proxy | One Deployment, with a listener for each pool: the only way out of a Job's pod. Each tunnels to the hosts its pool names in `egressProxy.allow`, at public addresses, and refuses and logs everything else; a pool naming none has no listener. |
 | PostgreSQL | `DATABASE_URL` in the `database.secretName` Secret. Only the coordinator holds it. |
@@ -91,9 +91,8 @@ placeholders are `<ACCOUNT_ID>`, `<REGION>`, `<CLUSTER>`, `<ECR_REPO>`, `<RDS_EN
    left stays for the rule to expire, for diagnosis.
 5. **Decision key.** An asymmetric KMS key of spec `ECC_NIST_P256` for `SIGN_VERIFY`, named in
    `decisions.kmsKey` as `<KMS_KEY_ARN>`; ABOM calls it in the region the ARN names. Naming a new
-   key rotates: the next start trusts it and retires every other key still deciding. What those
-   keys signed still verifies for 7 days for what is presented then, and nothing they sign afterwards
-   does. `audit rotate-key` refuses while a KMS key is named.
+   key rotates, as `ABOM_AUTHZ_KMS_KEY` in [configuration](configuration.md#paths-and-startup)
+   describes. `audit rotate-key` refuses while a KMS key is named.
 6. **Identities.** EKS Pod Identity associations, or IRSA with
    `serviceAccounts.<name>.annotations`. The EKS profile lets a Job's attestor reach the Pod
    Identity agent at `169.254.170.23` on port 80, directly rather than through the proxy; the rest
@@ -126,11 +125,10 @@ placeholders are `<ACCOUNT_ID>`, `<REGION>`, `<CLUSTER>`, `<ECR_REPO>`, `<RDS_EN
    `<HOST>`, and DNS for `<HOST>`. The profile's ingress is an internal ALB terminating TLS and
    health-checking `/healthz`; name its subnets in `networkPolicy.webFrom`. The chart refuses an
    ingress without sign-in, and one whose host is not the sign-in redirect's.
-9. **Sign-in.** Either, as [configuration](configuration.md) describes:
-   - Entra ID: a web application with redirect URI `https://<HOST>/auth/callback` and app roles
-     `ABOM.Viewer`, `ABOM.Analyst`, `ABOM.Operator` and `ABOM.Admin`; its client secret in the
-     `abom-oidc` Secret under `client-secret`; `signIn.mode: oidc`. Where an MFA or conditional
-     access policy is required, this is the way.
+9. **Sign-in.** Either, as [configuration](configuration.md#sign-in) describes:
+   - Entra ID: a web application with redirect URI `https://<HOST>/auth/callback` and the app roles
+     configuration lists; its client secret in the `abom-oidc` Secret under `client-secret`;
+     `signIn.mode: oidc`.
    - GitHub: `signIn.mode: github` through the reading App, with `https://<HOST>/auth/callback`
      added as a redirect URI in its settings, a client secret generated there in the Secret
      `signIn.clientSecretName` names, and `signIn.roleMap`.
@@ -192,8 +190,9 @@ These figures come from kind, against simulated enterprises of up to 100,000 rep
 - **The store's one writer is the next limit.** Each cycle's derivation of reach still reads the
   whole graph: about 4 seconds at 3,500 of 100,000 analyzed, and a full recompute about 9, holding the
   writer. Watch *Deriving reach, by step* in `infra/k8s/dashboards/abom-where-time-goes.json`.
-- **The interface reads through connections of its own** (`database.readPool`), so a write never
-  holds a page back. A full recompute of reach waits nine times as long as the last one took.
+- **The interface reads through connections of its own** ([`database.readPool`](configuration.md#the-read-pool)),
+  so a write never holds a page back. A full recompute of reach waits nine times as long as the last
+  one took.
 - **GitHub's budget binds before the cluster does.** An installation's REST budget, 15,000 requests
   an hour on Enterprise Cloud, is spent at 4–5 requests an analysis and 2–3 reading a repository's
   setup and protected branches, so a first pass over a very large organization takes days of it.
@@ -212,11 +211,10 @@ A coordinator that stops deletes the Jobs it started, their Secrets with them, a
 deletes any its predecessor left behind; what they were analyzing is asked again. An authoring
 session working when its coordinator stops is interrupted, keeping what its worker had reported, and
 one waiting its turn waits on. Stopping a session suspends its Job: the worker has its pod's grace
-period to report, and what it changed lands. Discovery that was
-running is left paused unless resume-on-start is on in Settings. Sessions are kept in the database,
-so a rollout signs nobody out. `helm rollback` changes the image and not the database: an earlier
-image starts against the schema a later one migrated to, since migrations only add, but nothing
-promises it reads everything the later one wrote.
+period to report, and what it changed lands. Discovery that was running is left paused unless
+resume-on-start is on in Settings. `helm rollback` changes the image and not the database: an
+earlier image starts against the schema a later one migrated to, since migrations only add, but
+nothing promises it reads everything the later one wrote.
 
 `helm uninstall` keeps the `abom-state` volume, which holds the decision key, so a reinstall in the
 namespace verifies every decision already made. It leaves the Secrets you created and the

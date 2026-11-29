@@ -7,14 +7,9 @@ import (
 )
 
 // ExpediteCompositePins prioritizes the composite actions the operator's workflows pin, at the
-// references they pin, so the crawl reads the trees a submission is actually made of.
-//
-// It reprioritizes and never enqueues. SeedFrontier already queues every (node, ref) an owned
-// workflow names; this only moves those pending rows ahead.
-//
-// This is the ceiling on transitive discovery: a child edge is attributable to a consumer only
-// when the parent was analyzed at the reference that consumer pinned, so until these are read the
-// submission reports a supply chain shallower than the one that exists.
+// references they pin, and never enqueues (SeedFrontier already queued them). A child edge is
+// attributable to a consumer only when the parent was analyzed at the pinned reference, so until
+// these are read the submission reports a shallower supply chain than exists.
 func ExpediteCompositePins(s store.Backend, q store.Frontier) (int, error) {
 	pins, err := s.UnanalyzedCompositePins()
 	if err != nil {

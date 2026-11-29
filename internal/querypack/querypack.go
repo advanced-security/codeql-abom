@@ -171,10 +171,8 @@ func Read(root string, q authoring.Query) (Manifest, error) {
 		}
 	}
 	base := strings.TrimSuffix(q.Rel, ".ql")
-	if ok, err := r.addFirst(RoleHelp, base+".md", base+".qhelp"); err != nil {
+	if _, err := r.addFirst(RoleHelp, "no help beside the query", base+".md", base+".qhelp"); err != nil {
 		return m, err
-	} else if !ok {
-		r.missing(RoleHelp, base+".md", "no help beside the query")
 	}
 	for _, pattern := range extensions {
 		if err := r.extensions(pattern); err != nil {
@@ -202,14 +200,9 @@ func Read(root string, q authoring.Query) (Manifest, error) {
 
 // packManifest adds the pack's manifest and returns the data extension patterns it declares.
 func (r *reader) packManifest() ([]string, error) {
-	name, ok, err := r.firstExisting("qlpack.yml", "codeql-pack.yml")
-	if err != nil || !ok {
-		if err == nil {
-			r.missing(RoleManifest, "qlpack.yml", "no pack manifest says which pack this query is in")
-		}
-		return nil, err
-	}
-	if _, err := r.add(RoleManifest, name, ""); err != nil {
+	name, err := r.addFirst(RoleManifest, "no pack manifest says which pack this query is in",
+		"qlpack.yml", "codeql-pack.yml")
+	if err != nil || name == "" {
 		return nil, err
 	}
 	var manifest struct {
@@ -221,16 +214,24 @@ func (r *reader) packManifest() ([]string, error) {
 		return nil, err
 	}
 	r.m.Pack, r.m.PackVersion = manifest.Name, manifest.Version
-	var patterns []string
-	switch manifest.DataExtensions.Kind {
-	case yaml.ScalarNode:
-		patterns = []string{manifest.DataExtensions.Value}
-	case yaml.SequenceNode:
-		if err := manifest.DataExtensions.Decode(&patterns); err != nil {
-			return nil, fmt.Errorf("reading the data extensions %s declares: %w", name, err)
-		}
+	patterns, err := stringsOf(&manifest.DataExtensions)
+	if err != nil {
+		return nil, fmt.Errorf("reading the data extensions %s declares: %w", name, err)
 	}
 	return patterns, nil
+}
+
+// stringsOf reads a YAML node that is one string or a list of them.
+func stringsOf(n *yaml.Node) ([]string, error) {
+	var out []string
+	switch n.Kind {
+	case yaml.ScalarNode:
+		out = []string{n.Value}
+	case yaml.SequenceNode:
+		err := n.Decode(&out)
+		return out, err
+	}
+	return out, nil
 }
 
 func (r *reader) lock() error {
@@ -316,18 +317,11 @@ func (r *reader) tests(q authoring.Query) error {
 // testPack adds the manifest and lock of the pack a test lives in.
 func (r *reader) testPack(packDir string) error {
 	prefix := r.rel(packDir) + "/"
-	name, ok, err := r.firstExisting(prefix+"qlpack.yml", prefix+"codeql-pack.yml")
-	switch {
-	case err != nil:
+	if _, err := r.addFirst(RoleTestManifest, "no manifest names the test pack",
+		prefix+"qlpack.yml", prefix+"codeql-pack.yml"); err != nil {
 		return err
-	case ok:
-		if _, err := r.add(RoleTestManifest, name, ""); err != nil {
-			return err
-		}
-	default:
-		r.missing(RoleTestManifest, prefix+"qlpack.yml", "no manifest names the test pack")
 	}
-	_, err = r.add(RoleTestLock, prefix+"codeql-pack.lock.yml",
+	_, err := r.add(RoleTestLock, prefix+"codeql-pack.lock.yml",
 		"the test pack has no lock, so what its tests compile against is not pinned")
 	return err
 }
@@ -346,10 +340,9 @@ func (r *reader) test(qlref, packDir string) error {
 			candidates = append(candidates, r.rel(filepath.Join(packDir, filepath.FromSlash(postprocess))))
 		}
 		candidates = append(candidates, path.Clean(postprocess))
-		if ok, err := r.addFirst(RolePostprocess, candidates...); err != nil {
+		if _, err := r.addFirst(RolePostprocess, rel+" names a postprocess query that is not there",
+			candidates...); err != nil {
 			return err
-		} else if !ok {
-			r.missing(RolePostprocess, candidates[0], rel+" names a postprocess query that is not there")
 		}
 	}
 	base := strings.TrimSuffix(rel, ".qlref")
@@ -411,12 +404,17 @@ func (r *reader) add(role, rel, why string) (bool, error) {
 	return true, nil
 }
 
-func (r *reader) addFirst(role string, candidates ...string) (bool, error) {
+func (r *reader) addFirst(role, why string, candidates ...string) (string, error) {
 	name, ok, err := r.firstExisting(candidates...)
-	if err != nil || !ok {
-		return false, err
+	if err != nil {
+		return "", err
 	}
-	return r.add(role, name, "")
+	if !ok {
+		r.missing(role, candidates[0], why)
+		return "", nil
+	}
+	_, err = r.add(role, name, "")
+	return name, err
 }
 
 func (r *reader) firstExisting(candidates ...string) (string, bool, error) {
@@ -570,14 +568,9 @@ func (r *reader) deployed(suite, id string) (bool, error) {
 		return false, fmt.Errorf("reading the deployed suite: %w", err)
 	}
 	for _, d := range directives {
-		var ids []string
-		switch d.Include.ID.Kind {
-		case yaml.ScalarNode:
-			ids = []string{d.Include.ID.Value}
-		case yaml.SequenceNode:
-			if err := d.Include.ID.Decode(&ids); err != nil {
-				return false, fmt.Errorf("reading the deployed suite: %w", err)
-			}
+		ids, err := stringsOf(&d.Include.ID)
+		if err != nil {
+			return false, fmt.Errorf("reading the deployed suite: %w", err)
 		}
 		if slices.Contains(ids, id) {
 			return true, nil

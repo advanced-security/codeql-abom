@@ -177,19 +177,28 @@ type newSession struct {
 	queued                              bool
 }
 
+// check refuses a session that does not say who started it and the model it runs, or a draft that does not name its query.
+func (n newSession) check() error {
+	blank := func(s string) bool { return strings.TrimSpace(s) == "" }
+	switch {
+	case n.run == 0 && (blank(n.startedBy) || blank(n.model)):
+		return errors.New("a session records who started it and the model it runs")
+	case n.run != 0 && (blank(n.queryID) || blank(n.startedBy) || blank(n.model)):
+		return errors.New("a drafting session records the query, who started it and the model it runs")
+	case n.run != 0 && n.queued && len(n.picks) == 0:
+		return errors.New("a draft is written from picked results; pick one")
+	}
+	return nil
+}
+
 // insertSession records n where its request or run exists and has no session under way.
 func (s *Store) insertSession(n newSession) (int64, error) {
-	what, of, subject := "a session on request", n.request, "request"
+	if err := n.check(); err != nil {
+		return 0, err
+	}
+	what, of, subject, table, busy := "a session on request", n.request, "request", "abom_query_request", "request_id = ?"
 	if n.run != 0 {
-		what, of, subject = "a draft from run", n.run, "run"
-		if strings.TrimSpace(n.queryID) == "" || strings.TrimSpace(n.startedBy) == "" || strings.TrimSpace(n.model) == "" {
-			return 0, errors.New("a drafting session records the query, who started it and the model it runs")
-		}
-		if n.queued && len(n.picks) == 0 {
-			return 0, errors.New("a draft is written from picked results; pick one")
-		}
-	} else if strings.TrimSpace(n.startedBy) == "" || strings.TrimSpace(n.model) == "" {
-		return 0, errors.New("a session records who started it and the model it runs")
+		what, of, subject, table, busy = "a draft from run", n.run, "run", "abom_analysis_run", "run_id = ? AND request_id IS NULL"
 	}
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -198,16 +207,9 @@ func (s *Store) insertSession(n newSession) (int64, error) {
 	defer tx.Rollback()
 	var exists, under int
 	err = tx.QueryRow(`
-		SELECT (SELECT COUNT(*) FROM abom_query_request WHERE row_id = ?),
-		       (SELECT COUNT(*) FROM abom_authoring_session WHERE request_id = ? AND state IN (?, ?))`,
-		n.request, n.request, SessionRunning, SessionQueued).Scan(&exists, &under)
-	if n.run != 0 {
-		err = tx.QueryRow(`
-			SELECT (SELECT COUNT(*) FROM abom_analysis_run WHERE row_id = ?),
-			       (SELECT COUNT(*) FROM abom_authoring_session
-			        WHERE run_id = ? AND request_id IS NULL AND state IN (?, ?))`,
-			n.run, n.run, SessionRunning, SessionQueued).Scan(&exists, &under)
-	}
+		SELECT (SELECT COUNT(*) FROM `+table+` WHERE row_id = ?),
+		       (SELECT COUNT(*) FROM abom_authoring_session WHERE `+busy+` AND state IN (?, ?))`,
+		of, of, SessionRunning, SessionQueued).Scan(&exists, &under)
 	if err != nil {
 		return 0, fmt.Errorf("reading %s %d: %w", subject, of, err)
 	}

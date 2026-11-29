@@ -93,6 +93,54 @@ type storedReach struct {
 	rollups      map[int64][6]sql.NullInt64
 }
 
+// reachChanges is what ReplaceReach writes: the rows that differ and the keys of the rows to retract.
+type reachChanges struct {
+	repositories, versions, rollups             [][]any
+	goneRepositories, goneVersions, goneRollups [][]any
+}
+
+// changes is what turns have into reach, nil being none.
+func (have storedReach) changes(reach map[int64]*ReachWrite) (c reachChanges) {
+	for node, r := range reach {
+		var want ReachWrite
+		if r != nil {
+			want = *r
+		}
+		for repo, n := range want.Repositories {
+			if h, ok := have.repositories[[2]int64{node, repo}]; !ok || !sameCounts(h[:], n.Hops, n.Steps, n.Jobs, n.Workflows) {
+				c.repositories = append(c.repositories, []any{node, repo, n.Hops, n.Steps, n.Jobs, n.Workflows})
+			}
+		}
+		for commit, repos := range want.Versions {
+			for repo, hops := range repos {
+				if h, ok := have.versions[reachVersion{node, commit, repo}]; !ok || h != hops {
+					c.versions = append(c.versions, []any{node, commit, repo, hops})
+				}
+			}
+		}
+		stored, ok := have.rollups[node]
+		switch {
+		case r == nil && ok:
+			c.goneRollups = append(c.goneRollups, []any{node})
+		case r != nil:
+			if n := r.rollup(); !ok || !sameCounts(stored[:], n[:]...) {
+				c.rollups = append(c.rollups, []any{node, n[0], n[1], n[2], n[3], n[4], n[5]})
+			}
+		}
+	}
+	for k := range have.repositories {
+		if _, ok := reach[k[0]].repositoryOf(k[1]); !ok {
+			c.goneRepositories = append(c.goneRepositories, []any{k[0], k[1]})
+		}
+	}
+	for v := range have.versions {
+		if _, ok := reach[v.node].versionOf(v.commit, v.repo); !ok {
+			c.goneVersions = append(c.goneVersions, []any{v.node, v.commit, v.repo})
+		}
+	}
+	return c
+}
+
 func (w *derivationWriter) ReplaceReach(reach map[int64]*ReachWrite, whole bool) (int, error) {
 	n := 0
 	have := storedReach{repositories: map[[2]int64][4]sql.NullInt64{}, versions: map[reachVersion]int{},
@@ -108,76 +156,36 @@ func (w *derivationWriter) ReplaceReach(reach map[int64]*ReachWrite, whole bool)
 	} else if err := w.readReach(slices.Sorted(maps.Keys(reach)), &have); err != nil {
 		return 0, err
 	}
-
-	var repositories, versions, rollups [][]any
-	var goneRepositories, goneVersions [][]any
-	var goneRollups []int64
-	for node, r := range reach {
-		var want ReachWrite
-		if r != nil {
-			want = *r
-		}
-		for repo, c := range want.Repositories {
-			if h, ok := have.repositories[[2]int64{node, repo}]; !ok || !sameCounts(h[:], c.Hops, c.Steps, c.Jobs, c.Workflows) {
-				repositories = append(repositories, []any{node, repo, c.Hops, c.Steps, c.Jobs, c.Workflows})
-			}
-		}
-		for commit, repos := range want.Versions {
-			for repo, hops := range repos {
-				if h, ok := have.versions[reachVersion{node, commit, repo}]; !ok || h != hops {
-					versions = append(versions, []any{node, commit, repo, hops})
-				}
-			}
-		}
-		stored, ok := have.rollups[node]
-		switch {
-		case r == nil && ok:
-			goneRollups = append(goneRollups, node)
-		case r != nil:
-			if c := r.rollup(); !ok || !sameCounts(stored[:], c[:]...) {
-				rollups = append(rollups, []any{node, c[0], c[1], c[2], c[3], c[4], c[5]})
-			}
-		}
-	}
-	for k := range have.repositories {
-		if _, ok := reach[k[0]].repositoryOf(k[1]); !ok {
-			goneRepositories = append(goneRepositories, []any{k[0], k[1]})
-		}
-	}
-	for v := range have.versions {
-		if _, ok := reach[v.node].versionOf(v.commit, v.repo); !ok {
-			goneVersions = append(goneVersions, []any{v.node, v.commit, v.repo})
-		}
-	}
+	c := have.changes(reach)
 
 	for _, write := range []struct {
 		what  string
 		count func() (int, error)
 	}{
 		{"retracting reach", func() (int, error) {
-			return execIn(w.tx, `DELETE FROM abom_node_reach WHERE (node_row_id, repository_row_id) IN `, nil, goneRepositories)
+			return execIn(w.tx, `DELETE FROM abom_node_reach WHERE (node_row_id, repository_row_id) IN `, nil, c.goneRepositories)
 		}},
 		{"retracting reach by version", func() (int, error) {
 			return execIn(w.tx, `DELETE FROM abom_node_version_reach
-				WHERE (node_row_id, commit_sha, repository_row_id) IN `, nil, goneVersions)
+				WHERE (node_row_id, commit_sha, repository_row_id) IN `, nil, c.goneVersions)
 		}},
 		{"retracting blast radius", func() (int, error) {
-			return execIn(w.tx, `DELETE FROM abom_blast_radius WHERE node_row_id IN `, nil, goneRollups)
+			return execIn(w.tx, `DELETE FROM abom_blast_radius WHERE node_row_id IN `, nil, c.goneRollups)
 		}},
 		{"writing reach", func() (int, error) {
-			return len(repositories), insertRows(w.tx, `INSERT INTO abom_node_reach
-				(node_row_id, repository_row_id, hops, steps, jobs, workflows)`, repositories, `
+			return len(c.repositories), insertRows(w.tx, `INSERT INTO abom_node_reach
+				(node_row_id, repository_row_id, hops, steps, jobs, workflows)`, c.repositories, `
 				ON CONFLICT(node_row_id, repository_row_id) DO UPDATE SET
 					hops = excluded.hops, steps = excluded.steps, jobs = excluded.jobs, workflows = excluded.workflows`)
 		}},
 		{"writing reach by version", func() (int, error) {
-			return len(versions), insertRows(w.tx, `INSERT INTO abom_node_version_reach
-				(node_row_id, commit_sha, repository_row_id, hops)`, versions, `
+			return len(c.versions), insertRows(w.tx, `INSERT INTO abom_node_version_reach
+				(node_row_id, commit_sha, repository_row_id, hops)`, c.versions, `
 				ON CONFLICT(node_row_id, commit_sha, repository_row_id) DO UPDATE SET hops = excluded.hops`)
 		}},
 		{"writing blast radius", func() (int, error) {
-			return len(rollups), insertRows(w.tx, `INSERT INTO abom_blast_radius (node_row_id, dependent_repos,
-				dependent_steps, dependent_jobs, dependent_workflows, max_depth, refs_in_use)`, rollups, `
+			return len(c.rollups), insertRows(w.tx, `INSERT INTO abom_blast_radius (node_row_id, dependent_repos,
+				dependent_steps, dependent_jobs, dependent_workflows, max_depth, refs_in_use)`, c.rollups, `
 				ON CONFLICT(node_row_id) DO UPDATE SET
 					dependent_repos = excluded.dependent_repos, dependent_steps = excluded.dependent_steps,
 					dependent_jobs = excluded.dependent_jobs, dependent_workflows = excluded.dependent_workflows,

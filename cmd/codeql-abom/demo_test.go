@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -84,8 +85,8 @@ func TestDemoServerIsComposedOnlyFromLocalBackends(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if srv.Instance.Mode != serve.ModeDemo || srv.Instance.Dataset != ws.Manifest.Dataset ||
-		srv.Instance.Repositories != "simulated" {
+	if !slices.Equal([]string{srv.Instance.Mode, srv.Instance.Dataset, srv.Instance.Repositories},
+		[]string{serve.ModeDemo, ws.Manifest.Dataset, "simulated"}) {
 		t.Errorf("instance %+v", srv.Instance)
 	}
 	for name, absent := range map[string]bool{
@@ -108,7 +109,7 @@ func TestDemoServerIsComposedOnlyFromLocalBackends(t *testing.T) {
 		t.Error("a Demo run is not bounded to the dataset's repositories")
 	}
 	// Nil here would fall back to the gh CLI and the operator's own credential.
-	if srv.Verify == nil || srv.ListRepositories == nil || srv.ReadProperties == nil {
+	if slices.Contains([]bool{srv.Verify == nil, srv.ListRepositories == nil, srv.ReadProperties == nil}, true) {
 		t.Fatal("a Demo server leaves an identity read to fall back to gh")
 	}
 	if _, err := srv.Verify(t.Context()); err == nil {

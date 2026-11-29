@@ -44,6 +44,29 @@ func objectsUnder(t *testing.T, store DirStore, prefix string) []string {
 	return keys
 }
 
+// sarifNamed has the worker name its SARIF named, under a result it signs again; findings.sarif is
+// the name it is given anyway.
+func sarifNamed(t *testing.T, f *fixture, named string) func(ObjectStore, string) {
+	return func(objects ObjectStore, attempt string) {
+		if named == "findings.sarif" {
+			return
+		}
+		was := outputKey(f.runner.prefix(), attempt, "findings.sarif")
+		body := mustGet(t, objects, was)
+		if err := errors.Join(objects.Put(context.Background(), outputKey(f.runner.prefix(), attempt, named), body),
+			f.objects.Delete(context.Background(), []string{was})); err != nil {
+			t.Error(err)
+		}
+		resign(t, f, objects, attempt, func(r *Result) {
+			for i := range r.Outputs {
+				if r.Outputs[i].Kind == KindSarif {
+					r.Outputs[i].Name = named
+				}
+			}
+		})
+	}
+}
+
 // An analysis's SARIF is what you keep for long-tail analysis, and nothing else an attempt leaves is
 // read once its result has landed, though a store run beside the cluster filled with it: the
 // coordinator keeps the SARIF and the attestation that signed it outside the attempts, and clears the
@@ -53,24 +76,7 @@ func TestALandedAttemptKeepsItsSarifAndClearsTheRest(t *testing.T) {
 	for _, named := range []string{"findings.sarif", "x/attestation.json"} {
 		t.Run(named, func(t *testing.T) {
 			f := newFixture(t, analysisWithFindings)
-			f.launch.After = func(objects ObjectStore, attempt string) {
-				if named == "findings.sarif" {
-					return
-				}
-				was := outputKey(f.runner.prefix(), attempt, "findings.sarif")
-				body := mustGet(t, objects, was)
-				if err := errors.Join(objects.Put(context.Background(), outputKey(f.runner.prefix(), attempt, named), body),
-					f.objects.Delete(context.Background(), []string{was})); err != nil {
-					t.Error(err)
-				}
-				resign(t, f, objects, attempt, func(r *Result) {
-					for i := range r.Outputs {
-						if r.Outputs[i].Kind == KindSarif {
-							r.Outputs[i].Name = named
-						}
-					}
-				})
-			}
+			f.launch.After = sarifNamed(t, f, named)
 
 			out, err := f.runner.Run(context.Background(), task(), t.TempDir())
 			if err != nil {

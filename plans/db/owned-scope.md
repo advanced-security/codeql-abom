@@ -1,24 +1,20 @@
 # Ownership is declared, and discovery is gated on it
 
-**Status:** Built. Ownership is declared rather than inferred, discovery refuses to start until
-it is, several accounts are declarable, and [the vision](../../docs/vision.md) keeps ownership
-declared organization by organization. Every surface says *owned* only where the declaration covers
-a row's repository; *What you own* (`scope=owned`) holds exactly that, and *Yours and what it runs*
-(`scope=supply-chain`) is the closure. Settings asks `gh` on arrival, offers the accounts it can
-declare, and builds an include list from GitHub's own answer, or a property scope from the
-organization's custom properties. Who may declare — an owner, an admin, a security manager, an App
-installation, and a member for the repositories they administer or maintain — and the check beside
-each declaration of the role behind it are in [`docs/architecture.md`](../../docs/architecture.md);
-what is left of them to measure is [production credentials](../api/production-credentials.md).
+**Status:** Built: ownership is declared rather than inferred, discovery refuses to start until it
+is, and several accounts are declarable. Every surface says *owned* only where the declaration
+covers a row's repository; *What you own* (`scope=owned`) holds exactly that, and *Yours and what it
+runs* (`scope=supply-chain`) is the closure. Who may declare, and the check beside each declaration
+of the role behind it, are in [`docs/architecture.md`](../../docs/architecture.md); what is left of
+them to measure is [production credentials](../api/production-credentials.md).
 
 ## Why this exists
 
 ABOM's root set arrived by accident twice over. `repository.origin` is `TEXT NOT NULL DEFAULT
 'seed'` and `UpsertRepository` never sets it, so every ingest path silently created a root-set
-member — not because anything decided it should, but because the column has a default and nobody
-passed a value. Ownership arrived the same way: `abom_account` is filled by `gh auth`, so it held
-every organization the operator is a *member* of, including `github`, `codeql` and `docs`, and the
-ownership predicate matched the frontier's owner against that table.
+member because the column has a default and nobody passed a value. Ownership arrived the same way:
+`abom_account` is filled by `gh auth`, so it held every organization the operator is a *member* of,
+including `github`, `codeql` and `docs`, and the ownership predicate matched the frontier's owner
+against that table.
 
 Being in an organization does not make its supply chain anyone's remediation work. The distinction
 the project needs is narrower and has to be stated, not inferred: **the accounts whose repositories
@@ -50,11 +46,9 @@ the operator both has the privilege to analyze and the responsibility to remedia
 ## The constraint that must not be broken
 
 **A declaration is the only source of ownership, and every "yours" figure reads it through one
-predicate.** `OwnedSet`, since renamed `DeclaredOwners` and kept to the account-level question,
-once read the declaration table directly and walked straight past the
-honored view, feeding `expand`, `pinning_coverage` and `OwnerCandidates` — three "yours" answers,
-one of them ungated. It was found by writing a test that asserted the rule, not by reading the
-code. A second reader is how membership quietly becomes responsibility again.
+predicate.** A reader of the declaration table that walks past the honored view makes a second,
+ungated "yours" answer — `DeclaredOwners` is kept to the account-level question for that reason. A
+second reader is how membership quietly becomes responsibility again.
 
 **An empty include list on an include-governed account scopes to nothing.** Removing the last
 include may not silently widen an account to all of it.

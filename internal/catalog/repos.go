@@ -12,15 +12,13 @@ import (
 	"github.com/advanced-security/codeql-abom/internal/ghapp"
 )
 
-// reposPerPage is the maximum GitHub allows, chosen because enumerating a 20,000 repository
-// organization costs one request per page and pages are the only lever available.
+// reposPerPage is the maximum GitHub allows: pages are the only lever on a 20,000 repository organization.
 const reposPerPage = 100
 
 // Repository is what the listing already tells us about a repository.
 //
-// DefaultBranch is empty when GitHub named none, which it does for a repository with no commits.
-// Empty is "nobody said", never a stand-in for `main`: naming a branch on the repository's behalf
-// would invent the fact the field exists to carry.
+// DefaultBranch is empty when GitHub named none, as for a repository with no commits: "nobody
+// said", never a stand-in for `main`, which would invent the fact the field carries.
 type Repository struct {
 	FullName      string
 	DefaultBranch string
@@ -32,30 +30,32 @@ type Repository struct {
 	// Fork is nil where the answer did not say; Visibility is empty there.
 	Fork       *bool
 	Visibility string
-	// CreatedAt and PushedAt are what a sorted read stops below. Zero means GitHub named none,
-	// which a repository with no commits genuinely has: it was created and never pushed, and
-	// that is the case the creation-ordered walk exists for.
+	// CreatedAt and PushedAt are what a sorted read stops below. Zero means GitHub named none: a
+	// repository created and never pushed, which the creation-ordered walk exists for.
 	CreatedAt time.Time
 	PushedAt  time.Time
-	// Properties is what the organization administers about this repository, one entry per value
-	// so that a multi-select property is several rows rather than a string somebody has to parse.
+	// Properties is what the organization administers about this repository, one entry per value.
 	Properties []PropertyValue
 	// PropertiesTruncated says the answer could not carry them all. Properties is then empty on
-	// purpose: a partial dividing line puts a repository in the wrong unit, which is worse than
-	// having no line at all.
+	// purpose: a partial dividing line puts a repository in the wrong unit.
 	PropertiesTruncated bool
+}
+
+// restRepository is one entry of a REST repository listing.
+type restRepository struct {
+	FullName      string `json:"full_name"`
+	Archived      bool   `json:"archived"`
+	DefaultBranch string `json:"default_branch"`
+	CreatedAt     string `json:"created_at"`
+	PushedAt      string `json:"pushed_at"`
+	Fork          *bool  `json:"fork"`
+	Visibility    string `json:"visibility"`
 }
 
 // ListRepositories returns the non-archived repositories an account holds.
 //
-// A declaration names accounts, and an account is an organization or a person. GitHub keeps those
-// on different endpoints and answers 404 for the wrong one, so an organization is tried first and
-// a user second — an organization asked through the user endpoint gets an answer, with the wrong
-// list, which is worse than an error.
-//
-// Code scanning endpoints are per-repository, so this enumeration is the first of two
-// repository-scoped passes: this one to discover repositories, then one lookup each to find
-// which of them actually have a CodeQL database.
+// An account is an organization or a person, on different endpoints that answer 404 for the wrong
+// one. An organization is tried first: one asked through the user endpoint gets the wrong list, not an error.
 func (c *Client) ListRepositories(ctx context.Context, account string) ([]Repository, error) {
 	if account == "" || strings.ContainsAny(account, "/?#") {
 		return nil, fmt.Errorf("account %q is not a valid name", account)
@@ -78,37 +78,18 @@ func (c *Client) listRepositoriesFrom(
 	ctx context.Context, next, account string,
 ) ([]Repository, error) {
 	var repos []Repository
-	for next != "" {
-		resp, err := c.do(ctx, next, "application/vnd.github+json")
-		if err != nil {
-			return nil, err
-		}
-
-		var page []struct {
-			FullName string `json:"full_name"`
-			Archived bool   `json:"archived"`
-			// Already in this payload, so knowing it costs no additional request.
-			DefaultBranch string `json:"default_branch"`
-		}
-		if err := json.NewDecoder(resp.Body).Decode(&page); err != nil {
-			resp.Body.Close()
-			return nil, fmt.Errorf("decoding repository page for %s: %w", account, err)
-		}
-		link := resp.Header
-		resp.Body.Close()
-
+	err := eachPage(ctx, c, next, "repository page for "+account, func(page []restRepository) bool {
 		for _, r := range page {
-			// An archived repository cannot take a version bump, so counting it would
-			// overstate every remediation estimate.
+			// An archived repository cannot take a version bump, so counting it would overstate remediation.
 			if r.Archived || r.FullName == "" {
 				continue
 			}
-			repos = append(repos, Repository{
-				FullName: r.FullName, DefaultBranch: r.DefaultBranch})
+			repos = append(repos, Repository{FullName: r.FullName, DefaultBranch: r.DefaultBranch})
 		}
-		if next, err = ghapp.Next(link, c.baseURL); err != nil {
-			return nil, err
-		}
+		return false
+	})
+	if err != nil {
+		return nil, err
 	}
 	return repos, nil
 }

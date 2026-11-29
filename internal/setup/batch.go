@@ -1,6 +1,7 @@
 package setup
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -81,30 +82,14 @@ func (r *Runner) Run(ctx context.Context, batch int64) error {
 			return r.end(batch, store.SetupBatchPaused,
 				fmt.Sprintf("%d writes in a row failed, the last %s; resume once the cause is fixed", failures, last))
 		}
-		ready, waiting, err := r.ready(batch)
+		row, done, err := r.next(batch)
 		if err != nil {
 			return err
 		}
-		flying, err := r.Store.SetupWritesInFlight()
-		if err != nil {
-			return err
+		if done {
+			return r.end(batch, store.SetupBatchDone, "")
 		}
-		mine := 0
-		for _, w := range flying {
-			if w.BatchID == batch {
-				mine++
-			}
-		}
-		if len(ready) == 0 {
-			if waiting == 0 && mine == 0 {
-				return r.end(batch, store.SetupBatchDone, "")
-			}
-			if err := r.sleep(ctx, r.VerifyAfter); err != nil {
-				return err
-			}
-			continue
-		}
-		if r.InFlight > 0 && len(flying) >= r.InFlight {
+		if row == nil {
 			if err := r.sleep(ctx, r.VerifyAfter); err != nil {
 				return err
 			}
@@ -115,7 +100,7 @@ func (r *Runner) Run(ctx context.Context, batch int64) error {
 				return err
 			}
 		}
-		step, detail, stop, err := r.writeOne(ctx, batch, ready[0])
+		step, detail, stop, err := r.writeOne(ctx, batch, *row)
 		if err != nil {
 			return err
 		}
@@ -124,11 +109,37 @@ func (r *Runner) Run(ctx context.Context, batch int64) error {
 		}
 		switch step {
 		case store.SetupStepFailed:
-			failures, last = failures+1, ready[0].Repository+": "+detail
+			failures, last = failures+1, row.Repository+": "+detail
 		case store.SetupStepSent:
 			failures = 0
 		}
 	}
+}
+
+// next answers the row to write now. Nil with the batch not done means wait: every row is out waiting
+// on a conflict or a read-back, or as many setup runs are outstanding as may be.
+func (r *Runner) next(batch int64) (*store.SetupPreviewRow, bool, error) {
+	ready, waiting, err := r.ready(batch)
+	if err != nil {
+		return nil, false, err
+	}
+	flying, err := r.Store.SetupWritesInFlight()
+	if err != nil {
+		return nil, false, err
+	}
+	mine := 0
+	for _, w := range flying {
+		if w.BatchID == batch {
+			mine++
+		}
+	}
+	switch {
+	case len(ready) == 0:
+		return nil, waiting == 0 && mine == 0, nil
+	case r.InFlight > 0 && len(flying) >= r.InFlight:
+		return nil, false, nil
+	}
+	return &ready[0], false, nil
 }
 
 // ready lists the rows that may be written now, and counts those waiting out a conflict.
@@ -168,22 +179,9 @@ func (r *Runner) writeOne(ctx context.Context, batch int64, row store.SetupPrevi
 	note := func(step, detail string) (string, string, string, error) {
 		return step, detail, "", r.record(store.SetupWrite{BatchID: batch, Repository: repo, Step: step, Detail: detail})
 	}
-	for _, read := range []func(context.Context, string) error{r.Reader.Read, r.Reader.ReadConfiguration, r.Reader.ReadActionsPolicy} {
-		if err := read(ctx, repo); err != nil {
-			return note(store.SetupStepSkipped, "the read before the write failed: "+err.Error())
-		}
-	}
-	classes, err := r.Store.SetupClasses(repo)
-	if err != nil || len(classes) != 1 {
-		return note(store.SetupStepSkipped, fmt.Sprintf("its class could not be read again: %v", err))
-	}
-	c := classes[0]
-	if c.Class != row.Class || !slices.Equal(WriteNames(c.Languages), WriteNames(row.Languages)) {
-		return note(store.SetupStepSkipped, fmt.Sprintf("changed since its preview: now %s, %s", c.Class, c.Evidence))
-	}
-	body, err := Body(c)
-	if err != nil {
-		return note(store.SetupStepRefused, err.Error())
+	c, body, step, detail := r.prepare(ctx, row)
+	if step != "" {
+		return note(step, detail)
 	}
 	// Not configured, nothing is analyzed yet: the languages read then are GitHub's suggestion.
 	before := []string{}
@@ -193,7 +191,6 @@ func (r *Runner) writeOne(ctx context.Context, batch int64, row store.SetupPrevi
 	if missing := Removes(before, body.Languages); len(missing) > 0 {
 		return note(store.SetupStepRefused, "the write would remove "+strings.Join(missing, ", "))
 	}
-	attachment := strings.TrimSpace(c.AttachmentStatus + " " + c.ConfigurationName)
 	sent, _ := json.Marshal(body)
 	res, err := r.Patch.Write(ctx, repo, c.State, c.Languages, body)
 	var notTarget *ErrNotATarget
@@ -207,7 +204,7 @@ func (r *Runner) writeOne(ctx context.Context, batch int64, row store.SetupPrevi
 		return note(store.SetupStepFailed, err.Error())
 	}
 	w := store.SetupWrite{BatchID: batch, Repository: repo, Before: before, Sent: string(sent), Status: res.Status,
-		RunID: res.RunID, RunURL: res.RunURL, AttachmentBefore: attachment, Detail: res.Message}
+		RunID: res.RunID, RunURL: res.RunURL, AttachmentBefore: attachmentOf(c), Detail: res.Message}
 	switch {
 	case res.Status == http.StatusOK || res.Status == http.StatusAccepted:
 		w.Step = store.SetupStepSent
@@ -229,6 +226,32 @@ func (r *Runner) writeOne(ctx context.Context, batch int64, row store.SetupPrevi
 		w.Detail = fmt.Sprintf("%d %s", res.Status, res.Message)
 	}
 	return w.Step, w.Detail, "", r.record(w)
+}
+
+// prepare reads a row fresh and builds its write, or names the step that refuses or skips it and why.
+func (r *Runner) prepare(ctx context.Context, row store.SetupPreviewRow) (c store.SetupClass, body PatchBody, step, detail string) {
+	for _, read := range []func(context.Context, string) error{r.Reader.Read, r.Reader.ReadConfiguration, r.Reader.ReadActionsPolicy} {
+		if err := read(ctx, row.Repository); err != nil {
+			return c, body, store.SetupStepSkipped, "the read before the write failed: " + err.Error()
+		}
+	}
+	classes, err := r.Store.SetupClasses(row.Repository)
+	if err != nil || len(classes) != 1 {
+		return c, body, store.SetupStepSkipped, fmt.Sprintf("its class could not be read again: %v", err)
+	}
+	c = classes[0]
+	if c.Class != row.Class || !slices.Equal(WriteNames(c.Languages), WriteNames(row.Languages)) {
+		return c, body, store.SetupStepSkipped, fmt.Sprintf("changed since its preview: now %s, %s", c.Class, c.Evidence)
+	}
+	if body, err = Body(c); err != nil {
+		return c, body, store.SetupStepRefused, err.Error()
+	}
+	return c, body, "", ""
+}
+
+// attachmentOf is how a repository's code scanning configuration is attached, for comparing before and after.
+func attachmentOf(c store.SetupClass) string {
+	return strings.TrimSpace(c.AttachmentStatus + " " + c.ConfigurationName)
 }
 
 // repositoryRefusal is a 403 about the repository rather than the token: GitHub answers one for an
@@ -259,7 +282,7 @@ func (r *Runner) readBackDue(ctx context.Context, batch int64, failures *int, la
 			continue
 		}
 		c := classes[0]
-		after := strings.TrimSpace(c.AttachmentStatus + " " + c.ConfigurationName)
+		after := attachmentOf(c)
 		step := store.SetupWrite{BatchID: batch, Repository: w.Repository, After: c.Languages,
 			AttachmentBefore: w.AttachmentBefore, AttachmentAfter: after}
 		switch missing := Removes(w.Before, c.Languages); {
@@ -268,9 +291,9 @@ func (r *Runner) readBackDue(ctx context.Context, batch int64, failures *int, la
 			return fmt.Sprintf("the write to %s lost %s; every write since is unverified until somebody looks",
 				w.Repository, strings.Join(missing, ", ")), r.record(step)
 		case w.AttachmentBefore != "" && after != w.AttachmentBefore:
-			step.Step, step.Detail = store.SetupStepFailed, "its configuration went from "+w.AttachmentBefore+" to "+orNone(after, "none")
+			step.Step, step.Detail = store.SetupStepFailed, "its configuration went from "+w.AttachmentBefore+" to "+cmp.Or(after, "none")
 			return fmt.Sprintf("the write to %s changed its configuration from %s to %s", w.Repository,
-				w.AttachmentBefore, orNone(after, "none")), r.record(step)
+				w.AttachmentBefore, cmp.Or(after, "none")), r.record(step)
 		case c.State == "configured" && slices.Contains(WriteNames(c.Languages), "actions"):
 			step.Step = store.SetupStepVerified
 			*failures = 0
@@ -286,11 +309,4 @@ func (r *Runner) readBackDue(ctx context.Context, batch int64, failures *int, la
 		}
 	}
 	return "", nil
-}
-
-func orNone(v, none string) string {
-	if v == "" {
-		return none
-	}
-	return v
 }

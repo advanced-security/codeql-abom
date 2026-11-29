@@ -3,6 +3,7 @@ package store
 import (
 	"database/sql"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -62,8 +63,7 @@ type findingReviewPlan struct {
 }
 
 func (s *Store) findingReviewPlan(q FindingReviewQuery) (findingReviewPlan, error) {
-	if q.AssetKind != "" && q.AssetKind != "node" && q.AssetKind != "repository" ||
-		(q.AssetKind == "") != (q.AssetKey == "") {
+	if !slices.Contains([]string{"", "node", "repository"}, q.AssetKind) || (q.AssetKind == "") != (q.AssetKey == "") {
 		return findingReviewPlan{}, fmt.Errorf("finding review needs both an asset and its kind: node or repository")
 	}
 	query := buildFindingMatchQuery(FindingSelector{
@@ -87,42 +87,52 @@ func (s *Store) findingReviewPlan(q FindingReviewQuery) (findingReviewPlan, erro
 		text := "%" + escapeLike(q.Text) + "%"
 		plan.add(`(f.message LIKE ? ESCAPE '\' OR f.rule_id LIKE ? ESCAPE '\' OR f.file_path LIKE ? ESCAPE '\')`, text, text, text)
 	}
-	if q.AssetKind == "repository" {
+	switch q.AssetKind {
+	case "repository":
 		plan.add("LOWER(fr.repository_full_name) = ?", strings.ToLower(q.AssetKey))
 		if err := s.reviewRepositoryScope(&plan, q); err != nil {
 			return plan, err
 		}
 		q.Scope, q.Search, q.Grouping = "", "", RepositoryScope{}
-	}
-	if q.AssetKind == "node" {
+	case "node":
 		plan.add("n.node_key = ?", q.AssetKey)
-		var kind string
-		err := s.db.QueryRow("SELECT node_kind FROM abom_node_live WHERE node_key = ?", q.AssetKey).Scan(&kind)
-		if err != nil && err != sql.ErrNoRows {
+		if err := s.reviewNodeAsset(&plan, &q); err != nil {
 			return plan, err
 		}
-		if kind == "workflow" || kind == "reusable_workflow" || kind == "job" {
-			bound, args, err := s.restrict(q.Grouping, "fr.repository_full_name")
-			if err != nil {
-				return plan, err
-			}
-			plan.where += bound
-			plan.args = append(plan.args, args...)
-			q.Grouping = RepositoryScope{}
-		}
 	}
-	nodeFiltered := q.Scope != "" || q.Search != "" || len(q.Kinds) > 0 || len(q.Origins) > 0 ||
-		q.MinReach > 0 || q.RefStyle != "" || q.Grouping.asked() || len(q.NotRules) > 0 ||
-		len(q.NotTags) > 0
-	for _, flag := range q.Flags {
-		nodeFiltered = nodeFiltered || flag != "findings"
-	}
-	if nodeFiltered {
+	if q.narrowsNodes() {
 		if err := s.reviewNodeScope(&plan, q); err != nil {
 			return plan, err
 		}
 	}
 	return plan, nil
+}
+
+// reviewNodeAsset bounds the findings of a workflow-level node by the grouping, which then no longer
+// narrows the nodes.
+func (s *Store) reviewNodeAsset(plan *findingReviewPlan, q *FindingReviewQuery) error {
+	var kind string
+	err := s.db.QueryRow("SELECT node_kind FROM abom_node_live WHERE node_key = ?", q.AssetKey).Scan(&kind)
+	if err != nil && err != sql.ErrNoRows {
+		return err
+	}
+	if kind != "workflow" && kind != "reusable_workflow" && kind != "job" {
+		return nil
+	}
+	bound, args, err := s.restrict(q.Grouping, "fr.repository_full_name")
+	if err != nil {
+		return err
+	}
+	plan.where += bound
+	plan.args = append(plan.args, args...)
+	q.Grouping = RepositoryScope{}
+	return nil
+}
+
+func (q FindingReviewQuery) narrowsNodes() bool {
+	return q.Scope != "" || q.Search != "" || len(q.Kinds) > 0 || len(q.Origins) > 0 || q.MinReach > 0 ||
+		q.RefStyle != "" || q.Grouping.asked() || len(q.NotRules) > 0 || len(q.NotTags) > 0 ||
+		slices.ContainsFunc(q.Flags, func(flag string) bool { return flag != "findings" })
 }
 
 func (s *Store) reviewNodeScope(plan *findingReviewPlan, q FindingReviewQuery) error {

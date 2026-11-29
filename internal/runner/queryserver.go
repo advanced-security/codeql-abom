@@ -14,19 +14,11 @@ import (
 	"sync"
 )
 
-// QueryServer evaluates queries through one long-lived CodeQL evaluator.
-//
-// `database run-queries` already amortizes the process across a lane, which is most of the win.
-// What it cannot amortize is the process itself: every repository still pays library-path
-// resolution, pack resolution and evaluator startup once. A session that outlives the repository
-// pays them once for the crawl.
-//
-// The protocol is JSON-RPC 2.0 with LSP framing, and it is much larger than the cli-server's one
-// command in and one answer out: databases are registered, evaluation is a request against a
-// registered database, and progress arrives as interleaved notifications. That is why every
-// failure degrades to `ErrServerUnavailable` and the caller re-runs the batch as its own process
-// — a protocol this size will meet a CLI that has moved, and a slower crawl is a better answer
-// than a stopped one.
+// QueryServer evaluates queries through one long-lived CodeQL evaluator, so library-path and pack
+// resolution and evaluator startup are paid once per crawl rather than once per repository. Its
+// protocol (JSON-RPC 2.0, LSP framing, registered databases, interleaved progress) will meet a CLI
+// that has moved, so every failure degrades to `ErrServerUnavailable` and the caller re-runs the
+// batch as its own process: a slower crawl beats a stopped one.
 type QueryServer struct {
 	// CodeQLPath is the CLI to invoke. Empty means "codeql" from PATH.
 	CodeQLPath string

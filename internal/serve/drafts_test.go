@@ -99,10 +99,15 @@ func TestDraftingIsAGuardedControlOverWhatTheRunShowed(t *testing.T) {
 		t.Errorf("stopping the draft answered %d", w.Code)
 	}
 	// A draft that waits its turn is checked as it begins against the decision that asked for it.
-	if len(f.draftDecisions) != 1 || f.draftDecisions[0] == "" {
-		t.Fatalf("the draft was handed decisions %q", f.draftDecisions)
+	checkDraftDecision(t, st, f.draftDecisions, path)
+}
+
+func checkDraftDecision(t *testing.T, st *store.Store, decisions []string, path string) {
+	t.Helper()
+	if len(decisions) != 1 || decisions[0] == "" {
+		t.Fatalf("the draft was handed decisions %q", decisions)
 	}
-	d, err := st.VerifiedDecision(f.draftDecisions[0])
+	d, err := st.VerifiedDecision(decisions[0])
 	var asked struct {
 		Path string `json:"path"`
 	}

@@ -159,7 +159,7 @@ func (s *Server) pruneApply(w http.ResponseWriter, r *http.Request) {
 	case len(lost) > 0:
 		s.refusePrune(w, keep, now, fmt.Sprintf("Nothing was removed: since it was reviewed, what you own "+
 			"changed or could not be confirmed, and %d %s it kept would go: %s. Review what would be removed now.",
-			len(lost), plural(int64(len(lost)), "repository", "repositories"), sample(lost, 3)))
+			len(lost), plural(len(lost), "repository", "repositories"), sample(lost, 3)))
 		return
 	case now.Majority && !asked.Majority:
 		s.refusePrune(w, keep, now, "Nothing was removed: this takes most of what ABOM holds. A scope "+
@@ -193,7 +193,7 @@ func (s *Server) pruneApply(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		// The removal happened; only the reading after it failed, and saying the first matters more.
 		writeError(w, http.StatusInternalServerError, fmt.Sprintf("removed %d %s and %d %s from view, then could not read what is left: %v",
-			removed.Nodes, plural(int64(removed.Nodes), "node", "nodes"), removed.Edges, plural(int64(removed.Edges), "edge", "edges"), err))
+			removed.Nodes, plural(removed.Nodes, "node", "nodes"), removed.Edges, plural(removed.Edges, "edge", "edges"), err))
 		return
 	}
 	writeJSON(w, now, nil)

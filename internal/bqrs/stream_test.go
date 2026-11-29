@@ -2,17 +2,12 @@ package bqrs
 
 import (
 	"errors"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 )
 
 func TestStreamSelectMatchesParse(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join("testdata", "abom-edges.json"))
-	if err != nil {
-		t.Fatalf("reading fixture: %v", err)
-	}
+	data := readFixture(t)
 
 	var streamed []string
 	n, err := StreamSelect(strings.NewReader(string(data)), func(r Row) error {
@@ -30,14 +25,7 @@ func TestStreamSelectMatchesParse(t *testing.T) {
 		t.Errorf("streamed %d rows, want 13", n)
 	}
 
-	decoded, err := Parse(data)
-	if err != nil {
-		t.Fatalf("Parse: %v", err)
-	}
-	rs, err := decoded.Select()
-	if err != nil {
-		t.Fatalf("Select: %v", err)
-	}
+	rs := loadFixture(t)
 	if len(streamed) != len(rs.Tuples) {
 		t.Fatalf("streamed %d rows, buffered %d", len(streamed), len(rs.Tuples))
 	}
@@ -54,14 +42,9 @@ func TestStreamSelectMatchesParse(t *testing.T) {
 
 // Rows must reach the handler as they are decoded, not after the whole document is read.
 func TestStreamSelectDeliversRowsIncrementally(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join("testdata", "abom-edges.json"))
-	if err != nil {
-		t.Fatalf("reading fixture: %v", err)
-	}
-
 	stop := errors.New("stop")
 	seen := 0
-	n, err := StreamSelect(strings.NewReader(string(data)), func(Row) error {
+	n, err := StreamSelect(strings.NewReader(string(readFixture(t))), func(Row) error {
 		seen++
 		if seen == 3 {
 			return stop

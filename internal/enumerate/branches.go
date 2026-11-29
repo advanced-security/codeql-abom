@@ -4,13 +4,9 @@ import (
 	"context"
 )
 
-// rememberBranches records what each owned repository protects, alongside the default branch the
-// listing carried, so the live set reads protected branches without anybody running a command, and
-// reports those it could not read.
-//
+// rememberBranches records what each owned repository protects and returns those it could not read.
 // Only owned repositories are asked: a protected branch is live because the operator's workflows run
-// there with secrets, and nobody else's are. A read that fails records nothing, and the repository
-// keeps the answer it had: not asked is not unprotected.
+// there with secrets. A failed read keeps the answer the repository had: not asked is not unprotected.
 func (r *Readings) rememberBranches(ctx context.Context, owned []string, one *AccountEnumeration) ([]string, error) {
 	if r.Branches == nil {
 		return nil, nil

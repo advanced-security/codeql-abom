@@ -1,6 +1,8 @@
 package store
 
 import (
+	"cmp"
+	"slices"
 	"testing"
 	"time"
 )
@@ -118,10 +120,16 @@ func TestTheOwnedOriginKeepsExactlyWhatReadsOwnedAndSeedKeepsItsMeaning(t *testi
 func TestTheActionsUnitSaysWhatIsOwnedFiltersAndSortsByIt(t *testing.T) {
 	s := declaringApp(t)
 	kinds := []string{"workflow", "reusable_workflow", "action"}
-	page, err := s.ActionsInventoryPage(InventoryQuery{Kinds: kinds, Limit: 100})
-	if err != nil {
-		t.Fatalf("ActionsInventoryPage: %v", err)
+	inventory := func(q InventoryQuery) InventoryPage {
+		t.Helper()
+		q.Kinds, q.Limit = kinds, 100
+		page, err := s.ActionsInventoryPage(q)
+		if err != nil {
+			t.Fatalf("ActionsInventoryPage(%+v): %v", q, err)
+		}
+		return page
 	}
+	page := inventory(InventoryQuery{})
 	ownedRows := 0
 	for _, row := range page.Items {
 		want := row.NodeKey == "octo-org/app/.github/workflows/ci.yml"
@@ -136,19 +144,12 @@ func TestTheActionsUnitSaysWhatIsOwnedFiltersAndSortsByIt(t *testing.T) {
 		t.Fatalf("listed %d owned rows among %+v; the fixture proves nothing", ownedRows, page.Items)
 	}
 
-	owned, err := s.ActionsInventoryPage(InventoryQuery{Kinds: kinds, Origins: []string{OwnedOrigin}, Limit: 100})
-	if err != nil {
-		t.Fatalf("ActionsInventoryPage(origins=owned): %v", err)
-	}
+	owned := inventory(InventoryQuery{Origins: []string{OwnedOrigin}})
 	if owned.Total != 1 || len(owned.Items) != 1 || !owned.Items[0].Owned {
 		t.Errorf("origins=owned listed %+v (total %d), want app's workflow alone", owned.Items, owned.Total)
 	}
-	seeds, err := s.ActionsInventoryPage(InventoryQuery{Kinds: kinds, Origins: []string{OriginSeed}, Limit: 100})
-	if err != nil {
-		t.Fatalf("ActionsInventoryPage(origins=seed): %v", err)
-	}
 	seeded := map[string]bool{}
-	for _, row := range seeds.Items {
+	for _, row := range inventory(InventoryQuery{Origins: []string{OriginSeed}}).Items {
 		seeded[row.NodeKey] = true
 	}
 	if !seeded["octo-org/app/.github/workflows/ci.yml"] || !seeded["octo-org/tool/.github/workflows/ci.yml"] {
@@ -167,25 +168,26 @@ func TestTheActionsUnitSaysWhatIsOwnedFiltersAndSortsByIt(t *testing.T) {
 		return 3
 	}
 	for _, desc := range []bool{false, true} {
-		sorted, err := s.ActionsInventoryPage(InventoryQuery{Kinds: kinds, Sort: "origin", Desc: desc, Limit: 100})
-		if err != nil {
-			t.Fatalf("sorting by origin: %v", err)
+		sorted := inventory(InventoryQuery{Sort: "origin", Desc: desc})
+		sign := 1
+		if desc {
+			sign = -1
 		}
-		ranks := map[int]bool{}
-		for i := 1; i < len(sorted.Items); i++ {
-			before, after := rank(sorted.Items[i-1]), rank(sorted.Items[i])
-			if (!desc && before > after) || (desc && before < after) {
-				t.Errorf("sorting by origin (desc=%v) lists %s after %s", desc,
-					sorted.Items[i].NodeKey, sorted.Items[i-1].NodeKey)
-			}
+		if !slices.IsSortedFunc(sorted.Items, func(a, b ActionSummary) int { return sign * cmp.Compare(rank(a), rank(b)) }) {
+			t.Errorf("sorting by origin (desc=%v) lists %+v out of order", desc, sorted.Items)
 		}
-		for _, row := range sorted.Items {
-			ranks[rank(row)] = true
-		}
-		if len(ranks) < 3 {
-			t.Fatalf("sorting by origin listed %d distinct origins; the fixture proves nothing", len(ranks))
+		if n := len(distinctRanks(sorted.Items, rank)); n < 3 {
+			t.Fatalf("sorting by origin listed %d distinct origins; the fixture proves nothing", n)
 		}
 	}
+}
+
+func distinctRanks(items []ActionSummary, rank func(ActionSummary) int) map[int]bool {
+	ranks := map[int]bool{}
+	for _, row := range items {
+		ranks[rank(row)] = true
+	}
+	return ranks
 }
 
 // A details page reads the same fact for the node it is about.

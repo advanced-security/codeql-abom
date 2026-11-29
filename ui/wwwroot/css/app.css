@@ -905,13 +905,6 @@ html[data-theme="light"] body { background: #FFFFFF; color: #212529; }
 .abom-nowrap { white-space: nowrap; }
 .abom-clickable { cursor: pointer; }
 
-/* A row of items sharing one baseline: a figure beside its unit, a label beside its value. */
-.abom-inline {
-    display: flex;
-    align-items: baseline;
-    gap: var(--abom-gap-md);
-}
-
 /* Secondary figures sit a step below the number they qualify. */
 
 /* One search box width everywhere, set by token rather than by each page. */

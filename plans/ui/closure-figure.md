@@ -1,16 +1,15 @@
 # A details page draws what runs it and what it runs, the same way every time
 
-**Status:** Built. Every workflow's and action's page draws its closure, placed by Graphviz, which
-`serve` requires; the figure applies the terms the page's own tables apply and refuses the rest,
-where the Explorer would apply more. [`docs/architecture.md`](../../docs/architecture.md) says what
-it does.
+**Status:** Built: every workflow's and action's page draws its closure, placed by Graphviz, which
+`serve` requires. [`docs/architecture.md`](../../docs/architecture.md) says what it does; two
+refinements are pending.
 
 ## Why this exists
 
-A details page answered in tables, and the reader assembled the picture in their head. The Explorer
-draws it, but not in a way anyone can keep: with Stable layout off it moves on every reload, and on,
-a neighborhood collapses into a line ([graph-layout](graph-layout.md)). Around one node a ranked
-layout means something — what runs it on one side, what it runs on the other.
+A details page's tables leave the reader to assemble the picture. The Explorer draws it, but not in
+a way anyone can keep: with Stable layout off it moves on every reload, and on, a neighborhood
+collapses into a line ([graph-layout](graph-layout.md)). Around one node a ranked layout means
+something — what runs it on one side, what it runs on the other.
 
 ## Pending
 

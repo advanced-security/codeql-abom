@@ -169,13 +169,6 @@ func shapeOf(p string) string {
 	return strings.Join(shape, "/")
 }
 
-// Refused are the shapes of requests nothing answered.
-func (s *Server) Refused() []string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return slices.Sorted(maps.Keys(s.refused))
-}
-
 // caller is who a request is from: nobody, the App itself, or an installation through a token.
 type caller struct {
 	app   bool

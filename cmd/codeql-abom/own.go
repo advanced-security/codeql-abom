@@ -48,14 +48,11 @@ func runOwned(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 		return errors.New("own: --db is required")
 	}
 
-	s, err := store.OpenBackend(*dbPath, store.Options{AuthzDir: *authzDir})
+	s, err := openMigrated(*dbPath, *authzDir)
 	if err != nil {
-		return fmt.Errorf("opening %s: %w", store.DatabaseLabel(*dbPath), err)
+		return err
 	}
 	defer s.Close()
-	if err := s.Migrate(); err != nil {
-		return fmt.Errorf("migrating %s: %w", store.DatabaseLabel(*dbPath), err)
-	}
 
 	if *clear || len(orgs) > 0 || len(users) > 0 {
 		command, err := decideCommand(ctx, s, "own", args)
@@ -66,30 +63,14 @@ func runOwned(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 	}
 	switch {
 	case *clear:
-		if err := s.DeclareOwnedScope(ctx, nil, store.DeclaredByCLI); err != nil {
-			return fmt.Errorf("own: %w", err)
-		}
+		err = s.DeclareOwnedScope(ctx, nil, store.DeclaredByCLI)
 	case len(orgs) > 0 || len(users) > 0:
-		scopes := make([]declare.PropertyScope, 0, len(properties))
-		for _, body := range properties {
-			p, err := declare.ParsePropertyScope(body)
-			if err != nil {
-				return fmt.Errorf("own: %w", err)
-			}
-			scopes = append(scopes, p)
-		}
-		accounts, err := declare.Accounts(orgs, users, includes, scopes)
-		if err != nil {
-			return fmt.Errorf("own: %w", err)
-		}
-		if err := judgeDeclarer(ctx, s, *dbPath, accounts, stderr); err != nil {
-			return fmt.Errorf("own: %w", err)
-		}
-		if err := s.DeclareOwnedScope(ctx, accounts, store.DeclaredByCLI); err != nil {
-			return fmt.Errorf("own: %w", err)
-		}
+		err = declareOwned(ctx, s, *dbPath, stderr, orgs, users, includes, properties)
 	case len(includes) > 0 || len(properties) > 0:
 		return errors.New("own: --include and --property need the account they belong to, given with --org or --user")
+	}
+	if err != nil {
+		return fmt.Errorf("own: %w", err)
 	}
 
 	declared, err := s.OwnedScope()
@@ -103,6 +84,40 @@ func runOwned(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 	}
 	noteWhatDiscoveryCannotReach(stderr, declared, verified)
 	return nil
+}
+
+// openMigrated opens the store at dbPath with its schema current.
+func openMigrated(dbPath, authzDir string) (store.Backend, error) {
+	s, err := store.OpenBackend(dbPath, store.Options{AuthzDir: authzDir})
+	if err != nil {
+		return nil, fmt.Errorf("opening %s: %w", store.DatabaseLabel(dbPath), err)
+	}
+	if err := s.Migrate(); err != nil {
+		_ = s.Close()
+		return nil, fmt.Errorf("migrating %s: %w", store.DatabaseLabel(dbPath), err)
+	}
+	return s, nil
+}
+
+// declareOwned declares the accounts the flags name, as a judged declaration.
+func declareOwned(ctx context.Context, s store.Backend, dbPath string, stderr io.Writer,
+	orgs, users, includes, properties []string) error {
+	scopes := make([]declare.PropertyScope, 0, len(properties))
+	for _, body := range properties {
+		p, err := declare.ParsePropertyScope(body)
+		if err != nil {
+			return err
+		}
+		scopes = append(scopes, p)
+	}
+	accounts, err := declare.Accounts(orgs, users, includes, scopes)
+	if err != nil {
+		return err
+	}
+	if err := judgeDeclarer(ctx, s, dbPath, accounts, stderr); err != nil {
+		return err
+	}
+	return s.DeclareOwnedScope(ctx, accounts, store.DeclaredByCLI)
 }
 
 // noteWhatDiscoveryCannotReach names each enabled declaration the last verification leaves

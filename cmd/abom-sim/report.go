@@ -62,22 +62,47 @@ func reportSummary(args []string, stdout, stderr io.Writer) error {
 
 func summarize(rows []map[string]string, out io.Writer) {
 	for _, col := range []string{"summary_seconds", "status_seconds", "graph_seconds"} {
-		v, failed := numbers(rows, col), 0
-		for _, r := range rows {
-			if strings.Contains(r[col], "fail") {
-				failed++
-			}
-		}
-		if len(v) == 0 {
-			fmt.Fprintf(out, "%s: never answered in %d samples\n", col, len(rows))
-			continue
-		}
-		slices.Sort(v)
-		fmt.Fprintf(out, "%s: median %.3fs, p95 %.3fs, max %.3fs, %d unanswered of %d\n", col, median(v), p95(v),
-			v[len(v)-1], failed, len(rows))
+		answers(rows, col, out)
 	}
+	ran := slotUse(rows, out)
+	coreUse(rows, out)
+	if !ran {
+		fmt.Fprintln(out, "NO ANALYSIS JOB RAN: nothing in this run was measured under load")
+	}
+	fmt.Fprintln(out, "most Jobs running at once:", most(rows, "jobs_running"))
+	fmt.Fprintln(out, "most worker pods pending at once:", most(rows, "pods_pending"))
+	analysesAnHour(rows, out)
+	if len(rows) == 0 {
+		fmt.Fprintln(out, "coordinator restarts: unknown")
+		return
+	}
+	last := rows[len(rows)-1]
+	fmt.Fprintln(out, "coordinator restarts:", last["coordinator_restarts"])
+	if restarts := last["simulator_restarts"]; restarts != "" && restarts != "0" {
+		fmt.Fprintln(out, "THE SIMULATOR RESTARTED: its clock began again at the anchor and its record of what landed was lost")
+	}
+}
+
+// answers says how long the coordinator took to answer one column's request.
+func answers(rows []map[string]string, col string, out io.Writer) {
+	v, failed := numbers(rows, col), 0
+	for _, r := range rows {
+		if strings.Contains(r[col], "fail") {
+			failed++
+		}
+	}
+	if len(v) == 0 {
+		fmt.Fprintf(out, "%s: never answered in %d samples\n", col, len(rows))
+		return
+	}
+	slices.Sort(v)
+	fmt.Fprintf(out, "%s: median %.3fs, p95 %.3fs, max %.3fs, %d unanswered of %d\n", col, median(v), p95(v),
+		v[len(v)-1], failed, len(rows))
+}
+
+// slotUse says how full the slots were, and whether any analysis Job ran at all.
+func slotUse(rows []map[string]string, out io.Writer) (ran bool) {
 	var busy []float64
-	ran := false
 	for _, r := range rows {
 		running, ok := count(r["jobs_running"])
 		ran = ran || (ok && running > 0)
@@ -88,6 +113,11 @@ func summarize(rows []map[string]string, out io.Writer) {
 	if len(busy) > 0 {
 		fmt.Fprintf(out, "Jobs running against slots: mean %s, most %s\n", percent(mean(busy)), percent(slices.Max(busy)))
 	}
+	return ran
+}
+
+// coreUse says how much of the cores the analysis nodes offer were used, and how busy the host was.
+func coreUse(rows []map[string]string, out io.Writer) {
 	used, offered, host := numbers(rows, "analysis_cores"), numbers(rows, "analysis_offered"), numbers(rows, "host_busy")
 	if len(used) > 0 && len(offered) > 0 {
 		share := make([]float64, len(used))
@@ -102,11 +132,9 @@ func summarize(rows []map[string]string, out io.Writer) {
 		slices.Sort(host)
 		fmt.Fprintf(out, "host CPU busy: mean %.0f%%, p95 %.0f%%\n", mean(host), p95(host))
 	}
-	if !ran {
-		fmt.Fprintln(out, "NO ANALYSIS JOB RAN: nothing in this run was measured under load")
-	}
-	fmt.Fprintln(out, "most Jobs running at once:", most(rows, "jobs_running"))
-	fmt.Fprintln(out, "most worker pods pending at once:", most(rows, "pods_pending"))
+}
+
+func analysesAnHour(rows []map[string]string, out io.Writer) {
 	type progress struct{ at, analyzed int }
 	var done []progress
 	for _, r := range rows {
@@ -116,27 +144,19 @@ func summarize(rows []map[string]string, out io.Writer) {
 			done = append(done, progress{at, analyzed})
 		}
 	}
-	if len(done) > 1 && done[len(done)-1].at > done[0].at {
-		analyzed := 0
-		for i := 1; i < len(done); i++ {
-			// The count is the coordinator's own, so a restart starts it again: a fall is a new count, not a loss.
-			if then, now := done[i-1].analyzed, done[i].analyzed; now < then {
-				analyzed += now
-			} else {
-				analyzed += now - then
-			}
-		}
-		fmt.Fprintf(out, "analyses an hour: %.0f\n", float64(analyzed)/float64(done[len(done)-1].at-done[0].at)*3600)
-	}
-	if len(rows) == 0 {
-		fmt.Fprintln(out, "coordinator restarts: unknown")
+	if len(done) < 2 || done[len(done)-1].at <= done[0].at {
 		return
 	}
-	last := rows[len(rows)-1]
-	fmt.Fprintln(out, "coordinator restarts:", last["coordinator_restarts"])
-	if restarts := last["simulator_restarts"]; restarts != "" && restarts != "0" {
-		fmt.Fprintln(out, "THE SIMULATOR RESTARTED: its clock began again at the anchor and its record of what landed was lost")
+	analyzed := 0
+	for i := 1; i < len(done); i++ {
+		// The count is the coordinator's own, so a restart starts it again: a fall is a new count, not a loss.
+		if then, now := done[i-1].analyzed, done[i].analyzed; now < then {
+			analyzed += now
+		} else {
+			analyzed += now - then
+		}
 	}
+	fmt.Fprintf(out, "analyses an hour: %.0f\n", float64(analyzed)/float64(done[len(done)-1].at-done[0].at)*3600)
 }
 
 // count reads a column holding a count, which a sample that could not be read leaves empty.

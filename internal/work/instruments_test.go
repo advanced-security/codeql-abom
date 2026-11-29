@@ -24,10 +24,8 @@ type stepClock struct {
 func (c *stepClock) Now() time.Time      { c.mu.Lock(); defer c.mu.Unlock(); return c.now }
 func (c *stepClock) Add(d time.Duration) { c.mu.Lock(); defer c.mu.Unlock(); c.now = c.now.Add(d) }
 
-// Results are persisted one at a time, so a slot that finished its work can still be held waiting
-// for the consumer. That wait is measured apart from the work and from the consuming, and as a stage
-// of the job beside the others, because it is how the single writer shows up as the bottleneck while
-// every slot looks busy.
+// A slot that finished its work can still be held waiting for the single consumer; that wait is
+// measured apart from the work, and as a stage, because it is how the writer shows up as the bottleneck.
 func TestAPoolSaysHowLongEachResultWaitedForTheConsumer(t *testing.T) {
 	const name = "test-consumer-wait"
 	clock := &stepClock{now: time.Unix(1_000, 0)}
@@ -94,9 +92,8 @@ func TestAPoolSaysHowLongEachResultWaitedForTheConsumer(t *testing.T) {
 	}
 }
 
-// A crawl held back by a pool's own rate, or by an allowance the provider reports spent, has slots
-// that look idle while it waits. The wait is measured by pool and unit so it reads as waiting, and
-// what the provider charged is counted beside it.
+// A crawl held back by a pool's rate or a spent allowance has idle-looking slots, so the wait is
+// measured by pool and unit, with what the provider charged beside it.
 func TestWhatAPoolWaitsForAndSpendsIsMeasured(t *testing.T) {
 	p, _ := clocked(PoolProbing, UnitGit)
 	p.Configure(3600, 2)
@@ -117,8 +114,8 @@ func TestWhatAPoolWaitsForAndSpendsIsMeasured(t *testing.T) {
 	}
 }
 
-// What GitHub last reported left of an allowance is served per allowance, which every pool spending
-// it shares; a reading nobody reported changes nothing, since an unknown budget is not one of zero.
+// What GitHub last reported left of an allowance is served per allowance; an unreported reading
+// changes nothing, since an unknown budget is not one of zero.
 func TestTheAllowanceAProviderReportsIsServedAndAnUnknownOneIsNot(t *testing.T) {
 	pools := NewTokenPools()
 	p := pools.Pool(PoolAdvisories, UnitREST)

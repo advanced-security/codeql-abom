@@ -206,6 +206,20 @@ func TestTheConversionStoresTheKeyOwnerOnlyAndTheSecretWhereTheReceiverReadsIt(t
 		}
 	}
 	keyBody := strings.Split(pemText, "\n")[5]
+	theKeyIsOnlyInTheKeyFile(t, root, dir, keyBody)
+	theReceiverAcceptsTheAppsSecret(t, s, dir)
+
+	if loaded, err := ghapp.Load(dir); err != nil || !loaded.Key.Equal(key) {
+		t.Errorf("Load = %v; want the converted key back", err)
+	}
+	if rec := guarded(h, http.MethodPost, "/manifest", nil); rec.Code != http.StatusConflict {
+		t.Errorf("a second manifest for a configured directory got %d, want 409", rec.Code)
+	}
+}
+
+// theKeyIsOnlyInTheKeyFile fails if the key body is anywhere under root but the key file, or the client secret anywhere at all.
+func theKeyIsOnlyInTheKeyFile(t *testing.T, root, dir, keyBody string) {
+	t.Helper()
 	var holding []string
 	_ = filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
@@ -223,7 +237,11 @@ func TestTheConversionStoresTheKeyOwnerOnlyAndTheSecretWhereTheReceiverReadsIt(t
 	if len(holding) != 1 || holding[0] != ghapp.KeyFile(dir) {
 		t.Errorf("the private key is in %v, want only %s", holding, ghapp.KeyFile(dir))
 	}
+}
 
+// theReceiverAcceptsTheAppsSecret delivers a ping signed with the stored webhook secret to the event receiver.
+func theReceiverAcceptsTheAppsSecret(t *testing.T, s *store.Store, dir string) {
+	t.Helper()
 	secret, err := ghapp.WebhookSecret(dir)
 	if err != nil || string(secret) != webhookSecret {
 		t.Fatalf("WebhookSecret = %q, %v", secret, err)
@@ -242,13 +260,6 @@ func TestTheConversionStoresTheKeyOwnerOnlyAndTheSecretWhereTheReceiverReadsIt(t
 	if delivered.Code != http.StatusAccepted {
 		t.Errorf("the receiver refused a delivery signed with the App's secret: %d %s",
 			delivered.Code, delivered.Body.String())
-	}
-
-	if loaded, err := ghapp.Load(dir); err != nil || !loaded.Key.Equal(key) {
-		t.Errorf("Load = %v; want the converted key back", err)
-	}
-	if rec := guarded(h, http.MethodPost, "/manifest", nil); rec.Code != http.StatusConflict {
-		t.Errorf("a second manifest for a configured directory got %d, want 409", rec.Code)
 	}
 }
 

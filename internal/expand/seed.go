@@ -7,15 +7,9 @@ import (
 )
 
 // SeedFrontier populates the frontier from every declared repository's own edges, so a crawl has
-// somewhere to start.
-//
-// enqueueDiscoveries (in expand.go) only ever runs after a repository already in the queue has
-// been analyzed; nothing seeds the very first batch. A repository the operator owns needs no such
-// precondition; naming a dependency at all is what makes that dependency part of a real supply
-// chain, unlike an upstream repository's own CI (see enqueueDiscoveries' doc comment).
-//
-// Roots come from the declared scope rather than from `repository.origin`; a bootstrap origin is
-// not proof that the operator owns the account.
+// somewhere to start: enqueueDiscoveries only runs after a queued repository is analyzed. Unlike an
+// upstream repository's own CI, an owned repository's dependencies count by being named. Roots come
+// from the declared scope, not `repository.origin`, which is no proof the operator owns the account.
 func SeedFrontier(s store.Backend, q store.Frontier) (int, error) {
 	// The referencing repository is recorded because it is the only answer to "why is this
 	// queued at all", and once the item is analyzed the edge that put it there is no longer

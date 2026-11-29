@@ -1,9 +1,7 @@
 # ABOM on Kubernetes, past kind
 
-**Status:** Built and drilled on kind: a coordinator and four pools of Jobs, each pool its own
-ServiceAccount, SPIFFE identity and egress listener, each attempt its own key held by an attestor
-beside its worker, under Pod Security `restricted` and enforced NetworkPolicies. Not yet run on a
-cloud.
+**Status:** Built and drilled on kind, under Pod Security `restricted` and enforced NetworkPolicies.
+Not yet run on a cloud.
 
 ## Why this exists
 

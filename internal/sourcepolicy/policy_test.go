@@ -3,7 +3,6 @@ package sourcepolicy
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -36,13 +35,13 @@ func (r *reader) CheckScanningAccess(context.Context, string) error {
 }
 
 // Eligibility GitHub cannot confirm is refused rather than assumed: a private repository is cloned
-// only on evidence that scanning is licensed there. A read that failed for a reason a retry could
-// change is neither: it is retried, so one transient failure never becomes a refusal.
+// only on evidence that scanning is licensed there. A read a retry could change is retried, never
+// a refusal.
 func TestRemoteSourcingRefusesEligibilityItCannotConfirm(t *testing.T) {
 	for _, tt := range []struct {
-		name, visibility, codeSecurity, advanced, setup, recorded string
-		owned, denied, retry                                      bool
-		metaErr, setupErr, scanningErr                            error
+		name, visibility, codeSecurity, advanced, setup, recorded, refusal string
+		owned, denied, retry                                               bool
+		metaErr, setupErr, scanningErr                                     error
 	}{
 		{name: "public unowned", visibility: "public"},
 		{name: "private unowned", visibility: "private", denied: true},
@@ -60,9 +59,9 @@ func TestRemoteSourcingRefusesEligibilityItCannotConfirm(t *testing.T) {
 			scanningErr: &ghapp.StatusError{Code: 403, Message: "Code scanning is not enabled for this repository"}},
 		{name: "setup reports license disabled", visibility: "private", owned: true, denied: true,
 			setupErr: &ghapp.StatusError{Code: 403, Message: "Advanced Security must be enabled for this repository"}},
-		{name: "permission unknown", visibility: "private", owned: true, denied: true,
+		{name: "permission unknown", visibility: "private", owned: true, denied: true, refusal: "eligibility not confirmed",
 			scanningErr: &ghapp.StatusError{Code: 403, Message: "Resource not accessible by integration"}},
-		{name: "ambiguous missing", visibility: "private", owned: true, denied: true,
+		{name: "ambiguous missing", visibility: "private", owned: true, denied: true, refusal: "eligibility not confirmed",
 			scanningErr: &ghapp.StatusError{Code: 404}},
 		{name: "scanning unreachable", visibility: "private", owned: true, retry: true,
 			scanningErr: &ghapp.StatusError{Code: 502, Message: "Bad Gateway"}},
@@ -84,9 +83,8 @@ func TestRemoteSourcingRefusesEligibilityItCannotConfirm(t *testing.T) {
 				if IsDenied(err) != tt.denied || (err != nil) != (tt.denied || tt.retry) {
 					t.Fatalf("Check = %v, want denied=%v retry=%v", err, tt.denied, tt.retry)
 				}
-				if tt.denied && tt.owned && tt.codeSecurity == "" && tt.scanningErr != nil && !scanningDisabled(tt.scanningErr) &&
-					!strings.Contains(err.Error(), "eligibility not confirmed") {
-					t.Errorf("refusal %q does not say eligibility was not confirmed", err)
+				if tt.refusal != "" && !strings.Contains(err.Error(), tt.refusal) {
+					t.Errorf("refusal %q does not say %q", err, tt.refusal)
 				}
 			}
 			if r.reads != 1 || r.probes > 1 {
@@ -154,19 +152,19 @@ func TestCancelingASourceCheckDoesNotPermitOrCacheIt(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	if err := p.Check(ctx, "acme/repo"); !errors.Is(err, context.Canceled) {
-		t.Fatal(fmt.Errorf("canceled check = %v", err))
+		t.Fatalf("canceled check = %v", err)
 	}
 }
 
-// Admission reads a declared repository's visibility and Code Security once a day rather than for
-// every analysis, which spent an installation's budget on the same answer again; a read that failed is
-// asked again within minutes, or one transient error would refuse it for a day.
+// A declared repository's eligibility is read once a day rather than per analysis, which spent an
+// installation's budget on the same answer; a failed read is asked again within minutes.
 func TestAnEligibilityReadIsUsedForItsWindowAndAFailedOneIsNot(t *testing.T) {
 	r := &reader{meta: catalog.SourceAccess{Repository: "acme/repo", Visibility: "public"}}
-	now := time.Date(2026, 11, 28, 0, 0, 0, 0, time.UTC)
+	start := time.Date(2026, 11, 28, 0, 0, 0, 0, time.UTC)
+	now := start
 	p := &Policy{Read: r, Owned: func(string) (bool, error) { return true, nil }, Now: func() time.Time { return now }}
 	for _, after := range []time.Duration{0, time.Hour, 23 * time.Hour} {
-		now = time.Date(2026, 11, 28, 0, 0, 0, 0, time.UTC).Add(after)
+		now = start.Add(after)
 		if err := p.Check(context.Background(), "acme/repo"); err != nil {
 			t.Fatal(err)
 		}
@@ -191,8 +189,8 @@ func TestAnEligibilityReadIsUsedForItsWindowAndAFailedOneIsNot(t *testing.T) {
 	}
 }
 
-// A public repository nobody declared sends no delivery when it goes private, so its admission is read
-// again within minutes rather than kept for a day.
+// A public repository nobody declared sends no delivery when it goes private, so it is read again
+// within minutes rather than kept for a day.
 func TestAPublicRepositoryNobodyDeclaredIsReadAgainWithinMinutes(t *testing.T) {
 	r := &reader{meta: catalog.SourceAccess{Repository: "stranger/action", Visibility: "public"}}
 	now := time.Date(2026, 11, 28, 0, 0, 0, 0, time.UTC)
@@ -209,8 +207,8 @@ func TestAPublicRepositoryNobodyDeclaredIsReadAgainWithinMinutes(t *testing.T) {
 	}
 }
 
-// Forgetting a repository the policy never read holds nothing for it: every name a delivery carries
-// is forgotten, old names of renamed and transferred repositories among them.
+// A repository the policy never read holds nothing to forget, old names of renamed or transferred
+// repositories included.
 func TestForgettingAnUnreadRepositoryHoldsNothing(t *testing.T) {
 	p := &Policy{Read: &reader{}, Owned: func(string) (bool, error) { return false, nil }}
 	p.Invalidate("acme/never-read")

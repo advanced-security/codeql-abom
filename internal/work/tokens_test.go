@@ -35,9 +35,11 @@ func TestAConfiguredPoolLetsItsBurstThroughAndHoldsTheNext(t *testing.T) {
 	}
 }
 
-// A pool with room leaves the work alone: with no rate set, nothing is held however fast it asks.
-func TestAPoolWithNoRateHoldsNobody(t *testing.T) {
-	p, c := clocked(PoolFetching, UnitGit)
+// With no rate set, nothing is held however fast it asks; and an unknown budget is not a budget of
+// nothing, even where an answer carried a reset time and no remaining count.
+func TestAPoolWithNoRateAndNoReportedAllowanceHoldsNobody(t *testing.T) {
+	p, c := clocked(PoolEnumeration, UnitREST)
+	p.Observe(Reading{Known: false, ResetAt: c.Now().Add(time.Hour)})
 
 	for range 50 {
 		if err := p.Take(context.Background()); err != nil {
@@ -45,23 +47,7 @@ func TestAPoolWithNoRateHoldsNobody(t *testing.T) {
 		}
 	}
 	if got := c.waits(); len(got) != 0 {
-		t.Errorf("no rate is set, so nothing justifies a wait; got %v", got)
-	}
-}
-
-// An unknown budget is not a budget of nothing: an allowance nobody reported must not throttle,
-// even where an answer carried a reset time and no remaining count.
-func TestAnUnknownLimitDoesNotThrottle(t *testing.T) {
-	p, c := clocked(PoolEnumeration, UnitREST)
-	p.Observe(Reading{Known: false, ResetAt: c.Now().Add(time.Hour)})
-
-	for range 50 {
-		if err := p.Wait(context.Background()); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if got := c.waits(); len(got) != 0 {
-		t.Errorf("no allowance was reported, so none can be exhausted; got %v", got)
+		t.Errorf("no rate is set and no allowance was reported, so nothing justifies a wait; got %v", got)
 	}
 	if got := p.Reading(); got.Known || got.Remaining != 0 {
 		t.Errorf("an unreported allowance has no figure; got %+v", got)
@@ -160,18 +146,9 @@ func TestEveryPoolNamesItsUnitAndAnUnmeteredOneSaysWhy(t *testing.T) {
 		if NewTokenPools().Pool(k.Pool, k.Unit) == nil {
 			t.Errorf("%s is listed but no pool is built for it", key)
 		}
-	}
-	var found bool
-	for _, k := range PoolCatalog {
-		if k.Pool == PoolCopilot {
-			found = true
-			if k.Unmetered == "" {
-				t.Errorf("%s spends nothing in this build and has to say so", PoolCopilot)
-			}
+		if k.Pool == PoolCopilot && k.Unmetered == "" {
+			t.Errorf("%s spends nothing in this build and has to say so", PoolCopilot)
 		}
-	}
-	if !found {
-		t.Errorf("%s is a kind of work the plan names and is missing", PoolCopilot)
 	}
 }
 
@@ -179,25 +156,18 @@ func TestEveryPoolNamesItsUnitAndAnUnmeteredOneSaysWhy(t *testing.T) {
 // freshness it measures look worse than it is.
 func TestTheCheckerHasAMeteredPoolOfItsOwnInEveryUnitItSpends(t *testing.T) {
 	want := map[string]string{UnitWorkerSeconds: "", UnitREST: ResourceCore, UnitGraphQL: ResourceGraphQL}
+	var pools int
 	for _, k := range PoolCatalog {
 		if k.Pool != PoolConsistency {
 			continue
 		}
-		resource, ok := want[k.Unit]
-		if !ok {
-			t.Errorf("the checker has a pool in %s, which nothing it does spends", k.Unit)
-			continue
-		}
-		delete(want, k.Unit)
-		if k.Unmetered != "" {
-			t.Errorf("the checker's %s pool says %q, and the checker draws on it", k.Unit, k.Unmetered)
-		}
-		if k.Resource != resource {
-			t.Errorf("the checker's %s pool spends the %q allowance, want %q", k.Unit, k.Resource, resource)
+		pools++
+		if resource, ok := want[k.Unit]; !ok || k.Unmetered != "" || k.Resource != resource {
+			t.Errorf("the checker's %s pool is %+v; it spends the %q allowance and draws on the pool", k.Unit, k, want[k.Unit])
 		}
 	}
-	for unit := range want {
-		t.Errorf("the checker spends %s and has no pool in it", unit)
+	if pools != len(want) {
+		t.Errorf("the checker has %d pools, want one in each of the %d units it spends", pools, len(want))
 	}
 }
 

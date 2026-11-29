@@ -274,31 +274,21 @@ func resolved(paths ...string) []string {
 	return out
 }
 
-// A request worked by a session in the authoring pool settles exactly as the same request worked by
-// the single binary: the coordinator grants a worker what the session reads, the worker runs it and
-// reports, and what the coordinator keeps and lands leaves its store and its pack as the session run
-// in-process leaves them, row for row and file for file.
-func TestASessionInThePoolSettlesAsTheSameSessionRunLocally(t *testing.T) {
+// inPool is the authoring pool over sd's store, its worker running each session it is granted in-process
+// and unpacking away from the coordinator's pack, with the digest of the decision that allows route.
+func (sd side) inPool(t *testing.T, work, route, path string) (pool *authoringpool.Pool, unpacked, decision string) {
+	t.Helper()
 	ctx := context.Background()
-	work := filepath.Join(t.TempDir(), "authoring")
-
-	local := newSide(t)
-	if _, err := local.sessions(t, work, local.pack).Start(local.request, "operator"); err != nil {
-		t.Fatal(err)
-	}
-	local.ended(t)
-
-	remote := newSide(t)
-	unpacked := filepath.Join(t.TempDir(), "custom-queries")
+	unpacked = filepath.Join(t.TempDir(), "custom-queries")
 	ca, err := execution.NewLocalCA("abom.local")
 	if err != nil {
 		t.Fatal(err)
 	}
-	point, err := remote.store.DecisionPoint(ctx)
+	point, err := sd.store.DecisionPoint(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	trust, err := authz.ReadBundle(filepath.Join(remote.root, "authz"))
+	trust, err := authz.ReadBundle(filepath.Join(sd.root, "authz"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -309,14 +299,14 @@ func TestASessionInThePoolSettlesAsTheSameSessionRunLocally(t *testing.T) {
 			return execution.Secrets{}, nil, err
 		}
 		key, err := execution.ParseAttemptKey(lent[execution.AttemptKeySecret])
-		return execution.Secrets{Bundle: trust, Identity: id, AttemptKey: key, Objects: objects}, &execution.Worker{Dir: t.TempDir(),
+		return execution.Secrets{Bundle: trust, Identity: id, AttemptKey: key, Objects: objects}, &execution.Worker{Dir: t.TempDir(), Private: t.TempDir(),
 			Session: func(ctx context.Context, task execution.SessionTask, in execution.SessionRead,
 				report func([]byte) error) (execution.SessionOutcome, error) {
 				var snap store.AuthoringSnapshot
 				if err := json.Unmarshal(in.Snapshot, &snap); err != nil {
 					return execution.SessionOutcome{}, err
 				}
-				sessions := remote.sessions(t, work, task.Workspace)
+				sessions := sd.sessions(t, work, task.Workspace)
 				sessions.Store, sessions.Databases = harness.NewJournal(snap), in.Databases
 				if task.Run != 0 {
 					sessions.Agent = drafting{t}
@@ -333,25 +323,23 @@ func TestASessionInThePoolSettlesAsTheSameSessionRunLocally(t *testing.T) {
 	}}
 	workers := &execution.Runner{Point: point, Objects: objects, Launch: launch, Roots: ca.Pool(),
 		Pool: "authoring", Identity: authoringID, Timeout: time.Minute, ReportPoll: 5 * time.Millisecond}
-	pool := &authoringpool.Pool{Store: remote.store, Workers: relocated{workers, unpacked}, Workspace: remote.pack,
+	pool = &authoringpool.Pool{Store: sd.store, Workers: relocated{workers, unpacked}, Workspace: sd.pack,
 		Model: "claude-opus-5", Limit: time.Minute, Concurrency: 1,
 		Mint: func(context.Context) (string, time.Time, error) { return "ghs_session", time.Now().Add(time.Hour), nil }}
 	decided, err := point.Decide(ctx, authz.Request{Operation: authz.OpAuthoring, Principal: authz.Local(""),
-		Subject: authz.RouteSubject("POST /api/query-requests/{id}/sessions"), Allow: true,
-		Evidence: authz.RouteEvidence{Route: "POST /api/query-requests/{id}/sessions",
-			Path: fmt.Sprintf("/api/query-requests/%d/sessions", remote.request)}})
+		Subject: authz.RouteSubject(route), Allow: true, Evidence: authz.RouteEvidence{Route: route, Path: path}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pool.Start(remote.request, "operator", decided.Digest()); err != nil {
-		t.Fatal(err)
-	}
-	remote.ended(t)
+	return pool, unpacked, decided.Digest()
+}
 
-	roots := resolved(local.root, remote.root, filepath.Dir(unpacked))
+// sameRows checks that the pool's store holds what the local one does in each table, row for row, and
+// answers how many rows the local one held.
+func sameRows(t *testing.T, local, remote side, roots, tables []string) map[string]int {
+	t.Helper()
 	kept := map[string]int{}
-	for _, table := range []string{"abom_query_request", "abom_authoring_session", "abom_authoring_event",
-		"abom_authoring_ast", "abom_query_test", "abom_request_draft"} {
+	for _, table := range tables {
 		want, got := rows(t, local, roots, table), rows(t, remote, roots, table)
 		kept[table] = len(want)
 		if len(want) != len(got) {
@@ -364,6 +352,33 @@ func TestASessionInThePoolSettlesAsTheSameSessionRunLocally(t *testing.T) {
 			}
 		}
 	}
+	return kept
+}
+
+// A request worked by a session in the authoring pool settles exactly as the same request worked by
+// the single binary: the coordinator grants a worker what the session reads, the worker runs it and
+// reports, and what the coordinator keeps and lands leaves its store and its pack as the session run
+// in-process leaves them, row for row and file for file.
+func TestASessionInThePoolSettlesAsTheSameSessionRunLocally(t *testing.T) {
+	work := filepath.Join(t.TempDir(), "authoring")
+
+	local := newSide(t)
+	if _, err := local.sessions(t, work, local.pack).Start(local.request, "operator"); err != nil {
+		t.Fatal(err)
+	}
+	local.ended(t)
+
+	remote := newSide(t)
+	pool, unpacked, decision := remote.inPool(t, work, "POST /api/query-requests/{id}/sessions",
+		fmt.Sprintf("/api/query-requests/%d/sessions", remote.request))
+	if _, err := pool.Start(remote.request, "operator", decision); err != nil {
+		t.Fatal(err)
+	}
+	remote.ended(t)
+
+	roots := resolved(local.root, remote.root, filepath.Dir(unpacked))
+	kept := sameRows(t, local, remote, roots, []string{"abom_query_request", "abom_authoring_session",
+		"abom_authoring_event", "abom_authoring_ast", "abom_query_test", "abom_request_draft"})
 	if kept["abom_authoring_event"] < 15 || kept["abom_authoring_ast"] != 1 || kept["abom_query_test"] != 1 {
 		t.Errorf("the course kept %v, not the whole of it", kept)
 	}
@@ -474,7 +489,6 @@ func (sd side) drafted(t *testing.T, run int64) store.DraftSession {
 // worker reads the picked repositories' databases as the coordinator handed them over, and what the
 // coordinator keeps leaves its store as the draft made in-process leaves it, row for row.
 func TestADraftInThePoolSettlesAsTheSameDraftMadeLocally(t *testing.T) {
-	ctx := context.Background()
 	work := filepath.Join(t.TempDir(), "authoring")
 	databases := map[string]string{
 		"octo/app":   sourceDatabase(t, map[string]string{".github/workflows/ci.yml": "on: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n"}),
@@ -497,58 +511,8 @@ func TestADraftInThePoolSettlesAsTheSameDraftMadeLocally(t *testing.T) {
 
 	remote := newSide(t)
 	remoteRun := remote.run(t, databases)
-	unpacked := filepath.Join(t.TempDir(), "custom-queries")
-	ca, err := execution.NewLocalCA("abom.local")
-	if err != nil {
-		t.Fatal(err)
-	}
-	point, err := remote.store.DecisionPoint(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	trust, err := authz.ReadBundle(filepath.Join(remote.root, "authz"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	objects := execution.DirStore(t.TempDir())
-	launch := &execution.InProcess{Worker: func(lent map[string]string) (execution.Secrets, *execution.Worker, error) {
-		id, err := ca.Issue(authoringID, time.Hour)
-		if err != nil {
-			return execution.Secrets{}, nil, err
-		}
-		key, err := execution.ParseAttemptKey(lent[execution.AttemptKeySecret])
-		return execution.Secrets{Bundle: trust, Identity: id, AttemptKey: key, Objects: objects}, &execution.Worker{Dir: t.TempDir(), Private: t.TempDir(),
-			Session: func(ctx context.Context, task execution.SessionTask, in execution.SessionRead,
-				report func([]byte) error) (execution.SessionOutcome, error) {
-				var snap store.AuthoringSnapshot
-				if err := json.Unmarshal(in.Snapshot, &snap); err != nil {
-					return execution.SessionOutcome{}, err
-				}
-				worker := remote.sessions(t, work, task.Workspace)
-				worker.Store, worker.Databases = harness.NewJournal(snap), in.Databases
-				worker.Agent = drafting{t}
-				tests, err := worker.Granted(ctx, task.By, func(entries []store.AuthoringEntry, inflight []harness.Flight) error {
-					body, err := json.Marshal(harness.Reported{Entries: entries, InFlight: inflight})
-					if err != nil {
-						return err
-					}
-					return report(body)
-				})
-				return execution.SessionOutcome{Tests: tests}, err
-			}}, err
-	}}
-	workers := &execution.Runner{Point: point, Objects: objects, Launch: launch, Roots: ca.Pool(),
-		Pool: "authoring", Identity: authoringID, Timeout: time.Minute, ReportPoll: 5 * time.Millisecond}
-	pool := &authoringpool.Pool{Store: remote.store, Workers: relocated{workers, unpacked}, Workspace: remote.pack,
-		Model: "claude-opus-5", Limit: time.Minute, Concurrency: 1,
-		Mint: func(context.Context) (string, time.Time, error) { return "ghs_session", time.Now().Add(time.Hour), nil }}
-	decided, err := point.Decide(ctx, authz.Request{Operation: authz.OpAuthoring, Principal: authz.Local(""),
-		Subject: authz.RouteSubject("POST /api/runs/{id}/drafts"), Allow: true,
-		Evidence: authz.RouteEvidence{Route: "POST /api/runs/{id}/drafts", Path: fmt.Sprintf("/api/runs/%d/drafts", remoteRun)}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := pool.Draft(remoteRun, queryID, picks, "operator", decided.Digest()); err != nil {
+	pool, unpacked, decision := remote.inPool(t, work, "POST /api/runs/{id}/drafts", fmt.Sprintf("/api/runs/%d/drafts", remoteRun))
+	if _, err := pool.Draft(remoteRun, queryID, picks, "operator", decision); err != nil {
 		t.Fatal(err)
 	}
 	got := remote.drafted(t, remoteRun)
@@ -558,16 +522,5 @@ func TestADraftInThePoolSettlesAsTheSameDraftMadeLocally(t *testing.T) {
 		t.Fatalf("the pool's draft ended %s with %+v; locally %s with %+v", got.State, got.Draft, want.State, want.Draft)
 	}
 	roots := resolved(local.root, remote.root, filepath.Dir(unpacked))
-	for _, table := range []string{"abom_authoring_session", "abom_authoring_event", "abom_request_draft"} {
-		w, g := rows(t, local, roots, table), rows(t, remote, roots, table)
-		if len(w) != len(g) {
-			t.Errorf("%s: %d rows locally, %d from the pool", table, len(w), len(g))
-		}
-		for i := range min(len(w), len(g)) {
-			if w[i] != g[i] {
-				t.Errorf("%s row %d:\nlocally:   %s\nfrom pool: %s", table, i+1, w[i], g[i])
-				break
-			}
-		}
-	}
+	sameRows(t, local, remote, roots, []string{"abom_authoring_session", "abom_authoring_event", "abom_request_draft"})
 }

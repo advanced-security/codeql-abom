@@ -301,10 +301,16 @@ func addFindings(tx *transaction, findings []Finding) ([]int64, error) {
 	if err := upsertFindings(tx, findings[start:], written[start:]); err != nil {
 		return nil, err
 	}
+	if err := recordSightings(tx, findings, written); err != nil {
+		return nil, err
+	}
+	return written, nil
+}
 
-	// Which run reported which finding. One finding row spans commits and can name only one run,
-	// so without this relation "is it still reported" is unanswerable. A finding nobody attributed
-	// to a run gets none: inventing one would put a claim in the relation that the sweep then trusts.
+// recordSightings records which run reported which finding. One finding row spans commits and can name
+// only one run, so without this "is it still reported" is unanswerable. A finding nobody attributed to a
+// run gets none: inventing one would put a claim in the relation that the sweep then trusts.
+func recordSightings(tx *transaction, findings []Finding, written []int64) error {
 	type sighting struct{ finding, run int64 }
 	var sightings []sighting
 	evidence := map[sighting]string{}
@@ -333,10 +339,10 @@ func addFindings(tx *transaction, findings []Finding) ([]int64, error) {
 	if err := insertRows(tx, `INSERT INTO abom_finding_sighting (finding_row_id, query_run_id, evidence_json)`, rows, `
 		ON CONFLICT(finding_row_id, query_run_id) DO UPDATE SET
 			evidence_json = COALESCE(excluded.evidence_json, abom_finding_sighting.evidence_json)`); err != nil {
-		return nil, fmt.Errorf("recording %d sightings: %w", len(rows), err)
+		return fmt.Errorf("recording %d sightings: %w", len(rows), err)
 	}
 	if len(documented) == 0 {
-		return written, nil
+		return nil
 	}
 	rows, keys := make([][]any, len(documented)), make([][]any, len(documented))
 	for i, r := range documented {
@@ -345,12 +351,9 @@ func addFindings(tx *transaction, findings []Finding) ([]int64, error) {
 	if err := insertRows(tx, `INSERT INTO abom_query_run_rule (query_run_id, rule_id, documentation_json)`, rows, `
 		ON CONFLICT(query_run_id, rule_id) DO UPDATE SET
 		documentation_json = COALESCE(excluded.documentation_json, abom_query_run_rule.documentation_json)`); err != nil {
-		return nil, fmt.Errorf("recording the documentation of %d rules: %w", len(rows), err)
+		return fmt.Errorf("recording the documentation of %d rules: %w", len(rows), err)
 	}
-	if err := refreshRuleTags(tx, keys); err != nil {
-		return nil, err
-	}
-	return written, nil
+	return refreshRuleTags(tx, keys)
 }
 
 // upsertFindings writes findings, which each name a different row, and puts each one's row in written.

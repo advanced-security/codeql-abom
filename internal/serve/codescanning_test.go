@@ -47,8 +47,13 @@ func TestCodeScanningReadingsListEveryClassWithItsEvidence(t *testing.T) {
 	}
 
 	got := decode[readingsBody](t, get(t, srv, "/api/code-scanning/readings"))
-	if got.Counts[store.SetupCovered] != 1 || got.Counts[store.SetupNotRead] != 1 || got.Declared != 2 || got.Read != 1 {
-		t.Errorf("readings %+v", got)
+	for name, counts := range map[string][2]int{
+		"covered": {got.Counts[store.SetupCovered], 1}, "not read": {got.Counts[store.SetupNotRead], 1},
+		"declared": {got.Declared, 2}, "read": {got.Read, 1},
+	} {
+		if counts[0] != counts[1] {
+			t.Errorf("%s = %d, want %d", name, counts[0], counts[1])
+		}
 	}
 	if len(got.Items) != 2 {
 		t.Fatalf("listed %d repositories, want 2", len(got.Items))

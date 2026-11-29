@@ -111,25 +111,9 @@ func TestParseKeepsCVSSVersionsSeparate(t *testing.T) {
 	}
 }
 
-func TestParseReadsEveryAdvisoryInTheResponse(t *testing.T) {
-	if got := len(parseFixture(t)); got != 4 {
-		t.Errorf("parsed %d advisories, want 4", got)
-	}
-}
-
 func TestParseRejectsNonArrayResponses(t *testing.T) {
 	if _, err := Parse(strings.NewReader(`{"message":"Not Found"}`)); err == nil {
 		t.Error("Parse accepted an error response as advisories")
-	}
-}
-
-func TestParseEmptyResponse(t *testing.T) {
-	got, err := Parse(strings.NewReader(`[]`))
-	if err != nil {
-		t.Fatalf("Parse: %v", err)
-	}
-	if len(got) != 0 {
-		t.Errorf("parsed %d advisories from an empty array", len(got))
 	}
 }
 

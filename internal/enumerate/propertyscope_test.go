@@ -5,7 +5,6 @@ import (
 	"sort"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/advanced-security/codeql-abom/internal/catalog"
 	"github.com/advanced-security/codeql-abom/internal/store"
@@ -21,12 +20,7 @@ func scopedStore(t *testing.T) *store.Store {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.DeclareOwnedScope(context.Background(), []store.DeclaredAccount{{Owner: "has-ghas",
-		Kind: store.AccountOrganization, Enabled: true, IncludesOnly: true,
-		Properties: []store.PropertyClause{{Terms: []store.PropertyTerm{{Name: "team", Value: "a"}}}},
-	}}, store.DeclaredByCLI); err != nil {
-		t.Fatal(err)
-	}
+	declare(t, s, scopedTo("team", "a"))
 	return s
 }
 
@@ -52,10 +46,7 @@ func TestAPropertyScopeTakesTheRepositoriesTheListingSaysCarryIt(t *testing.T) {
 		PropertiesRead: true, Repositories: []catalog.Repository{
 			team("has-ghas/one", "a"), team("has-ghas/two", "b"), {FullName: "has-ghas/three"}}}}}
 
-	report, err := Run(context.Background(), Options{Store: s, Read: r.read})
-	if err != nil {
-		t.Fatal(err)
-	}
+	report := mustRun(t, Options{Store: s, Read: r.read})
 	if got := owned(t, s); got != "has-ghas/one" {
 		t.Errorf("owned %q, want only has-ghas/one", got)
 	}
@@ -79,10 +70,7 @@ func TestARepositoryThatStopsMatchingLeavesWithItsValues(t *testing.T) {
 	}}
 	var report Report
 	for range 2 {
-		var err error
-		if report, err = Run(context.Background(), Options{Store: s, Read: r.read}); err != nil {
-			t.Fatal(err)
-		}
+		report = mustRun(t, Options{Store: s, Read: r.read})
 	}
 
 	if got := owned(t, s); got != "" {
@@ -113,13 +101,8 @@ func TestAListingThatCouldNotReadPropertiesChangesNoOwnership(t *testing.T) {
 		{Route: catalog.RouteREST, Full: true, PropertiesRead: false,
 			Repositories: []catalog.Repository{{FullName: "has-ghas/one"}, {FullName: "has-ghas/two"}}},
 	}}
-	if _, err := Run(context.Background(), Options{Store: s, Read: r.read}); err != nil {
-		t.Fatal(err)
-	}
-	report, err := Run(context.Background(), Options{Store: s, Read: r.read})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustRun(t, Options{Store: s, Read: r.read})
+	report := mustRun(t, Options{Store: s, Read: r.read})
 
 	if got := owned(t, s); got != "has-ghas/one" {
 		t.Errorf("owned %q after a read without values, want has-ghas/one kept", got)
@@ -139,66 +122,33 @@ func TestAListingThatCouldNotReadPropertiesChangesNoOwnership(t *testing.T) {
 	}
 }
 
-// A repository a new declaration includes need not have moved, so a sweep never names it, and it
-// waited for the daily full listing to be queued. Once that listing applies the declaration, sweeps
-// resume.
-func TestAnAccountDeclaredSinceItsLastFullListingIsReadWhole(t *testing.T) {
-	s := newStore(t)
-	pushed := time.Date(2026, 9, 12, 0, 0, 0, 0, time.UTC)
-	if err := s.RecordFullListing("has-ghas", catalog.RouteGraphQL, 5, pushed, pushed); err != nil {
-		t.Fatal(err)
-	}
-	var asked []catalog.Marks
-	read := func(_ context.Context, _ string, since catalog.Marks) (catalog.Listing, error) {
-		asked = append(asked, since)
-		return catalog.Listing{Route: catalog.RouteGraphQL, Full: since.Empty(), Pages: 5}, nil
-	}
-	run := func() {
-		t.Helper()
-		if _, err := Run(context.Background(), Options{Store: s, Read: read}); err != nil {
-			t.Fatal(err)
-		}
-	}
+// A repository a new declaration covers need not have moved, so a sweep never names it, and retagging
+// moves nothing a sweep walks by: only a full listing finds them. Once that listing applies the
+// declaration, sweeps resume.
+func TestADeclarationNewerThanTheLastFullListingIsReadWhole(t *testing.T) {
+	for name, changed := range map[string]store.DeclaredAccount{
+		"an include list": {Owner: "has-ghas", Kind: store.AccountOrganization, Enabled: true,
+			IncludesOnly: true, Includes: []string{"untouched"}},
+		"a property scope": scopedTo("team", "b"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := scopedStore(t)
+			listedFully(t, s, 5)
+			var asked []catalog.Marks
+			read := func(_ context.Context, _ string, since catalog.Marks) (catalog.Listing, error) {
+				asked = append(asked, since)
+				return catalog.Listing{Route: catalog.RouteGraphQL, Full: since.Empty(), Pages: 5}, nil
+			}
 
-	run()
-	if err := s.DeclareOwnedScope(context.Background(), []store.DeclaredAccount{{Owner: "has-ghas", Kind: store.AccountOrganization,
-		Enabled: true, IncludesOnly: true, Includes: []string{"untouched"}}}, store.DeclaredByCLI); err != nil {
-		t.Fatal(err)
-	}
-	run()
-	run()
+			mustRun(t, Options{Store: s, Read: read})
+			declare(t, s, changed)
+			mustRun(t, Options{Store: s, Read: read})
+			mustRun(t, Options{Store: s, Read: read})
 
-	if len(asked) != 3 || asked[0].Empty() || !asked[1].Empty() || asked[2].Empty() {
-		t.Errorf("asked %+v, want a sweep, the account read whole once it was declared again, then a sweep", asked)
-	}
-}
-
-// Only a full listing can find every repository a changed scope newly covers; a sweep reads the
-// repositories that moved, and retagging moves nothing it walks by.
-func TestAPropertyScopeNewerThanTheLastFullListingIsReadWhole(t *testing.T) {
-	s := scopedStore(t)
-	if err := s.RecordFullListing("has-ghas", catalog.RouteGraphQL, 5, time.Now(), time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	r := &reader{}
-	if _, err := Run(context.Background(), Options{Store: s, Read: r.read}); err != nil {
-		t.Fatal(err)
-	}
-	if len(r.asked) != 1 || r.asked[0].Empty() {
-		t.Fatalf("asked %+v, want a sweep while the scope is older than the listing", r.asked)
-	}
-
-	if err := s.DeclareOwnedScope(context.Background(), []store.DeclaredAccount{{Owner: "has-ghas",
-		Kind: store.AccountOrganization, Enabled: true, IncludesOnly: true,
-		Properties: []store.PropertyClause{{Terms: []store.PropertyTerm{{Name: "team", Value: "b"}}}},
-	}}, store.DeclaredByCLI); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := Run(context.Background(), Options{Store: s, Read: r.read}); err != nil {
-		t.Fatal(err)
-	}
-	if len(r.asked) != 2 || !r.asked[1].Empty() {
-		t.Errorf("asked %+v, want the account read whole after its scope changed", r.asked)
+			if len(asked) != 3 || asked[0].Empty() || !asked[1].Empty() || asked[2].Empty() {
+				t.Errorf("asked %+v, want a sweep, the account read whole once it was declared again, then a sweep", asked)
+			}
+		})
 	}
 }
 
@@ -213,10 +163,8 @@ func TestARepositoryAnEventNamesIsReadWhenItsAccountHoldsAPropertyScope(t *testi
 			Repositories: []catalog.Repository{team(fullName, "a")}}, nil
 	}
 
-	if _, err := Run(context.Background(), Options{Store: s, Read: (&reader{}).read,
-		Ask: Ask{Repositories: []string{"has-ghas/new"}}, ReadRepository: read}); err != nil {
-		t.Fatal(err)
-	}
+	mustRun(t, Options{Store: s, Read: (&reader{}).read,
+		Ask: Ask{Repositories: []string{"has-ghas/new"}}, ReadRepository: read})
 	if len(asked) != 1 {
 		t.Fatalf("asked %v, want has-ghas/new read", asked)
 	}
@@ -229,12 +177,7 @@ func TestARepositoryAnEventNamesIsReadWhenItsAccountHoldsAPropertyScope(t *testi
 // the property, and that read is this one: the operator who just pressed Save sees it take effect.
 func TestAScopeSavedBeforeTheSchemaWasReadTakesRepositoriesOnTheFirstRead(t *testing.T) {
 	s := newStore(t)
-	if err := s.DeclareOwnedScope(context.Background(), []store.DeclaredAccount{{Owner: "has-ghas",
-		Kind: store.AccountOrganization, Enabled: true, IncludesOnly: true,
-		Properties: []store.PropertyClause{{Terms: []store.PropertyTerm{{Name: "team", Value: "a"}}}},
-	}}, store.DeclaredByCLI); err != nil {
-		t.Fatal(err)
-	}
+	declare(t, s, scopedTo("team", "a"))
 	schema := func(context.Context, string) ([]catalog.PropertyDefinition, error) {
 		return []catalog.PropertyDefinition{{Name: "team", ValueType: "single_select",
 			ValuesEditableBy: store.PropertyEditableByOrganization}}, nil
@@ -242,9 +185,7 @@ func TestAScopeSavedBeforeTheSchemaWasReadTakesRepositoriesOnTheFirstRead(t *tes
 	r := &reader{listings: []catalog.Listing{{Route: catalog.RouteGraphQL, Full: true,
 		PropertiesRead: true, Repositories: []catalog.Repository{team("has-ghas/one", "a")}}}}
 
-	if _, err := Run(context.Background(), Options{Store: s, Read: r.read, Schema: schema}); err != nil {
-		t.Fatal(err)
-	}
+	mustRun(t, Options{Store: s, Read: r.read, Schema: schema})
 	if got := owned(t, s); got != "has-ghas/one" {
 		t.Errorf("owned %q after the first read, want has-ghas/one", got)
 	}
@@ -254,21 +195,14 @@ func TestAScopeSavedBeforeTheSchemaWasReadTakesRepositoriesOnTheFirstRead(t *tes
 // every repository nobody set.
 func TestAMultiSelectDefaultIsRecordedWithTheSchema(t *testing.T) {
 	s := newStore(t)
-	if err := s.DeclareOwnedScope(context.Background(), []store.DeclaredAccount{{Owner: "has-ghas",
-		Kind: store.AccountOrganization, Enabled: true, IncludesOnly: true,
-		Properties: []store.PropertyClause{{Terms: []store.PropertyTerm{{Name: "tags", Value: "a"}}}},
-	}}, store.DeclaredByCLI); err != nil {
-		t.Fatal(err)
-	}
+	declare(t, s, scopedTo("tags", "a"))
 	schema := func(context.Context, string) ([]catalog.PropertyDefinition, error) {
 		return []catalog.PropertyDefinition{{Name: "tags", ValueType: "multi_select",
 			ValuesEditableBy: store.PropertyEditableByOrganization, DefaultValues: []string{"a", "b"}}}, nil
 	}
 	r := &reader{listings: []catalog.Listing{{Route: catalog.RouteGraphQL, Full: true, PropertiesRead: true}}}
 
-	if _, err := Run(context.Background(), Options{Store: s, Read: r.read, Schema: schema}); err != nil {
-		t.Fatal(err)
-	}
+	mustRun(t, Options{Store: s, Read: r.read, Schema: schema})
 	declared, err := s.OwnedScope()
 	if err != nil {
 		t.Fatal(err)

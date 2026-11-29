@@ -176,9 +176,10 @@ func recordedApp(t *testing.T, s *Store, id int64) {
 	}
 }
 
-// The count that matters is the delta: a result an alert already stands for adds nothing. Open
-// alerts the run did not report stay where they are, from what the repository already runs.
-func TestARecordedMemberCountsWhatIsNewAndWhatIsAlreadyAlerted(t *testing.T) {
+// finishedAppComparison is comparedHeldRun compared, with octo/app recorded and the comparison
+// finished.
+func finishedAppComparison(t *testing.T) (*Store, int64, Comparison) {
+	t.Helper()
 	s := newTestStore(t)
 	id, err := s.CreateComparison(comparedHeldRun(t, s), "operator")
 	if err != nil {
@@ -188,38 +189,29 @@ func TestARecordedMemberCountsWhatIsNewAndWhatIsAlreadyAlerted(t *testing.T) {
 	if err := s.FinishComparison(id); err != nil {
 		t.Fatalf("FinishComparison: %v", err)
 	}
-
 	c, err := s.Comparison(id)
 	if err != nil {
 		t.Fatal(err)
 	}
+	return s, id, c
+}
+
+// The count that matters is the delta: a result an alert already stands for adds nothing. Open
+// alerts the run did not report stay where they are, from what the repository already runs.
+func TestARecordedMemberCountsWhatIsNewAndWhatIsAlreadyAlerted(t *testing.T) {
+	s, id, c := finishedAppComparison(t)
 	if c.State != ComparisonComplete || c.FinishedAt == "" {
 		t.Errorf("the finished comparison reads %q finished %q", c.State, c.FinishedAt)
 	}
+	// 2 results: 1 already open, 1 new; 2 open alerts, 1 of them unreported.
+	wantCounts := ComparisonCounts{Results: 2, Open: 1, New: 1, Adds: 1, OpenAlerts: 2, Missed: 1}
 	app := comparisonMemberNamed(t, c, "octo/app")
-	if !app.Counted || app.Counts.Results != 2 || app.Counts.Open != 1 || app.Counts.New != 1 {
-		t.Errorf("octo/app counts %+v, want 2 results: 1 already open, 1 new", app.Counts)
-	}
-	if app.Counts.OpenAlerts != 2 || app.Counts.Missed != 1 {
-		t.Errorf("octo/app counts %d open alerts and %d unreported, want 2 and 1",
-			app.Counts.OpenAlerts, app.Counts.Missed)
-	}
-	if app.Staleness != StalenessBehind || app.BehindBy == nil || *app.BehindBy != 3 || app.HeadCommit != "sha-head" {
-		t.Errorf("octo/app staleness reads %q %v at %q", app.Staleness, app.BehindBy, app.HeadCommit)
-	}
-	if app.Exact {
-		t.Error("a member analyzed at another commit than GitHub's reads as exact")
-	}
-	if len(app.Rules) != 2 {
-		t.Fatalf("octo/app splits into %+v, want both rules", app.Rules)
+	if !app.Counted || app.Counts != wantCounts {
+		t.Errorf("octo/app counts %+v, want %+v", app.Counts, wantCounts)
 	}
 	// Totals span what was compared, and nothing that was not.
-	if c.Totals.Results != 2 || c.Totals.New != 1 || c.Totals.Open != 1 || c.Compared != 1 || c.NotCompared != 2 {
-		t.Errorf("totals %+v over %d compared, %d not, want 2 results, 1 new, 1 compared, 2 not",
-			c.Totals, c.Compared, c.NotCompared)
-	}
-	if c.Condition == "" || c.Merge == "" || c.Boundary == "" {
-		t.Error("a comparison carries no condition, merge or boundary statement")
+	if c.Totals != wantCounts || c.Compared != 1 || c.NotCompared != 2 {
+		t.Errorf("totals %+v over %d compared, %d not, want %+v over 1 and 2", c.Totals, c.Compared, c.NotCompared, wantCounts)
 	}
 	listed, err := s.ComparisonResults(id, "octo/app")
 	if err != nil {
@@ -227,6 +219,22 @@ func TestARecordedMemberCountsWhatIsNewAndWhatIsAlreadyAlerted(t *testing.T) {
 	}
 	if len(listed) != 2 || listed[0].Match != MatchOpen || listed[1].Match != MatchNew {
 		t.Errorf("the listed results are %+v, want one already open then one new", listed)
+	}
+}
+
+// A member analyzed at another commit than GitHub's is read as behind, never as exact, and the
+// comparison states the condition, merge and boundary its counts hold under.
+func TestARecordedMemberSaysHowFarBehindGitHubItIs(t *testing.T) {
+	_, _, c := finishedAppComparison(t)
+	app := comparisonMemberNamed(t, c, "octo/app")
+	if app.Staleness != StalenessBehind || app.BehindBy == nil || *app.BehindBy != 3 || app.HeadCommit != "sha-head" {
+		t.Errorf("octo/app staleness reads %q %v at %q", app.Staleness, app.BehindBy, app.HeadCommit)
+	}
+	if app.Exact || len(app.Rules) != 2 {
+		t.Errorf("octo/app reads exact=%v over rules %+v, want inexact over both rules", app.Exact, app.Rules)
+	}
+	if c.Condition == "" || c.Merge == "" || c.Boundary == "" {
+		t.Error("a comparison carries no condition, merge or boundary statement")
 	}
 }
 

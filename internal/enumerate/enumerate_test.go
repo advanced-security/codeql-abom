@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -24,16 +25,49 @@ func newStore(t *testing.T) *store.Store {
 	if err := s.Migrate(); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.DeclareOwnedScope(context.Background(), []store.DeclaredAccount{
-		{Owner: "has-ghas", Kind: store.AccountOrganization, Enabled: true},
-	}, store.DeclaredByCLI); err != nil {
-		t.Fatal(err)
-	}
+	declare(t, s, org("has-ghas"))
 	return s
 }
 
-// reader records what it was asked for, which is the thing most of these tests are about: the cost
-// of a read is decided by the marks handed to it.
+func org(owner string) store.DeclaredAccount {
+	return store.DeclaredAccount{Owner: owner, Kind: store.AccountOrganization, Enabled: true}
+}
+
+func declare(t *testing.T, s *store.Store, accounts ...store.DeclaredAccount) {
+	t.Helper()
+	if err := s.DeclareOwnedScope(context.Background(), accounts, store.DeclaredByCLI); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// scopedTo is has-ghas declared as the repositories carrying a property value.
+func scopedTo(name, value string) store.DeclaredAccount {
+	a := org("has-ghas")
+	a.IncludesOnly = true
+	a.Properties = []store.PropertyClause{{Terms: []store.PropertyTerm{{Name: name, Value: value}}}}
+	return a
+}
+
+func mustRun(t *testing.T, o Options) Report {
+	t.Helper()
+	report, err := Run(context.Background(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return report
+}
+
+// listedFully records has-ghas as last listed whole, pages long, and returns the marks it left.
+func listedFully(t *testing.T, s *store.Store, pages int) time.Time {
+	t.Helper()
+	pushed := time.Date(2026, 9, 12, 0, 0, 0, 0, time.UTC)
+	if err := s.RecordFullListing("has-ghas", catalog.RouteGraphQL, pages, pushed, pushed); err != nil {
+		t.Fatal(err)
+	}
+	return pushed
+}
+
+// reader records what it was asked for: the cost of a read is decided by the marks handed to it.
 type reader struct {
 	asked    []catalog.Marks
 	listings []catalog.Listing
@@ -67,10 +101,7 @@ func TestAnAccountNobodyHasReadIsListedInFull(t *testing.T) {
 		Marks:        catalog.Marks{HighCreated: pushed, HighPushed: pushed},
 	}}}
 
-	report, err := Run(context.Background(), Options{Store: s, Read: r.read})
-	if err != nil {
-		t.Fatal(err)
-	}
+	report := mustRun(t, Options{Store: s, Read: r.read})
 
 	if len(r.asked) != 1 || !r.asked[0].Empty() {
 		t.Errorf("asked with %+v, want no marks so the read is a full listing", r.asked)
@@ -87,25 +118,36 @@ func TestAnAccountNobodyHasReadIsListedInFull(t *testing.T) {
 	}
 }
 
-// The whole point of the marks is that the next read is bounded by what moved rather than by how
-// big the account is. A second run that asks with no marks has spent a second full listing.
-func TestASecondRunSweepsFromTheMarksTheFirstLeft(t *testing.T) {
-	s := newStore(t)
-	pushed := time.Date(2026, 9, 12, 0, 0, 0, 0, time.UTC)
-	if err := s.RecordFullListing("has-ghas", catalog.RouteGraphQL, 3, pushed, pushed); err != nil {
-		t.Fatal(err)
-	}
-	r := &reader{}
+// The marks bound the next read by what moved rather than by how big the account is, so a run that
+// could sweep and asks with no marks has spent a second full listing; only a full listing sees what
+// is gone, so the period, a request, or an account small enough to read whole in a page force one.
+func TestTheMarksDecideHowMuchOfAnAccountIsRead(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		pages int
+		o     Options
+		whole bool
+	}{
+		{"a second run sweeps from the marks the first left", 3, Options{}, false},
+		{"the full listing comes round again on its period", 3, Options{FullListingEvery: time.Nanosecond}, true},
+		{"an account on one page is read whole: sweeping it costs more", 1, Options{}, true},
+		{"an account asked for in full is listed whole despite its marks", 3,
+			Options{Ask: Ask{Full: []string{"Has-GHAS"}}}, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := newStore(t)
+			pushed := listedFully(t, s, c.pages)
+			r := &reader{}
+			c.o.Store, c.o.Read = s, r.read
+			mustRun(t, c.o)
 
-	if _, err := Run(context.Background(), Options{Store: s, Read: r.read}); err != nil {
-		t.Fatal(err)
-	}
-
-	if len(r.asked) != 1 {
-		t.Fatalf("made %d reads, want 1", len(r.asked))
-	}
-	if !r.asked[0].HighPushed.Equal(pushed) {
-		t.Errorf("swept from %v, want the mark the full listing left at %v", r.asked[0].HighPushed, pushed)
+			if len(r.asked) != 1 || r.asked[0].Empty() != c.whole {
+				t.Fatalf("asked with %+v, want a full listing: %v", r.asked, c.whole)
+			}
+			if !c.whole && !r.asked[0].HighPushed.Equal(pushed) {
+				t.Errorf("swept from %v, want the mark the full listing left at %v", r.asked[0].HighPushed, pushed)
+			}
+		})
 	}
 }
 
@@ -116,29 +158,17 @@ func TestOnlyAFullListingCanSayARepositoryIsGone(t *testing.T) {
 	if _, err := s.InsertOwnedRepository("has-ghas/vanished"); err != nil {
 		t.Fatal(err)
 	}
-	pushed := time.Date(2026, 9, 12, 0, 0, 0, 0, time.UTC)
-	if err := s.RecordFullListing("has-ghas", catalog.RouteGraphQL, 3, pushed, pushed); err != nil {
-		t.Fatal(err)
-	}
+	listedFully(t, s, 3)
 
 	swept := &reader{listings: []catalog.Listing{{Route: catalog.RouteGraphQL, Full: false}}}
-	report, err := Run(context.Background(), Options{Store: s, Read: swept.read})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if report.Accounts[0].MissingKnown {
+	if mustRun(t, Options{Store: s, Read: swept.read}).Accounts[0].MissingKnown {
 		t.Error("a sweep read a prefix; it cannot know what is absent from the whole account")
 	}
 
 	listed := &reader{listings: []catalog.Listing{{Route: catalog.RouteGraphQL, Full: true}}}
-	report, err = Run(context.Background(), Options{
-		Store: s, Read: listed.read, FullListingEvery: time.Nanosecond})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !report.Accounts[0].MissingKnown || report.Accounts[0].Missing != 1 {
-		t.Errorf("full listing reported missing=%d known=%v, want 1 and known",
-			report.Accounts[0].Missing, report.Accounts[0].MissingKnown)
+	got := mustRun(t, Options{Store: s, Read: listed.read, FullListingEvery: time.Nanosecond}).Accounts[0]
+	if !got.MissingKnown || got.Missing != 1 {
+		t.Errorf("full listing reported missing=%d known=%v, want 1 and known", got.Missing, got.MissingKnown)
 	}
 
 	owned, err := s.OwnedRepositories()
@@ -154,75 +184,58 @@ func TestOnlyAFullListingCanSayARepositoryIsGone(t *testing.T) {
 	}
 }
 
-// A full listing that no longer names a repository removes nothing. What the repository alone
-// reached is what no longer belongs, and the prune in Settings says what it would remove before
-// anybody accepts it: removing it here, on a timer, would take out real evidence whenever a
-// listing under-reports without failing.
+// A full listing that no longer names a repository removes nothing: the prune in Settings says what
+// it would remove before anybody accepts it, and removing it here would take out real evidence
+// whenever a listing under-reports without failing.
 func TestAFullListingRemovesNothingAndLeavesWhatItLostToThePrune(t *testing.T) {
 	s := newStore(t)
-	repositories := map[string]int64{}
-	for _, name := range []string{"has-ghas/app", "has-ghas/shared", "has-ghas/vanished", "stranger/unrelated"} {
-		id, err := s.InsertOwnedRepository(name)
+	must := func(err error) {
+		t.Helper()
 		if err != nil {
 			t.Fatal(err)
 		}
-		repositories[name] = id
 	}
-	writer := store.NewWriter(s, 0)
-	for name, id := range repositories {
-		if err := writer.AddNode(store.Node{Key: name + "/.github/workflows/ci.yml", Kind: "workflow",
-			RepositoryID: id, Repo: name, Path: ".github/workflows/ci.yml"}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for _, target := range []store.Node{
+	const workflow = ".github/workflows/ci.yml"
+	ids := map[string]int64{}
+	nodes := []store.Node{
 		{Key: "has-ghas/shared", Kind: "action", Owner: "has-ghas", Repo: "shared", IsExternal: true},
 		{Key: "upstream/only-vanished-uses", Kind: "action", Owner: "upstream", Repo: "only-vanished-uses", IsExternal: true},
-	} {
-		if err := writer.AddNode(target); err != nil {
-			t.Fatal(err)
-		}
+	}
+	for _, name := range []string{"has-ghas/app", "has-ghas/shared", "has-ghas/vanished", "stranger/unrelated"} {
+		id, err := s.InsertOwnedRepository(name)
+		must(err)
+		ids[name] = id
+		nodes = append(nodes, store.Node{Key: name + "/" + workflow, Kind: "workflow", RepositoryID: id, Repo: name, Path: workflow})
+	}
+	writer := store.NewWriter(s, 0)
+	for _, node := range nodes {
+		must(writer.AddNode(node))
 	}
 	for _, edge := range []store.Edge{
-		{Key: "app-shared", SrcKey: "has-ghas/app/.github/workflows/ci.yml", DstKey: "has-ghas/shared",
-			Kind: "step-uses-action", RepositoryID: repositories["has-ghas/app"], FilePath: ".github/workflows/ci.yml", StartLine: 4},
-		{Key: "vanished-only", SrcKey: "has-ghas/vanished/.github/workflows/ci.yml", DstKey: "upstream/only-vanished-uses",
-			Kind: "step-uses-action", RepositoryID: repositories["has-ghas/vanished"], FilePath: ".github/workflows/ci.yml", StartLine: 4},
+		{Key: "app-shared", SrcKey: "has-ghas/app/" + workflow, DstKey: "has-ghas/shared",
+			Kind: "step-uses-action", RepositoryID: ids["has-ghas/app"], FilePath: workflow, StartLine: 4},
+		{Key: "vanished-only", SrcKey: "has-ghas/vanished/" + workflow, DstKey: "upstream/only-vanished-uses",
+			Kind: "step-uses-action", RepositoryID: ids["has-ghas/vanished"], FilePath: workflow, StartLine: 4},
 	} {
-		if err := writer.AddEdge(edge); err != nil {
-			t.Fatal(err)
-		}
+		must(writer.AddEdge(edge))
 	}
-	if err := writer.Flush(); err != nil {
-		t.Fatal(err)
-	}
-	live := func() int {
-		var n int
-		if err := s.DB().QueryRow(`SELECT COUNT(*) FROM abom_node_live`).Scan(&n); err != nil {
-			t.Fatal(err)
-		}
+	must(writer.Flush())
+	live := func() (n int) {
+		must(s.DB().QueryRow(`SELECT COUNT(*) FROM abom_node_live`).Scan(&n))
 		return n
 	}
 	explained := func() store.PruneReport {
 		keep, _, err := (&graph.Builder{Store: s}).KeepList()
-		if err != nil {
-			t.Fatal(err)
-		}
+		must(err)
 		report, err := s.ExplainOutsideClosure(keep)
-		if err != nil {
-			t.Fatal(err)
-		}
+		must(err)
 		return report
 	}
 	before, beforeLive := explained(), live()
 
 	listed := &reader{listings: []catalog.Listing{{Full: true, Route: catalog.RouteGraphQL,
 		Repositories: []catalog.Repository{{FullName: "has-ghas/app"}, {FullName: "has-ghas/shared"}}}}}
-	report, err := Run(context.Background(), Options{Store: s, Read: listed.read})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := report.Accounts[0]; got.Missing != 1 || !got.MissingKnown {
+	if got := mustRun(t, Options{Store: s, Read: listed.read}).Accounts[0]; got.Missing != 1 || !got.MissingKnown {
 		t.Fatalf("the listing reported missing=%d known=%v, want 1 known", got.Missing, got.MissingKnown)
 	}
 	if got := live(); got != beforeLive {
@@ -247,73 +260,11 @@ func TestFailedReadsAndSweepsPreserveActiveRepositories(t *testing.T) {
 			}
 			return catalog.Listing{Full: false}, nil
 		}
-		if _, err := Run(context.Background(), Options{Store: s, Read: read}); err != nil {
-			t.Fatal(err)
-		}
+		mustRun(t, Options{Store: s, Read: read})
 		owned, err := s.OwnedRepositories()
 		if err != nil || len(owned) != 1 {
 			t.Fatalf("failed=%v: active roots=%v, error=%v", fail, owned, err)
 		}
-	}
-}
-
-// Sweeping forever is how a corpus keeps dead repositories while looking more current than one that
-// reads everything. The full listing has to come round again.
-func TestTheFullListingComesRoundAgainOnItsPeriod(t *testing.T) {
-	s := newStore(t)
-	pushed := time.Date(2026, 9, 12, 0, 0, 0, 0, time.UTC)
-	if err := s.RecordFullListing("has-ghas", catalog.RouteGraphQL, 3, pushed, pushed); err != nil {
-		t.Fatal(err)
-	}
-
-	fresh := &reader{}
-	if _, err := Run(context.Background(), Options{
-		Store: s, Read: fresh.read, FullListingEvery: time.Hour}); err != nil {
-		t.Fatal(err)
-	}
-	if fresh.asked[0].Empty() {
-		t.Error("the listing ran a moment ago; this read should have been a sweep")
-	}
-
-	due := &reader{}
-	if _, err := Run(context.Background(), Options{
-		Store: s, Read: due.read, FullListingEvery: time.Nanosecond}); err != nil {
-		t.Fatal(err)
-	}
-	if !due.asked[0].Empty() {
-		t.Errorf("asked with %+v, want no marks so the period forces a full listing", due.asked[0])
-	}
-}
-
-// A sweep is two ordered walks, so an account whose whole listing fits in one page is cheaper read
-// whole. That read also answers what is gone, which a sweep cannot.
-func TestAnAccountThatFitsOnOnePageIsReadWholeRatherThanSwept(t *testing.T) {
-	s := newStore(t)
-	pushed := time.Date(2026, 9, 12, 0, 0, 0, 0, time.UTC)
-	if err := s.RecordFullListing("has-ghas", catalog.RouteGraphQL, 1, pushed, pushed); err != nil {
-		t.Fatal(err)
-	}
-
-	small := &reader{}
-	if _, err := Run(context.Background(), Options{Store: s, Read: small.read}); err != nil {
-		t.Fatal(err)
-	}
-	if !small.asked[0].Empty() {
-		t.Errorf("asked with %+v, want a full listing: sweeping one page costs more than reading it",
-			small.asked[0])
-	}
-
-	// Three pages is where the saving begins, because the sweep's two walks are then fewer reads
-	// than the listing they replace.
-	if err := s.RecordFullListing("has-ghas", catalog.RouteGraphQL, 3, pushed, pushed); err != nil {
-		t.Fatal(err)
-	}
-	large := &reader{}
-	if _, err := Run(context.Background(), Options{Store: s, Read: large.read}); err != nil {
-		t.Fatal(err)
-	}
-	if large.asked[0].Empty() {
-		t.Error("a three page account is worth sweeping, and was read in full instead")
 	}
 }
 
@@ -324,14 +275,11 @@ func TestTheRouteThatAnsweredIsCarriedToTheReport(t *testing.T) {
 	r := &reader{listings: []catalog.Listing{{
 		Route: catalog.RouteREST, Full: true, Fallback: "no graphql here"}}}
 
-	report, err := Run(context.Background(), Options{Store: s, Read: r.read})
-	if err != nil {
-		t.Fatal(err)
+	got := mustRun(t, Options{Store: s, Read: r.read}).Accounts[0]
+	if got.Route != catalog.RouteREST {
+		t.Errorf("route %q, want %q", got.Route, catalog.RouteREST)
 	}
-	if report.Accounts[0].Route != catalog.RouteREST {
-		t.Errorf("route %q, want %q", report.Accounts[0].Route, catalog.RouteREST)
-	}
-	if report.Accounts[0].Fallback == "" {
+	if got.Fallback == "" {
 		t.Error("why the preferred route did not answer has to reach the reader")
 	}
 
@@ -348,22 +296,14 @@ func TestTheRouteThatAnsweredIsCarriedToTheReport(t *testing.T) {
 // behalf would spend their budgets and move their marks for nothing.
 func TestARunNamingAnAccountReadsOnlyThatAccount(t *testing.T) {
 	s := newStore(t)
-	if err := s.DeclareOwnedScope(context.Background(), []store.DeclaredAccount{
-		{Owner: "has-ghas", Kind: store.AccountOrganization, Enabled: true},
-		{Owner: "advanced-security", Kind: store.AccountOrganization, Enabled: true},
-	}, store.DeclaredByCLI); err != nil {
-		t.Fatal(err)
-	}
+	declare(t, s, org("has-ghas"), org("advanced-security"))
 	var asked []string
 	read := func(_ context.Context, account string, since catalog.Marks) (catalog.Listing, error) {
 		asked = append(asked, account)
 		return catalog.Listing{Route: catalog.RouteGraphQL, Full: since.Empty()}, nil
 	}
 
-	report, err := Run(context.Background(), Options{Store: s, Read: read, Ask: Ask{Owners: []string{"Has-GHAS"}}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	report := mustRun(t, Options{Store: s, Read: read, Ask: Ask{Owners: []string{"Has-GHAS"}}})
 
 	if len(asked) != 1 || asked[0] != "has-ghas" || len(report.Accounts) != 1 {
 		t.Errorf("read %v and reported %d accounts, want has-ghas alone", asked, len(report.Accounts))
@@ -377,10 +317,7 @@ func TestARunNamingARepositoryReadsItAloneAndMovesNoMarks(t *testing.T) {
 	if _, err := s.InsertOwnedRepository("has-ghas/other"); err != nil {
 		t.Fatal(err)
 	}
-	pushed := time.Date(2026, 9, 12, 0, 0, 0, 0, time.UTC)
-	if err := s.RecordFullListing("has-ghas", catalog.RouteGraphQL, 3, pushed, pushed); err != nil {
-		t.Fatal(err)
-	}
+	listedFully(t, s, 3)
 	before, _, err := s.EnumerationState("has-ghas")
 	if err != nil {
 		t.Fatal(err)
@@ -397,13 +334,10 @@ func TestARunNamingARepositoryReadsItAloneAndMovesNoMarks(t *testing.T) {
 				Properties: []catalog.PropertyValue{{Name: "team", Value: "red"}}}}}, nil
 	}
 
-	report, err := Run(context.Background(), Options{Store: s, Read: listed, ReadRepository: readOne,
+	report := mustRun(t, Options{Store: s, Read: listed, ReadRepository: readOne,
 		Ask: Ask{Repositories: []string{"has-ghas/new", "someone-else/repo"}}})
-	if err != nil {
-		t.Fatal(err)
-	}
 
-	if len(asked) != 1 || asked[0] != "has-ghas/new" {
+	if !slices.Equal(asked, []string{"has-ghas/new"}) {
 		t.Errorf("read %v, want has-ghas/new alone: someone-else is not declared", asked)
 	}
 	if origin, err := s.RepositoryOrigin("has-ghas/new"); err != nil || origin != store.OriginSeed {
@@ -426,52 +360,13 @@ func TestARunNamingARepositoryReadsItAloneAndMovesNoMarks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !after.ListedAt.Equal(before.ListedAt) || !after.SweptAt.Equal(before.SweptAt) ||
-		!after.HighPushed.Equal(before.HighPushed) {
+	if !reflect.DeepEqual(before, after) {
 		t.Errorf("marks moved from %+v to %+v; one repository says nothing about its account", before, after)
 	}
 }
 
-// Only a full listing records what is gone, and a deletion, an archive or a rename is exactly
-// that; a sweep from the marks would name none of them.
-func TestAnAccountAskedForInFullIsListedWholeDespiteItsMarks(t *testing.T) {
-	s := newStore(t)
-	pushed := time.Date(2026, 9, 12, 0, 0, 0, 0, time.UTC)
-	if err := s.RecordFullListing("has-ghas", catalog.RouteGraphQL, 3, pushed, pushed); err != nil {
-		t.Fatal(err)
-	}
-	r := &reader{}
-
-	if _, err := Run(context.Background(), Options{Store: s, Read: r.read, Ask: Ask{Full: []string{"Has-GHAS"}}}); err != nil {
-		t.Fatal(err)
-	}
-
-	if len(r.asked) != 1 || !r.asked[0].Empty() {
-		t.Errorf("asked with %+v, want no marks so the account is listed whole", r.asked)
-	}
-}
-
-// A repository read that fails is a coverage gap like an account that failed, not a reason to
-// discard what the rest of the run read.
-func TestARepositoryReadThatFailsIsReported(t *testing.T) {
-	s := newStore(t)
-	readOne := func(context.Context, string) (catalog.Listing, error) {
-		return catalog.Listing{}, errors.New("github said no")
-	}
-
-	report, err := Run(context.Background(), Options{Store: s, Read: (&reader{}).read,
-		ReadRepository: readOne, Ask: Ask{Repositories: []string{"has-ghas/new"}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if len(report.Failed) != 1 || report.Failed[0].Owner != "has-ghas/new" {
-		t.Errorf("failed = %+v, want has-ghas/new named", report.Failed)
-	}
-}
-
 // What could not be read stays on record beside the account until a read answers, whichever path
-// asked: the hourly cycle reported only its first failure, and only until the next one.
+// asked, and a failed repository read is reported rather than discarding what the rest read.
 func TestWhatCouldNotBeReadIsKeptUntilAReadAnswers(t *testing.T) {
 	s := newStore(t)
 	refuse := true
@@ -501,11 +396,18 @@ func TestWhatCouldNotBeReadIsKeptUntilAReadAnswers(t *testing.T) {
 		return out
 	}
 
-	for _, ask := range []Options{{}, {Ask: Ask{Repositories: []string{"has-ghas/new"}}}} {
-		ask.Store, ask.Read, ask.ReadRepository = s, read, readOne
-		if _, err := Run(context.Background(), ask); err != nil {
-			t.Fatal(err)
+	// The cycle over the account, then a run naming one repository; the latter's report is returned.
+	both := func() []AccountFailure {
+		var failed []AccountFailure
+		for _, ask := range []Options{{}, {Ask: Ask{Repositories: []string{"has-ghas/new"}}}} {
+			ask.Store, ask.Read, ask.ReadRepository = s, read, readOne
+			failed = mustRun(t, ask).Failed
 		}
+		return failed
+	}
+
+	if failed := both(); len(failed) != 1 || failed[0].Owner != "has-ghas/new" {
+		t.Errorf("failed = %+v, want has-ghas/new named", failed)
 	}
 	want := []string{"has-ghas: the GitHub App is not installed on this account: has-ghas", "has-ghas/new: Not Found"}
 	if got := failures(); !slices.Equal(got, want) {
@@ -513,12 +415,7 @@ func TestWhatCouldNotBeReadIsKeptUntilAReadAnswers(t *testing.T) {
 	}
 
 	refuse = false
-	for _, ask := range []Options{{}, {Ask: Ask{Repositories: []string{"has-ghas/new"}}}} {
-		ask.Store, ask.Read, ask.ReadRepository = s, read, readOne
-		if _, err := Run(context.Background(), ask); err != nil {
-			t.Fatal(err)
-		}
-	}
+	both()
 	if got := failures(); len(got) != 0 {
 		t.Errorf("after reads that answered, still recorded %q", got)
 	}
@@ -533,10 +430,7 @@ func TestADeclarationThatDoesNotVerifyIsNotListed(t *testing.T) {
 	}
 	r := &reader{}
 
-	report, err := Run(context.Background(), Options{Store: s, Read: r.read})
-	if err != nil {
-		t.Fatal(err)
-	}
+	report := mustRun(t, Options{Store: s, Read: r.read})
 	if len(r.asked) != 0 {
 		t.Errorf("GitHub was asked %d times for a declaration nobody decided", len(r.asked))
 	}
@@ -584,10 +478,7 @@ func TestAListingIsRecordedInBatchesNotARepositoryAtATime(t *testing.T) {
 	r := &reader{listings: []catalog.Listing{{Route: catalog.RouteGraphQL, Full: true, PropertiesRead: true, Repositories: listed}}}
 	counted := &writes{Backend: s}
 
-	report, err := Run(context.Background(), Options{Store: counted, Read: r.read})
-	if err != nil {
-		t.Fatal(err)
-	}
+	report := mustRun(t, Options{Store: counted, Read: r.read})
 
 	if report.Added != 1000 {
 		t.Fatalf("added %d; want all 1,000 repositories", report.Added)

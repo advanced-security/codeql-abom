@@ -1,9 +1,4 @@
-// Package work runs ABOM's post-processing across many repositories.
-//
-// mrva-system and mrvahepc cover listing databases, fetching them, running queries and
-// returning results. What remains is ABOM's own work: decoding BQRS and SARIF, classifying
-// references, and aggregating them into the graph. That still needs a pool, because it has to
-// run over tens of thousands of repositories without processing them as one batch.
+// Package work runs ABOM's post-processing over many repositories without processing them as one batch.
 package work
 
 import (
@@ -21,9 +16,7 @@ import (
 	"github.com/advanced-security/codeql-abom/internal/telemetry"
 )
 
-// ErrSkip marks a job that had nothing to do, such as a repository with no CodeQL database or
-// one the ingest ledger has already recorded as complete. Skips are an expected outcome at
-// organization scale and are counted separately from failures.
+// ErrSkip marks a job with nothing to do, such as a repository with no database; skips are counted apart from failures.
 var ErrSkip = errors.New("skip")
 
 // Job identifies one repository to process.
@@ -36,17 +29,13 @@ type Job struct {
 // Prepared is the output of the parallel phase, ready for serialized persistence.
 type Prepared struct {
 	Job Job
-	// ResultPath is the decoded query output awaiting ingestion.
-	ResultPath string
-	// ResultQueryID identifies the query that produced ResultPath. A suite decides which query
-	// that is, so it cannot come from a flag.
+	// ResultPath is the decoded query output awaiting ingestion, from the query ResultQueryID names:
+	// a suite decides which query that is, so it cannot come from a flag.
+	ResultPath    string
 	ResultQueryID string
-	// Extra carries any further decoded results the parallel phase produced, keyed by the query
-	// that produced each. A suite grows over time, so the number of results per repository is
-	// not fixed and cannot be a field per query.
+	// Extra holds further decoded results keyed by query; a suite grows, so it cannot be a field per query.
 	Extra map[string]string
-	// SarifPath is the findings lane's output. It is a field of its own rather than an Extra
-	// entry because SARIF is read by a different ingester than everything in Extra.
+	// SarifPath is the findings lane's output, apart from Extra because a different ingester reads it.
 	SarifPath string
 	// Kept is where SarifPath's document, and the attestation that signed it, are kept in the object
 	// store, recorded with the findings run.
@@ -55,23 +44,19 @@ type Prepared struct {
 	// the commit answered, and TakenFrom that analysis; both are empty where ABOM evaluated every rule.
 	TakenSarifPath string
 	TakenFrom      string
-	// Commit is the database revision the result came from, for ledger bookkeeping.
-	Commit string
-	// AnalyzedRef is the reference that revision was checked out at, alongside Commit for the
-	// same reason: a finding whose provenance stops at a commit cannot name its branch.
+	// Commit is the database revision the result came from, and AnalyzedRef the reference it was
+	// checked out at: a finding whose provenance stops at a commit cannot name its branch.
+	Commit      string
 	AnalyzedRef string
-	// AlreadyRecorded means the ledger has this exact work on record and nothing was run. It
-	// travels as a result rather than as ErrSkip because the job still has to be settled, and
-	// only Consume may write.
+	// AlreadyRecorded means the ledger has this work and nothing ran; it travels as a result, not ErrSkip,
+	// because the job still has to be settled and only Consume may write.
 	AlreadyRecorded bool
-	// DatabasePath is where the CodeQL database was retained, empty when none was kept. It
-	// travels rather than being recorded on the spot because only Consume may write, and it is
-	// set after the directory was promoted so a row never names an unfinished build.
+	// DatabasePath is where the CodeQL database was retained, empty when none was kept; it is set after
+	// promotion so a row never names an unfinished build, and travels because only Consume may write.
 	DatabasePath string
-	// DatabaseBytes is what that database occupies, measured when it was promoted.
-	DatabaseBytes int64
-	// DatabaseReused means the database was already on disk and nothing extracted it again.
-	// Recorded apart from the size, which is only measured by the build that produced it.
+	// DatabaseBytes is measured when the database was promoted; DatabaseReused means nothing extracted
+	// it again, so no size was measured.
+	DatabaseBytes  int64
 	DatabaseReused bool
 }
 
@@ -98,28 +83,17 @@ type Stats struct {
 	Rows      int
 }
 
-// Pool runs Prepare concurrently and Consume serially.
-//
-// The split is deliberate: the expensive work (network, CodeQL evaluation, decoding)
-// parallelises freely, while persistence goes through a single goroutine because the SQLite
-// store admits exactly one writer.
+// Pool runs Prepare concurrently and Consume serially, because the SQLite store admits exactly one writer.
 type Pool struct {
 	// Name labels what the pool measures, such as "analysis". Empty is "work".
 	Name string
-
 	// Concurrency bounds simultaneous Prepare calls. Zero means serial.
 	Concurrency int
-
-	// Prepare does the parallelizable work. Returning an error wrapping ErrSkip records a
-	// skip rather than a failure.
+	// Prepare does the parallelizable work; an error wrapping ErrSkip records a skip, not a failure.
 	Prepare func(context.Context, Job) (Prepared, error)
-
-	// Consume persists one prepared result and reports how many rows it contributed. It is
-	// never called concurrently.
+	// Consume persists one prepared result and reports its rows. It is never called concurrently.
 	Consume func(context.Context, Prepared) (int, error)
-
-	// OnEvent, when set, is called from the serialized phase, so implementations need no
-	// locking of their own.
+	// OnEvent is called from the serialized phase, so implementations need no locking.
 	OnEvent func(Event)
 
 	// Capacity is the pool each Prepare spends its worker-seconds from. Nil spends without limit.
@@ -131,10 +105,8 @@ type poolOutcome struct {
 	prepared Prepared
 	job      Job
 	err      error
-	// ready is when the work finished and the result began waiting for the consumer.
-	ready time.Time
-	// timeline keeps the job's stages for the trace of what it settles.
-	timeline *telemetry.Timeline
+	ready    time.Time           // when the result began waiting for the consumer
+	timeline *telemetry.Timeline // the job's stages, for the trace of what it settles
 }
 
 var (
@@ -169,9 +141,7 @@ func (p *Pool) clock() time.Time {
 	return time.Now()
 }
 
-// Run processes every job, returning aggregate statistics.
-//
-// A failing job is recorded and the run continues; only cancellation stops the pool, so one
+// Run processes every job; a failing job is recorded and only cancellation stops the pool, so one
 // unreachable repository cannot abandon the rest of the organization.
 func (p *Pool) Run(ctx context.Context, jobs []Job) (Stats, error) {
 	if err := p.validate(); err != nil {
@@ -194,7 +164,7 @@ func (p *Pool) Run(ctx context.Context, jobs []Job) (Stats, error) {
 			}
 		}
 	}()
-	return p.collect(ctx, cancel, p.start(ctx, fed, p.concurrency()))
+	return p.RunFed(ctx, fed)
 }
 
 // RunFed is Run over jobs sent as they are known, until the sender closes jobs: a worker takes the
@@ -205,7 +175,7 @@ func (p *Pool) RunFed(ctx context.Context, jobs <-chan Job) (Stats, error) {
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	return p.collect(ctx, cancel, p.start(ctx, jobs, p.concurrency()))
+	return p.collect(ctx, cancel, p.start(ctx, jobs))
 }
 
 func (p *Pool) validate() error {
@@ -218,14 +188,8 @@ func (p *Pool) validate() error {
 	return nil
 }
 
-func (p *Pool) concurrency() int {
-	if p.Concurrency < 1 {
-		return 1
-	}
-	return p.Concurrency
-}
-
-func (p *Pool) start(ctx context.Context, jobCh <-chan Job, concurrency int) <-chan poolOutcome {
+func (p *Pool) start(ctx context.Context, jobCh <-chan Job) <-chan poolOutcome {
+	concurrency := max(p.Concurrency, 1)
 	outCh := make(chan poolOutcome, concurrency)
 	poolSlots.WithLabelValues(p.name()).Set(float64(concurrency))
 	busy := poolBusy.WithLabelValues(p.name())
@@ -289,7 +253,7 @@ func (p *Pool) collect(
 
 		if err := ctx.Err(); err != nil {
 			cancel()
-			// Drain so producers observing cancellation can exit without blocking on send.
+			// Drain so producers observing cancellation exit without blocking on send.
 			for range outCh {
 			}
 			return stats, fmt.Errorf("work: run canceled: %w", err)
@@ -301,7 +265,7 @@ func (p *Pool) collect(
 
 func (p *Pool) record(ctx context.Context, stats *Stats, out poolOutcome) {
 	switch {
-	case out.err != nil && errors.Is(out.err, ErrSkip):
+	case errors.Is(out.err, ErrSkip):
 		stats.Skipped++
 		p.emit(Event{Kind: EventSkipped, Job: out.job, Err: out.err})
 

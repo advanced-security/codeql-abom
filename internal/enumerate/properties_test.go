@@ -1,7 +1,6 @@
 package enumerate
 
 import (
-	"context"
 	"testing"
 
 	"github.com/advanced-security/codeql-abom/internal/catalog"
@@ -24,10 +23,7 @@ func TestEnumerationStoresWhatTheOrganizationSaysARepositoryIs(t *testing.T) {
 		},
 	}}}
 
-	report, err := Run(context.Background(), Options{Store: s, Read: r.read})
-	if err != nil {
-		t.Fatal(err)
-	}
+	report := mustRun(t, Options{Store: s, Read: r.read})
 	if !report.Accounts[0].PropertiesRead {
 		t.Error("the values arrived with the listing and the report says otherwise")
 	}
@@ -54,10 +50,7 @@ func TestPropertiesThatWereNotReadDoNotEraseWhatIsStored(t *testing.T) {
 		Route: catalog.RouteREST, Full: true, PropertiesRead: false,
 		Repositories: []catalog.Repository{{FullName: "has-ghas/one"}},
 	}}}
-	report, err := Run(context.Background(), Options{Store: s, Read: r.read})
-	if err != nil {
-		t.Fatal(err)
-	}
+	report := mustRun(t, Options{Store: s, Read: r.read})
 	if report.Accounts[0].PropertiesRead {
 		t.Error("nothing was read, and the report claims otherwise")
 	}
@@ -83,10 +76,7 @@ func TestARepositoryWhosePropertiesWereTruncatedIsCountedNotGuessed(t *testing.T
 		},
 	}}}
 
-	report, err := Run(context.Background(), Options{Store: s, Read: r.read})
-	if err != nil {
-		t.Fatal(err)
-	}
+	report := mustRun(t, Options{Store: s, Read: r.read})
 	if report.Accounts[0].PropertiesTruncated != 1 {
 		t.Errorf("PropertiesTruncated = %d, want the one repository nobody could place",
 			report.Accounts[0].PropertiesTruncated)

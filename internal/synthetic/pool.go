@@ -51,24 +51,10 @@ func LoadPool(roots ...string) (*Pool, error) {
 	seen := map[string]bool{}
 	digest := sha256.New()
 	for _, root := range roots {
-		var files []string
-		err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-			if err != nil {
-				return err
-			}
-			if d.Type()&fs.ModeSymlink != 0 || !d.Type().IsRegular() {
-				return nil
-			}
-			name := d.Name()
-			if strings.HasSuffix(name, ".yml") || strings.HasSuffix(name, ".yaml") {
-				files = append(files, path)
-			}
-			return nil
-		})
+		files, err := yamlFiles(root)
 		if err != nil {
 			return nil, fmt.Errorf("reading the template pool at %s: %w", root, err)
 		}
-		slices.Sort(files)
 		for _, path := range files {
 			rel, err := filepath.Rel(root, path)
 			if err != nil {
@@ -84,14 +70,15 @@ func LoadPool(roots ...string) (*Pool, error) {
 				return nil, err
 			}
 			sum := sha256.Sum256(body)
-			if seen[hex.EncodeToString(sum[:])] {
+			key := hex.EncodeToString(sum[:])
+			if seen[key] {
 				continue
 			}
 			t, kind := classify(rel, parts[2], body)
 			if t == nil {
 				continue
 			}
-			seen[hex.EncodeToString(sum[:])] = true
+			seen[key] = true
 			digest.Write([]byte(rel))
 			digest.Write(sum[:])
 			switch kind {
@@ -113,6 +100,21 @@ func LoadPool(roots ...string) (*Pool, error) {
 	p.Digest = hex.EncodeToString(digest.Sum(nil))[:16]
 	p.index()
 	return p, nil
+}
+
+func yamlFiles(root string) ([]string, error) {
+	var files []string
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if name := d.Name(); d.Type().IsRegular() && (strings.HasSuffix(name, ".yml") || strings.HasSuffix(name, ".yaml")) {
+			files = append(files, path)
+		}
+		return nil
+	})
+	slices.Sort(files)
+	return files, err
 }
 
 // classify reads one file as a template of a kind, or as none.

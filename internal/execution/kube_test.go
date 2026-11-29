@@ -55,10 +55,9 @@ func TestAnAttemptIsAJobOfThePoolsIdentityThatOwnsItsSecret(t *testing.T) {
 	if pod.EnableServiceLinks == nil || *pod.EnableServiceLinks {
 		t.Error("the pod is told every Service in its namespace in its environment")
 	}
-	var csi bool
-	for _, v := range pod.Volumes {
-		csi = csi || (v.CSI != nil && v.CSI.Driver == "spiffe.csi.cert-manager.io")
-	}
+	csi := slices.ContainsFunc(pod.Volumes, func(v corev1.Volume) bool {
+		return v.CSI != nil && v.CSI.Driver == "spiffe.csi.cert-manager.io"
+	})
 	if !csi || *pod.SecurityContext.RunAsNonRoot != true {
 		t.Errorf("the pod has no SPIFFE volume (%v) or runs as root", csi)
 	}
@@ -110,17 +109,25 @@ func TestAnAttestorBesideEveryWorkerHoldsItsSecrets(t *testing.T) {
 	if attestor.RestartPolicy == nil || *attestor.RestartPolicy != corev1.ContainerRestartPolicyAlways || pod.InitContainers[0].Name != "attestor" {
 		t.Error("the attestor is not a sidecar started before the worker")
 	}
+	theAttestorAloneMountsTheAttempt(t, attestor, worker)
+	theAttestorAloneHoldsTheAttempt(t, attestor, worker)
+	if job.Spec.Template.Annotations["eks.amazonaws.com/skip-containers"] != "worker,agent" {
+		t.Errorf("a cloud role annotated on the pool's ServiceAccount would reach the worker: %v", job.Spec.Template.Annotations)
+	}
+	if attestor.SecurityContext == nil || attestor.SecurityContext.ReadOnlyRootFilesystem == nil ||
+		!*attestor.SecurityContext.ReadOnlyRootFilesystem {
+		t.Error("the attestor may write its root filesystem")
+	}
+}
+
+// theAttestorAloneMountsTheAttempt checks that only the attestor mounts the grant, trust and identity,
+// and that the two share the socket's directory and nothing else.
+func theAttestorAloneMountsTheAttempt(t *testing.T, attestor, worker corev1.Container) {
+	t.Helper()
 	mounts := func(c corev1.Container) map[string]string {
 		out := map[string]string{}
 		for _, m := range c.VolumeMounts {
 			out[m.Name] = m.MountPath
-		}
-		return out
-	}
-	env := func(c corev1.Container) map[string]bool {
-		out := map[string]bool{}
-		for _, e := range c.Env {
-			out[e.Name] = true
 		}
 		return out
 	}
@@ -134,19 +141,25 @@ func TestAnAttestorBesideEveryWorkerHoldsItsSecrets(t *testing.T) {
 		t.Errorf("the attestor and worker share %q and %q, and the attestor reads the scratch at %q",
 			am["attest"], wm["attest"], am["scratch"])
 	}
+}
+
+// theAttestorAloneHoldsTheAttempt checks that the attempt's key and object store are in the attestor's
+// environment and the worker holds only the token it reads with.
+func theAttestorAloneHoldsTheAttempt(t *testing.T, attestor, worker corev1.Container) {
+	t.Helper()
+	env := func(c corev1.Container) map[string]bool {
+		out := map[string]bool{}
+		for _, e := range c.Env {
+			out[e.Name] = true
+		}
+		return out
+	}
 	ae, we := env(attestor), env(worker)
 	if !ae[AttemptKeySecret] || !ae["ABOM_S3_BUCKET"] || len(attestor.EnvFrom) != 1 {
 		t.Errorf("the attestor holds %v and %d sources; want the attempt's key and the object store", ae, len(attestor.EnvFrom))
 	}
 	if we[AttemptKeySecret] || we["ABOM_S3_BUCKET"] || len(worker.EnvFrom) != 0 || !we[TokenSecret] || ae[TokenSecret] {
 		t.Errorf("the worker holds %v and %d sources; want the token it reads with and nothing of the attempt's", we, len(worker.EnvFrom))
-	}
-	if job.Spec.Template.Annotations["eks.amazonaws.com/skip-containers"] != "worker,agent" {
-		t.Errorf("a cloud role annotated on the pool's ServiceAccount would reach the worker: %v", job.Spec.Template.Annotations)
-	}
-	if attestor.SecurityContext == nil || attestor.SecurityContext.ReadOnlyRootFilesystem == nil ||
-		!*attestor.SecurityContext.ReadOnlyRootFilesystem {
-		t.Error("the attestor may write its root filesystem")
 	}
 }
 

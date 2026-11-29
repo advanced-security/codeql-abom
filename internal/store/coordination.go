@@ -59,11 +59,7 @@ func (s *Store) leaseNow(tx *transaction) (int64, error) {
 	if s.db.postgres {
 		query = "SELECT CAST(EXTRACT(EPOCH FROM clock_timestamp()) * 1000 AS BIGINT)"
 	}
-	var ms int64
-	if err := tx.QueryRow(query).Scan(&ms); err != nil {
-		return 0, fmt.Errorf("reading the database clock: %w", err)
-	}
-	return ms, nil
+	return scalarInt64(tx, "reading the database clock", query)
 }
 
 // How the lease's row is locked on PostgreSQL: a write shares its key, so renewing the expiry never waits

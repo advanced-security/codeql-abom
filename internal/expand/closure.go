@@ -55,12 +55,9 @@ type ClosureGap struct {
 }
 
 // BuildClosure builds one owned repository's closure database, analyzes it, and records what it
-// found as extended evidence.
-//
-// It reads the crawl and adds nothing to it: what to stage comes from the submission closure the
-// regular graph describes, at the commits the crawl analyzed or a lock selects, and every row it
-// writes is a finding seen through an extended run. Nothing is queued, and no edge, node or
-// repository is written: every existing total reads regular evidence and must not move.
+// found as extended evidence. It reads the crawl and adds nothing to it: what to stage comes from
+// the regular graph's submission closure, every row written is a finding seen through an extended
+// run, and nothing is queued or written as an edge, node or repository, so regular totals do not move.
 func (e *Expander) BuildClosure(ctx context.Context, root string, opts ClosureOptions) (ClosureReport, error) {
 	report := ClosureReport{Root: root}
 	builder, ok := e.Builder.(IndexingBuilder)

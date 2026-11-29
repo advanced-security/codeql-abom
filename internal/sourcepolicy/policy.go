@@ -15,14 +15,13 @@ import (
 
 const RefusalPrefix = "source policy: "
 
-// maxAge is how long a declared repository's eligibility read is used, since a repository or
-// security_and_analysis delivery has it read again at once; only a change whose delivery was lost
-// waits this long.
+// maxAge is how long a declared repository's eligibility read is used; a delivery reads it again
+// at once, so only a change whose delivery was lost waits this long.
 const maxAge = 24 * time.Hour
 
-// readSoon is how long a reading nothing else would correct is used: one that failed, kept for the
-// day, would refuse a repository on one transient error, and a public repository nobody declared
-// sends no delivery when it goes private.
+// readSoon is how long a reading nothing else would correct is used: a failed one kept for the day
+// would refuse a repository on one transient error, and a public one nobody declared sends no
+// delivery when it goes private.
 const readSoon = 5 * time.Minute
 
 type Reader interface {
@@ -96,10 +95,9 @@ func (p *Policy) Check(ctx context.Context, repository string) error {
 	return err
 }
 
-// Admission decides whether a repository's content may be read and says why it may: public, or
-// declared owned with evidence that code scanning is licensed there. Eligibility GitHub cannot
-// confirm is refused; a read that failed for a reason a retry could change is returned as an error
-// that is not a refusal, so the work is asked about again rather than settled.
+// Admission says why a repository's content may be read: public, or declared owned with evidence
+// that code scanning is licensed there. Eligibility GitHub cannot confirm is refused; a read a
+// retry could change is an error that is not a refusal, so the work is asked about again.
 func (p *Policy) Admission(ctx context.Context, repository string) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err

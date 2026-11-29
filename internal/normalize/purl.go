@@ -15,14 +15,10 @@ var commitSHA = regexp.MustCompile(`^[0-9a-fA-F]{40}$`)
 var semverish = regexp.MustCompile(`^[vV](\d+)(?:\.(\d+))?(?:\.(\d+))?$`)
 
 // PackageURL returns the package-url GitHub's dependency graph uses for an Actions dependency, or
-// "" for a reference GitHub does not represent as a package.
-//
-// The form and every conversion below were read out of GitHub's own SBOM exports rather than
-// derived, because a purl ABOM invents does not merge with the package already in the graph — it
-// lands beside it as a duplicate nothing consumes, behind a submission that still returns 201.
-//
-// `subpath` is the directory within the repository for an action like `github/codeql-action/init`.
-// GitHub keeps it in the package *name*, not in purl's subpath component.
+// "" for a reference GitHub does not represent as a package. The form was read out of GitHub's own
+// SBOM exports, not derived: an invented purl lands beside the real package as an unconsumed
+// duplicate behind a submission that still returns 201. `subpath` (as in
+// `github/codeql-action/init`) lives in the package *name*, not purl's subpath component.
 func PackageURL(owner, repo, subpath, ref string) string {
 	version := packageVersion(ref)
 	if owner == "" || repo == "" || version == "" {

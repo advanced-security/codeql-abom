@@ -21,7 +21,7 @@ func TestAListingQueuesBeforeAnyRepositoryIsReadOneByOne(t *testing.T) {
 	branches, setup := &protections{}, &setups{}
 	readings := &Readings{Store: s, Branches: branches.read, Setup: setup.read}
 	readAtQueue := -1
-	report, err := Run(context.Background(), Options{Store: s,
+	report := mustRun(t, Options{Store: s,
 		Read:     byAccount(map[string]catalog.Listing{"has-ghas": {Route: catalog.RouteGraphQL, Full: true, Repositories: onMain("has-ghas/one", "has-ghas/two")}}),
 		Readings: readings,
 		Queue: func(...string) (int, error) {
@@ -29,9 +29,6 @@ func TestAListingQueuesBeforeAnyRepositoryIsReadOneByOne(t *testing.T) {
 			return 2, nil
 		},
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
 	if readAtQueue != 0 || report.Queued != 2 {
 		t.Errorf("%d repositories read before %d were queued; want none read first", readAtQueue, report.Queued)
 	}
@@ -50,7 +47,7 @@ func TestANamedRepositoryIsStillReadBeforeItIsQueued(t *testing.T) {
 	branches, setup := &protections{}, &setups{}
 	readings := &Readings{Store: s, Branches: branches.read, Setup: setup.read}
 	var readAtQueue []string
-	if _, err := Run(context.Background(), Options{Store: s,
+	mustRun(t, Options{Store: s,
 		Ask: Ask{Repositories: []string{"has-ghas/one"}},
 		ReadRepository: func(context.Context, string) (catalog.Listing, error) {
 			return catalog.Listing{Route: catalog.RouteREST, Repositories: onMain("has-ghas/one")}, nil
@@ -60,9 +57,7 @@ func TestANamedRepositoryIsStillReadBeforeItIsQueued(t *testing.T) {
 			readAtQueue = append(slices.Clone(branches.asked), owners...)
 			return 1, nil
 		},
-	}); err != nil {
-		t.Fatal(err)
-	}
+	})
 	if !slices.Equal(readAtQueue, []string{"has-ghas/one", "has-ghas"}) || !slices.Equal(setup.sorted(), []string{"has-ghas/one"}) {
 		t.Errorf("read %v before queueing and set up %v; want has-ghas/one read, then has-ghas queued", readAtQueue, setup.sorted())
 	}
@@ -128,18 +123,13 @@ func TestReadingsReadEachRepositoryHandedToThemOnce(t *testing.T) {
 // while the rest are listed.
 func TestEachAccountIsQueuedAsSoonAsItIsListed(t *testing.T) {
 	s := newStore(t)
-	if err := s.DeclareOwnedScope(context.Background(), []store.DeclaredAccount{
-		{Owner: "has-ghas", Kind: store.AccountOrganization, Enabled: true},
-		{Owner: "octo", Kind: store.AccountOrganization, Enabled: true},
-	}, store.DeclaredByCLI); err != nil {
-		t.Fatal(err)
-	}
+	declare(t, s, org("has-ghas"), org("octo"))
 	listings := byAccount(map[string]catalog.Listing{
 		"has-ghas": {Route: catalog.RouteGraphQL, Full: true, Repositories: onMain("has-ghas/one")},
 		"octo":     {Route: catalog.RouteGraphQL, Full: true, Repositories: onMain("octo/two")},
 	})
 	var order []string
-	report, err := Run(context.Background(), Options{Store: s,
+	report := mustRun(t, Options{Store: s,
 		Read: func(ctx context.Context, account string, marks catalog.Marks) (catalog.Listing, error) {
 			order = append(order, "list "+account)
 			return listings(ctx, account, marks)
@@ -149,9 +139,6 @@ func TestEachAccountIsQueuedAsSoonAsItIsListed(t *testing.T) {
 			return 1, nil
 		},
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
 	want := []string{"list has-ghas", "queue has-ghas", "list octo", "queue octo"}
 	if !slices.Equal(order, want) || report.Queued != 2 {
 		t.Errorf("did %v, queuing %d; want %v, queuing 2", order, report.Queued, want)

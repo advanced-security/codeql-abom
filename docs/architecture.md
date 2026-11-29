@@ -187,8 +187,7 @@ consequence of the declaration rather than a separate configuration.
 because a repository is what is fetched. The two scopes every unit and the Explorer read are
 narrower, and both root on the declared repositories: `owned` is what they hold, and `supply-chain`
 adds what they run, directly or through another action. A dependency's repository also holds that
-project's own CI, which is fetched and is never yours; admitted whole, it was 1,874 of the 1,991
-workflows the crawled organization's closure listed. A property filter on the Explorer draws its
+project's own CI, which is fetched and is never yours. A property filter on the Explorer draws its
 group's repositories the way `supply-chain` does. What depends on a listed action is counted over
 the declared repositories reaching it, never every starting point, since a repository another account
 holds is not yours to count.
@@ -643,10 +642,10 @@ a resync names is read before it is claimed. Saving a declaration in Settings li
 the loop's options, so it queues each account as it is listed and leaves the readings to the same
 reader.
 
-**Code scanning's configuration is the repository owner's to change, outside ABOM.** What was built
-earlier to add `actions` to default setup from an approved preview remains for a server without an
-App, writing with the operator's own token, and is not extended; a server reading as the App refuses
-to start with a target for it. A
+**Code scanning's configuration is the repository owner's to change, outside ABOM.** Adding
+`actions` to default setup from an approved preview is kept for a server without an App, writing
+with the operator's own token, and is not extended; a server reading as the App refuses to start
+with a target for it. A
 preview asks GitHub nothing and records the body each write would send; an approval names the write
 token's owner. A batch writes one repository at a time in the `default setup` pool, reading each
 again first and skipping any whose setup changed. The body repeats every setting read and adds
@@ -670,8 +669,8 @@ answers `defaultBranchRef: null`.
 | What changed? | Order by push, descending; stop below the last read | The moved prefix |
 | What is gone? | **A full listing. Nothing else.** | Every page |
 
-- **The sorted walk follows `pushedAt`, never `updatedAt`.** Neither contains the other: 17 of 27
-  repositories on the reference organization carried a `pushedAt` later than their `updatedAt`.
+- **The sorted walk follows `pushedAt`, never `updatedAt`.** Neither contains the other: a
+  repository can carry a `pushedAt` later than its `updatedAt`.
 - **A sweep is two walks, so it costs at least two reads.** An account of one or two pages is read
   whole instead (`enumerate.sweepWorthIt`), which costs less and still sees deletions; the saving
   starts at three pages. A full listing still comes round on its period, a day by default, whatever
@@ -714,20 +713,18 @@ it in any later listing, a sweep's included, makes it yours again with nothing t
 that does not reach it, and a read that failed, record nothing. Its ledger and its repository row
 stay. What it alone reached is what no longer belongs, which the prune in Settings states and offers
 to take out of view — it is never removed inside an enumeration, which runs on a timer, because a
-listing can under-report without failing: one read without a token found 91 of 181 repositories
-and said nothing. A directly recorded repository no declared account covers is treated the same way: it is
+listing can under-report without failing. A directly recorded repository no declared account covers is treated the same way: it is
 outside the closure, kept until somebody accepts the prune that says what removing it takes.
 
 The prune is asked for, never offered by itself. Settings reads what it would remove when somebody
 opens the review, and applying it names that review: the server reads the scope again and, if
 anything the review kept would now go, removes nothing and answers 409 with the removal as it now
 stands. The scope can shrink between the two — a listing that under-reports, or a `gh` check that
-cannot see an organization's membership, stops a repository counting as owned — and a removal read
-against one scope and applied against a smaller one took out what had been shown as kept. A removal
+cannot see an organization's membership, stops a repository counting as owned. A removal
 of at least half of what is in view is applied only when said outright, because a scope that could
 not be confirmed reads exactly like one that owns little. The closure is walked without regard to
-case, as GitHub names it: a `uses:` spelled unlike the repository it resolves to stopped the walk,
-and everything past it read as outside.
+case, as GitHub names it, so a `uses:` spelled unlike the repository it resolves to does not stop
+the walk and put everything past it outside.
 
 ## The data model
 
@@ -818,9 +815,8 @@ directory's database, beside those tests. What a run member returns is ingested 
 a member analyzed here. The coordinator still installs the pack's dependencies and reads what a
 query declares, and analyzes a member whose database it already holds.
 
-**A Job's worker holds none of its attempt's secrets.** An attestor beside every worker holds the
-grant, the decision bundle, the pool's SPIFFE identity, a key lent to that attempt alone and named in
-its grant, and the object store's credentials. It reads only what the grant binds, signs each report
+**A Job's worker holds none of its attempt's secrets.** The attestor beside every worker (see
+[what runs](deployment/kubernetes.md#what-runs)) reads only what the grant binds, signs each report
 and the result itself, lists only what was written through it, and reads nothing the worker wrote,
 since a worker reads what a repository or an agent wrote and the CLI follows a link in what it
 extracts. A report or result is accepted only signed by both the pool's identity and the attempt's
@@ -1116,11 +1112,9 @@ upgrade, the catalog's run counts, and where a rule's query came from — read r
 closure resolves the owned tier without recording what its suites resolved to.
 
 **What a closure adds, and what it is not allowed to move.** A resolved callee is the edge it
-already is: the edge names the callee and the manifest names the commit, and on the crawled
-organization no staged callee went unresolved. A route across a boundary is the code flow the
+already is: the edge names the callee and the manifest names the commit. A route across a boundary is the code flow the
 extended sighting keeps verbatim. Extended evidence enters no aggregate, reach included, and is
-read through `mode=` and a finding's trace. On the crawled organization the closures resolved 15
-calls into another repository and reported no finding the regular analysis had not; on a staged
+read through `mode=` and a finding's trace. On a staged
 fixture the same rule fires as `code-injection/critical` across two staged composites where each
 callee's own analysis reports `code-injection/medium`. A sink in a composite or reusable workflow
 with no `uses:` attaches to no node, which is the attribution gap regular findings already have.
@@ -1242,10 +1236,6 @@ no file is gets a reason instead, kept until the server stops: *not on disk* nam
 that is missing and the ones that are there, because a local pack answers a reference to any
 version of itself. A run that recorded no version says its declaration *cannot be known*, which
 is permanent, and a server whose CodeQL cannot run says so rather than calling every pack missing.
-Measured on the crawled organization: 0 of 45 versions declared before, 35 after the first start
-with no request made, and the 10 left are 3 unversioned rows, 5 `abom/*` versions edited since
-they ran, the operator's query outside that server's search path, and one upstream hash no file on
-disk has.
 
 ```mermaid
 flowchart LR
@@ -1558,9 +1548,8 @@ flowchart LR
 
 **A unit is a shape, not a scope.** Inventory reprojects one scope as actions, workflows, jobs,
 repositories, advisories, relationships or coverage, each asking its own endpoint for its own
-columns. A unit only exists once its columns are its own: listing repositories as nodes drew six
-absent measurements as zeroes for all 193 of them, which is the same rule the graph follows about
-an unmeasured node. A relationship's columns are what declares it, what it crosses, how its
+columns. A unit only exists once its columns are its own: listing repositories as nodes would draw
+absent measurements as zeroes, which the graph refuses for an unmeasured node. A relationship's columns are what declares it, what it crosses, how its
 reference is written, and what was reported against the line itself — a rule fires on a `uses:`
 line, and no unit of nodes lists the steps those lines are. Containment is absent from it by
 construction: nothing declares a repository holding its own files, so there is no line to go and

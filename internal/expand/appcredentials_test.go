@@ -97,14 +97,18 @@ func TestWithAnAppEveryGitCallAuthenticatesAsTheOwnersInstallationOrTheLentOne(t
 			}
 		}
 	}
+}
 
-	// What GitHub says to a token that cannot see a private repository.
-	c.Git = gitSaying(t, "remote: Repository not found.\nfatal: repository 'https://github.com/acme/private.git/' not found")
+// A repository the lent token cannot see is unavailable and names the missing installation; an outage and a
+// missing credential say nothing about the repository, so they stay retryable.
+func TestARefusedLentTokenIsUnavailableAndAMissingCredentialIsRetryable(t *testing.T) {
+	ctx := context.Background()
+	c := &Checkout{Git: gitSaying(t, "remote: Repository not found.\nfatal: repository 'https://github.com/acme/private.git/' not found"),
+		Tokens: ghapptest.Installed{Lent: "lent-designated"}}
 	_, err := c.Resolve(ctx, "acme", "private", "")
 	if !IsUnavailable(err) || !errors.Is(err, ghapp.ErrNotInstalled) || !strings.Contains(err.Error(), "acme") {
 		t.Errorf("a lent token refused = %v; want unavailable, naming acme as not installed", err)
 	}
-	// An outage says nothing about the installation, lent token or not.
 	c.Git = gitSaying(t, resolverOutage)
 	if _, err := c.Resolve(ctx, "acme", "private", ""); IsUnavailable(err) || errors.Is(err, ghapp.ErrNotInstalled) {
 		t.Errorf("an outage under a lent token = %v; want a retryable failure, not an App missing", err)
