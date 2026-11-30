@@ -9,6 +9,18 @@
 {
     <MudProgressLinear Indeterminate="true" Class="my-8" data-abom-access-pending />
 }
+else if (_unread)
+{
+    <MudAlert Severity="Severity.Error" Class="my-4" data-abom-access-unread>
+        <MudText Typo="Typo.subtitle1">ABOM could not say who you are</MudText>
+        <MudText Typo="Typo.body2">
+            Nothing is shown until it can: a page drawn without knowing your role can show what it is
+            refused as nothing.
+        </MudText>
+        <MudButton Size="Size.Small" Variant="Variant.Text" OnClick="Load" Class="mt-1"
+                   title="Ask ABOM again who you are." data-abom-access-retry>Try again</MudButton>
+    </MudAlert>
+}
 else if (_noRole)
 {
     <MudAlert Severity="Severity.Info" Class="my-4" data-abom-no-role>
@@ -28,11 +40,18 @@ else
     [Parameter] public RenderFragment? ChildContent { get; set; }
 
     private bool _known;
+    private bool _unread;
     private bool _noRole;
 
-    protected override async Task OnInitializedAsync()
+    protected override Task OnInitializedAsync() => Load();
+
+    // A failed read is not kept, so asking again reads again.
+    private async Task Load()
     {
-        _noRole = await Roles.MeAsync() is { Mode: "signed-in", User.Role.Length: 0 };
+        _known = false;
+        var me = await Roles.MeAsync();
+        _unread = me is null;
+        _noRole = me is { Mode: "signed-in", User.Role.Length: 0 };
         _known = true;
     }
 }

@@ -1,3 +1,6 @@
+using System.Net;
+using Abom.WebAssembly.Models;
+using Abom.WebAssembly.Services;
 using Bunit;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
@@ -56,6 +59,30 @@ public class OwnedScopeTests : AbomTestContext
           "includesOnly":false,"includes":[],"declaredAt":"2026-09-07T00:00:00Z",
           "declaredBy":"","state":"unknown"}]
         """;
+
+    // Accounts that could not be read are said to be unread, never drawn as none to start from; read
+    // again and failing, the list already read stays.
+    [Fact]
+    public async Task StartingAccountsThatCouldNotBeReadAreNotNone()
+    {
+        var accounts = Services.GetRequiredService<AccountService>();
+        Answer("api/accounts", Identity);
+        Answer("api/owner-candidates", Candidates);
+        Fail("api/owner-candidates", HttpStatusCode.InternalServerError);
+
+        var cut = Render<Shared.StartingAccounts>();
+        cut.WaitForElement("[data-abom-candidates-unread]");
+
+        Recover("api/owner-candidates");
+        await cut.InvokeAsync(() => accounts.Adopt(new AccountIdentity { Authenticated = true, Login = "ada" }));
+        cut.WaitForAssertion(() => Assert.Contains("docs", cut.Markup));
+
+        Fail("api/owner-candidates", HttpStatusCode.InternalServerError);
+        await cut.InvokeAsync(() => accounts.Adopt(new AccountIdentity { Authenticated = true, Login = "grace" }));
+        cut.WaitForAssertion(() => Assert.Equal(3, Sent.Count(r => r.Url.EndsWith("api/owner-candidates", StringComparison.Ordinal))));
+        Assert.Contains("docs", cut.Markup);
+        Assert.Empty(cut.FindAll("[data-abom-candidates-unread]"));
+    }
 
     private void Serve(string scope)
     {

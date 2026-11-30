@@ -52,6 +52,36 @@ public sealed class SharedReadTests : AbomTestContext
         Assert.Equal("signed", (await declaration.ReadAsync())?.State);
     }
 
+    // A read that finishes after a newer answer, adopted from a control or read later, is not kept over
+    // it: a declaration reverted that way would be what the next save writes.
+    [Fact]
+    public async Task AnOlderReadNeverReplacesANewerAnswer()
+    {
+        var pending = new Queue<TaskCompletionSource<Named?>>();
+        var shared = new SharedRead<Named>(() =>
+        {
+            var read = new TaskCompletionSource<Named?>();
+            pending.Enqueue(read);
+            return read.Task;
+        });
+
+        var older = shared.ReadAsync();
+        shared.Adopt(new Named("adopted"));
+        pending.Dequeue().SetResult(new Named("older"));
+        await older;
+        Assert.Equal("adopted", shared.Value?.Name);
+
+        var first = shared.RefreshAsync();
+        var second = shared.RefreshAsync();
+        var (firstRead, secondRead) = (pending.Dequeue(), pending.Dequeue());
+        secondRead.SetResult(new Named("newer"));
+        firstRead.SetResult(new Named("stale"));
+        await Task.WhenAll(first, second);
+        Assert.Equal("newer", shared.Value?.Name);
+    }
+
+    private sealed record Named(string Name);
+
     // Shown as "nothing declared, so discovery will not start", a failed read would tell you to declare what you already have.
     [Fact]
     public void AccountsDoesNotSayNothingIsDeclaredWhenTheDeclarationCouldNotBeRead()

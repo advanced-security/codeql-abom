@@ -132,15 +132,23 @@ public class SignInTests : AbomTestContext
         cut.WaitForElement("[data-the-page]");
     }
 
-    // Who is asking could not be read: the page is drawn, and says for itself what it could not read.
+    // Who is asking could not be read: no page is drawn, since one drawn without knowing your role
+    // can show what it is refused as nothing, and you can ask again.
     [Fact]
-    public void APageIsDrawnWhenWhoIsAskingCannotBeRead()
+    public void NoPageIsDrawnWhenWhoIsAskingCannotBeReadAndYouCanAskAgain()
     {
-        Refuse("api/me", HttpStatusCode.InternalServerError, "the store is unavailable");
+        Answer("api/me", """{"mode":"local","user":null,"may":[]}""");
+        Fail("api/me", HttpStatusCode.ServiceUnavailable);
 
         var cut = Render<Shared.AccessState>(p => p.AddChildContent("<p data-the-page>page</p>"));
 
+        cut.WaitForElement("[data-abom-access-unread]");
+        Assert.Empty(cut.FindAll("[data-the-page]"));
+
+        Recover("api/me");
+        cut.Find("[data-abom-access-retry]").Click();
         cut.WaitForElement("[data-the-page]");
+        Assert.Empty(cut.FindAll("[data-abom-access-unread]"));
     }
 
     private static string GitHubAdmin => """

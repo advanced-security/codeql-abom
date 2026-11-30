@@ -328,8 +328,9 @@ func (s *Server) signedIn(w http.ResponseWriter, r *http.Request, pattern string
 		writeProblem(w, problemSignInRequired, "sign in to use ABOM", withLogin("/auth/login"))
 		return r, false
 	}
-	// Who you are is answered without a role, so the interface can say why nothing else is.
-	if u.Role == "" && pattern != "GET /api/me" {
+	// Who you are, and the interface, which holds no data, are answered without a role, so the
+	// interface can say why nothing else is and offer to sign out.
+	if u.Role == "" && pattern != "GET /api/me" && (pattern != "/" || !safe(r.Method)) {
 		writeProblem(w, problemNoRole, u.Called()+" holds no ABOM app role; ask an administrator to assign one")
 		return r, false
 	}

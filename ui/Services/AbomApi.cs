@@ -38,9 +38,9 @@ public sealed class AbomApi(HttpClient http, TutorialService? tutorial = null)
         string owner, IReadOnlyList<IReadOnlyList<PropertyTerm>> clauses, CancellationToken ct = default) =>
         SendAsync<AccountProperties>(HttpMethod.Post, $"api/accounts/{Uri.EscapeDataString(owner)}/properties", new { clauses }, ct);
 
-    public async Task<IReadOnlyList<OwnerCandidate>> GetOwnerCandidatesAsync(
-        CancellationToken ct = default) =>
-        await GetListAsync<OwnerCandidate>("api/owner-candidates", ct);
+    /// <summary>The accounts discovery could start from; null when they could not be read, which is not none.</summary>
+    public async Task<IReadOnlyList<OwnerCandidate>?> GetOwnerCandidatesAsync(CancellationToken ct = default) =>
+        await GetAsync<List<OwnerCandidate>>("api/owner-candidates", ct);
 
     /// <summary>What this server is: an ordinary instance, or a Demo over practice data.</summary>
     public async Task<InstanceInfo?> GetInstanceAsync(CancellationToken ct = default) =>

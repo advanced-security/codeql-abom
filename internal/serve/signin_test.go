@@ -80,6 +80,30 @@ func TestAPersonWithoutAnABOMRoleIsToldSo(t *testing.T) {
 	}
 }
 
+// The interface holds no data, so a person with no role still gets it: it is what tells them they
+// have no role, and where they sign out. Every API read and control but who they are stays refused.
+func TestAPersonWithoutAnABOMRoleGetsTheInterfaceAndNothingElse(t *testing.T) {
+	s, _, _ := controlServer(t, "")
+	s.Access = signedIn
+	s.UI = fstest.MapFS{"index.html": {Data: []byte("<html></html>")}, "_framework/blazor.js": {Data: []byte("//")}}
+	for path, want := range map[string]int{
+		"/":                     http.StatusOK,
+		"/settings":             http.StatusOK,
+		"/_framework/blazor.js": http.StatusOK,
+		"/api/me":               http.StatusOK,
+		"/api/summary":          http.StatusForbidden,
+		"/api/no-such-thing":    http.StatusForbidden,
+	} {
+		if w := serveAs(s, "nobody", localRequest(http.MethodGet, path, nil)); w.Code != want {
+			t.Errorf("GET %s with no role answered %d: %s; want %d", path, w.Code, w.Body.String(), want)
+		}
+	}
+	w := serveAs(s, "nobody", controlRequest("/"))
+	if w.Code != http.StatusForbidden {
+		t.Errorf("POST / with no role answered %d: %s", w.Code, w.Body.String())
+	}
+}
+
 // A role below what an operation needs is refused, and the refusal is a signed decision naming the
 // person: refused by a signed-in principal is part of the record, unlike a boundary refusal.
 func TestARoleBelowAnOperationsIsRefusedAndTheRefusalSigned(t *testing.T) {
