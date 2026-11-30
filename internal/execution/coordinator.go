@@ -49,10 +49,17 @@ type Runner struct {
 	// Costs keeps what each attempt cost; nil keeps nothing.
 	Costs *Costs
 
-	// handed are the packs already put where workers read them, by digest.
+	// handed are the packs already put where workers read them, by digest, and when each was put.
 	mu     sync.Mutex
-	handed map[string]bool
+	handed map[string]time.Time
+	// now is the clock what is handed over is dated by; nil is the wall clock.
+	now func() time.Time
 }
+
+// packRewrite is how long a pack handed over is named in grants before it is written again. Packs sit
+// under attempts/, which a store's lifecycle expires a day or more after an object was written, a day
+// being the least S3 allows; written again at half that, every pack a grant names has half a day left.
+const packRewrite = 12 * time.Hour
 
 var _ expand.RemoteRunner = (*Runner)(nil)
 
@@ -268,25 +275,29 @@ func (r *Runner) withPack(ctx context.Context, t expand.RemoteTask) (expand.Remo
 }
 
 // handOver puts the pack under root where this pool's workers read it, by its digest, answering the
-// digest the grant binds it by. A pack already handed over is not written again.
+// digest the grant binds it by. A pack handed over within packRewrite is not written again.
 func (r *Runner) handOver(ctx context.Context, root string) (string, error) {
 	body, err := packBundle(root)
 	if err != nil {
 		return "", fmt.Errorf("bundling the pack: %w", err)
 	}
 	sum := digest(body)
+	now := time.Now()
+	if r.now != nil {
+		now = r.now()
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.handed[sum] {
+	if put, ok := r.handed[sum]; ok && now.Sub(put) < packRewrite {
 		return sum, nil
 	}
 	if err := r.objects().Put(ctx, packKey(r.prefix(), sum), body); err != nil {
 		return "", fmt.Errorf("handing over the pack: %w", err)
 	}
 	if r.handed == nil {
-		r.handed = map[string]bool{}
+		r.handed = map[string]time.Time{}
 	}
-	r.handed[sum] = true
+	r.handed[sum] = now
 	return sum, nil
 }
 

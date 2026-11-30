@@ -1,6 +1,7 @@
 # Makes the bucket attempts are kept in, and a user for each worker pool, confined to its own attempts.
 # attempts/ expires as the EKS runbook's lifecycle rule has it: nothing reads an attempt's objects once it
-# is ingested. The users are made through RustFS's own admin API, signed with the root key.
+# is ingested, and the coordinator writes a pack that later attempts read again every twelve hours,
+# before the rule reaches it. The users are made through RustFS's own admin API, signed with the root key.
 apiVersion: batch/v1
 kind: Job
 metadata: {name: mkbucket, namespace: abom-deps}

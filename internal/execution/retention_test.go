@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/advanced-security/codeql-abom/internal/expand"
 	"github.com/advanced-security/codeql-abom/internal/store"
@@ -148,6 +149,28 @@ func TestALandedTestRunOrSessionLeavesOnlyItsPack(t *testing.T) {
 				t.Errorf("%s landed and took its pack with it", name)
 			}
 		})
+	}
+}
+
+// The pack stays for the attempts after, under attempts/ with them, where the store's lifecycle
+// expires what was written a day before. A coordinator runs for days, so a pack it handed over then is
+// written again rather than named in a grant after the lifecycle took it.
+func TestAPackTheLifecycleWouldHaveTakenIsHandedOverAgain(t *testing.T) {
+	f := testFixture(t, passing(new([]string)))
+	clock := time.Now()
+	f.runner.now = func() time.Time { return clock }
+	root := pack(t)
+	tests := []string{filepath.Join(root, "test", "A")}
+	if _, err := f.runner.RunTests(context.Background(), root, tests); err != nil {
+		t.Fatal(err)
+	}
+	// A day on, the lifecycle has taken everything under attempts/, the pack among it.
+	clock = clock.Add(24 * time.Hour)
+	if err := f.objects.Delete(context.Background(), objectsUnder(t, f.objects, attemptsPrefix)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.runner.RunTests(context.Background(), root, tests); err != nil {
+		t.Errorf("a day after the pack was handed over, a test run answered %v", err)
 	}
 }
 

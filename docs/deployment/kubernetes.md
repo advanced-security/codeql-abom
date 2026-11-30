@@ -79,7 +79,9 @@ placeholders are `<ACCOUNT_ID>`, `<REGION>`, `<CLUSTER>`, `<ECR_REPO>`, `<RDS_EN
    what confines a pool. Once an analysis's result has landed, the coordinator keeps its SARIF and
    the attestation that signed it under `<prefix>sarif/<pool>/`, which no lifecycle rule expires,
    records where each is beside the run, and deletes the attempt; what a refused or failed attempt
-   left stays for the rule to expire, for diagnosis.
+   left stays for the rule to expire, for diagnosis. The pack of your queries that a pool's Jobs
+   read is kept under its `attempts/<pool>/packs/` too, and the coordinator writes it again every
+   twelve hours, so a rule expiring after a day or more never takes one a grant still names.
 5. **Decision key.** An asymmetric KMS key of spec `ECC_NIST_P256` for `SIGN_VERIFY`, named in
    `decisions.kmsKey` as `<KMS_KEY_ARN>`; ABOM calls it in the region the ARN names. Naming a new
    key rotates, as `ABOM_AUTHZ_KMS_KEY` in [configuration](configuration.md#paths-and-startup)
