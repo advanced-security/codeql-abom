@@ -658,15 +658,6 @@ func (s *Store) ReobserveInside(window int, inside func(repository string) bool)
 		return out, err
 	}
 	defer tx.Rollback()
-	put, err := tx.Prepare(`
-		UPDATE abom_frontier
-		   SET status = 'pending', reason = ?, attempts = 0, next_attempt_at = NULL,
-		       claimed_at = NULL, completed_at = NULL, requeued_for = 'reobserve'
-		 WHERE node_key = ? AND ref = ? AND status = 'done'`)
-	if err != nil {
-		return out, err
-	}
-	defer put.Close()
 	for _, r := range rows {
 		commit := r.repository + "@" + r.commit
 		if out.Requeued == room {
@@ -675,8 +666,14 @@ func (s *Store) ReobserveInside(window int, inside func(repository string) bool)
 		if r.status != "done" || queued[commit] || !unobserved[commit] {
 			continue
 		}
-		if _, err := put.Exec("re-observing what "+r.commit+" declared", r.nodeKey, r.ref); err != nil {
+		n, err := putBack(tx, Cause{Via: ViaReobserve}, `, reason = ?, completed_at = NULL, requeued_for = 'reobserve'`,
+			`node_key = ? AND ref = ? AND status = 'done'`, "re-observing what "+r.commit+" declared", r.nodeKey, r.ref)
+		if err != nil {
 			return out, fmt.Errorf("putting back %s@%s: %w", r.nodeKey, r.ref, err)
+		}
+		// A row something else queued since it was chosen is no longer analyzed, and is not put back.
+		if n == 0 {
+			continue
 		}
 		queued[commit] = true
 		out.Requeued++

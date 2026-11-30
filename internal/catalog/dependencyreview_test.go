@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/advanced-security/codeql-abom/internal/ghapp"
 	"github.com/advanced-security/codeql-abom/internal/work"
 )
 
@@ -126,7 +127,7 @@ func TestARefusedComparisonIsNotAnEmptyOne(t *testing.T) {
 	})
 
 	_, err := c.CompareDependencies(context.Background(), "octo/private", reviewBase, reviewHead)
-	var status *StatusError
+	var status *ghapp.StatusError
 	if !errors.As(err, &status) || status.Code != http.StatusForbidden {
 		t.Errorf("err = %v, want GitHub's 403", err)
 	}

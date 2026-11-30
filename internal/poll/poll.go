@@ -2,14 +2,13 @@
 package poll
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"io"
-	"strings"
 	"time"
 
 	"github.com/advanced-security/codeql-abom/internal/catalog"
-	"github.com/advanced-security/codeql-abom/internal/frontier"
 	"github.com/advanced-security/codeql-abom/internal/store"
 	"github.com/advanced-security/codeql-abom/internal/work"
 )
@@ -29,7 +28,7 @@ type Resolver interface {
 // Poller asks about external references at its pool's pace, independent of the crawl's progress.
 type Poller struct {
 	Store   store.Backend
-	Queue   *frontier.Queue
+	Queue   store.Frontier
 	Resolve Resolver
 	// Pool is what polling spends, in GraphQL points. Nil spends without limit or record.
 	Pool  *work.TokenPool
@@ -68,26 +67,11 @@ func (p *Poller) now() time.Time {
 	return time.Now().UTC()
 }
 
-func (p *Poller) batch() int {
-	if p.Batch <= 0 {
-		return DefaultBatch
-	}
-	return p.Batch
-}
+func (p *Poller) batch() int { return cmp.Or(p.Batch, DefaultBatch) }
 
-func (p *Poller) floor() time.Duration {
-	if p.Floor <= 0 {
-		return DefaultFloor
-	}
-	return p.Floor
-}
+func (p *Poller) floor() time.Duration { return cmp.Or(p.Floor, DefaultFloor) }
 
-func (p *Poller) every() time.Duration {
-	if p.Every <= 0 {
-		return DefaultEvery
-	}
-	return p.Every
-}
+func (p *Poller) every() time.Duration { return cmp.Or(p.Every, DefaultEvery) }
 
 func (p *Poller) active() bool { return p.Active == nil || p.Active() }
 
@@ -197,16 +181,16 @@ func (p *Poller) settle(row store.PollCandidate, commit string, pass *Pass) erro
 	if err != nil {
 		return err
 	}
-	if !found || now.Status != frontier.StatusDone || now.ResolvedSHA != row.ResolvedSHA {
+	if !found || now.Status != store.StatusDone || now.ResolvedSHA != row.ResolvedSHA {
 		return nil
 	}
-	key := frontier.Key{NodeKey: row.NodeKey, Ref: row.Ref}
-	if strings.EqualFold(commit, row.ResolvedSHA) {
+	moved, err := p.Queue.Observed(store.Key{NodeKey: row.NodeKey, Ref: row.Ref}, commit, store.Cause{Via: store.ViaPoll})
+	if moved {
+		pass.Moved++
+	} else {
 		pass.Unchanged++
-		return p.Queue.Touch(key)
 	}
-	pass.Moved++
-	return p.Queue.MarkStale(key, commit)
+	return err
 }
 
 // Run polls until ctx ends: whatever is due, as fast as the pool allows, then every period.

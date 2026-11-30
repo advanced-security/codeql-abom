@@ -6,9 +6,6 @@ import (
 )
 
 func (s *Store) installChangeFeed() error {
-	if err := s.ensureReplicaIdentity(); err != nil {
-		return err
-	}
 	for _, statement := range []string{
 		`CREATE TABLE IF NOT EXISTS abom_commit_sequence (
 			singleton INTEGER PRIMARY KEY, value BIGINT NOT NULL, reset_at BIGINT NOT NULL DEFAULT 0)`,
@@ -21,47 +18,41 @@ func (s *Store) installChangeFeed() error {
 		`CREATE INDEX IF NOT EXISTS idx_graph_change_sequence
 			ON abom_graph_change(sequence, object_kind, object_id)`,
 	} {
-		if _, err := s.db.DB.Exec(statement); err != nil {
+		if _, err := s.db.raw.Exec(statement); err != nil {
 			return fmt.Errorf("creating the commit-ordered change feed: %w", err)
 		}
 	}
+	big, add := "INTEGER", " ADD COLUMN "
 	if s.db.postgres {
-		if _, err := s.db.DB.Exec(`ALTER TABLE abom_graph_change
-			ADD COLUMN IF NOT EXISTS created_sequence BIGINT NOT NULL DEFAULT 0`); err != nil {
-			return err
-		}
-		if _, err := s.db.DB.Exec(`ALTER TABLE abom_commit_sequence
-			ADD COLUMN IF NOT EXISTS reset_at BIGINT NOT NULL DEFAULT 0`); err != nil {
-			return err
-		}
-		if _, err := s.db.DB.Exec(`ALTER TABLE abom_graph_generation
-			ADD COLUMN IF NOT EXISTS commit_watermark BIGINT`); err != nil {
-			return err
-		}
-		if err := s.adoptCommitCursor(); err != nil {
-			return err
-		}
-		return s.postgresChangeTriggers()
+		big, add = "BIGINT", " ADD COLUMN IF NOT EXISTS "
 	}
 	for _, column := range []struct{ table, name, declaration string }{
-		{"abom_graph_generation", "commit_watermark", "INTEGER"},
-		{"abom_commit_sequence", "reset_at", "INTEGER NOT NULL DEFAULT 0"},
-		{"abom_graph_change", "created_sequence", "INTEGER NOT NULL DEFAULT 0"},
+		{"abom_graph_generation", "commit_watermark", big},
+		{"abom_commit_sequence", "reset_at", big + " NOT NULL DEFAULT 0"},
+		{"abom_graph_change", "created_sequence", big + " NOT NULL DEFAULT 0"},
 	} {
 		has, err := s.hasColumn(column.table, column.name)
 		if err != nil {
 			return err
 		}
-		if !has {
-			if _, err := s.db.Exec("ALTER TABLE " + column.table + " ADD COLUMN " + column.name + " " + column.declaration); err != nil {
-				return err
-			}
+		if has {
+			continue
+		}
+		if _, err := s.db.raw.Exec("ALTER TABLE " + column.table + add + column.name + " " + column.declaration); err != nil {
+			return err
 		}
 	}
 	if err := s.adoptCommitCursor(); err != nil {
 		return err
 	}
-	tx, err := s.db.DB.Begin()
+	if s.db.postgres {
+		return s.postgresChangeTriggers()
+	}
+	return s.sqliteChangeTriggers()
+}
+
+func (s *Store) sqliteChangeTriggers() error {
+	tx, err := s.db.raw.Begin()
 	if err != nil {
 		return err
 	}
@@ -162,15 +153,24 @@ func (s *Store) adoptCommitCursor() error {
 	return err
 }
 
+// changeSequence is the transaction's one sequence, taken at its first change: PostgreSQL keeps every
+// version of a row one transaction rewrites until it commits, so a counter rewritten once a row made
+// a transaction quadratic in the rows it wrote. nextCommitWatermark clears it, so what a transaction
+// changes after a watermark is after it.
+const changeSequence = "abom.change_sequence"
+
 func (s *Store) postgresChangeTriggers() error {
 	// The counter row stays locked until commit, so a later sequence cannot become visible first.
-	_, err := s.db.DB.Exec(`CREATE OR REPLACE FUNCTION abom_record_graph_change() RETURNS trigger
+	_, err := s.db.raw.Exec(`CREATE OR REPLACE FUNCTION abom_record_graph_change() RETURNS trigger
 		LANGUAGE plpgsql AS $$
-		DECLARE revision bigint; identity bigint;
+		DECLARE revision bigint := nullif(current_setting('` + changeSequence + `', true), '')::bigint; identity bigint;
 		BEGIN
-			UPDATE abom_commit_sequence SET value = value + 1 WHERE singleton = 1 RETURNING value INTO revision;
+			IF revision IS NULL THEN
+				UPDATE abom_commit_sequence SET value = value + 1 WHERE singleton = 1 RETURNING value INTO revision;
+				PERFORM set_config('` + changeSequence + `', revision::text, true);
+			END IF;
 			IF TG_OP = 'DELETE' AND TG_ARGV[0] = 'containment' THEN
-				UPDATE abom_commit_sequence SET reset_at = revision WHERE singleton = 1;
+				UPDATE abom_commit_sequence SET reset_at = revision WHERE singleton = 1 AND reset_at < revision;
 			END IF;
 			IF TG_OP = 'DELETE' THEN identity := (to_jsonb(OLD)->>TG_ARGV[1])::bigint;
 			ELSE identity := (to_jsonb(NEW)->>TG_ARGV[1])::bigint; END IF;
@@ -188,20 +188,21 @@ func (s *Store) postgresChangeTriggers() error {
 	for _, source := range graphChangeSources {
 		kind, table := source.kind, source.table
 		if source.key == "row_id" {
-			if _, err := s.db.DB.Exec("DROP TRIGGER IF EXISTS abom_change_" + kind + " ON " + table); err != nil {
+			if _, err := s.db.raw.Exec("DROP TRIGGER IF EXISTS abom_change_" + kind + " ON " + table); err != nil {
 				return err
 			}
 		}
 		statement := fmt.Sprintf(`CREATE OR REPLACE TRIGGER abom_change_%s
 			AFTER INSERT OR UPDATE OR DELETE ON %s
 			FOR EACH ROW EXECUTE FUNCTION abom_record_graph_change('%s', '%s')`, table, table, kind, source.key)
-		if _, err := s.db.DB.Exec(statement); err != nil {
+		if _, err := s.db.raw.Exec(statement); err != nil {
 			return fmt.Errorf("tracking committed %s changes: %w", kind, err)
 		}
 	}
-	if _, err := s.db.DB.Exec(`CREATE OR REPLACE FUNCTION abom_record_graph_scope() RETURNS trigger
+	if _, err := s.db.raw.Exec(`CREATE OR REPLACE FUNCTION abom_record_graph_scope() RETURNS trigger
 		LANGUAGE plpgsql AS $$
 		DECLARE reset_cursor boolean := true;
+			revision bigint := nullif(current_setting('` + changeSequence + `', true), '')::bigint;
 		BEGIN
 			IF TG_TABLE_NAME = 'abom_frontier' AND TG_OP = 'UPDATE' THEN
 				IF OLD.status IS NOT DISTINCT FROM NEW.status
@@ -217,8 +218,14 @@ func (s *Store) postgresChangeTriggers() error {
 				reset_cursor := OLD.repository_full_name IS DISTINCT FROM NEW.repository_full_name
 					OR OLD.origin IS DISTINCT FROM NEW.origin;
 			END IF;
-			UPDATE abom_commit_sequence SET value = value + 1,
-				reset_at = CASE WHEN reset_cursor THEN value + 1 ELSE reset_at END WHERE singleton = 1;
+			IF revision IS NULL THEN
+				UPDATE abom_commit_sequence SET value = value + 1,
+					reset_at = CASE WHEN reset_cursor THEN value + 1 ELSE reset_at END WHERE singleton = 1
+					RETURNING value INTO revision;
+				PERFORM set_config('` + changeSequence + `', revision::text, true);
+			ELSIF reset_cursor THEN
+				UPDATE abom_commit_sequence SET reset_at = revision WHERE singleton = 1 AND reset_at < revision;
+			END IF;
 			IF TG_OP = 'DELETE' THEN RETURN OLD; ELSE RETURN NEW; END IF;
 		END $$`); err != nil {
 		return err
@@ -226,7 +233,7 @@ func (s *Store) postgresChangeTriggers() error {
 	for _, table := range append(append([]string{}, graphScopeTables...), "abom_frontier") {
 		statement := fmt.Sprintf(`CREATE OR REPLACE TRIGGER abom_scope_%s
 			AFTER INSERT OR UPDATE OR DELETE ON %s FOR EACH ROW EXECUTE FUNCTION abom_record_graph_scope()`, table, table)
-		if _, err := s.db.DB.Exec(statement); err != nil {
+		if _, err := s.db.raw.Exec(statement); err != nil {
 			return fmt.Errorf("tracking PostgreSQL graph scope changes: %w", err)
 		}
 	}
@@ -238,11 +245,7 @@ func (s *Store) lockCommitWatermark(tx *transaction) (int64, error) {
 	if s.db.postgres {
 		query += " FOR UPDATE"
 	}
-	var sequence int64
-	if err := tx.QueryRow(query).Scan(&sequence); err != nil {
-		return 0, fmt.Errorf("reading committed graph changes: %w", err)
-	}
-	return sequence, nil
+	return scalarInt64(tx, "reading committed graph changes", query)
 }
 
 func (s *Store) nextCommitWatermark(tx *transaction, reset bool) (int64, error) {
@@ -255,6 +258,11 @@ func (s *Store) nextCommitWatermark(tx *transaction, reset bool) (int64, error) 
 	}
 	if reset {
 		if _, err := tx.Exec(`UPDATE abom_commit_sequence SET reset_at = value WHERE singleton = 1`); err != nil {
+			return 0, err
+		}
+	}
+	if s.db.postgres {
+		if _, err := tx.Exec(`SELECT set_config('` + changeSequence + `', '', true)`); err != nil {
 			return 0, err
 		}
 	}

@@ -1,12 +1,13 @@
 package advisory
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
-	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -15,10 +16,8 @@ import (
 	"github.com/advanced-security/codeql-abom/internal/work"
 )
 
-// DefaultBatchSize is how many packages one query names.
-//
-// The API accepts far more, but the whole batch travels in the query string, so batches are
-// kept small enough that a long list of owner/repo names cannot overrun a URL length limit.
+// DefaultBatchSize is how many packages one query names: the batch travels in the query string, so
+// it is kept small enough that a long list of owner/repo names cannot overrun a URL length limit.
 const DefaultBatchSize = 50
 
 // DefaultBaseURL is the public API.
@@ -28,23 +27,14 @@ const DefaultBaseURL = "https://api.github.com"
 type Client struct {
 	HTTP    *http.Client
 	BaseURL string
-	// Token authenticates requests. Without one the API allows 60 requests an hour, which is
-	// too few for an organization-sized package list.
-	Token string
-	// Tokens, when set, reads with the App's designated installation instead of Token.
+	// Tokens reads with the App's designated installation, or Static with your own token. Without one
+	// the API allows 60 requests an hour, too few for an organization-sized package list.
 	Tokens    ghapp.TokenSource
 	BatchSize int
 	// Pace is the pool advisory reads draw on. Nil asks without limit and records nothing.
 	Pace *work.TokenPool
 	// OnBatch reports progress; batches is the total, done the number completed.
 	OnBatch func(done, batches, advisories int)
-}
-
-func (c *Client) httpClient() *http.Client {
-	if c.HTTP != nil {
-		return c.HTTP
-	}
-	return http.DefaultClient
 }
 
 func (c *Client) baseURL() string {
@@ -61,12 +51,10 @@ func (c *Client) batchSize() int {
 	return c.BatchSize
 }
 
-// Fetch returns every advisory affecting the given packages.
-//
-// Packages must be repository-scoped names such as "actions/checkout"; the API does not know
-// about subpath actions.
+// Fetch returns every advisory affecting the given packages, which must be repository-scoped names
+// such as "actions/checkout"; the API does not know about subpath actions.
 func (c *Client) Fetch(ctx context.Context, packages []string) ([]Advisory, error) {
-	batches := Batch(packages, c.batchSize())
+	batches := slices.Collect(slices.Chunk(packages, c.batchSize()))
 
 	seen := map[string]bool{}
 	var out []Advisory
@@ -103,97 +91,71 @@ func (c *Client) Fetch(ctx context.Context, packages []string) ([]Advisory, erro
 	return out, nil
 }
 
+// get reads one page, once more with a new token where GitHub rejected the App's: one it revoked
+// early would otherwise fail every read until it expired.
 func (c *Client) get(ctx context.Context, endpoint string) ([]Advisory, string, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
-	if err != nil {
-		return nil, "", fmt.Errorf("building request: %w", err)
+	tokens := c.Tokens
+	if tokens == nil {
+		tokens = ghapp.Static("")
 	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
-	token := c.Token
-	if c.Tokens != nil {
+	for rejected := false; ; rejected = true {
 		// Advisories belong to no account, so the designated installation reads them.
-		if token, _, err = c.Tokens.Token(ctx, ""); err != nil {
+		token, _, err := tokens.Token(ctx, "")
+		if err != nil {
 			return nil, "", fmt.Errorf("choosing a credential for advisories: %w", err)
 		}
-	}
-	if token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
-	}
-
-	resp, err := c.httpClient().Do(req)
-	if err != nil {
-		return nil, "", fmt.Errorf("querying advisories: %w", err)
-	}
-	defer resp.Body.Close()
-	c.account(resp)
-
-	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		if remaining := resp.Header.Get("X-RateLimit-Remaining"); remaining == "0" {
-			return nil, "", fmt.Errorf(
-				"advisory rate limit exhausted (resets at %s); set GITHUB_TOKEN to raise it",
-				resp.Header.Get("X-RateLimit-Reset"))
+		req, err := ghapp.NewRequest(ctx, http.MethodGet, endpoint, token, nil)
+		if err != nil {
+			return nil, "", err
 		}
-		return nil, "", fmt.Errorf("advisories returned %s: %s",
-			resp.Status, strings.TrimSpace(string(body)))
+		body, header, err := ghapp.Do(c.HTTP, req)
+		var refused *ghapp.StatusError
+		if header != nil {
+			code := http.StatusOK
+			if errors.As(err, &refused) {
+				code = refused.Code
+			}
+			c.account(code, header)
+		}
+		switch {
+		case errors.As(err, &refused) && header.Get("X-RateLimit-Remaining") == "0":
+			return nil, "", fmt.Errorf("advisory rate limit exhausted (resets at %s); set GITHUB_TOKEN to raise it",
+				header.Get("X-RateLimit-Reset"))
+		case errors.As(err, &refused) && refused.Code == http.StatusUnauthorized && !rejected && tokens.Reject(token):
+			continue
+		case err != nil:
+			return nil, "", fmt.Errorf("querying advisories: %w", err)
+		}
+		page, err := Parse(bytes.NewReader(body))
+		if err != nil {
+			return nil, "", err
+		}
+		next, err := ghapp.Next(header, c.baseURL())
+		return page, next, err
 	}
-
-	page, err := Parse(resp.Body)
-	if err != nil {
-		return nil, "", err
-	}
-	return page, nextLink(resp.Header.Get("Link")), nil
 }
 
 // account records what GitHub charged the answer and what it reported left. A refusal for want of
 // budget charged nothing; nothing here reads conditionally, so every other answer cost one.
-func (c *Client) account(resp *http.Response) {
-	refused := resp.StatusCode == http.StatusTooManyRequests ||
-		(resp.StatusCode == http.StatusForbidden && resp.Header.Get("X-RateLimit-Remaining") == "0")
+func (c *Client) account(code int, header http.Header) {
+	refused := code == http.StatusTooManyRequests ||
+		(code == http.StatusForbidden && header.Get("X-RateLimit-Remaining") == "0")
 	charged := 1
 	if refused {
 		charged = 0
 	}
 	c.Pace.Spend(1, charged)
-	if resource := resp.Header.Get("X-RateLimit-Resource"); resource != "" && !strings.EqualFold(resource, work.ResourceCore) {
+	if resource := header.Get("X-RateLimit-Resource"); resource != "" && !strings.EqualFold(resource, work.ResourceCore) {
 		return
 	}
-	remaining, err := strconv.Atoi(resp.Header.Get("X-RateLimit-Remaining"))
+	remaining, err := strconv.Atoi(header.Get("X-RateLimit-Remaining"))
 	if err != nil {
 		return
 	}
 	seen := work.Reading{Known: true, Remaining: remaining}
-	seen.Limit, _ = strconv.Atoi(resp.Header.Get("X-RateLimit-Limit"))
-	if reset, err := strconv.ParseInt(resp.Header.Get("X-RateLimit-Reset"), 10, 64); err == nil {
+	seen.Limit, _ = strconv.Atoi(header.Get("X-RateLimit-Limit"))
+	if reset, err := strconv.ParseInt(header.Get("X-RateLimit-Reset"), 10, 64); err == nil {
 		seen.ResetAt = time.Unix(reset, 0)
 	}
 	c.Pace.Observe(seen)
-}
-
-// nextRel matches the cursor-paginated next link; the API paginates by cursor, so the URL
-// cannot be reconstructed from a page number.
-var nextRel = regexp.MustCompile(`<([^>]+)>\s*;\s*rel="next"`)
-
-func nextLink(header string) string {
-	if m := nextRel.FindStringSubmatch(header); m != nil {
-		return m[1]
-	}
-	return ""
-}
-
-// Batch splits packages into query-sized groups.
-func Batch(packages []string, size int) [][]string {
-	if size <= 0 {
-		size = DefaultBatchSize
-	}
-	var out [][]string
-	for start := 0; start < len(packages); start += size {
-		end := start + size
-		if end > len(packages) {
-			end = len(packages)
-		}
-		out = append(out, packages[start:end])
-	}
-	return out
 }

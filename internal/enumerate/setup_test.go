@@ -65,9 +65,7 @@ func TestAListingRecordsWhereEachRepositoryKeepsItsActionsCode(t *testing.T) {
 	listing := catalog.Listing{Route: catalog.RouteGraphQL, Full: true, Repositories: []catalog.Repository{
 		{FullName: "has-ghas/one", DefaultBranch: "main", Fork: &no, Visibility: "PRIVATE",
 			HasWorkflows: &yes, HasActionsDir: &no, HasRootAction: &yes}}}
-	if _, err := Run(context.Background(), Options{Store: s, Read: byAccount(map[string]catalog.Listing{"has-ghas": listing})}); err != nil {
-		t.Fatal(err)
-	}
+	mustRun(t, Options{Store: s, Read: byAccount(map[string]catalog.Listing{"has-ghas": listing})})
 	f, ok, err := s.ListedFactsOf("has-ghas/one")
 	if err != nil || !ok {
 		t.Fatalf("ListedFactsOf: %v %v", ok, err)
@@ -85,22 +83,20 @@ func TestAFullListingReadsSetupForEveryOwnedRepositoryAndConfigurationsOnce(t *t
 	listing := catalog.Listing{Route: catalog.RouteGraphQL, Full: true,
 		Repositories: onMain("has-ghas/one", "has-ghas/two")}
 	read := &setups{fail: map[string]error{"has-ghas/two": errors.New("502 Bad Gateway")}}
-	report, err := Run(context.Background(), Options{Store: s,
-		Read:  byAccount(map[string]catalog.Listing{"has-ghas": listing}),
-		Setup: read.read, Configurations: read.configurations})
-	if err != nil {
-		t.Fatal(err)
-	}
+	readings := &Readings{Store: s, Setup: read.read}
+	report := mustRun(t, Options{Store: s,
+		Read:     byAccount(map[string]catalog.Listing{"has-ghas": listing}),
+		Readings: readings, Configurations: read.configurations})
+	progress := handedOver(t, readings)
 	if !slices.Equal(read.sorted(), []string{"has-ghas/one", "has-ghas/two"}) {
 		t.Errorf("setup read for %v, want both owned repositories the listing named", read.repositories)
 	}
 	if !slices.Equal(read.accounts, []string{"has-ghas"}) {
 		t.Errorf("configurations read for %v, want has-ghas once", read.accounts)
 	}
-	one := report.Accounts[0]
-	if one.SetupRead != 1 || one.SetupUnread != 1 || one.SetupUnreadWhy == "" || !one.ConfigurationsRead {
-		t.Errorf("report: %d read, %d unread (%q), configurations %v",
-			one.SetupRead, one.SetupUnread, one.SetupUnreadWhy, one.ConfigurationsRead)
+	if progress.Read != 1 || progress.Unread != 1 || progress.Why == "" || !report.Accounts[0].ConfigurationsRead {
+		t.Errorf("%d read, %d unread (%q), configurations %v",
+			progress.Read, progress.Unread, progress.Why, report.Accounts[0].ConfigurationsRead)
 	}
 }
 
@@ -113,12 +109,11 @@ func TestASweepReadsSetupForWhatMovedAndLeavesConfigurationsAlone(t *testing.T) 
 		t.Fatal(err)
 	}
 	read := &setups{}
+	readings := &Readings{Store: s, Setup: read.read}
 	sweep := catalog.Listing{Route: catalog.RouteGraphQL, Repositories: onMain("has-ghas/moved")}
-	_, err := Run(context.Background(), Options{Store: s, Read: byAccount(map[string]catalog.Listing{"has-ghas": sweep}),
-		Setup: read.read, Configurations: read.configurations, now: func() time.Time { return now.Add(time.Hour) }})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustRun(t, Options{Store: s, Read: byAccount(map[string]catalog.Listing{"has-ghas": sweep}),
+		Readings: readings, Configurations: read.configurations, now: func() time.Time { return now.Add(time.Hour) }})
+	handedOver(t, readings)
 	if !slices.Equal(read.sorted(), []string{"has-ghas/moved"}) || len(read.accounts) != 0 {
 		t.Errorf("sweep read setup for %v and configurations for %v; want has-ghas/moved and none",
 			read.repositories, read.accounts)
@@ -130,14 +125,13 @@ func TestAConfigurationReadThatFailsIsReportedNotFatal(t *testing.T) {
 	s := newStore(t)
 	listing := catalog.Listing{Route: catalog.RouteGraphQL, Full: true, Repositories: onMain("has-ghas/one")}
 	read := &setups{fail: map[string]error{"has-ghas": errors.New("403 Forbidden")}}
-	report, err := Run(context.Background(), Options{Store: s,
-		Read:  byAccount(map[string]catalog.Listing{"has-ghas": listing}),
-		Setup: read.read, Configurations: read.configurations})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if one := report.Accounts[0]; one.ConfigurationsRead || one.ConfigurationsUnread != "403 Forbidden" || one.SetupRead != 1 {
-		t.Errorf("report after a refused configuration read: %+v", one)
+	readings := &Readings{Store: s, Setup: read.read}
+	report := mustRun(t, Options{Store: s,
+		Read:     byAccount(map[string]catalog.Listing{"has-ghas": listing}),
+		Readings: readings, Configurations: read.configurations})
+	progress := handedOver(t, readings)
+	if one := report.Accounts[0]; one.ConfigurationsRead || one.ConfigurationsUnread != "403 Forbidden" || progress.Read != 1 {
+		t.Errorf("after a refused configuration read the report says %+v and the readings %+v", one, progress)
 	}
 }
 
@@ -149,16 +143,14 @@ func TestSetupReadsOverlapAndEveryFailureIsCounted(t *testing.T) {
 		Repositories: onMain("has-ghas/a", "has-ghas/b", "has-ghas/c")}
 	read := &setups{hold: 3, all: make(chan struct{}), fail: map[string]error{
 		"has-ghas/b": errors.New("502 Bad Gateway"), "has-ghas/c": errors.New("503 Service Unavailable")}}
-	report, err := Run(context.Background(), Options{Store: s,
-		Read: byAccount(map[string]catalog.Listing{"has-ghas": listing}), Setup: read.read})
-	if err != nil {
-		t.Fatal(err)
-	}
+	readings := &Readings{Store: s, Setup: read.read}
+	mustRun(t, Options{Store: s,
+		Read: byAccount(map[string]catalog.Listing{"has-ghas": listing}), Readings: readings})
+	progress := handedOver(t, readings)
 	if read.most < 2 {
 		t.Errorf("at most %d reads were in flight at once, want them to overlap", read.most)
 	}
-	one := report.Accounts[0]
-	if one.SetupRead != 1 || one.SetupUnread != 2 || one.SetupUnreadWhy != "has-ghas/b: 502 Bad Gateway" {
-		t.Errorf("report: %d read, %d unread, first %q", one.SetupRead, one.SetupUnread, one.SetupUnreadWhy)
+	if progress.Read != 1 || progress.Unread != 2 || progress.Why != "has-ghas/b: 502 Bad Gateway" {
+		t.Errorf("readings: %d read, %d unread, first %q", progress.Read, progress.Unread, progress.Why)
 	}
 }

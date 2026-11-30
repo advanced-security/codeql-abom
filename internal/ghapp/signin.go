@@ -63,19 +63,7 @@ func (a *App) revoke(token string) {
 	req.SetBasicAuth(a.Credentials.ClientID, a.Credentials.ClientSecret)
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("X-GitHub-Api-Version", apiVersion)
-	client := a.HTTP
-	if client == nil {
-		client = defaultHTTP
-	}
-	if resp, err := client.Do(req); err == nil {
-		_ = resp.Body.Close()
-	}
-}
-
-// notFound reports whether GitHub answered that what was asked for does not exist.
-func notFound(err error) bool {
-	var refused *statusError
-	return errors.As(err, &refused) && refused.Status == http.StatusNotFound
+	_, _, _ = Do(a.HTTP, req)
 }
 
 // Role is the account's role in org, "admin" or "member", or in org's team when team is named,
@@ -91,7 +79,7 @@ func (a *App) Role(ctx context.Context, org, team string, account int64) (string
 	}
 	err = a.call(ctx, http.MethodGet, "/user/"+strconv.FormatInt(account, 10), token, &who)
 	switch {
-	case notFound(err):
+	case errors.Is(err, ErrNotFound):
 		return "", nil
 	case err != nil:
 		return "", fmt.Errorf("reading account %d: %w", account, err)
@@ -106,7 +94,7 @@ func (a *App) Role(ctx context.Context, org, team string, account int64) (string
 	}
 	err = a.call(ctx, http.MethodGet, path, token, &membership)
 	switch {
-	case notFound(err):
+	case errors.Is(err, ErrNotFound):
 		return "", nil
 	case err != nil:
 		return "", err

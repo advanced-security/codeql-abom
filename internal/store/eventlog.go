@@ -69,6 +69,10 @@ type EventLog struct {
 	Failures []EventDelivery `json:"failures"`
 }
 
+// lastDelivery is the newest delivery, read from the key: ORDER BY row_id DESC orders nulls as SQLite
+// does, which PostgreSQL's index on the key does not serve, and sorted every delivery for each read.
+const lastDelivery = `row_id = (SELECT MAX(row_id) FROM abom_event_delivery)`
+
 const deliveryColumns = `row_id, delivery_id, event, received_at, status, reason, detail, attempts,
 	COALESCE(processed_at, '')`
 
@@ -198,8 +202,7 @@ func (s *Store) EventLog(failures int) (EventLog, error) {
 		out.Received += o.Count
 	}
 
-	last, err := scanDelivery(s.db.QueryRow(`SELECT ` + deliveryColumns +
-		` FROM abom_event_delivery ORDER BY row_id DESC LIMIT 1`))
+	last, err := scanDelivery(s.db.QueryRow(`SELECT ` + deliveryColumns + ` FROM abom_event_delivery WHERE ` + lastDelivery))
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 	case err != nil:

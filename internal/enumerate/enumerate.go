@@ -14,32 +14,30 @@ import (
 // DefaultFullListingEvery is how often every page of an account is read.
 const DefaultFullListingEvery = 24 * time.Hour
 
-// Report is what declaring an account turned out to mean.
-//
-// Declaring names accounts; enumerating turns them into repositories. Until it runs, a declaration
-// changes what the corpus would accept and nothing about what it holds — which is how an operator
-// can declare every account they own and still be shown an empty report.
+// listingBatch is how many listed repositories one transaction records, which bounds how long the
+// writer is held from the analyses waiting to be recorded.
+const listingBatch = 500
+
+// Report is what declaring an account turned out to mean: declaring names accounts, and until
+// enumerating turns them into repositories the corpus holds nothing new.
 type Report struct {
-	// Added is repositories the corpus had never seen. Promoted is repositories it held only as
-	// somebody else's dependency and now holds as the operator's own. They are separate because
-	// a corpus that is entirely promotions has found nothing new, and one that is entirely
-	// additions was not crawling the operator's work at all.
+	// Added is repositories the corpus had never seen; Promoted ones it held only as somebody else's
+	// dependency. Kept apart because all promotions means nothing new was found.
 	Added    int `json:"added"`
 	Promoted int `json:"promoted"`
-	// Unchanged is repositories already recorded as the operator's, which is what a second run
-	// should be almost entirely made of.
+	// Unchanged is repositories already recorded as the operator's.
 	Unchanged int `json:"unchanged"`
 
 	Accounts []AccountEnumeration `json:"accounts"`
-	// Failed names the accounts that could not be reached, so that a short report is read as an
-	// incomplete answer rather than a small estate.
+	// Scope is whether the declaration listed was one a verified decision allowed; anything but
+	// signed lists nothing, and its reason is why.
+	Scope store.ScopeVerdict `json:"scope"`
+	// Failed names the accounts that could not be reached, so a short report reads as incomplete.
 	Failed []AccountFailure `json:"failed"`
 
-	// Queued is repositories put in the analysis queue. Recording a repository is not analyzing
-	// it, and a corpus full of rows nothing will ever read looks the same as an empty one.
+	// Queued is repositories put in the analysis queue; recording one is not analyzing it.
 	Queued int `json:"queued"`
-	// QueueError is set when the repositories were recorded and could not be queued. They are
-	// two facts and the declaration survives either way.
+	// QueueError is set when the repositories were recorded and could not be queued.
 	QueueError string `json:"queueError,omitempty"`
 }
 
@@ -51,51 +49,44 @@ type AccountEnumeration struct {
 	Added    int `json:"added"`
 	Promoted int `json:"promoted"`
 
-	// Route names which API answered, and Fallback why the preferred one did not. Recorded
-	// rather than inferred, so a figure that differs between routes can be attributed.
+	// Route names which API answered, and Fallback why the preferred one did not, so a figure that
+	// differs between routes can be attributed.
 	Route    string `json:"route,omitempty"`
 	Fallback string `json:"fallback,omitempty"`
-	// Full says whether every page was read. A sweep reads a prefix of a sorted order, which is
-	// cheaper and cannot see a deletion.
+	// Full says whether every page was read; a sweep reads a prefix and cannot see a deletion.
 	Full bool `json:"full"`
-	// Missing counts repositories the corpus holds for this account that the read did not
-	// mention. MissingKnown is false after a sweep: a prefix can never establish absence, and
-	// reporting zero there would say nothing is gone when the truth is that nobody looked.
+	// Missing counts repositories the corpus holds for this account that the read did not mention.
+	// MissingKnown is false after a sweep, because a prefix can never establish absence.
 	Missing      int  `json:"missing"`
 	MissingKnown bool `json:"missingKnown"`
 
-	// PropertiesUnjudged counts repositories the read named whose values it did not carry whole,
-	// in an account a property scope decides. They are neither taken in nor let go: unknown is
-	// not a mismatch.
+	// PropertiesUnjudged counts repositories the read named whose values it did not carry whole, in an
+	// account a property scope decides: neither taken in nor let go, because unknown is not a mismatch.
 	PropertiesUnjudged int `json:"propertiesUnjudged"`
-	// Left counts owned repositories this read showed a property scope no longer covers. What came
-	// in is Added or Promoted; this is the other direction, which nothing else would report.
+	// Left counts owned repositories this read showed a property scope no longer covers.
 	Left int `json:"left"`
-	// PropertiesRead says the custom property values arrived with the listing. False leaves the
-	// grouping unknown rather than empty — a token that cannot read them is a permission problem,
-	// not an organization that divides its repositories into nothing.
+	// PropertiesRead says the property values arrived with the listing; false leaves the grouping
+	// unknown rather than empty.
 	PropertiesRead bool `json:"propertiesRead"`
 	// PropertiesUnread says why they did not, when they did not.
 	PropertiesUnread string `json:"propertiesUnread,omitempty"`
-	// PropertiesTruncated counts repositories whose values could not be carried whole. Their
-	// stored values are left as they were, because half a dividing line is a placement nobody
-	// chose.
+	// PropertiesTruncated counts repositories whose values could not be carried whole, so their
+	// stored values are left as they were.
 	PropertiesTruncated int `json:"propertiesTruncated"`
-	// SchemaRead says the organization's property definitions were read, which is what separates
-	// the bucket a repository lands in by choosing nothing from a unit somebody joined.
+	// SchemaRead says the organization's property definitions were read, which separates the bucket
+	// a repository lands in by choosing nothing from a unit somebody joined.
 	SchemaRead bool `json:"schemaRead"`
 	// SchemaUnread says why they were not.
 	SchemaUnread string `json:"schemaUnread,omitempty"`
 
 	// BranchesRead counts repositories whose protected branches were read and recorded, and
 	// ProtectedBranches the branches they named. BranchesUnread counts reads that failed, which left
-	// those repositories as they were: a read that failed is not a repository protecting nothing.
+	// those repositories as they were: a failed read is not a repository protecting nothing.
 	BranchesRead      int    `json:"branchesRead"`
 	ProtectedBranches int    `json:"protectedBranches"`
 	BranchesUnread    int    `json:"branchesUnread"`
 	BranchesUnreadWhy string `json:"branchesUnreadWhy,omitempty"`
-	// BranchesQueued and BranchesDequeued are what recording them did to the analysis queue: a
-	// protected branch is analyzed as its own row, and one that lost protection stops being.
+	// BranchesQueued and BranchesDequeued are what recording them did to the analysis queue.
 	BranchesQueued   int `json:"branchesQueued"`
 	BranchesDequeued int `json:"branchesDequeued"`
 
@@ -130,37 +121,56 @@ type ReadBranches func(ctx context.Context, repository string) ([]string, error)
 // ReadRepository reads one repository as a listing that names it alone.
 type ReadRepository func(ctx context.Context, fullName string) (catalog.Listing, error)
 
+// Ask names what one enumeration reads. The zero Ask lists every enabled declaration.
+type Ask struct {
+	// Owners are listed as their marks allow.
+	Owners []string
+	// Full are listed whole whatever their marks say: only that records what is gone, and a
+	// deletion, an archive or a rename is exactly that.
+	Full []string
+	// Repositories are read one at a time, because an event named them and a sweep would not. An
+	// ask naming only repositories lists no account.
+	Repositories []string
+}
+
+// Empty reports whether the ask names nothing, which lists every enabled declaration.
+func (a Ask) Empty() bool { return len(a.Owners)+len(a.Full)+len(a.Repositories) == 0 }
+
+func (a Ask) String() string {
+	var parts []string
+	if len(a.Owners) > 0 {
+		parts = append(parts, "listed "+strings.Join(a.Owners, ", "))
+	}
+	if len(a.Full) > 0 {
+		parts = append(parts, "listed "+strings.Join(a.Full, ", ")+" whole")
+	}
+	if len(a.Repositories) > 0 {
+		parts = append(parts, "read "+strings.Join(a.Repositories, ", "))
+	}
+	return strings.Join(parts, "; ")
+}
+
 // Options is one enumeration run.
 type Options struct {
+	Ask
 	Store store.Backend
 	Read  Read
-	// Schema is read once per account, not per repository. Without it the bucket a repository
-	// lands in by choosing nothing looks like a unit somebody joined.
+	// Schema is read once per account; without it the bucket a repository lands in by choosing
+	// nothing looks like a unit somebody joined.
 	Schema ReadSchema
-	// Branches is read per owned repository the listing named. Nil leaves what was recorded as it
-	// was, since a repository nobody asked is not one that protects nothing.
-	Branches ReadBranches
-	// QueueOwned may be nil, which records without analyzing.
-	QueueOwned func() (int, error)
-	// FullListingEvery overrides DefaultFullListingEvery. Sweeping forever is how a corpus keeps
-	// dead repositories while looking more current than one that reads everything.
+	// Queue queues the owned repositories of the accounts named, as each listing is recorded, so
+	// analysis starts while the rest are listed. Nil records without analyzing.
+	Queue func(owners ...string) (int, error)
+	// FullListingEvery overrides DefaultFullListingEvery.
 	FullListingEvery time.Duration
-	// Owners names the declared accounts to list as their marks allow. A run naming nothing lists
-	// every enabled declaration.
-	Owners []string
-	// Full names declared accounts to list whole whatever their marks say: only that records what
-	// is gone, and a deletion, an archive or a rename is exactly that.
-	Full []string
-	// Repositories names repositories to read one at a time, because an event named them and a
-	// sweep would not. A run naming only repositories lists no account.
-	Repositories []string
 	// ReadRepository reads one named repository. Nil leaves them to the next listing.
 	ReadRepository ReadRepository
-	// Setup reads each owned repository a listing named. Nil leaves what was recorded as it was.
-	Setup ReadSetup
+	// Readings reads what each owned repository a listing named protects and how code scanning is set
+	// up for it, beside the crawl; a named repository it reads at once. Nil reads neither.
+	Readings *Readings
 	// Configurations reads an account's code security configurations on a full listing.
 	Configurations ReadConfigurations
-	// now exists so a test can move the clock rather than wait for it.
+	// now lets a test move the clock rather than wait for it.
 	now func() time.Time
 }
 
@@ -178,14 +188,16 @@ func (o Options) period() time.Duration {
 	return o.FullListingEvery
 }
 
-// Run records every enabled declaration's repositories, then queues what is now owned.
+// Run records every enabled declaration's repositories, queueing each account as it is recorded, and
+// hands what each repository's own readings are to the reader.
 func Run(ctx context.Context, o Options) (Report, error) {
-	declared, err := o.Store.OwnedScope()
+	declared, verdict, err := o.Store.VerifiedScope()
 	if err != nil {
 		return Report{}, err
 	}
 
-	report := Report{Accounts: []AccountEnumeration{}, Failed: []AccountFailure{}}
+	report := Report{Accounts: []AccountEnumeration{}, Failed: []AccountFailure{}, Scope: verdict}
+	var later []string
 	for _, account := range declared {
 		// A declaration that is recorded but switched off is an intention, not an instruction.
 		if !account.Enabled || !o.lists(account.Owner) {
@@ -195,18 +207,18 @@ func Run(ctx context.Context, o Options) (Report, error) {
 		if err != nil {
 			return Report{}, err
 		}
-		listing, err := o.Read(ctx, account.Owner, since)
-		if err != nil {
-			// One unreachable account must not discard the ones that answered: enumeration is
-			// several independent calls and a partial answer is still worth keeping.
-			report.Failed = append(report.Failed, AccountFailure{
-				Owner: account.Owner, Error: err.Error()})
+		listing, readErr := o.Read(ctx, account.Owner, since)
+		// One unreachable account must not discard the ones that answered.
+		if err := o.settle(&report, account.Owner, readErr); err != nil {
+			return Report{}, err
+		}
+		if readErr != nil {
 			continue
 		}
 		// Before recording, because the schema decides which property scopes count: read after,
 		// a scope saved a moment ago would take nothing in until the next cycle.
-		var schema AccountEnumeration
-		if err := o.rememberSchema(ctx, account.Owner, &schema); err != nil {
+		schemaRead, schemaUnread, err := o.rememberSchema(ctx, account.Owner)
+		if err != nil {
 			return Report{}, err
 		}
 		if account.HasProperties() {
@@ -221,16 +233,12 @@ func Run(ctx context.Context, o Options) (Report, error) {
 		if err != nil {
 			return Report{}, err
 		}
-		if err := o.rememberBranches(ctx, listed, &one); err != nil {
-			return Report{}, err
-		}
-		if err := o.rememberSetup(ctx, listed, &one); err != nil {
-			return Report{}, err
-		}
+		o.queue(&report, account.Owner)
+		later = append(later, listed...)
 		if listing.Full {
 			o.rememberConfigurations(ctx, account.Owner, &one)
 		}
-		one.SchemaRead, one.SchemaUnread = schema.SchemaRead, schema.SchemaUnread
+		one.SchemaRead, one.SchemaUnread = schemaRead, schemaUnread
 		if err := o.remember(account.Owner, listing); err != nil {
 			return Report{}, err
 		}
@@ -239,23 +247,38 @@ func Run(ctx context.Context, o Options) (Report, error) {
 	if err := o.readRepositories(ctx, declared, &report); err != nil {
 		return Report{}, err
 	}
-
-	// After recording, not beside it: queueing first would enqueue the previous enumeration and
-	// miss everything this one found.
-	if o.QueueOwned != nil {
-		queued, err := o.QueueOwned()
-		if err != nil {
-			report.QueueError = err.Error()
-		} else {
-			report.Queued = queued
-		}
+	if o.Readings != nil && len(later) > 0 {
+		o.Readings.Add(later)
 	}
 	return report, nil
 }
 
+// settle keeps a failed read of subject on record beside it until a read answers, and says so in
+// the report, so a short report reads as an incomplete answer rather than a small estate.
+func (o Options) settle(report *Report, subject string, readErr error) error {
+	if readErr == nil {
+		return o.Store.ClearEnumerationFailure(subject)
+	}
+	report.Failed = append(report.Failed, AccountFailure{Owner: subject, Error: readErr.Error()})
+	return o.Store.RecordEnumerationFailure(subject, readErr.Error(), o.clock())
+}
+
+// queue queues the owned repositories of owners, counting them into report, which names a failure
+// rather than returning it: the repositories are recorded either way.
+func (o Options) queue(report *Report, owners ...string) {
+	if o.Queue == nil || len(owners) == 0 {
+		return
+	}
+	queued, err := o.Queue(owners...)
+	if err != nil {
+		report.QueueError = err.Error()
+	}
+	report.Queued += queued
+}
+
 // lists reports whether this run lists an account: one it names, or every one when it names nothing.
 func (o Options) lists(owner string) bool {
-	if len(o.Owners)+len(o.Full)+len(o.Repositories) == 0 {
+	if o.Empty() {
 		return true
 	}
 	return named(o.Owners, owner) || named(o.Full, owner)
@@ -265,12 +288,14 @@ func named(names []string, owner string) bool {
 	return slices.ContainsFunc(names, func(n string) bool { return strings.EqualFold(n, owner) })
 }
 
-// readRepositories reads each named repository a declaration covers. Not a full listing, so it
-// calls nothing missing, and no marks move: one repository says nothing about the rest.
+// readRepositories reads each named repository a declaration covers, and what it protects and how code
+// scanning is set up for it, before queueing them: somebody named it, and what they fixed is read
+// before it is claimed. Not a full listing, so it calls nothing missing, and no marks move.
 func (o Options) readRepositories(ctx context.Context, declared []store.DeclaredAccount, report *Report) error {
 	if o.ReadRepository == nil {
 		return nil
 	}
+	var owners []string
 	for _, fullName := range o.Repositories {
 		owner, repo, _ := strings.Cut(fullName, "/")
 		// A property scope can only be judged from the repository's values, so every repository
@@ -282,32 +307,35 @@ func (o Options) readRepositories(ctx context.Context, declared []store.Declared
 		if i < 0 {
 			continue
 		}
-		listing, err := o.ReadRepository(ctx, fullName)
-		if err != nil {
-			report.Failed = append(report.Failed, AccountFailure{Owner: fullName, Error: err.Error()})
+		listing, readErr := o.ReadRepository(ctx, fullName)
+		if err := o.settle(report, fullName, readErr); err != nil {
+			return err
+		}
+		if readErr != nil {
 			continue
 		}
 		one, listed, err := record(o.Store, declared[i], listing, report, o.clock())
 		if err != nil {
 			return err
 		}
-		if err := o.rememberBranches(ctx, listed, &one); err != nil {
-			return err
-		}
-		if err := o.rememberSetup(ctx, listed, &one); err != nil {
-			return err
+		if o.Readings != nil {
+			if _, _, err := o.Readings.readNow(ctx, listed, &one); err != nil {
+				return err
+			}
 		}
 		report.Accounts = append(report.Accounts, one)
+		if !named(owners, owner) {
+			owners = append(owners, owner)
+		}
 	}
+	o.queue(report, owners...)
 	return nil
 }
 
-// marksFor decides how much of an account this run reads.
-//
-// Zero marks mean a full listing, which is the answer in four cases: an account an event asked to
-// have listed whole, one nobody has read, one whose last full listing has aged out, and one small
-// enough that reading it whole is cheaper than sweeping it. Only a full listing can establish that a repository is gone, so a design that
-// sweeps forever keeps dead repositories and looks current doing it.
+// marksFor decides how much of an account this run reads. Zero marks mean a full listing, the only
+// read that can establish a repository is gone, so one is forced when an event asked for it, nobody
+// has read the account, the last one aged out, a declaration is newer than it, or the account is
+// small enough that reading it whole is cheaper than sweeping.
 func (o Options) marksFor(account store.DeclaredAccount) (catalog.Marks, error) {
 	owner := account.Owner
 	if named(o.Full, owner) {
@@ -320,29 +348,24 @@ func (o Options) marksFor(account store.DeclaredAccount) (catalog.Marks, error) 
 	if state.ListedAt.IsZero() || o.clock().Sub(state.ListedAt) >= o.period() {
 		return catalog.Marks{}, nil
 	}
-	// A sweep is two ordered walks, so an account whose whole listing fits in one page is cheaper
-	// read whole. That read also answers what is gone, which a sweep cannot.
+	// A sweep is two ordered walks, so an account that fits in a page is cheaper read whole.
 	if state.ListedPages <= sweepWorthIt {
 		return catalog.Marks{}, nil
 	}
-	// A property scope saved since the last full listing has never been judged over the whole
-	// account, and a sweep reads only what moved, which retagging does not.
-	if account.HasProperties() && scopeNewerThan(account, state.ListedAt) {
+	// A sweep reads only what moved: neither a repository a new declaration includes nor one
+	// retagged into a property scope need have.
+	if declaredSince(account, state.ListedAt) {
 		return catalog.Marks{}, nil
 	}
 	return catalog.Marks{HighCreated: state.HighCreated, HighPushed: state.HighPushed}, nil
 }
 
-// scopeNewerThan reports whether any property scope was declared after t. One whose time cannot be
-// read counts as newer, which costs a full listing rather than a scope nobody judged.
-func scopeNewerThan(account store.DeclaredAccount, t time.Time) bool {
-	for _, c := range account.Properties {
-		at, err := time.Parse(time.RFC3339Nano, c.DeclaredAt)
-		if err != nil || at.After(t) {
-			return true
-		}
-	}
-	return false
+// declaredSince reports whether the account was declared after t. Its property scopes are written
+// with it, so they are never newer. A time that cannot be read counts as newer, which costs a full
+// listing rather than a scope nobody applied.
+func declaredSince(account store.DeclaredAccount, t time.Time) bool {
+	at, err := time.Parse(time.RFC3339Nano, account.DeclaredAt)
+	return err != nil || at.After(t)
 }
 
 // sweepWorthIt is the page count at or below which a full listing is the cheaper read.
@@ -378,6 +401,7 @@ func record(
 	named := make([]string, 0, len(listing.Repositories))
 	var forget []string
 	facts := make([]store.ListedFacts, 0, len(listing.Repositories))
+	owned := make([]store.ListedRepository, 0, len(listing.Repositories))
 	for _, repository := range listing.Repositories {
 		fullName := repository.FullName
 		owner, repo, ok := strings.Cut(fullName, "/")
@@ -403,43 +427,24 @@ func record(
 		facts = append(facts, store.ListedFacts{Repository: fullName, Fork: repository.Fork,
 			Visibility: repository.Visibility, HasWorkflows: repository.HasWorkflows,
 			HasActionsDir: repository.HasActionsDir, HasRootAction: repository.HasRootAction})
-		before, err := s.RepositoryOrigin(fullName)
-		if err != nil {
-			return one, nil, err
+		// Values a read did not carry whole are left as recorded: an empty set would turn "nobody could
+		// ask" into "the organization puts this in no unit", and half a dividing line misplaces it.
+		if listing.PropertiesRead && repository.PropertiesTruncated {
+			one.PropertiesTruncated++
 		}
-		if _, err := s.InsertOwnedRepository(fullName); err != nil {
-			return one, nil, err
-		}
-		// Only when GitHub named one. An unstated default branch stays unstated rather than
-		// becoming a guess about which branch this repository builds from.
-		if repository.DefaultBranch != "" {
-			if err := s.SetDefaultBranch(fullName, repository.DefaultBranch); err != nil {
-				return one, nil, err
-			}
-		}
-		if err := recordProperties(s, repository, listing.PropertiesRead, &one); err != nil {
-			return one, nil, err
-		}
-		switch before {
-		case "":
-			one.Added++
-			report.Added++
-		case store.OriginUpstream:
-			one.Promoted++
-			report.Promoted++
-		default:
-			report.Unchanged++
-		}
+		owned = append(owned, store.ListedRepository{Repository: fullName, DefaultBranch: repository.DefaultBranch,
+			ReplaceProperties: known, Properties: values})
+	}
+	if err := recordOwned(s, owned, &one, report); err != nil {
+		return one, nil, err
 	}
 
 	// Counted before the values go, while the predicate can still say they were owned.
-	if len(forget) > 0 {
-		was, err := s.OwnedAmong(forget)
-		if err != nil {
-			return one, nil, err
-		}
-		one.Left = len(was)
+	was, err := s.OwnedAmong(forget)
+	if err != nil {
+		return one, nil, err
 	}
+	one.Left = len(was)
 	if err := s.ForgetPropertyValues(forget); err != nil {
 		return one, nil, err
 	}
@@ -447,8 +452,7 @@ func record(
 		return one, nil, err
 	}
 	// Named and never removed here: what a missing repository alone reached is what the prune in
-	// Settings offers, which says what it would take before anybody accepts it. A listing that
-	// under-reports without failing would otherwise take out real evidence on a timer.
+	// Settings offers, so a listing that under-reports without failing cannot take out real evidence.
 	missing, err := s.RecordRepositoryListing(account.Owner, named, listing.Full)
 	if err != nil {
 		return one, nil, err
@@ -461,6 +465,29 @@ func record(
 		}
 	}
 	return one, seen, nil
+}
+
+// recordOwned writes the repositories a declaration covers in batches, counting each as new, promoted or known.
+func recordOwned(s store.Backend, owned []store.ListedRepository, one *AccountEnumeration, report *Report) error {
+	for start := 0; start < len(owned); start += listingBatch {
+		before, err := s.RecordListedRepositories(owned[start:min(start+listingBatch, len(owned))])
+		if err != nil {
+			return err
+		}
+		for _, origin := range before {
+			switch origin {
+			case "":
+				one.Added++
+				report.Added++
+			case store.OriginUpstream:
+				one.Promoted++
+				report.Promoted++
+			default:
+				report.Unchanged++
+			}
+		}
+	}
+	return nil
 }
 
 // listedValues are a repository's values as this read carried them, or nil and false when it did
@@ -476,19 +503,16 @@ func listedValues(r catalog.Repository, read bool) ([]store.PropertyValue, bool)
 	return out, true
 }
 
-// rememberSchema records what the account declares its properties to be.
-//
-// A failure is reported and not fatal: an unread schema labels no bucket as the default and holds
-// the account's property scopes, and losing the whole enumeration over it would trade a large
-// fact for a small one.
-func (o Options) rememberSchema(ctx context.Context, owner string, one *AccountEnumeration) error {
+// rememberSchema records what the account declares its properties to be. A refused read is a reason
+// rather than an error: unread, no bucket is labeled the default and the account's property scopes
+// are held, which is a smaller loss than the listing it arrived with.
+func (o Options) rememberSchema(ctx context.Context, owner string) (read bool, unread string, err error) {
 	if o.Schema == nil {
-		return nil
+		return false, "", nil
 	}
-	defs, why := schemaOrReason(ctx, o.Schema, owner)
-	if why != "" {
-		one.SchemaUnread = why
-		return nil
+	defs, err := o.Schema(ctx, owner)
+	if err != nil {
+		return false, err.Error(), nil //nolint:nilerr // The refusal is reported as unread schema, not a failed listing.
 	}
 	stored := make([]store.PropertyDefinition, 0, len(defs))
 	for _, d := range defs {
@@ -496,41 +520,5 @@ func (o Options) rememberSchema(ctx context.Context, owner string, one *AccountE
 			Name: d.Name, HasDefault: d.HasDefault, DefaultValue: d.DefaultValue, DefaultValues: d.DefaultValues,
 			ValueType: d.ValueType, ValuesEditableBy: d.ValuesEditableBy})
 	}
-	one.SchemaRead = true
-	return o.Store.ReplacePropertySchema(owner, stored)
-}
-
-// schemaOrReason turns a refused schema read into a reason rather than an error, because not
-// knowing the organization's defaults is a smaller fact than the listing it arrived with.
-func schemaOrReason(
-	ctx context.Context, read ReadSchema, owner string,
-) ([]catalog.PropertyDefinition, string) {
-	defs, err := read(ctx, owner)
-	if err != nil {
-		return nil, err.Error()
-	}
-	return defs, ""
-}
-
-// recordProperties writes what the organization says a repository is.
-//
-// Nothing is written when the read did not carry the values: overwriting with an empty set would
-// turn "nobody could ask" into "the organization puts this in no unit", and the second is a claim.
-// A truncated answer is treated the same way, because half a dividing line places a repository
-// somewhere the organization did not.
-func recordProperties(
-	s store.Backend, repository catalog.Repository, read bool, one *AccountEnumeration,
-) error {
-	if !read {
-		return nil
-	}
-	if repository.PropertiesTruncated {
-		one.PropertiesTruncated++
-		return nil
-	}
-	values := make([]store.PropertyValue, 0, len(repository.Properties))
-	for _, p := range repository.Properties {
-		values = append(values, store.PropertyValue{Name: p.Name, Value: p.Value})
-	}
-	return s.ReplacePropertyValues(repository.FullName, values)
+	return true, "", o.Store.ReplacePropertySchema(owner, stored)
 }

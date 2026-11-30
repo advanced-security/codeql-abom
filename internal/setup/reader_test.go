@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/advanced-security/codeql-abom/internal/catalog"
+	"github.com/advanced-security/codeql-abom/internal/ghapp"
 	"github.com/advanced-security/codeql-abom/internal/store"
 )
 
@@ -131,10 +132,8 @@ func TestAReadingRecordsSetupDatabaseAndWhoRunsTheAnalyses(t *testing.T) {
 		},
 		databases: []catalog.Database{{Language: "python", CommitOID: "py"}, {Language: "actions", CommitOID: "act", Size: 9}},
 	}
-	r := Reader{Store: s, Catalog: f, Now: func() time.Time { return readAt }}
-	if err := r.Read(context.Background(), "octo/app"); err != nil {
-		t.Fatalf("Read: %v", err)
-	}
+	r := newReader(s, f)
+	read(t, r, "octo/app")
 	c := classOf(t, s, "octo/app")
 	if c.State != "not-configured" || !slices.Equal(c.Languages, []string{"actions", "python"}) {
 		t.Errorf("setup recorded as %s %v", c.State, c.Languages)
@@ -155,12 +154,10 @@ func TestAReadingRecordsSetupDatabaseAndWhoRunsTheAnalyses(t *testing.T) {
 // nothing else is asked: every other read would be refused for the same reason.
 func TestARefusedSetupIsRecordedInGitHubsWordsAndAsksNothingElse(t *testing.T) {
 	s := ownedStore(t, "octo/app")
-	f := &fakeCatalog{setupErr: &catalog.StatusError{Code: 403,
+	f := &fakeCatalog{setupErr: &ghapp.StatusError{Code: 403,
 		Message: "Advanced Security must be enabled for this repository to use code scanning."}}
-	r := Reader{Store: s, Catalog: f, Now: func() time.Time { return readAt }}
-	if err := r.Read(context.Background(), "octo/app"); err != nil {
-		t.Fatalf("a refusal is an answer, not a failure: %v", err)
-	}
+	r := newReader(s, f)
+	read(t, r, "octo/app")
 	c := classOf(t, s, "octo/app")
 	if c.Class != store.SetupUnreadable || c.Unreadable != "Advanced Security must be enabled for this repository to use code scanning." {
 		t.Errorf("recorded %s %q", c.Class, c.Unreadable)
@@ -173,11 +170,9 @@ func TestARefusedSetupIsRecordedInGitHubsWordsAndAsksNothingElse(t *testing.T) {
 func TestAReadThatFailsLeavesTheLastReadingStanding(t *testing.T) {
 	s := ownedStore(t, "octo/app")
 	f := &fakeCatalog{setup: catalog.DefaultSetup{State: "configured", Languages: []string{"actions"}}}
-	r := Reader{Store: s, Catalog: f, Now: func() time.Time { return readAt }}
-	if err := r.Read(context.Background(), "octo/app"); err != nil {
-		t.Fatal(err)
-	}
-	f.setupErr = &catalog.StatusError{Code: 502, Body: "Bad Gateway"}
+	r := newReader(s, f)
+	read(t, r, "octo/app")
+	f.setupErr = &ghapp.StatusError{Code: 502, Body: "Bad Gateway"}
 	r.Now = func() time.Time { return readAt.Add(time.Hour) }
 	if err := r.Read(context.Background(), "octo/app"); err == nil {
 		t.Fatal("a 502 is not an answer about the repository and must be reported")
@@ -192,10 +187,8 @@ func TestAReadThatFailsLeavesTheLastReadingStanding(t *testing.T) {
 func TestACoveredRepositoryIsNotAskedForItsAnalyses(t *testing.T) {
 	s := ownedStore(t, "octo/app")
 	f := &fakeCatalog{setup: catalog.DefaultSetup{State: "configured", Languages: []string{"actions"}}}
-	r := Reader{Store: s, Catalog: f, Now: func() time.Time { return readAt }}
-	if err := r.Read(context.Background(), "octo/app"); err != nil {
-		t.Fatal(err)
-	}
+	r := newReader(s, f)
+	read(t, r, "octo/app")
 	if slices.Contains(f.asked, "analyses") {
 		t.Errorf("asked %v, want no analyses read for a covered repository", f.asked)
 	}
@@ -205,11 +198,9 @@ func TestNoAnalysisAtAllIsAnAnswer(t *testing.T) {
 	s := ownedStore(t, "octo/app")
 	f := &fakeCatalog{setup: catalog.DefaultSetup{State: "not-configured", Languages: []string{"actions"}},
 		analysesErr:  &catalog.NoAnalysisError{Repository: "octo/app", Reason: "no analysis found"},
-		databasesErr: &catalog.StatusError{Code: 404}}
-	r := Reader{Store: s, Catalog: f, Now: func() time.Time { return readAt }}
-	if err := r.Read(context.Background(), "octo/app"); err != nil {
-		t.Fatal(err)
-	}
+		databasesErr: &ghapp.StatusError{Code: 404, Absent: catalog.ErrNoDatabase}}
+	r := newReader(s, f)
+	read(t, r, "octo/app")
 	c := classOf(t, s, "octo/app")
 	if c.AnalysesReadAt == "" || c.AnalysesUnreadable != "" || c.AdvancedKey != "" {
 		t.Errorf("no analysis recorded as read %q unreadable %q advanced %q", c.AnalysesReadAt, c.AnalysesUnreadable, c.AdvancedKey)
@@ -226,7 +217,7 @@ func TestConfigurationsAreRecordedAsTheAccountsWholeAnswer(t *testing.T) {
 		attached: map[int64][]catalog.ConfigurationRepository{
 			17: {{Repository: "octo/app", Status: "enforced"}, {Repository: "elsewhere/app", Status: "enforced"}}},
 	}
-	r := Reader{Store: s, Catalog: f, Now: func() time.Time { return readAt }}
+	r := newReader(s, f)
 	if err := r.ReadConfigurations(context.Background(), "octo"); err != nil {
 		t.Fatal(err)
 	}
@@ -235,7 +226,7 @@ func TestConfigurationsAreRecordedAsTheAccountsWholeAnswer(t *testing.T) {
 		t.Errorf("octo/app configuration %q status %q answered %q", c.ConfigurationName, c.AttachmentStatus, c.ConfigurationsAnswered)
 	}
 
-	f.configsErr = &catalog.StatusError{Code: 403, Message: "Resource not accessible by integration"}
+	f.configsErr = &ghapp.StatusError{Code: 403, Message: "Resource not accessible by integration"}
 	if err := r.ReadConfigurations(context.Background(), "octo"); err == nil {
 		t.Fatal("a refused configuration read must be reported")
 	}
@@ -247,8 +238,8 @@ func TestConfigurationsAreRecordedAsTheAccountsWholeAnswer(t *testing.T) {
 
 func TestAPersonalAccountHoldsNoConfigurations(t *testing.T) {
 	s := ownedStore(t, "octo/app")
-	f := &fakeCatalog{configsErr: &catalog.StatusError{Code: 404}}
-	r := Reader{Store: s, Catalog: f, Now: func() time.Time { return readAt }}
+	f := &fakeCatalog{configsErr: &ghapp.StatusError{Code: 404}}
+	r := newReader(s, f)
 	if err := r.ReadConfigurations(context.Background(), "octo"); err != nil {
 		t.Fatalf("a 404 is an account with no configurations to offer: %v", err)
 	}
@@ -261,23 +252,16 @@ func TestAPersonalAccountHoldsNoConfigurations(t *testing.T) {
 // repository's own answer settles it for one request, and only for a candidate.
 func TestACandidateWhoseAccountCannotBeReadAsksItsOwnConfiguration(t *testing.T) {
 	s := ownedStore(t, "octo/app", "octo/covered")
-	if _, err := s.DB().Exec(`INSERT INTO abom_frontier (node_key, ref, depth, status, enqueued_at)
-	                           VALUES ('octo/app', '', 0, 'done', '2026-10-05T00:00:00Z')`); err != nil {
-		t.Fatal(err)
-	}
+	crawled(t, s, "octo/app")
 	f := &fakeCatalog{setup: catalog.DefaultSetup{State: "not-configured", Languages: []string{"actions"}}}
-	r := Reader{Store: s, Catalog: f, Now: func() time.Time { return readAt }}
-	if err := r.Read(context.Background(), "octo/app"); err != nil {
-		t.Fatal(err)
-	}
+	r := newReader(s, f)
+	read(t, r, "octo/app")
 	if c := classOf(t, s, "octo/app"); c.Class != store.SetupEnable || !slices.Contains(f.asked, "repository configuration") {
 		t.Errorf("octo/app is %s after asking %v, want enable from its own answer", c.Class, f.asked)
 	}
 
 	f.asked, f.setup = nil, catalog.DefaultSetup{State: "configured", Languages: []string{"actions"}}
-	if err := r.Read(context.Background(), "octo/covered"); err != nil {
-		t.Fatal(err)
-	}
+	read(t, r, "octo/covered")
 	if slices.Contains(f.asked, "repository configuration") {
 		t.Errorf("asked %v for a covered repository, which no configuration can change", f.asked)
 	}

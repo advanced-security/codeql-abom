@@ -68,3 +68,19 @@ func TestRolesAreReadWithAMembersOnlyInstallationToken(t *testing.T) {
 		}
 	}
 }
+
+// An installation that has not approved everything the App asks for names what it lacks, so its
+// owners know what to approve before people can sign in.
+func TestAnInstallationNamesThePermissionsItHasNotApproved(t *testing.T) {
+	granted := map[string]string{}
+	for _, g := range Permissions {
+		granted[g.Permission] = g.Access
+	}
+	if got := Unapproved(granted); len(got) != 0 {
+		t.Errorf("an installation that approved everything lacks %v", got)
+	}
+	delete(granted, "members")
+	if got := Unapproved(granted); !slices.Equal(got, []string{"members: read"}) {
+		t.Errorf("Unapproved = %v; want members: read", got)
+	}
+}

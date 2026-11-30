@@ -19,6 +19,7 @@ import (
 	"github.com/advanced-security/codeql-abom/internal/ghapp"
 	"github.com/advanced-security/codeql-abom/internal/serve"
 	"github.com/advanced-security/codeql-abom/internal/store"
+	"github.com/advanced-security/codeql-abom/internal/waittest"
 )
 
 // syncBuffer is a log both the relay and the test touch.
@@ -71,17 +72,6 @@ func channel(t *testing.T, events ...string) *httptest.Server {
 	}))
 	t.Cleanup(srv.Close)
 	return srv
-}
-
-func eventually(t *testing.T, what string, ok func() bool) {
-	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for !ok() {
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for %s", what)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
 }
 
 // A body whose bytes any JSON re-encoding would change: escaped slash, escaped non-ASCII, spacing.
@@ -142,8 +132,10 @@ func TestATamperedRelayedBodyFailsTheReceiversSignatureCheck(t *testing.T) {
 	if err := s.Migrate(); err != nil {
 		t.Fatal(err)
 	}
-	receiver := httptest.NewServer((&serve.Server{Store: s,
-		Events: &serve.EventReceiver{Secret: []byte(webhookSecret)}}).Handler())
+	receiver := httptest.NewServer((&serve.Server{
+		Store:  s,
+		Config: serve.Config{Events: &serve.EventReceiver{Secret: []byte(webhookSecret)}},
+	}).Handler())
 	t.Cleanup(receiver.Close)
 
 	signature := sign(webhookSecret, awkwardBody)
@@ -159,7 +151,7 @@ func TestATamperedRelayedBodyFailsTheReceiversSignatureCheck(t *testing.T) {
 		_ = (&ghapp.Relay{Source: source.URL, Target: receiver.URL + "/api/events/github",
 			Log: log, Retry: time.Millisecond}).Run(ctx)
 	}()
-	eventually(t, "both deliveries to be relayed", func() bool {
+	waittest.Until(t, "both deliveries to be relayed", func() bool {
 		return strings.Contains(log.String(), "d-good") && strings.Contains(log.String(), "d-bad")
 	})
 

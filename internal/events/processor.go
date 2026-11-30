@@ -11,13 +11,20 @@ import (
 	"strings"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/promauto"
+
 	"github.com/advanced-security/codeql-abom/internal/catalog"
 	"github.com/advanced-security/codeql-abom/internal/enumerate"
 	"github.com/advanced-security/codeql-abom/internal/expand"
-	"github.com/advanced-security/codeql-abom/internal/frontier"
 	"github.com/advanced-security/codeql-abom/internal/store"
+	"github.com/advanced-security/codeql-abom/internal/supervisor"
+	"github.com/advanced-security/codeql-abom/internal/telemetry"
 	"github.com/advanced-security/codeql-abom/internal/work"
 )
+
+// revokesAccess are the installation actions after which there is nothing left to probe.
+var revokesAccess = []string{"deleted", "suspend", "removed"}
 
 // Reasons a delivery settles the way it does. Fixed phrases, so the status can count by them.
 const (
@@ -56,35 +63,32 @@ const (
 	ReasonProtectsNoBranch     = "protects no branch"
 )
 
-// databaseLanguage is the CodeQL language whose database code scanning may hold for ABOM.
-const databaseLanguage = "actions"
-
-// codeScanningRuns prefixes the workflow path of code scanning's default setup runs.
-const codeScanningRuns = "dynamic/github-code-scanning/"
+const (
+	databaseLanguage = "actions"
+	// codeScanningRuns prefixes the workflow path of code scanning's default setup runs.
+	codeScanningRuns = "dynamic/github-code-scanning/"
+	drainBatch       = 100
+)
 
 // Processor settles the log in order; every action re-reads its subject, so a repeat is harmless.
 type Processor struct {
 	Store store.Backend
-	Queue *frontier.Queue
+	Queue store.Frontier
 	// Probe is the recheck's remote probe. It, not the payload, says whether a branch moved.
 	Probe expand.RefProbe
 	// Pace is the event follow-up pool each probe draws on. Nil probes without limit or record.
 	Pace *work.TokenPool
 	// Branches is enumeration's protected-branch reader. Nil fails protection events.
 	Branches enumerate.ReadBranches
-	// List has a declared account listed on the next cycle. Nil leaves it to the period.
-	List func(owner string)
-	// ListFully has a declared account listed whole on the next cycle, which alone records what is
-	// gone. Nil leaves it to the full listing's period.
-	ListFully func(owner string)
-	// Read has one repository read on the next cycle. Nil leaves it to a listing that names it.
-	Read func(fullName string)
-	// Advisories has the advisory set refreshed once its floor allows. Nil leaves it to its ceiling.
-	Advisories func()
+	// Loop is the discovery loop a delivery asks to list, read, probe or refresh on its next cycle
+	// rather than when a period would. Nil asks nothing.
+	Loop Loop
 	// Databases asks code scanning for a repository's database. Nil leaves the catalog to discover.
 	Databases func(ctx context.Context, repository, language string) (catalog.Database, error)
 	// Setup re-reads one repository's code scanning setup. Nil leaves it to the next listing.
 	Setup func(ctx context.Context, repository string) error
+	// Forget has admission read a repository's eligibility again before its next analysis.
+	Forget func(repository string)
 	// Installations re-reads the App's installations. Nil leaves them to their period.
 	Installations func()
 	// Wake starts a discovery cycle once a delivery queued work. Nil leaves it to the next cycle.
@@ -99,6 +103,27 @@ type Processor struct {
 	CodeScanningWait time.Duration
 	// Log receives one line per settled delivery. Nil discards them.
 	Log io.Writer
+}
+
+// Loop is what a delivery asks of the discovery loop.
+type Loop interface {
+	// Answers reports whether the loop does what an ask of kind asks.
+	Answers(kind supervisor.Asking) bool
+	// Ask has the next cycle do what kind asks of each subject.
+	Ask(kind supervisor.Asking, subjects ...string)
+}
+
+func (p *Processor) answers(kind supervisor.Asking) bool {
+	return p.Loop != nil && p.Loop.Answers(kind)
+}
+
+// ask has the loop do kind for each subject on its next cycle, reporting whether it will.
+func (p *Processor) ask(kind supervisor.Asking, subjects ...string) bool {
+	if !p.answers(kind) {
+		return false
+	}
+	p.Loop.Ask(kind, subjects...)
+	return true
 }
 
 // Pass is what one pass over the log did.
@@ -116,8 +141,6 @@ type outcome struct {
 func settle(status, reason, format string, args ...any) outcome {
 	return outcome{status: status, reason: reason, detail: fmt.Sprintf(format, args...)}
 }
-
-const drainBatch = 100
 
 // Drain settles pending deliveries oldest first; one that must wait does not hold up the rest.
 func (p *Processor) Drain(ctx context.Context) (Pass, error) {
@@ -147,8 +170,12 @@ func (p *Processor) Drain(ctx context.Context) (Pass, error) {
 				}
 				continue
 			}
-			if _, err := p.Store.SettleDelivery(d.ID, o.status, o.reason, o.detail); err != nil {
+			settled, err := p.Store.SettleDelivery(d.ID, o.status, o.reason, o.detail)
+			if err != nil {
 				return pass, err
+			}
+			if received, err := time.Parse(time.RFC3339Nano, d.ReceivedAt); settled && err == nil {
+				deliveryLag.WithLabelValues(eventName(d.Event), o.status).Observe(time.Since(received).Seconds())
 			}
 			pass.Settled++
 			p.logf(d, o.status, o)
@@ -175,6 +202,53 @@ func (p *Processor) Run(ctx context.Context, wake <-chan struct{}, every time.Du
 
 func stamp() string { return time.Now().UTC().Format(time.RFC3339) }
 
+var deliveryLag = promauto.With(telemetry.Registry).NewHistogramVec(prometheus.HistogramOpts{
+	Name:    "abom_event_lag_seconds",
+	Help:    "Time from receiving a webhook delivery to settling it, by event and outcome.",
+	Buckets: telemetry.LagBuckets,
+}, []string{"event", "outcome"})
+
+type handler func(*Processor, context.Context, store.EventDelivery) (outcome, error)
+
+// handlers are the events this processor acts on or names a reason for ignoring; any other is timed
+// as other, so a sender cannot grow the series one event name at a time.
+var handlers = map[string]handler{
+	"push": (*Processor).push, "create": (*Processor).refChange, "delete": (*Processor).refChange,
+	"branch_protection_rule": (*Processor).protectionChange, "branch_protection_configuration": (*Processor).protectionChange,
+	"repository_ruleset": (*Processor).protectionChange, "repository": (*Processor).repositoryChange,
+	"installation": (*Processor).accountChange, "installation_repositories": (*Processor).accountChange,
+	"custom_property_values": (*Processor).propertyValues, "custom_property": (*Processor).propertyDefinition,
+	"installation_target": (*Processor).accountRenamed, "security_advisory": (*Processor).advisory,
+	"security_and_analysis": (*Processor).securityAndAnalysis, "workflow_run": (*Processor).workflowRun,
+	"meta": (*Processor).appDeleted,
+	"ping": func(*Processor, context.Context, store.EventDelivery) (outcome, error) {
+		return settle(store.EventIgnored, ReasonPing, "ping: the hook reaches this receiver"), nil
+	},
+}
+
+func eventName(event string) string {
+	if _, ok := handlers[event]; ok {
+		return event
+	}
+	return "other"
+}
+
+// causeKey carries the delivery being handled to the rows it puts back in the queue.
+type causeKey struct{}
+
+// deliveryCause dates the spell a delivery begins from its receipt, however long it then waited.
+func deliveryCause(d store.EventDelivery) store.Cause {
+	at, _ := time.Parse(time.RFC3339Nano, d.ReceivedAt)
+	return store.Cause{Via: store.ViaEvent, At: at}
+}
+
+func causeOf(ctx context.Context) store.Cause {
+	if cause, ok := ctx.Value(causeKey{}).(store.Cause); ok {
+		return cause
+	}
+	return store.Cause{Via: store.ViaEvent}
+}
+
 func (p *Processor) logf(d store.EventDelivery, status string, o outcome) {
 	if p.Log == nil {
 		return
@@ -184,36 +258,11 @@ func (p *Processor) logf(d store.EventDelivery, status string, o outcome) {
 }
 
 func (p *Processor) handle(ctx context.Context, d store.EventDelivery) (outcome, error) {
-	switch d.Event {
-	case "push":
-		return p.push(ctx, d)
-	case "create", "delete":
-		return p.refChange(ctx, d)
-	case "branch_protection_rule", "branch_protection_configuration", "repository_ruleset":
-		return p.protectionChange(ctx, d)
-	case "repository":
-		return p.repositoryChange(d)
-	case "installation", "installation_repositories":
-		return p.accountChange(d)
-	case "custom_property_values":
-		return p.propertyValues(d)
-	case "custom_property":
-		return p.propertyDefinition(d)
-	case "installation_target":
-		return p.accountRenamed(d)
-	case "security_advisory":
-		return p.advisory(d)
-	case "security_and_analysis":
-		return p.securityAndAnalysis(ctx, d)
-	case "workflow_run":
-		return p.workflowRun(ctx, d)
-	case "meta":
-		return p.appDeleted(d)
-	case "ping":
-		return settle(store.EventIgnored, ReasonPing, "ping: the hook reaches this receiver"), nil
-	default:
+	h, ok := handlers[d.Event]
+	if !ok {
 		return settle(store.EventIgnored, ReasonUnhandled, "%s events are not handled", d.Event), nil
 	}
+	return h(p, context.WithValue(ctx, causeKey{}, deliveryCause(d)), d)
 }
 
 type repositoryRef struct {
@@ -224,28 +273,24 @@ type account struct {
 	Login string `json:"login"`
 }
 
-type pushEvent struct {
+// refEvent is a push, which carries After and Deleted, or a create or delete, which carries RefType.
+type refEvent struct {
 	Ref        string        `json:"ref"`
+	RefType    string        `json:"ref_type"`
 	After      string        `json:"after"`
 	Deleted    bool          `json:"deleted"`
 	Repository repositoryRef `json:"repository"`
 }
 
-type refEvent struct {
-	Ref        string        `json:"ref"`
-	RefType    string        `json:"ref_type"`
-	Repository repositoryRef `json:"repository"`
-}
-
 type actionEvent struct {
-	Action       string         `json:"action"`
-	Repository   *repositoryRef `json:"repository"`
-	Organization *account       `json:"organization"`
-	Installation *struct {
+	Action       string        `json:"action"`
+	Repository   repositoryRef `json:"repository"`
+	Organization account       `json:"organization"`
+	Installation struct {
 		ID      int64   `json:"id"`
 		Account account `json:"account"`
 	} `json:"installation"`
-	Sender *account `json:"sender"`
+	Sender account `json:"sender"`
 }
 
 func decode(d store.EventDelivery, into any) (outcome, bool) {
@@ -274,7 +319,7 @@ func (p *Processor) ours(fullName string) (outcome, bool, error) {
 	}
 	if origin == "" {
 		why := fullName + " is declared and no listing has named it yet"
-		if p.Read == nil {
+		if !p.answers(supervisor.Read) {
 			return settle(store.EventIgnored, ReasonNotEnumerated, "%s", why), false, nil
 		}
 		return p.readNamed(fullName, why), false, nil
@@ -282,12 +327,10 @@ func (p *Processor) ours(fullName string) (outcome, bool, error) {
 	return outcome{}, true, nil
 }
 
-// readNamed has a repository an event named read on the next cycle; the read records and queues it.
 func (p *Processor) readNamed(repo, why string) outcome {
-	if p.Read == nil {
+	if !p.ask(supervisor.Read, repo) {
 		return settle(store.EventIgnored, ReasonNotActedOn, "%s", why)
 	}
-	p.Read(repo)
 	return settle(store.EventDone, ReasonReadRequested, "%s; %s is read on the next discovery cycle", why, repo)
 }
 
@@ -300,7 +343,7 @@ func (p *Processor) readOwned(repo, what string) (outcome, error) {
 	}
 	if !owned {
 		owner, _, _ := strings.Cut(repo, "/")
-		scoped, err := p.propertyScoped(owner)
+		scoped, err := p.declaration(owner, store.DeclaredAccount.HasProperties)
 		if err != nil || !scoped {
 			return settle(store.EventIgnored, ReasonNotOwned, "%s, which is outside the declared scope", what), err
 		}
@@ -308,32 +351,25 @@ func (p *Processor) readOwned(repo, what string) (outcome, error) {
 	return p.readNamed(repo, what), nil
 }
 
-// propertyScoped reports whether an account's declaration holds a property scope.
-func (p *Processor) propertyScoped(owner string) (bool, error) {
-	declared, err := p.Store.OwnedScope()
+// declaration reports whether the verified declaration of owner holds what is asked of it.
+func (p *Processor) declaration(owner string, holds func(store.DeclaredAccount) bool) (bool, error) {
+	declared, _, err := p.Store.VerifiedScope()
 	if err != nil {
 		return false, err
 	}
 	return slices.ContainsFunc(declared, func(a store.DeclaredAccount) bool {
-		return strings.EqualFold(a.Owner, owner) && a.HasProperties()
+		return strings.EqualFold(a.Owner, owner) && holds(a)
 	}), nil
 }
 
-// declaredAccount reports whether an account is declared and enabled.
 func (p *Processor) declaredAccount(owner string) (bool, error) {
-	declared, err := p.Store.OwnedScope()
-	if err != nil {
-		return false, err
-	}
-	return slices.ContainsFunc(declared, func(a store.DeclaredAccount) bool {
-		return a.Enabled && strings.EqualFold(a.Owner, owner)
-	}), nil
+	return p.declaration(owner, func(a store.DeclaredAccount) bool { return a.Enabled })
 }
 
 // listWhole has each declared account owning one of these repositories, under any name an event
 // gave it, listed whole on the next cycle; only a full listing records what is gone.
 func (p *Processor) listWhole(what string, repositories ...string) (outcome, error) {
-	if p.ListFully == nil {
+	if !p.answers(supervisor.ListWhole) {
 		return settle(store.EventIgnored, ReasonNotActedOn, "%s", what), nil
 	}
 	var owners []string
@@ -350,63 +386,55 @@ func (p *Processor) listWhole(what string, repositories ...string) (outcome, err
 	if len(owners) == 0 {
 		return settle(store.EventIgnored, ReasonNotOwned, "%s, which is outside the declared scope", what), nil
 	}
-	for _, owner := range owners {
-		p.ListFully(owner)
-	}
+	p.Loop.Ask(supervisor.ListWhole, owners...)
 	return settle(store.EventDone, ReasonFullListingRequested,
 		"%s; %s listed whole on the next discovery cycle", what, strings.Join(owners, ", ")), nil
 }
 
-// listAccountWhole lists a declared account whole for an event about the account, not a repository.
 func (p *Processor) listAccountWhole(what, owner string) (outcome, error) {
-	if p.ListFully == nil {
+	if !p.answers(supervisor.ListWhole) {
 		return settle(store.EventIgnored, ReasonNotActedOn, "%s", what), nil
 	}
 	declared, err := p.declaredAccount(owner)
 	if err != nil || !declared {
 		return settle(store.EventIgnored, ReasonNotOwned, "%s, which is not a declared account", what), err
 	}
-	p.ListFully(owner)
+	p.Loop.Ask(supervisor.ListWhole, owner)
 	return settle(store.EventDone, ReasonFullListingRequested,
 		"%s; %s listed whole on the next discovery cycle", what, owner), nil
 }
 
-// listing has a declared account listed on the next cycle; the listing queues what it names.
 func (p *Processor) listing(owner, why string) outcome {
-	p.List(owner)
+	p.Loop.Ask(supervisor.List, owner)
 	return settle(store.EventDone, ReasonListingRequested,
 		"%s; %s is listed on the next discovery cycle", why, owner)
 }
 
 // accountChange re-reads the App's installations, which are evidence for any account, and lists a
 // declared account whose repositories the App reaches changed.
-func (p *Processor) accountChange(d store.EventDelivery) (outcome, error) {
+func (p *Processor) accountChange(_ context.Context, d store.EventDelivery) (outcome, error) {
 	var e actionEvent
 	if o, ok := decode(d, &e); !ok {
 		return o, nil
 	}
+	owner := e.Installation.Account.Login
 	// GitHub required an owner of the account to create an installation asking for its permissions.
-	if d.Event == "installation" && e.Action == "created" && e.Installation != nil && e.Installation.ID != 0 {
-		login := ""
-		if e.Sender != nil {
-			login = e.Sender.Login
-		}
-		if err := p.Store.RecordInstaller(e.Installation.ID, e.Installation.Account.Login, login,
-			d.DeliveryID, time.Now()); err != nil {
+	if d.Event == "installation" && e.Action == "created" && e.Installation.ID != 0 {
+		if err := p.Store.RecordInstaller(e.Installation.ID, owner, e.Sender.Login, d.DeliveryID, time.Now()); err != nil {
 			return outcome{}, err
 		}
 	}
-	if p.Installations != nil {
-		p.Installations()
-	}
-	if p.List == nil {
-		return notActedOn(d), nil
+	p.rereadInstallations()
+	if owner != "" && !slices.Contains(revokesAccess, e.Action) {
+		p.ask(supervisor.Reprobe, owner)
 	}
 	what := d.Event + " " + e.Action
-	if e.Installation == nil || e.Installation.Account.Login == "" {
+	if !p.answers(supervisor.List) {
+		return settle(store.EventIgnored, ReasonNotActedOn, "%s %s", what, owner), nil
+	}
+	if owner == "" {
 		return settle(store.EventIgnored, ReasonNotOwned, "%s names no account", what), nil
 	}
-	owner := e.Installation.Account.Login
 	declared, err := p.declaredAccount(owner)
 	if err != nil || !declared {
 		return settle(store.EventIgnored, ReasonNotOwned,
@@ -435,37 +463,49 @@ type repositoryEvent struct {
 
 // repositoryChange lists each account a deletion, archive, rename or transfer touched whole, since
 // only a full listing records what is gone; anything else changed one repository, which is read.
-func (p *Processor) repositoryChange(d store.EventDelivery) (outcome, error) {
+func (p *Processor) repositoryChange(_ context.Context, d store.EventDelivery) (outcome, error) {
 	var e repositoryEvent
 	if o, ok := decode(d, &e); !ok {
 		return o, nil
 	}
 	repo := e.Repository.FullName
 	what := "repository " + e.Action + " " + repo
+	owner, name, _ := strings.Cut(repo, "/")
+	named := []string{repo}
+	if was := e.Changes.Repository.Name.From; was != "" {
+		named = append(named, owner+"/"+was)
+	}
+	from := e.Changes.Owner.From
+	if was := cmp.Or(from.Organization.Login, from.User.Login); was != "" {
+		named = append(named, was+"/"+name)
+	}
+	// Whoever declared it: an undeclared repository is admitted only while public.
+	p.forget(named...)
 	switch e.Action {
 	case "deleted", "archived", "renamed", "transferred":
-		owner, name, _ := strings.Cut(repo, "/")
-		named := []string{repo}
-		if was := e.Changes.Repository.Name.From; was != "" {
-			named = append(named, owner+"/"+was)
-		}
-		from := e.Changes.Owner.From
-		if was := cmp.Or(from.Organization.Login, from.User.Login); was != "" {
-			named = append(named, was+"/"+name)
-		}
 		return p.listWhole(what, named...)
 	}
 	return p.readOwned(repo, what)
 }
 
-// propertyValues reads a repository whose custom property values changed, which moves it between
-// the groups a property defines; no sweep of its account would name it.
-func (p *Processor) propertyValues(d store.EventDelivery) (outcome, error) {
+func (p *Processor) forget(repositories ...string) {
+	if p.Forget == nil {
+		return
+	}
+	for _, r := range repositories {
+		if r != "" {
+			p.Forget(r)
+		}
+	}
+}
+
+// propertyValues reads a repository whose custom property values changed; no sweep would name it.
+func (p *Processor) propertyValues(_ context.Context, d store.EventDelivery) (outcome, error) {
 	var e actionEvent
 	if o, ok := decode(d, &e); !ok {
 		return o, nil
 	}
-	if e.Repository == nil || e.Repository.FullName == "" {
+	if e.Repository.FullName == "" {
 		return settle(store.EventIgnored, ReasonNotOwned, "%s %s names no repository", d.Event, e.Action), nil
 	}
 	return p.readOwned(e.Repository.FullName, "custom property values "+e.Action+" on "+e.Repository.FullName)
@@ -473,7 +513,7 @@ func (p *Processor) propertyValues(d store.EventDelivery) (outcome, error) {
 
 // propertyDefinition lists the organization whole: a new default changes every repository that set
 // no value, and no event names those.
-func (p *Processor) propertyDefinition(d store.EventDelivery) (outcome, error) {
+func (p *Processor) propertyDefinition(_ context.Context, d store.EventDelivery) (outcome, error) {
 	var e struct {
 		Action       string  `json:"action"`
 		Organization account `json:"organization"`
@@ -490,7 +530,7 @@ func (p *Processor) propertyDefinition(d store.EventDelivery) (outcome, error) {
 
 // accountRenamed re-reads the installations and names the declaration still holding the old login.
 // A declaration is the operator's statement, so it is never moved to the new one.
-func (p *Processor) accountRenamed(d store.EventDelivery) (outcome, error) {
+func (p *Processor) accountRenamed(_ context.Context, d store.EventDelivery) (outcome, error) {
 	var e struct {
 		Account account `json:"account"`
 		Changes struct {
@@ -505,9 +545,7 @@ func (p *Processor) accountRenamed(d store.EventDelivery) (outcome, error) {
 	if o, ok := decode(d, &e); !ok {
 		return o, nil
 	}
-	if p.Installations != nil {
-		p.Installations()
-	}
+	p.rereadInstallations()
 	was, now := cmp.Or(e.Changes.Login.From, e.Changes.Slug.From), e.Account.Login
 	declared, err := p.declaredAccount(was)
 	if err != nil || !declared {
@@ -520,7 +558,7 @@ func (p *Processor) accountRenamed(d store.EventDelivery) (outcome, error) {
 
 // advisory asks for an advisory refresh when one concerns Actions; GitHub sends every ecosystem's,
 // and only an Actions advisory can match a node.
-func (p *Processor) advisory(d store.EventDelivery) (outcome, error) {
+func (p *Processor) advisory(_ context.Context, d store.EventDelivery) (outcome, error) {
 	var e struct {
 		Action   string `json:"action"`
 		Advisory struct {
@@ -545,10 +583,9 @@ func (p *Processor) advisory(d store.EventDelivery) (outcome, error) {
 	}) {
 		return settle(store.EventIgnored, ReasonNotActions, "%s concerns no Actions package", what), nil
 	}
-	if p.Advisories == nil {
+	if !p.ask(supervisor.RefreshAdvisories) {
 		return settle(store.EventIgnored, ReasonNotActedOn, "%s", what), nil
 	}
-	p.Advisories()
 	return settle(store.EventDone, ReasonAdvisoryRefresh,
 		"%s concerns Actions; advisories are refreshed once their floor allows", what), nil
 }
@@ -559,10 +596,9 @@ func (p *Processor) securityAndAnalysis(ctx context.Context, d store.EventDelive
 	if o, ok := decode(d, &e); !ok {
 		return o, nil
 	}
-	repo := ""
-	if e.Repository != nil {
-		repo = e.Repository.FullName
-	}
+	repo := e.Repository.FullName
+	// Whatever else is read: Code Security switched off ends the repository's admission.
+	p.forget(repo)
 	if o, ok, err := p.ours(repo); !ok || err != nil {
 		return o, err
 	}
@@ -586,9 +622,8 @@ func (p *Processor) securityAndAnalysis(ctx context.Context, d store.EventDelive
 	return o, nil
 }
 
-// rereadSetup reads a repository's default setup again after something that changes it, saying
-// in the outcome whether that worked, and reporting it: a failed read leaves the last reading, not
-// the event, wrong.
+// rereadSetup reads a repository's default setup again and says in the outcome whether that worked:
+// a failed read leaves the last reading wrong, not the event.
 func (p *Processor) rereadSetup(ctx context.Context, repo string, o outcome) (outcome, bool) {
 	if p.Setup == nil || o.status != store.EventDone {
 		return o, false
@@ -677,8 +712,7 @@ func (p *Processor) workflowRun(ctx context.Context, d store.EventDelivery) (out
 	if !strings.HasPrefix(run.Path, codeScanningRuns) {
 		return recorded, nil
 	}
-	// Released whatever its conclusion: a failed analysis is still the last that will arrive, and
-	// the claim builds where nothing matches.
+	// Released whatever its conclusion: a failed analysis is still the last that will arrive.
 	released := ""
 	if run.Path == store.DefaultSetupRun {
 		keys, err := p.Queue.CodeScanningAnalyzed(repo, run.HeadSHA)
@@ -695,7 +729,7 @@ func (p *Processor) workflowRun(ctx context.Context, d store.EventDelivery) (out
 
 // appDeleted records that the App is gone: its hook and installations went with it, so no event
 // follows this one and its tokens stop working.
-func (p *Processor) appDeleted(d store.EventDelivery) (outcome, error) {
+func (p *Processor) appDeleted(_ context.Context, d store.EventDelivery) (outcome, error) {
 	var e struct {
 		Action string `json:"action"`
 		HookID int64  `json:"hook_id"`
@@ -706,15 +740,13 @@ func (p *Processor) appDeleted(d store.EventDelivery) (outcome, error) {
 	if e.Action != "deleted" {
 		return settle(store.EventIgnored, ReasonUnhandled, "meta %s is not handled", e.Action), nil
 	}
-	if p.Installations != nil {
-		p.Installations()
-	}
+	p.rereadInstallations()
 	return settle(store.EventDone, ReasonAppDeleted,
 		"the App and its webhook %d were deleted; no event follows, and its tokens stop working", e.HookID), nil
 }
 
 func (p *Processor) push(ctx context.Context, d store.EventDelivery) (outcome, error) {
-	var e pushEvent
+	var e refEvent
 	if o, ok := decode(d, &e); !ok {
 		return o, nil
 	}
@@ -725,8 +757,6 @@ func (p *Processor) push(ctx context.Context, d store.EventDelivery) (outcome, e
 	branch, isBranch := strings.CutPrefix(e.Ref, "refs/heads/")
 	tag, isTag := strings.CutPrefix(e.Ref, "refs/tags/")
 	switch {
-	case branch == "" && tag == "":
-		return settle(store.EventIgnored, ReasonNotBranch, "push to %s of %s", e.Ref, repo), nil
 	case e.Deleted:
 		return settle(store.EventIgnored, ReasonRefDeleted,
 			"%s of %s was deleted; its delete event acts on it", e.Ref, repo), nil
@@ -854,7 +884,7 @@ func (p *Processor) probe(
 	if row.Ref == "" {
 		where = row.NodeKey + " (default branch)"
 	}
-	if row.Status == frontier.StatusRunning {
+	if row.Status == store.StatusRunning {
 		return outcome{reason: ReasonAnalysisRunning,
 			detail: where + " is being analyzed; probed once that settles"}, nil
 	}
@@ -865,19 +895,11 @@ func (p *Processor) probe(
 	if owner == "" || repo == "" {
 		owner, repo, _ = strings.Cut(row.NodeKey, "/")
 	}
-	asked := owner + "/" + repo + "@" + row.Ref
-	got, known := resolved[asked]
-	if !known {
-		if err := p.Pace.Take(ctx); err != nil {
-			return outcome{}, err
-		}
-		got.sha, got.err = p.Probe.Resolve(ctx, owner, repo, row.Ref)
-		if got.err == nil && got.sha == "" {
-			got.err = errors.New("the probe named no commit")
-		}
-		resolved[asked] = got
+	got, err := p.resolve(ctx, owner, repo, row.Ref, resolved)
+	if err != nil {
+		return outcome{}, err
 	}
-	key := frontier.Key{NodeKey: row.NodeKey, Ref: row.Ref}
+	key := store.Key{NodeKey: row.NodeKey, Ref: row.Ref}
 	// A failed probe settles the delivery; it is not a failure to process the log. Only a repository
 	// answering that it holds no such reference says the reference is gone.
 	if failed := got.err; failed != nil {
@@ -890,60 +912,95 @@ func (p *Processor) probe(
 		}
 		return settle(store.EventDone, ReasonReferenceGone, "%s: %v", where, failed), nil
 	}
-	sha := got.sha
-
 	analyzed := "never analyzed"
 	if row.ResolvedSHA != "" {
 		analyzed = "analyzed at " + row.ResolvedSHA
 	}
 	said := fmt.Sprintf("%s: probe found %s, %s, the payload named %s",
-		where, sha, analyzed, orNone(claimed))
-	// A reference marked gone that answers again is back, whatever commit it names.
-	if sha == row.ResolvedSHA && row.Status != frontier.StatusUnavailable {
-		if row.Status == frontier.StatusDone || row.Status == frontier.StatusNothing {
-			if err := p.Queue.Touch(key); err != nil {
-				return outcome{}, err
-			}
-		}
-		return settle(store.EventDone, ReasonUnchanged, "%s", said), nil
-	}
-	reason := ReasonExpedited
-	if row.Status != frontier.StatusPending {
-		if err := p.Queue.MarkStale(key, sha); err != nil {
-			return outcome{}, err
-		}
-		reason = ReasonRequeued
-	}
-	if row.Status == frontier.StatusUnavailable {
-		reason = ReasonBack
-	}
-	// Before the expedite and the wake, so a cycle the wake starts claims in the order it sets.
-	r, err := p.reviewDependencies(ctx, owner+"/"+repo, row.ResolvedSHA, sha, reviewed)
+		where, got.sha, analyzed, cmp.Or(claimed, "nothing"))
+	reason, err := p.requeue(ctx, row, key, got.sha)
 	if err != nil {
 		return outcome{}, err
 	}
-	if r.read {
-		if err := p.Queue.ReviewDependencies(key, r.moved); err != nil {
-			return outcome{}, err
-		}
+	if reason == "" {
+		return settle(store.EventDone, ReasonUnchanged, "%s", said), nil
 	}
-	if _, err := p.Queue.ExpediteRefs([]frontier.NodeRef{{NodeKey: row.NodeKey, Ref: row.Ref}}); err != nil {
+	detail, err := p.expedite(ctx, row, key, owner+"/"+repo, got.sha, pushed, reviewed)
+	if err != nil {
 		return outcome{}, err
 	}
-	held := ""
-	if pushed && row.Depth == 0 && row.Ref == "" {
-		if held, err = p.holdForCodeScanning(owner+"/"+repo, key, sha); err != nil {
-			return outcome{}, err
+	p.wake()
+	return settle(store.EventDone, reason, "%s%s", said, detail), nil
+}
+
+// expedite reviews what a moved reference changed and queues it ahead of the ranking, answering what
+// that adds to the delivery's detail. It runs before the wake so the next cycle claims in that order.
+func (p *Processor) expedite(
+	ctx context.Context, row store.QueueRow, key store.Key, repository, sha string, pushed bool,
+	reviewed map[string]review,
+) (string, error) {
+	r, err := p.reviewDependencies(ctx, repository, row.ResolvedSHA, sha, reviewed)
+	if err != nil {
+		return "", err
+	}
+	if r.read {
+		if err := p.Queue.ReviewDependencies(key, r.moved); err != nil {
+			return "", err
 		}
 	}
-	p.wake()
-	return settle(store.EventDone, reason, "%s%s%s", said, r.detail, held), nil
+	if _, err := p.Queue.ExpediteRefs([]store.NodeRef{{NodeKey: row.NodeKey, Ref: row.Ref}}); err != nil {
+		return "", err
+	}
+	if !pushed || row.Depth != 0 || row.Ref != "" {
+		return r.detail, nil
+	}
+	held, err := p.holdForCodeScanning(repository, key, sha)
+	return r.detail + held, err
+}
+
+// resolve asks once per reference where it points now.
+func (p *Processor) resolve(
+	ctx context.Context, owner, repo, ref string, resolved map[string]probed,
+) (probed, error) {
+	asked := owner + "/" + repo + "@" + ref
+	if got, known := resolved[asked]; known {
+		return got, nil
+	}
+	if err := p.Pace.Take(ctx); err != nil {
+		return probed{}, err
+	}
+	var got probed
+	got.sha, got.err = p.Probe.Resolve(ctx, owner, repo, ref)
+	if got.err == nil && got.sha == "" {
+		got.err = errors.New("the probe named no commit")
+	}
+	resolved[asked] = got
+	return got, nil
+}
+
+// requeue puts back what a probe found moved and names how, or answers nothing for a row already at sha.
+func (p *Processor) requeue(ctx context.Context, row store.QueueRow, key store.Key, sha string) (string, error) {
+	switch row.Status {
+	case store.StatusDone, store.StatusNothing:
+		moved, err := p.Queue.Observed(key, sha, causeOf(ctx))
+		if err != nil || !moved {
+			return "", err
+		}
+		return ReasonRequeued, nil
+	case store.StatusUnavailable:
+		// A reference marked gone that answers again is back, whatever commit it names.
+		return ReasonBack, p.Queue.MarkStale(key, sha, causeOf(ctx))
+	}
+	if sha == row.ResolvedSHA {
+		return "", nil
+	}
+	return ReasonExpedited, nil
 }
 
 // holdForCodeScanning has a pushed default branch wait for code scanning's own analysis of it,
 // where default setup reads Actions and has not analyzed the commit already, and says so. Code
 // scanning's database follows the default branch, so no other branch has anything to wait for.
-func (p *Processor) holdForCodeScanning(repository string, k frontier.Key, sha string) (string, error) {
+func (p *Processor) holdForCodeScanning(repository string, k store.Key, sha string) (string, error) {
 	if p.CodeScanningWait <= 0 {
 		return "", nil
 	}
@@ -964,9 +1021,8 @@ func (p *Processor) holdForCodeScanning(repository string, k frontier.Key, sha s
 		until.UTC().Format(time.RFC3339)), nil
 }
 
-// releaseCodeScanningHolds frees what waited on code scanning in a repository, waking the crawl
-// for it, and says how many it freed.
-func (p *Processor) releaseCodeScanningHolds(released []frontier.Key, why string) string {
+// releaseCodeScanningHolds frees what waited on code scanning, waking the crawl, and says how many.
+func (p *Processor) releaseCodeScanningHolds(released []store.Key, why string) string {
 	if len(released) == 0 {
 		return ""
 	}
@@ -981,11 +1037,10 @@ func (p *Processor) wake() {
 	}
 }
 
-func orNone(sha string) string {
-	if sha == "" {
-		return "nothing"
+func (p *Processor) rereadInstallations() {
+	if p.Installations != nil {
+		p.Installations()
 	}
-	return sha
 }
 
 func (p *Processor) refChange(ctx context.Context, d store.EventDelivery) (outcome, error) {
@@ -1026,11 +1081,8 @@ func (p *Processor) protectionChange(ctx context.Context, d store.EventDelivery)
 	if o, ok := decode(d, &e); !ok {
 		return o, nil
 	}
-	if e.Repository == nil || e.Repository.FullName == "" {
-		org := ""
-		if e.Organization != nil {
-			org = e.Organization.Login
-		}
+	if e.Repository.FullName == "" {
+		org := e.Organization.Login
 		var r rulesetEvent
 		if err := json.Unmarshal(d.Payload, &r); err != nil {
 			// A full listing re-reads what each of the organization's repositories protects.
@@ -1066,20 +1118,4 @@ func (p *Processor) refreshBranches(ctx context.Context, repo, what string) (out
 	return settle(store.EventDone, ReasonBranchesRefreshed,
 		"%s: %s protects %d branches [%s]; queued %d, removed %d",
 		what, repo, len(branches), strings.Join(branches, ", "), queue.Queued, queue.Removed), nil
-}
-
-// notActedOn names lifecycle and installation events; the listing and the sweep notice them, late.
-func notActedOn(d store.EventDelivery) outcome {
-	var e actionEvent
-	if o, ok := decode(d, &e); !ok {
-		return o
-	}
-	subject := ""
-	switch {
-	case e.Repository != nil:
-		subject = e.Repository.FullName
-	case e.Installation != nil:
-		subject = e.Installation.Account.Login
-	}
-	return settle(store.EventIgnored, ReasonNotActedOn, "%s %s %s", d.Event, e.Action, subject)
 }

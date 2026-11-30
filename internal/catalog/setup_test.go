@@ -8,6 +8,8 @@ import (
 	"reflect"
 	"slices"
 	"testing"
+
+	"github.com/advanced-security/codeql-abom/internal/ghapp"
 )
 
 func TestDefaultSetupIsReadExactlyAsGitHubSaidIt(t *testing.T) {
@@ -42,7 +44,7 @@ func TestARefusedDefaultSetupReadCarriesGitHubsReason(t *testing.T) {
 		fmt.Fprint(w, `{"message":"Advanced Security must be enabled for this repository to use code scanning."}`)
 	})
 	_, err := c.DefaultSetup(context.Background(), "octo-org/app")
-	var status *StatusError
+	var status *ghapp.StatusError
 	if !errors.As(err, &status) || status.Code != http.StatusForbidden ||
 		status.Message != "Advanced Security must be enabled for this repository to use code scanning." {
 		t.Fatalf("DefaultSetup error = %v, want a 403 carrying GitHub's message", err)

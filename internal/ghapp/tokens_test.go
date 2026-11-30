@@ -215,3 +215,35 @@ func TestRequestsGoToTheConfiguredAPINotOneReadFromTheFiles(t *testing.T) {
 		t.Fatalf("AccountToken: %v; requests followed the file's URL rather than the configured one", err)
 	}
 }
+
+// A token GitHub rejected is never handed out again, though it has most of its hour left: GitHub
+// revokes one early, and every read through it would then answer as if the App could read nothing.
+func TestATokenGitHubRejectedIsReplacedAndNoOtherIs(t *testing.T) {
+	key, _ := testKeys(t)
+	c := newClock()
+	gh := newFakeGitHub(t, key, c.Now,
+		fakeInstallation{ID: 11, Login: "has-ghas", Type: "Organization", Selection: "all"},
+		fakeInstallation{ID: 12, Login: "advanced-security", Type: "Organization", Selection: "all"})
+	app := gh.app(c.Now)
+	ctx := context.Background()
+	token := func(owner string) string {
+		t.Helper()
+		tok, _, err := app.Token(ctx, owner)
+		if err != nil {
+			t.Fatalf("Token(%s): %v", owner, err)
+		}
+		return tok
+	}
+	first, other := token("has-ghas"), token("advanced-security")
+	app.Reject(first)
+	if again := token("has-ghas"); again == first || gh.tokens[again] != 11 {
+		t.Errorf("after GitHub rejected %q it was handed out again as %q", first, again)
+	}
+	if token("advanced-security") != other {
+		t.Error("rejecting one installation's token replaced another's")
+	}
+	app.Reject("never-minted")
+	if mints := gh.count("POST /app/installations/12/access_tokens"); mints != 1 {
+		t.Errorf("installation 12 was minted %d times", mints)
+	}
+}

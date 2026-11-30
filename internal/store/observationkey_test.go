@@ -121,7 +121,7 @@ func TestSQLiteObservationReadsAreIndexedRatherThanScanned(t *testing.T) {
 		{"loading step conditions for the traversal", ConditionObservationsQuery,
 			[]any{SubjectNode, ObservationCondition}},
 	} {
-		plan := explainPlan(t, s, read.query, read.args...)
+		plan := sqlitePlan(t, s, read.query, read.args...)
 		for _, step := range plan {
 			if strings.Contains(step, "SCAN") && strings.Contains(step, "abom_observation") {
 				t.Errorf("%s scans the observation table:\n\t%s",
@@ -260,27 +260,4 @@ func observationRunAt(t *testing.T, s *Store, queryID, commit string) int64 {
 		t.Fatalf("RecordQueryRun: %v", err)
 	}
 	return id
-}
-
-func explainPlan(t *testing.T, s *Store, query string, args ...any) []string {
-	t.Helper()
-	rows, err := s.db.Query("EXPLAIN QUERY PLAN "+query, args...)
-	if err != nil {
-		t.Fatalf("explaining %q: %v", query, err)
-	}
-	defer rows.Close()
-
-	var plan []string
-	for rows.Next() {
-		var id, parent, notused int
-		var detail string
-		if err := rows.Scan(&id, &parent, &notused, &detail); err != nil {
-			t.Fatalf("scanning the query plan: %v", err)
-		}
-		plan = append(plan, detail)
-	}
-	if err := rows.Err(); err != nil {
-		t.Fatalf("reading the query plan: %v", err)
-	}
-	return plan
 }

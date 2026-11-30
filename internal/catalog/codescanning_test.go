@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/advanced-security/codeql-abom/internal/ghapp"
 )
 
 const alertsPageOne = `[
@@ -131,9 +133,9 @@ func TestAlertsGitHubRefusesToShowAreAnErrorNotAnEmptyList(t *testing.T) {
 	if errors.Is(err, ErrNoAnalysis) {
 		t.Errorf("a refusal read as no analysis: %v", err)
 	}
-	var status *StatusError
+	var status *ghapp.StatusError
 	if !errors.As(err, &status) || status.Code != http.StatusForbidden {
-		t.Fatalf("got %v, want a 403 StatusError", err)
+		t.Fatalf("got %v, want a 403 ghapp.StatusError", err)
 	}
 	if status.Message != "Advanced Security must be enabled for this repository to use code scanning." {
 		t.Errorf("message = %q, want GitHub's own", status.Message)
@@ -274,7 +276,7 @@ func TestAFailedAnalysisDownloadLeavesNoDocument(t *testing.T) {
 
 	dest := filepath.Join(t.TempDir(), "analysis.sarif")
 	err := c.DownloadAnalysis(context.Background(), "has-ghas/test-repo-3", 1, dest)
-	var status *StatusError
+	var status *ghapp.StatusError
 	if !errors.As(err, &status) || status.Code != http.StatusForbidden {
 		t.Fatalf("got %v, want the 403", err)
 	}

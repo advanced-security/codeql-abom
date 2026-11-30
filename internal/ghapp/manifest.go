@@ -3,6 +3,7 @@ package ghapp
 import (
 	"context"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"strings"
@@ -56,9 +57,8 @@ const (
 	docEvents      = "https://docs.github.com/en/webhooks/webhook-events-and-payloads"
 )
 
-// Permissions is everything the App requests: reads, and Copilot requests for authoring. Each call is
-// minted a token carrying only the subset it needs, so a crawl never holds Copilot. The App writes
-// nothing to a repository: a dependency snapshot and default setup are the repository's own to change.
+// Permissions is everything the App requests: reads, and Copilot requests for authoring, each call
+// minted only the subset it needs. It writes nothing to a repository.
 var Permissions = []Grant{
 	{Permission: "metadata", Access: "read",
 		Doc: docPermissions + `#repository-permissions-for-metadata (GitHub grants it to every App)`,
@@ -174,13 +174,22 @@ func NewManifest(name, homepage, webhookURL, redirectURL string) Manifest {
 		DefaultPermissions: map[string]string{},
 		DefaultEvents:      []string{},
 	}
-	for _, g := range Permissions {
-		m.DefaultPermissions[g.Permission] = g.Access
-	}
+	maps.Copy(m.DefaultPermissions, readerPermissions)
 	for _, s := range Events {
 		m.DefaultEvents = append(m.DefaultEvents, s.Event)
 	}
 	return m
+}
+
+// readerPermissions is everything the reader App requests, as a set.
+var readerPermissions = permissionSetOf(Permissions)
+
+func permissionSetOf(grants []Grant) PermissionSet {
+	out := PermissionSet{}
+	for _, g := range grants {
+		out[g.Permission] = g.Access
+	}
+	return out
 }
 
 // NewAppURL is the organization's new-App page, or the signed-in user's for a personal account.
