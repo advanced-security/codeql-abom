@@ -181,10 +181,12 @@ test.describe('the API answers what the interface asks of it', () => {
         await page.goto('/');
         await ready(page);
 
-        const text = (await page.locator('[data-abom-entry="repositories"]').innerText()).replace(/,/g, '');
-        // Whatever else the card says, it must not invent a repository count.
+        // Whatever else the card says, it must not invent a repository count. Read once the summary
+        // has arrived: until then the card names no figure, which is not the figure being wrong.
+        const card = page.locator('[data-abom-entry="repositories"]');
         if (summary.seedRepos > 0) {
-            expect(text, 'the card names the corpus figure the API reports').toContain(String(summary.seedRepos));
+            await expect.poll(async () => (await card.innerText()).replace(/,/g, ''),
+                { message: 'the card names the corpus figure the API reports' }).toContain(String(summary.seedRepos));
         }
     });
 });
