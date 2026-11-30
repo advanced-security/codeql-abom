@@ -25,14 +25,14 @@ type Classification interface {
 // A key the classification does not know is left alone. An absent measurement is not a
 // measurement of zero, and demoting an unmeasured row would assert something no query said.
 func (q *Queue) Reclassify(c Classification) (int, error) {
-	rows, err := q.Store.DB().Query(`SELECT node_key, supply_chain FROM abom_frontier`)
+	rows, err := q.Store.db.Query(`SELECT node_key, supply_chain FROM abom_frontier`)
 	if err != nil {
 		return 0, fmt.Errorf("reading the queue to reclassify it: %w", err)
 	}
 	defer rows.Close()
 
-	type change struct{ key, chain string }
-	var changes []change
+	changed := map[string][]string{}
+	n := 0
 	for rows.Next() {
 		var key, current string
 		if err := rows.Scan(&key, &current); err != nil {
@@ -47,35 +47,28 @@ func (q *Queue) Reclassify(c Classification) (int, error) {
 			want = SupplyChainRuntime
 		}
 		if want != current {
-			changes = append(changes, change{key, want})
+			changed[want] = append(changed[want], key)
+			n++
 		}
 	}
 	if err := rows.Err(); err != nil {
 		return 0, fmt.Errorf("reading the queue to reclassify it: %w", err)
 	}
-	if len(changes) == 0 {
+	if n == 0 {
 		return 0, nil
 	}
-
-	tx, err := q.Store.DB().Begin()
+	tx, err := q.Store.db.Begin()
 	if err != nil {
 		return 0, fmt.Errorf("beginning transaction: %w", err)
 	}
 	defer tx.Rollback()
-
-	update, err := tx.Prepare(`UPDATE abom_frontier SET supply_chain = ? WHERE node_key = ?`)
-	if err != nil {
-		return 0, fmt.Errorf("preparing reclassification: %w", err)
-	}
-	defer update.Close()
-
-	for _, ch := range changes {
-		if _, err := update.Exec(ch.chain, ch.key); err != nil {
-			return 0, fmt.Errorf("reclassifying %q: %w", ch.key, err)
+	for chain, keys := range changed {
+		if _, err := execIn(tx, `UPDATE abom_frontier SET supply_chain = ? WHERE node_key IN `, []any{chain}, keys); err != nil {
+			return 0, fmt.Errorf("reclassifying %d dependencies: %w", len(keys), err)
 		}
 	}
 	if err := tx.Commit(); err != nil {
 		return 0, err
 	}
-	return len(changes), nil
+	return n, nil
 }

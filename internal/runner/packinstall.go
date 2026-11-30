@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -21,15 +20,10 @@ const packLock = "codeql-pack.lock.yml"
 
 const actionsAll = "codeql/actions-all"
 
-// InstallPack installs the dependencies of the operator's pack and of its test pack, wherever
-// either has no lock, under the CodeQL lock.
-//
-// ABOM scaffolded the pack, so ABOM installs it: the CLI refuses to compile a query or a test in a
-// pack whose dependencies were never installed, even when every one of them is already downloaded,
-// and the way out was a command typed by hand in two directories. Only where no lock exists: a
-// lock is what makes the pack resolve the dependencies it was reviewed with, and replacing one is
-// `codeql pack upgrade`, which is the operator's to run — except a lock ABOM itself wrote under the
-// "*" its older scaffold declared, which nobody chose and alignActionsAll brings forward.
+// InstallPack installs the dependencies of the operator's pack and its test pack, wherever either
+// has no lock, under the CodeQL lock: the CLI refuses to compile in a pack whose dependencies were
+// never installed. An existing lock is the operator's (`codeql pack upgrade`), except one ABOM
+// wrote under the "*" its older scaffold declared, which alignActionsAll brings forward.
 func (r *Runner) InstallPack(ctx context.Context) error {
 	return r.installPack(ctx, true)
 }
@@ -66,7 +60,7 @@ func (r *Runner) installPack(ctx context.Context, lock bool) error {
 	for _, dir := range unlockedPacks(root) {
 		// The search path, because the test pack names the query pack, which is on no registry.
 		args := append([]string{"pack", "install", dir}, localPackArgs()...)
-		out, err := exec.CommandContext(ctx, r.codeql(), args...).CombinedOutput()
+		out, err := r.command(ctx, args...).CombinedOutput()
 		if err != nil {
 			return fmt.Errorf("codeql pack install %s: %w: %s", dir, err, strings.TrimSpace(string(out)))
 		}

@@ -60,7 +60,7 @@ func (s *Store) postgresSnapshot() (Backend, func() error, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	if _, err := admin.db.DB.Exec(`CREATE SCHEMA ` + pq.QuoteIdentifier(schema)); err != nil {
+	if _, err := admin.db.raw.Exec(`CREATE SCHEMA ` + pq.QuoteIdentifier(schema)); err != nil {
 		_ = admin.Close()
 		return nil, nil, fmt.Errorf("creating a PostgreSQL snapshot requires CREATE SCHEMA permission: %w", err)
 	}
@@ -72,7 +72,7 @@ func (s *Store) postgresSnapshot() (Backend, func() error, error) {
 			if snapshot != nil {
 				cleanupErr = snapshot.Close()
 			}
-			_, dropErr := admin.db.DB.Exec(`DROP SCHEMA ` + pq.QuoteIdentifier(schema) + ` CASCADE`)
+			_, dropErr := admin.db.raw.Exec(`DROP SCHEMA ` + pq.QuoteIdentifier(schema) + ` CASCADE`)
 			cleanupErr = errors.Join(cleanupErr, dropErr, admin.Close())
 		})
 		return cleanupErr
@@ -105,36 +105,62 @@ type snapshotConstraint struct {
 	deferrable, deferred bool
 }
 
+func (c snapshotConstraint) alter(db *sql.DB, mode string) error {
+	_, err := db.Exec(`ALTER TABLE ` + pq.QuoteIdentifier(c.table) +
+		` ALTER CONSTRAINT ` + pq.QuoteIdentifier(c.name) + ` ` + mode)
+	return err
+}
+
+// original is how the source declared the constraint, which the snapshot gets back after the copy.
+func (c snapshotConstraint) original() string {
+	switch {
+	case !c.deferrable:
+		return "NOT DEFERRABLE"
+	case c.deferred:
+		return "DEFERRABLE INITIALLY DEFERRED"
+	}
+	return "DEFERRABLE INITIALLY IMMEDIATE"
+}
+
 func (s *Store) copyPostgresSnapshot(snapshot *Store, target string) error {
-	// Deferral lets rows retain their original IDs even when foreign keys form cycles.
-	rows, err := snapshot.db.DB.Query(`SELECT r.relname, c.conname, c.condeferrable, c.condeferred
+	rows, err := snapshot.db.raw.Query(`SELECT r.relname, c.conname, c.condeferrable, c.condeferred
 		FROM pg_constraint c JOIN pg_class r ON r.oid = c.conrelid
 		JOIN pg_namespace n ON n.oid = r.relnamespace
 		WHERE c.contype = 'f' AND n.nspname = current_schema()`)
 	if err != nil {
 		return err
 	}
-	var constraints []snapshotConstraint
-	for rows.Next() {
-		var c snapshotConstraint
-		if err := rows.Scan(&c.table, &c.name, &c.deferrable, &c.deferred); err != nil {
-			_ = rows.Close()
-			return err
-		}
-		constraints = append(constraints, c)
-	}
-	if err := rows.Err(); err != nil {
-		_ = rows.Close()
+	constraints, err := collectRows(rows, func(r *sql.Rows) (c snapshotConstraint, err error) {
+		return c, r.Scan(&c.table, &c.name, &c.deferrable, &c.deferred)
+	})
+	if err != nil {
 		return err
 	}
-	_ = rows.Close()
+	// Deferral lets rows retain their original IDs even when foreign keys form cycles.
 	for _, c := range constraints {
-		if _, err := snapshot.db.DB.Exec(`ALTER TABLE ` + pq.QuoteIdentifier(c.table) +
-			` ALTER CONSTRAINT ` + pq.QuoteIdentifier(c.name) + ` DEFERRABLE INITIALLY DEFERRED`); err != nil {
+		if err := c.alter(snapshot.db.raw, "DEFERRABLE INITIALLY DEFERRED"); err != nil {
 			return err
 		}
 	}
-	tx, err := s.db.DB.BeginTx(context.Background(), &sql.TxOptions{Isolation: sql.LevelRepeatableRead})
+	if err := s.copyPostgresTables(target); err != nil {
+		return err
+	}
+	for _, c := range constraints {
+		if err := c.alter(snapshot.db.raw, c.original()); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// qualified names a table in a schema.
+func qualified(schema, table string) string {
+	return pq.QuoteIdentifier(schema) + "." + pq.QuoteIdentifier(table)
+}
+
+// copyPostgresTables copies every store table into the snapshot's schema as of one repeatable-read view.
+func (s *Store) copyPostgresTables(target string) error {
+	tx, err := s.db.raw.BeginTx(context.Background(), &sql.TxOptions{Isolation: sql.LevelRepeatableRead})
 	if err != nil {
 		return err
 	}
@@ -147,18 +173,16 @@ func (s *Store) copyPostgresSnapshot(snapshot *Store, target string) error {
 	if err != nil {
 		return err
 	}
-	var targets []string
-	for _, table := range tables {
-		targets = append(targets, pq.QuoteIdentifier(target)+"."+pq.QuoteIdentifier(table))
-	}
-	if len(targets) == 0 {
+	if len(tables) == 0 {
 		return fmt.Errorf("PostgreSQL source has no store tables to snapshot")
 	}
+	targets := make([]string, len(tables))
+	for i, table := range tables {
+		targets[i] = qualified(target, table)
+	}
 	// Copy the authoritative change log too; replaying triggers would invent new changes.
-	for _, table := range targets {
-		if _, err := tx.Exec(`ALTER TABLE ` + table + ` DISABLE TRIGGER USER`); err != nil {
-			return fmt.Errorf("suspending snapshot-local derived writes: %w", err)
-		}
+	if err := userTriggers(tx, targets, "DISABLE", "suspending snapshot-local derived writes"); err != nil {
+		return err
 	}
 	if _, err := tx.Exec(`TRUNCATE ` + strings.Join(targets, ", ")); err != nil {
 		return fmt.Errorf("preparing empty PostgreSQL snapshot tables: %w", err)
@@ -168,9 +192,8 @@ func (s *Store) copyPostgresSnapshot(snapshot *Store, target string) error {
 		if err != nil {
 			return err
 		}
-		from := pq.QuoteIdentifier(source) + "." + pq.QuoteIdentifier(table)
 		if _, err := tx.Exec(`INSERT INTO ` + targets[i] + ` (` + columns + `) OVERRIDING SYSTEM VALUE SELECT ` +
-			columns + ` FROM ` + from); err != nil {
+			columns + ` FROM ` + qualified(source, table)); err != nil {
 			return fmt.Errorf("copying PostgreSQL snapshot table %s: %w", table, err)
 		}
 		for _, column := range identity {
@@ -185,25 +208,19 @@ func (s *Store) copyPostgresSnapshot(snapshot *Store, target string) error {
 	if _, err := tx.Exec(`SET CONSTRAINTS ALL IMMEDIATE`); err != nil {
 		return fmt.Errorf("validating PostgreSQL snapshot references: %w", err)
 	}
-	for _, table := range targets {
-		if _, err := tx.Exec(`ALTER TABLE ` + table + ` ENABLE TRIGGER USER`); err != nil {
-			return fmt.Errorf("restoring snapshot-local derived writes: %w", err)
-		}
+	if err := userTriggers(tx, targets, "ENABLE", "restoring snapshot-local derived writes"); err != nil {
+		return err
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("committing PostgreSQL snapshot: %w", err)
 	}
-	for _, c := range constraints {
-		mode := "NOT DEFERRABLE"
-		if c.deferrable {
-			mode = "DEFERRABLE INITIALLY IMMEDIATE"
-			if c.deferred {
-				mode = "DEFERRABLE INITIALLY DEFERRED"
-			}
-		}
-		if _, err := snapshot.db.DB.Exec(`ALTER TABLE ` + pq.QuoteIdentifier(c.table) +
-			` ALTER CONSTRAINT ` + pq.QuoteIdentifier(c.name) + ` ` + mode); err != nil {
-			return err
+	return nil
+}
+
+func userTriggers(tx *sql.Tx, tables []string, action, what string) error {
+	for _, table := range tables {
+		if _, err := tx.Exec(`ALTER TABLE ` + table + ` ` + action + ` TRIGGER USER`); err != nil {
+			return fmt.Errorf("%s: %w", what, err)
 		}
 	}
 	return nil
@@ -216,16 +233,7 @@ func postgresSnapshotTables(tx *sql.Tx, schema string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	var tables []string
-	for rows.Next() {
-		var table string
-		if err := rows.Scan(&table); err != nil {
-			return nil, err
-		}
-		tables = append(tables, table)
-	}
-	return tables, rows.Err()
+	return collectRows(rows, func(r *sql.Rows) (table string, err error) { return table, r.Scan(&table) })
 }
 
 func postgresSnapshotColumns(tx *sql.Tx, schema, table string) (string, []string, error) {

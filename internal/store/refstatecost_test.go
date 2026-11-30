@@ -17,24 +17,7 @@ func TestSQLiteReferenceStateQueryDoesNotWalkTheEdgeTablePerQueueRow(t *testing.
 		t.Fatalf("building the declarations the graph counts users from: %v", err)
 	}
 
-	rows, err := s.db.Query("EXPLAIN QUERY PLAN " + refStatesQuery(table))
-	if err != nil {
-		t.Fatalf("explaining the reference state query: %v", err)
-	}
-	defer rows.Close()
-
-	var plan []string
-	for rows.Next() {
-		var id, parent, notused int
-		var detail string
-		if err := rows.Scan(&id, &parent, &notused, &detail); err != nil {
-			t.Fatalf("scanning the query plan: %v", err)
-		}
-		plan = append(plan, detail)
-	}
-	if err := rows.Err(); err != nil {
-		t.Fatalf("reading the query plan: %v", err)
-	}
+	plan := sqlitePlan(t, s, refStatesQuery(table))
 
 	// A correlated subquery reading the edge table is the per-row walk. Reading it once to build
 	// an aggregate is a scan, and is the fix rather than the defect.
@@ -63,7 +46,7 @@ func TestTheQueueAndTheGraphAgreeOnHowManyRepositoriesNameAVersion(t *testing.T)
 		t.Fatalf("queuing the dependency: %v", err)
 	}
 
-	items, err := s.FrontierSnapshot("", 500)
+	items, err := s.FrontierSnapshot("", 500, DefaultStuckAfter, uncaused)
 	if err != nil {
 		t.Fatalf("FrontierSnapshot: %v", err)
 	}

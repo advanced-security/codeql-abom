@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/advanced-security/codeql-abom/internal/store"
+	"github.com/advanced-security/codeql-abom/internal/store/storetest"
 )
 
 // partNamed finds one comparison by name, failing the test when it was not made at all.
@@ -43,7 +44,7 @@ func TestCheck8CatchesAReachRowTheClosureDoesNotCarry(t *testing.T) {
 		}
 	}
 
-	exec(t, f.s, `INSERT INTO abom_node_reach (node_row_id, repository_row_id, hops)
+	storetest.Exec(t, f.s, `INSERT INTO abom_node_reach (node_row_id, repository_row_id, hops)
 		SELECT n.row_id, r.row_id, 1 FROM abom_node_live n, repository r
 		 WHERE n.node_key = 'actions/cache' AND r.repository_full_name = 'acme/app'`)
 
@@ -66,7 +67,7 @@ func TestCheck8CatchesAReachRowTheClosureDoesNotCarry(t *testing.T) {
 func TestCheck8CatchesAnExposureTheClosureDoesNotCarry(t *testing.T) {
 	f := toolFixture(t, true)
 	rebuilt(t, f.s)
-	exec(t, f.s, `INSERT INTO abom_exposure (repository_row_id, node_row_id, ghsa_id, hops, path)
+	storetest.Exec(t, f.s, `INSERT INTO abom_exposure (repository_row_id, node_row_id, ghsa_id, hops, path)
 		SELECT r.row_id, n.row_id, 'GHSA-planted', 1, '[]' FROM abom_node_live n, repository r
 		 WHERE n.node_key = 'actions/cache' AND r.repository_full_name = 'acme/app'`)
 
@@ -81,7 +82,7 @@ func TestCheck8CatchesAnExposureTheClosureDoesNotCarry(t *testing.T) {
 // GitHub names accounts without regard to case, so a lower-case key and an owner as written agree.
 func TestCheck8ComparesNodesWhateverCaseTheirOwnerIsWrittenIn(t *testing.T) {
 	f := toolFixture(t, true)
-	exec(t, f.s, `UPDATE abom_node SET owner = 'Actions' WHERE node_key = 'actions/checkout'`)
+	storetest.Exec(t, f.s, `UPDATE abom_node SET owner = 'Actions' WHERE node_key = 'actions/checkout'`)
 	rebuilt(t, f.s)
 
 	got := partNamed(t, closureAgreement(t, f.s, "acme/tool"), closureReachPart)

@@ -116,8 +116,9 @@ func TestTheWriteCommandsReadWhatTheServerSends(t *testing.T) {
 	}
 	srv := &serve.Server{
 		Store: s,
-		CodeScanningWrites: &setup.Service{Store: s, Targets: []string{"octo/unread"},
+		Config: serve.Config{CodeScanningWrites: &setup.Service{Store: s, Targets: []string{"octo/unread"},
 			Runner: &setup.Runner{Store: s}, Login: func(context.Context) (string, error) { return "data-douser", nil }},
+		},
 	}
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()

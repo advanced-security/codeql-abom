@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/advanced-security/codeql-abom/internal/customql"
 	"github.com/advanced-security/codeql-abom/internal/ingest"
@@ -161,15 +162,10 @@ func (p tierPlan) identifyFindings(run store.QueryRun) store.QueryRun {
 	return run
 }
 
-// combinedVersion is one version for a lane that runs many queries as a single invocation.
-//
-// Sorted and de-duplicated, so two suites contributing the same query in a different order still
-// hash the same. Empty stays empty: a lane whose versions were never computed must not be given
-// the hash of an empty list, which would be indistinguishable from a real one.
-//
-// A lane of one query *is* that query, so its version passes through unhashed. Hashing it would
-// mint an identity nothing else holds — the catalog records each query's own version, and a
-// single-query run recorded under a hash of it can be joined to nothing.
+// combinedVersion is one version for a lane that runs many queries as a single invocation: sorted
+// and de-duplicated so suite order does not matter, empty staying empty (the hash of an empty list
+// would be indistinguishable from a real one). A lane of one query passes its version through
+// unhashed, because the catalog records each query's own version and a hash of it joins to nothing.
 func combinedVersion(versions []string) string {
 	seen := map[string]bool{}
 	uniq := make([]string, 0, len(versions))
@@ -380,15 +376,10 @@ func (e *Expander) plan(ctx context.Context, opts Options) (tierPlan, error) {
 		if err != nil {
 			return tierPlan{}, fmt.Errorf("suite %s: %w", opts.Suite, err)
 		}
-		// Once per round, not once per database: a query cannot change while the round that
-		// resolved it is running, and a crawl asks the same handful of queries of thousands of
-		// repositories.
-		//
-		// A path that is not there leaves the version empty rather than failing the round. The
-		// version is provenance, not a precondition for evaluating anything, and the run key
-		// still carries the pack digest and the CLI version; an empty one reads as "nobody
-		// computed this", which is what NULL already means in that column. A path that exists
-		// and cannot be read is a different matter and is refused.
+		// Once per round, not per database: a crawl asks the same few queries of thousands of
+		// repositories. A missing path leaves the version empty (provenance, not a precondition;
+		// the run key still carries the pack digest and CLI version, and empty reads as NULL's
+		// "nobody computed this"); an unreadable one is refused.
 		version, err := runner.QueryVersion(path)
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return tierPlan{}, fmt.Errorf("suite %s: %w", opts.Suite, err)
@@ -529,6 +520,9 @@ func (e *Expander) ingestFindings(p work.Prepared, at revision, planned tierPlan
 	}
 	runID, err := e.Store.RecordQueryRun(run)
 	if err != nil {
+		return err
+	}
+	if err := e.Store.RecordKeptObjects(runID, p.Kept, time.Now()); err != nil {
 		return err
 	}
 	// Code scanning's rules record their own CodeQL, so its document is not held to the ledger's.

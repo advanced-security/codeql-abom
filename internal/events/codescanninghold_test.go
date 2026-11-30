@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/advanced-security/codeql-abom/internal/catalog"
-	"github.com/advanced-security/codeql-abom/internal/frontier"
 	"github.com/advanced-security/codeql-abom/internal/store"
 )
 
@@ -125,7 +124,7 @@ func TestAPushIsAnalyzedAtOnceWhereCodeScanningHasNothingToSupply(t *testing.T) 
 
 			f.settled("p-1", store.EventDone, ReasonRequeued)
 			row := f.row("acme/service", ref)
-			if row.Status != frontier.StatusPending || row.NextAttemptAt != "" {
+			if row.Status != store.StatusPending || row.NextAttemptAt != "" {
 				t.Errorf("row = %+v, want pending and claimable now", row)
 			}
 			if got := f.heldFor("acme/service"); got != "" {

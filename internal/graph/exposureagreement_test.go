@@ -1,10 +1,10 @@
 package graph
 
 import (
-	"path/filepath"
 	"testing"
 
 	"github.com/advanced-security/codeql-abom/internal/store"
+	"github.com/advanced-security/codeql-abom/internal/store/storetest"
 )
 
 // agreementFixture takes the shared supply-chain shape and adds the three things the submission
@@ -78,8 +78,8 @@ func agreementFixture(t *testing.T) *store.Store {
 // exposedFrom lists what the exposure walk says a repository reaches, keyed by node.
 func exposedFrom(t *testing.T, s *store.Store, repository string) map[string]int {
 	t.Helper()
-	if err := (&Builder{Store: s}).BuildExposure(); err != nil {
-		t.Fatalf("BuildExposure: %v", err)
+	if _, err := (&Builder{Store: s}).Rebuild(); err != nil {
+		t.Fatalf("Rebuild: %v", err)
 	}
 	rows, err := s.DB().Query(`
 		SELECT n.node_key, x.hops
@@ -199,14 +199,7 @@ func TestEveryExposureNamesSomethingTheSubmissionWouldAlsoCarry(t *testing.T) {
 // The shared supply-chain fixture has no per-ref vendor edges.
 func pinnedVersionFixture(t *testing.T) *store.Store {
 	t.Helper()
-	s, err := store.Open(filepath.Join(t.TempDir(), "abom.db"), store.Options{BulkLoad: true})
-	if err != nil {
-		t.Fatalf("store.Open: %v", err)
-	}
-	t.Cleanup(func() { s.Close() })
-	if err := s.Migrate(); err != nil {
-		t.Fatalf("Migrate: %v", err)
-	}
+	s := storetest.Open(t)
 
 	consumer, err := s.UpsertRepository("consumer/app", "")
 	if err != nil {

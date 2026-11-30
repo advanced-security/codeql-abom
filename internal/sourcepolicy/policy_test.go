@@ -3,11 +3,13 @@ package sourcepolicy
 import (
 	"context"
 	"errors"
-	"fmt"
+	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/advanced-security/codeql-abom/internal/catalog"
+	"github.com/advanced-security/codeql-abom/internal/ghapp"
 )
 
 type reader struct {
@@ -32,11 +34,14 @@ func (r *reader) CheckScanningAccess(context.Context, string) error {
 	return r.scanningErr
 }
 
-func TestRemoteSourcingUsesAnySufficientEvidenceWithoutBlockingUnknownLicensing(t *testing.T) {
+// Eligibility GitHub cannot confirm is refused rather than assumed: a private repository is cloned
+// only on evidence that scanning is licensed there. A read a retry could change is retried, never
+// a refusal.
+func TestRemoteSourcingRefusesEligibilityItCannotConfirm(t *testing.T) {
 	for _, tt := range []struct {
-		name, visibility, codeSecurity, advanced, setup, recorded string
-		owned, denied, warning                                    bool
-		metaErr, setupErr, scanningErr                            error
+		name, visibility, codeSecurity, advanced, setup, recorded, refusal string
+		owned, denied, retry                                               bool
+		metaErr, setupErr, scanningErr                                     error
 	}{
 		{name: "public unowned", visibility: "public"},
 		{name: "private unowned", visibility: "private", denied: true},
@@ -51,14 +56,19 @@ func TestRemoteSourcingUsesAnySufficientEvidenceWithoutBlockingUnknownLicensing(
 		{name: "disable supersedes recorded setup", visibility: "private", owned: true, codeSecurity: "disabled",
 			recorded: "default setup is configured", denied: true},
 		{name: "scanning disabled response", visibility: "private", owned: true, denied: true,
-			scanningErr: &catalog.StatusError{Code: 403, Message: "Code scanning is not enabled for this repository"}},
+			scanningErr: &ghapp.StatusError{Code: 403, Message: "Code scanning is not enabled for this repository"}},
 		{name: "setup reports license disabled", visibility: "private", owned: true, denied: true,
-			setupErr: &catalog.StatusError{Code: 403, Message: "Advanced Security must be enabled for this repository"}},
-		{name: "permission unknown", visibility: "private", owned: true, warning: true,
-			scanningErr: &catalog.StatusError{Code: 403, Message: "Resource not accessible by integration"}},
-		{name: "ambiguous missing", visibility: "private", owned: true, warning: true,
-			scanningErr: &catalog.StatusError{Code: 404}},
-		{name: "metadata unknown owned", owned: true, warning: true, metaErr: errors.New("rate limited")},
+			setupErr: &ghapp.StatusError{Code: 403, Message: "Advanced Security must be enabled for this repository"}},
+		{name: "permission unknown", visibility: "private", owned: true, denied: true, refusal: "eligibility not confirmed",
+			scanningErr: &ghapp.StatusError{Code: 403, Message: "Resource not accessible by integration"}},
+		{name: "ambiguous missing", visibility: "private", owned: true, denied: true, refusal: "eligibility not confirmed",
+			scanningErr: &ghapp.StatusError{Code: 404}},
+		{name: "scanning unreachable", visibility: "private", owned: true, retry: true,
+			scanningErr: &ghapp.StatusError{Code: 502, Message: "Bad Gateway"}},
+		{name: "visibility unreported", owned: true, denied: true},
+		{name: "metadata refused owned", owned: true, denied: true,
+			metaErr: &ghapp.StatusError{Code: 403, Message: "Resource not accessible by integration"}},
+		{name: "metadata unreachable owned", owned: true, retry: true, metaErr: errors.New("dial tcp: i/o timeout")},
 		{name: "metadata unknown unowned", denied: true, metaErr: errors.New("rate limited")},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -66,22 +76,19 @@ func TestRemoteSourcingUsesAnySufficientEvidenceWithoutBlockingUnknownLicensing(
 				CodeSecurity: tt.codeSecurity, AdvancedSecurity: tt.advanced},
 				metaErr: tt.metaErr, setup: catalog.DefaultSetup{State: tt.setup, Languages: []string{"go"}},
 				setupErr: tt.setupErr, scanningErr: tt.scanningErr}
-			warnings := 0
 			p := &Policy{Read: r, Owned: func(string) (bool, error) { return tt.owned, nil },
-				Evidence: func(string) (string, error) { return tt.recorded, nil },
-				Warn:     func(string, string) { warnings++ }}
+				Evidence: func(string) (string, error) { return tt.recorded, nil }}
 			for range 3 {
 				err := p.Check(context.Background(), "acme/repo")
-				if IsDenied(err) != tt.denied || (err != nil && !tt.denied) {
-					t.Fatalf("Check = %v, want denied=%v", err, tt.denied)
+				if IsDenied(err) != tt.denied || (err != nil) != (tt.denied || tt.retry) {
+					t.Fatalf("Check = %v, want denied=%v retry=%v", err, tt.denied, tt.retry)
+				}
+				if tt.refusal != "" && !strings.Contains(err.Error(), tt.refusal) {
+					t.Errorf("refusal %q does not say %q", err, tt.refusal)
 				}
 			}
-			wantWarnings := 0
-			if tt.warning {
-				wantWarnings = 1
-			}
-			if warnings != wantWarnings || r.reads != 1 || r.probes > 1 {
-				t.Errorf("warnings=%d reads=%d probes=%d", warnings, r.reads, r.probes)
+			if r.reads != 1 || r.probes > 1 {
+				t.Errorf("reads=%d probes=%d", r.reads, r.probes)
 			}
 			if (!tt.owned || tt.visibility == "public") && r.probes != 0 {
 				t.Error("asked scanning about a public or unowned repository")
@@ -145,6 +152,69 @@ func TestCancelingASourceCheckDoesNotPermitOrCacheIt(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	if err := p.Check(ctx, "acme/repo"); !errors.Is(err, context.Canceled) {
-		t.Fatal(fmt.Errorf("canceled check = %v", err))
+		t.Fatalf("canceled check = %v", err)
+	}
+}
+
+// A declared repository's eligibility is read once a day rather than per analysis, which spent an
+// installation's budget on the same answer; a failed read is asked again within minutes.
+func TestAnEligibilityReadIsUsedForItsWindowAndAFailedOneIsNot(t *testing.T) {
+	r := &reader{meta: catalog.SourceAccess{Repository: "acme/repo", Visibility: "public"}}
+	start := time.Date(2026, 11, 28, 0, 0, 0, 0, time.UTC)
+	now := start
+	p := &Policy{Read: r, Owned: func(string) (bool, error) { return true, nil }, Now: func() time.Time { return now }}
+	for _, after := range []time.Duration{0, time.Hour, 23 * time.Hour} {
+		now = start.Add(after)
+		if err := p.Check(context.Background(), "acme/repo"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if r.reads != 1 {
+		t.Errorf("checked three times within a day, GitHub was read %d times, want once", r.reads)
+	}
+	now = now.Add(2 * time.Hour)
+	_ = p.Check(context.Background(), "acme/repo")
+	if r.reads != 2 {
+		t.Errorf("checked a day and an hour after the read, GitHub was read %d times, want twice", r.reads)
+	}
+
+	r.metaErr = errors.New("connection reset")
+	p.Invalidate("acme/repo")
+	_ = p.Check(context.Background(), "acme/repo")
+	r.metaErr = nil
+	now = now.Add(10 * time.Minute)
+	if err := p.Check(context.Background(), "acme/repo"); err != nil || r.reads != 4 {
+		t.Errorf("ten minutes after a read failed, the check answered %v having read %d times; want it read again and admitted",
+			err, r.reads)
+	}
+}
+
+// A public repository nobody declared sends no delivery when it goes private, so it is read again
+// within minutes rather than kept for a day.
+func TestAPublicRepositoryNobodyDeclaredIsReadAgainWithinMinutes(t *testing.T) {
+	r := &reader{meta: catalog.SourceAccess{Repository: "stranger/action", Visibility: "public"}}
+	now := time.Date(2026, 11, 28, 0, 0, 0, 0, time.UTC)
+	p := &Policy{Read: r, Owned: func(string) (bool, error) { return false, nil }, Now: func() time.Time { return now }}
+	if err := p.Check(context.Background(), "stranger/action"); err != nil {
+		t.Fatal(err)
+	}
+	r.meta.Visibility = "private"
+	now = now.Add(10 * time.Minute)
+
+	if err := p.Check(context.Background(), "stranger/action"); !IsDenied(err) || r.reads != 2 {
+		t.Errorf("ten minutes after it went private the check answered %v having read GitHub %d times; want it read again and refused",
+			err, r.reads)
+	}
+}
+
+// A repository the policy never read holds nothing to forget, old names of renamed or transferred
+// repositories included.
+func TestForgettingAnUnreadRepositoryHoldsNothing(t *testing.T) {
+	p := &Policy{Read: &reader{}, Owned: func(string) (bool, error) { return false, nil }}
+	p.Invalidate("acme/never-read")
+	held := 0
+	p.entries.Range(func(any, any) bool { held++; return true })
+	if held != 0 {
+		t.Errorf("forgetting a repository never read holds %d entries; want none", held)
 	}
 }

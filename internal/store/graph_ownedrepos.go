@@ -25,14 +25,7 @@ func (s *Store) attachOwnedRepositories(nodes []GraphNode, opts FullGraphOptions
 		}
 	}
 
-	rows, err := s.db.Query(`SELECT r.repository_full_name, r.origin,
-		       COALESCE(` + frontierRepoState + `, ''),
-		       EXISTS (SELECT 1 FROM abom_frontier f
-		                WHERE LOWER(f.node_key) = LOWER(r.repository_full_name)
-		                  AND f.status = 'done')
-		  FROM repository r
-		 WHERE ` + ownedRepositoryFilter + `
-		 ORDER BY r.repository_full_name`)
+	rows, err := s.db.Query(ownedRepositoriesQuery)
 	if err != nil {
 		return nodes, fmt.Errorf("reading declared repositories: %w", err)
 	}
@@ -68,6 +61,16 @@ func (s *Store) attachOwnedRepositories(nodes []GraphNode, opts FullGraphOptions
 	}
 	return nodes, rows.Err()
 }
+
+// ownedRepositoriesQuery reads each declared repository with how far its own analysis has got.
+var ownedRepositoriesQuery = `SELECT r.repository_full_name, r.origin,
+		       COALESCE(` + frontierRepoState + `, ''),
+		       EXISTS (SELECT 1 FROM abom_frontier f
+		                WHERE LOWER(f.node_key) = LOWER(r.repository_full_name)
+		                  AND f.status = 'done')
+		  FROM repository r
+		 WHERE ` + ownedRepositoryFilter + `
+		 ORDER BY r.repository_full_name`
 
 // frontierRepoState is frontierState asked of a repository by name, for repositories that have no
 // node to key off.

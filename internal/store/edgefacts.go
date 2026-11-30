@@ -58,52 +58,29 @@ const advisoryRouteFact = `CASE
 	ELSE 0
 END`
 
-// DeriveAdvisoryRoutes is DeriveEdgeFacts' advisory fact alone, in tx; the others read no exposure.
-func DeriveAdvisoryRoutes(tx *transaction) (int, error) {
-	res, err := tx.Exec(`WITH ` + edgeUnits + `, ` + advisoryRoutes + `,
+// deriveEdgeFacts fills each edge's own facts, all of them when whole and otherwise the advisory route,
+// the one read from exposure, writing only what differs and reporting how many edges changed. NULL is
+// a fact nothing computed, never a clean edge.
+func deriveEdgeFacts(db execer, whole bool) (int, error) {
+	query, args := edgeFactsQuery()
+	if !whole {
+		query = `WITH ` + edgeUnits + `, ` + advisoryRoutes + `,
 		facts(row_id, advisory_route) AS (SELECT e.row_id, ` + advisoryRouteFact + ` FROM edge e)
 		UPDATE abom_edge
 		   SET advisory_route = facts.advisory_route
 		  FROM facts
 		 WHERE facts.row_id = abom_edge.row_id
-		   AND abom_edge.advisory_route IS NOT facts.advisory_route`)
-	if err != nil {
-		return 0, fmt.Errorf("deriving advisory routes: %w", err)
+		   AND abom_edge.advisory_route IS NOT facts.advisory_route`
+		args = nil
 	}
-	changed, err := res.RowsAffected()
-	if err != nil {
-		return 0, fmt.Errorf("counting edges whose advisory route changed: %w", err)
-	}
-	return int(changed), nil
-}
-
-// DeriveEdgeFacts fills the facts that are properties of an edge rather than of its endpoints,
-// and reports how many edges changed.
-//
-// Derivable entirely from rows already stored, so existing edges are filled by this rather than
-// by re-analysis. It runs after exposure in the aggregate pass because the advisory fact is read
-// from the routes exposure stored: walking again would let this column and the Remediation page
-// disagree about what is exposed.
-//
-// Every fact is tri-state. NULL means nothing computed it — a corpus nobody has analyzed reports
-// no route to a finding rather than reporting every edge clean, and an edge ingested since the
-// last pass says nothing at all until this runs again.
-//
-// Idempotent: only rows whose stored value differs are written, so a second pass reports zero.
-func (s *Store) DeriveEdgeFacts() (int, error) {
-	query, args := edgeFactsQuery()
-	res, err := s.db.Exec(query, args...)
+	res, err := db.Exec(query, args...)
 	if err != nil {
 		return 0, fmt.Errorf("deriving edge facts: %w", err)
 	}
-	changed, err := res.RowsAffected()
-	if err != nil {
-		return 0, fmt.Errorf("counting edges whose facts changed: %w", err)
-	}
-	return int(changed), nil
+	return affectedRows(res), nil
 }
 
-// edgeFactsQuery is DeriveEdgeFacts' statement and arguments, apart so a test can read its plan.
+// edgeFactsQuery is deriveEdgeFacts' whole statement and arguments, apart so a test can read its plan.
 func edgeFactsQuery() (string, []any) {
 	return `
 		WITH RECURSIVE ` + edgeUnits + `,` + advisoryRoutes + `,
@@ -122,9 +99,7 @@ func edgeFactsQuery() (string, []any) {
 			    ON e.dst_node_row_id = du.node_id AND ` + DependencyEdgeFilter + `
 			  JOIN unit su ON su.node_id = e.src_node_row_id
 		),
-		-- How far each unit sits from a repository the operator declared. Zero is the declared
-		-- repository itself, so an edge declared in it is one hop — the same meaning exposure
-		-- gives hops, where one is "names the dependency itself".
+		-- How far each unit sits from a declared repository: an edge declared in one is one hop, as in exposure.
 		owned(unit_id, hops) AS (
 			SELECT DISTINCT u.unit_id, 0
 			  FROM abom_node_live n
@@ -140,6 +115,9 @@ func edgeFactsQuery() (string, []any) {
 			    ON e.src_node_row_id = su.node_id AND ` + DependencyEdgeFilter + `
 			  JOIN unit du ON du.node_id = e.dst_node_row_id
 			 WHERE o.hops < ?
+		),
+		nearest(unit_id, hops) AS (
+			SELECT unit_id, MIN(hops) FROM owned GROUP BY unit_id
 		),
 		facts(row_id, ref_style, advisory_route, finding_route, owned_depth) AS (
 			SELECT e.row_id,
@@ -168,11 +146,14 @@ func edgeFactsQuery() (string, []any) {
 			         WHEN NOT EXISTS (SELECT 1 FROM abom_finding_node fn
 			                          JOIN abom_finding_regular f ON f.row_id = fn.finding_row_id)
 			              THEN NULL
-			         WHEN e.dst_unit IN (SELECT unit_id FROM flagged) THEN 1
+			         WHEN fl.unit_id IS NOT NULL THEN 1
 			         ELSE 0
 			       END,
-			       (SELECT MIN(o.hops) + 1 FROM owned o WHERE o.unit_id = e.src_unit)
+			       n.hops + 1
 			  FROM edge e
+			  -- Joined, so each closure is read once rather than scanned for every edge.
+			  LEFT JOIN flagged fl ON fl.unit_id = e.dst_unit
+			  LEFT JOIN nearest n ON n.unit_id = e.src_unit
 		)
 		UPDATE abom_edge
 		   SET ref_style      = facts.ref_style,

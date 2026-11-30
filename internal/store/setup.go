@@ -566,12 +566,31 @@ type SetupClass struct {
 
 // SetupClasses classifies the named repositories, or every repository under review when none are named.
 func (s *Store) SetupClasses(names ...string) ([]SetupClass, error) {
-	where, args := "", []any{}
 	if len(names) > 0 {
-		list, bound := inList(names)
-		where, args = ` WHERE LOWER(repository) IN `+list, bound
+		query, args := storedNamesQuery(names)
+		stored, err := queryAll(s, "reading how repositories are named", func(r *sql.Rows) (string, error) {
+			var name string
+			return name, r.Scan(&name)
+		}, query, args...)
+		if err != nil || len(stored) == 0 {
+			return []SetupClass{}, err
+		}
+		names = stored
 	}
-	return queryAll(s, "classifying code scanning setup", scanSetupClass, `
+	query, args := setupClassesQuery(names)
+	return queryAll(s, "classifying code scanning setup", scanSetupClass, query, args...)
+}
+
+// setupClassesQuery reads every repository's class, or those of the repositories stored under the
+// names given, exactly: compared through LOWER(), no table behind the view could be searched by them.
+func setupClassesQuery(stored []string) (string, []any) {
+	where, args := "", []any{}
+	if len(stored) > 0 {
+		var list string
+		list, args = inValues(stored)
+		where = ` WHERE repository IN ` + list
+	}
+	return `
 		SELECT repository, class, actions_scanning, setup_kind, actions_database,
 		       COALESCE(missing_at, ''), reaches_codeql, COALESCE(crawl, ''), actions_code, code_known,
 		       listed_at IS NOT NULL, fork, COALESCE(visibility, ''), has_workflows, has_actions_dir,
@@ -587,7 +606,13 @@ func (s *Store) SetupClasses(names ...string) ([]SetupClass, error) {
 		       COALESCE(configurations_answered_at, ''), COALESCE(configurations_unreadable, ''),
 		       COALESCE(database_commit, ''), COALESCE(database_updated_at, ''),
 		       COALESCE(database_checked_at, ''), COALESCE(config_file, '')
-		  FROM abom_setup_class`+where+` ORDER BY repository`, args...)
+		  FROM abom_setup_class` + where + ` ORDER BY repository`, args
+}
+
+// storedNamesQuery reads how each named repository is stored, whatever case it was asked in.
+func storedNamesQuery(names []string) (string, []any) {
+	list, bound := inList(names)
+	return `SELECT repository_full_name FROM repository WHERE LOWER(repository_full_name) IN ` + list, bound
 }
 
 func scanSetupClass(row *sql.Rows) (SetupClass, error) {

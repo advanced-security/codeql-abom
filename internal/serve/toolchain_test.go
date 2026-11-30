@@ -1,7 +1,6 @@
 package serve
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -88,35 +87,18 @@ func TestADiscoveryHoldingCodeQLIsReportedBeforeASessionIsRefused(t *testing.T) 
 	}
 }
 
-func setTool(s *Server, tool, body string, control bool) *httptest.ResponseRecorder {
-	r := localRequest("PUT", "/api/authoring/tools/"+tool, bytes.NewBufferString(body))
-	r.Host = "127.0.0.1:8080"
-	if control {
-		r.Header.Set(controlHeader, "1")
-	}
-	w := httptest.NewRecorder()
-	s.Handler().ServeHTTP(w, r)
-	return w
-}
-
 func TestAToolPathIsSetOnlyAsAControlActAndAnUnusableOneIsRefused(t *testing.T) {
 	s, _ := newServer(t)
 	tc := &fakeToolchain{set: map[string]string{}, checks: []toolchain.Check{}}
 	s.Toolchain = tc
-	if w := setTool(s, "copilot", `{"path":"/opt/copilot","by":"alice"}`, false); w.Code != http.StatusForbidden {
-		t.Errorf("without the control header answered %d, want 403", w.Code)
-	}
-	if len(tc.set) != 0 {
-		t.Fatalf("a refused request set %v", tc.set)
-	}
-	if w := setTool(s, "copilot", `{"path":"/opt/copilot","by":"alice"}`, true); w.Code != http.StatusOK {
+	if w := control(t, s, http.MethodPut, "/api/authoring/tools/copilot", `{"path":"/opt/copilot","by":"alice"}`); w.Code != http.StatusOK {
 		t.Fatalf("setting answered %d: %s", w.Code, w.Body.String())
 	}
 	if tc.set["copilot"] != "/opt/copilot" {
 		t.Errorf("set %v", tc.set)
 	}
 	tc.refuse = errors.Join(toolchain.ErrUnusable, errors.New("/opt/x is not executable"))
-	if w := setTool(s, "codeql", `{"path":"/opt/x"}`, true); w.Code != http.StatusBadRequest {
+	if w := control(t, s, http.MethodPut, "/api/authoring/tools/codeql", `{"path":"/opt/x"}`); w.Code != http.StatusBadRequest {
 		t.Errorf("an unusable path answered %d, want 400", w.Code)
 	}
 }

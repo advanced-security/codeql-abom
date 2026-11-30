@@ -68,6 +68,11 @@ func (p PermissionSet) missingFrom(granted map[string]string) []string {
 	return missing
 }
 
+// Unapproved is what the App asks for and an installation has not granted, as "name: access", sorted.
+func Unapproved(granted map[string]string) []string {
+	return readerPermissions.missingFrom(granted)
+}
+
 // within is the part of p that granted covers, at p's access.
 func (p PermissionSet) within(granted map[string]string) PermissionSet {
 	out := PermissionSet{}

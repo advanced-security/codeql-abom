@@ -58,7 +58,7 @@ var entryPoints = map[string]func(t *testing.T, db, org, include string) error{
 		r.Host = "127.0.0.1:8080"
 		r.Header.Set("X-Abom-Control", "1")
 		rec := httptest.NewRecorder()
-		(&serve.Server{Store: s, ReadRepositoryRole: parityRole}).Handler().ServeHTTP(rec, r)
+		(&serve.Server{Store: s, Config: serve.Config{ReadRepositoryRole: parityRole}}).Handler().ServeHTTP(rec, r)
 		if rec.Code != http.StatusOK {
 			return &store.DeclarationRefused{Reason: rec.Body.String()}
 		}

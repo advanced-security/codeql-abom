@@ -48,6 +48,8 @@ var derivedReads = []struct{ name, query string }{
 		LEFT JOIN repository r ON r.row_id = x.repository_row_id`},
 	// Every edge, whatever mode observed it: derivation gives each one the fact.
 	{"abom_edge.advisory_route", `SELECT e.edge_key, e.advisory_route FROM abom_edge_any_mode e`},
+	// What holds what: a repository analyzed since the last rebuild holds its workflows too.
+	{"abom_containment", `SELECT owner_key || ' holds ' || held_key, edge_kind FROM abom_containment`},
 }
 
 // DerivedRows reads every row derivation maintains, table by table in a fixed order.

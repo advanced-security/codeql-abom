@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 )
 
 // A generation cursor is a row id watermark, so only compaction may delete graph rows.
@@ -214,5 +215,26 @@ func TestGraphDeltaAsksForAReloadWhenTheCursorIsUnknown(t *testing.T) {
 	}
 	if !delta.Reset {
 		t.Error("accepted a generation it never issued instead of asking for a reload")
+	}
+}
+
+// The policy spaces rebuilds by how long the last one took, so the reading must be the last full
+// rebuild's: an incremental derivation after it takes a fraction as long and says nothing of the next.
+func TestReachStalenessNamesHowLongTheLastFullRebuildTook(t *testing.T) {
+	s := newTestStore(t)
+	for _, g := range []GraphRebuild{
+		{ReachRebuilt: true, Duration: 42 * time.Second},
+		{ReachRebuilt: true, Incremental: true, Duration: 3 * time.Second},
+	} {
+		if _, err := s.RecordGraphGeneration(g); err != nil {
+			t.Fatal(err)
+		}
+	}
+	st, err := s.ReachStaleness()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.RebuildTook != 42*time.Second {
+		t.Errorf("the last full rebuild read as taking %v; want 42s", st.RebuildTook)
 	}
 }

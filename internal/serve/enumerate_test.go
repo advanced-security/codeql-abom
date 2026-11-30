@@ -10,10 +10,12 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/advanced-security/codeql-abom/internal/catalog"
 	"github.com/advanced-security/codeql-abom/internal/enumerate"
+	"github.com/advanced-security/codeql-abom/internal/waittest"
 
 	"github.com/advanced-security/codeql-abom/internal/store"
 )
@@ -25,11 +27,11 @@ import (
 func TestEnumeratingADeclaredAccountBringsItsRepositoriesIn(t *testing.T) {
 	srv, st := newServer(t)
 	declareOwners(t, st, "advanced-security")
-	srv.Enumerate = fakeEnumerator(map[string][]string{
+	readWith(srv, fakeEnumerator(map[string][]string{
 		"advanced-security": {"advanced-security/one", "advanced-security/two"},
-	})
+	}), nil)
 
-	var report EnumerationReport
+	var report enumerate.Report
 	postJSON(t, srv, "/api/owned-scope/enumerate", &report)
 
 	if report.Added != 2 {
@@ -49,11 +51,11 @@ func TestEnumerationPromotesARepositoryThatArrivedAsADependency(t *testing.T) {
 	if _, err := st.InsertUpstreamRepository("advanced-security/dismiss-alerts"); err != nil {
 		t.Fatalf("InsertUpstreamRepository: %v", err)
 	}
-	srv.Enumerate = fakeEnumerator(map[string][]string{
+	readWith(srv, fakeEnumerator(map[string][]string{
 		"advanced-security": {"advanced-security/dismiss-alerts"},
-	})
+	}), nil)
 
-	var report EnumerationReport
+	var report enumerate.Report
 	postJSON(t, srv, "/api/owned-scope/enumerate", &report)
 
 	if report.Promoted != 1 {
@@ -73,11 +75,11 @@ func TestADisabledDeclarationIsNotEnumerated(t *testing.T) {
 	}, store.DeclaredByInterface); err != nil {
 		t.Fatalf("DeclareOwnedScope: %v", err)
 	}
-	srv.Enumerate = fakeEnumerator(map[string][]string{
+	readWith(srv, fakeEnumerator(map[string][]string{
 		"advanced-security": {"advanced-security/one"},
-	})
+	}), nil)
 
-	var report EnumerationReport
+	var report enumerate.Report
 	postJSON(t, srv, "/api/owned-scope/enumerate", &report)
 
 	if len(repositories(t, st)) != 0 {
@@ -93,7 +95,7 @@ func TestADisabledDeclarationIsNotEnumerated(t *testing.T) {
 func TestOneFailingAccountDoesNotDiscardTheOthers(t *testing.T) {
 	srv, st := newServer(t)
 	declareOwners(t, st, "advanced-security", "data-douser")
-	srv.Enumerate = func(_ context.Context, account string, _ catalog.Marks) (catalog.Listing, error) {
+	readWith(srv, func(_ context.Context, account string, _ catalog.Marks) (catalog.Listing, error) {
 		if account == "data-douser" {
 			return catalog.Listing{}, errors.New("rate limited")
 		}
@@ -101,9 +103,9 @@ func TestOneFailingAccountDoesNotDiscardTheOthers(t *testing.T) {
 			Repositories: []catalog.Repository{{FullName: "advanced-security/one"}},
 			Route:        catalog.RouteGraphQL, Full: true,
 		}, nil
-	}
+	}, nil)
 
-	var report EnumerationReport
+	var report enumerate.Report
 	postJSON(t, srv, "/api/owned-scope/enumerate", &report)
 
 	if report.Added != 1 {
@@ -119,9 +121,9 @@ func TestOneFailingAccountDoesNotDiscardTheOthers(t *testing.T) {
 func TestAnAccountThatHoldsNothingIsReported(t *testing.T) {
 	srv, st := newServer(t)
 	declareOwners(t, st, "advanced-security")
-	srv.Enumerate = fakeEnumerator(map[string][]string{"advanced-security": {}})
+	readWith(srv, fakeEnumerator(map[string][]string{"advanced-security": {}}), nil)
 
-	var report EnumerationReport
+	var report enumerate.Report
 	postJSON(t, srv, "/api/owned-scope/enumerate", &report)
 
 	if len(report.Accounts) != 1 || report.Accounts[0].Found != 0 {
@@ -150,8 +152,7 @@ func TestWithoutAnEnumeratorTheServerSaysSo(t *testing.T) {
 	srv, st := newServer(t)
 	declareOwners(t, st, "advanced-security")
 
-	rec := httptest.NewRecorder()
-	srv.Handler().ServeHTTP(rec, controlRequest("/api/owned-scope/enumerate"))
+	rec := control(t, srv, http.MethodPost, "/api/owned-scope/enumerate", "")
 
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Errorf("status = %d, want %d", rec.Code, http.StatusServiceUnavailable)
@@ -164,13 +165,12 @@ func TestWithoutAnEnumeratorTheServerSaysSo(t *testing.T) {
 func TestEnumerationQueuesWhatItFound(t *testing.T) {
 	srv, st := newServer(t)
 	declareOwners(t, st, "advanced-security")
-	srv.Enumerate = fakeEnumerator(map[string][]string{
-		"advanced-security": {"advanced-security/one", "advanced-security/two"},
-	})
 	queued := 0
-	srv.QueueOwned = func() (int, error) { queued = 2; return 2, nil }
+	readWith(srv, fakeEnumerator(map[string][]string{
+		"advanced-security": {"advanced-security/one", "advanced-security/two"},
+	}), func(...string) (int, error) { queued = 2; return 2, nil })
 
-	var report EnumerationReport
+	var report enumerate.Report
 	postJSON(t, srv, "/api/owned-scope/enumerate", &report)
 
 	if queued != 2 || report.Queued != 2 {
@@ -183,16 +183,15 @@ func TestEnumerationQueuesWhatItFound(t *testing.T) {
 func TestQueueingFollowsRecording(t *testing.T) {
 	srv, st := newServer(t)
 	declareOwners(t, st, "advanced-security")
-	srv.Enumerate = fakeEnumerator(map[string][]string{
-		"advanced-security": {"advanced-security/one"},
-	})
 	var sawWhenQueued []string
-	srv.QueueOwned = func() (int, error) {
+	readWith(srv, fakeEnumerator(map[string][]string{
+		"advanced-security": {"advanced-security/one"},
+	}), func(...string) (int, error) {
 		sawWhenQueued, _ = st.OwnedRepositories()
 		return len(sawWhenQueued), nil
-	}
+	})
 
-	var report EnumerationReport
+	var report enumerate.Report
 	postJSON(t, srv, "/api/owned-scope/enumerate", &report)
 
 	if len(sawWhenQueued) != 1 {
@@ -205,12 +204,11 @@ func TestQueueingFollowsRecording(t *testing.T) {
 func TestAFailedQueueIsReportedWithoutLosingTheEnumeration(t *testing.T) {
 	srv, st := newServer(t)
 	declareOwners(t, st, "advanced-security")
-	srv.Enumerate = fakeEnumerator(map[string][]string{
+	readWith(srv, fakeEnumerator(map[string][]string{
 		"advanced-security": {"advanced-security/one"},
-	})
-	srv.QueueOwned = func() (int, error) { return 0, errors.New("queue is locked") }
+	}), func(...string) (int, error) { return 0, errors.New("queue is locked") })
 
-	var report EnumerationReport
+	var report enumerate.Report
 	postJSON(t, srv, "/api/owned-scope/enumerate", &report)
 
 	if report.Added != 1 {
@@ -221,31 +219,47 @@ func TestAFailedQueueIsReportedWithoutLosingTheEnumeration(t *testing.T) {
 	}
 }
 
-// The button and the loop read an account through one path, protected branches included, so what a
-// person pressing it records is what the loop records on its period.
+// The button and the loop read an account through one path, protected branches included: the button
+// hands each repository to the readings beside the loop, so what pressing it records is what the
+// loop records on its period.
 func TestEnumeratingFromTheInterfaceAsksWhatEachRepositoryProtects(t *testing.T) {
 	srv, st := newServer(t)
 	declareOwners(t, st, "advanced-security")
-	srv.Enumerate = fakeEnumerator(map[string][]string{
-		"advanced-security": {"advanced-security/one"},
-	})
+	var mu sync.Mutex
 	var asked []string
-	srv.EnumerateBranches = func(_ context.Context, repository string) ([]string, error) {
+	readings := &enumerate.Readings{Store: st, Branches: func(_ context.Context, repository string) ([]string, error) {
+		mu.Lock()
+		defer mu.Unlock()
 		asked = append(asked, repository)
 		return []string{"main"}, nil
+	}}
+	srv.Enumeration = func(ask enumerate.Ask) enumerate.Options {
+		return enumerate.Options{Ask: ask, Store: st, Readings: readings,
+			Read: fakeEnumerator(map[string][]string{"advanced-security": {"advanced-security/one"}})}
 	}
 
-	var report EnumerationReport
+	var report enumerate.Report
 	postJSON(t, srv, "/api/owned-scope/enumerate", &report)
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	go readings.Run(ctx, t.Logf)
+	waittest.Until(t, "the repository the listing named read", func() bool { return readings.Progress().Read == 1 })
 
+	mu.Lock()
+	defer mu.Unlock()
 	if !slices.Equal(asked, []string{"advanced-security/one"}) {
 		t.Errorf("asked about %v, want the repository the listing named", asked)
 	}
 	if _, known, err := st.ProtectedBranches("advanced-security/one"); err != nil || !known {
 		t.Errorf("ProtectedBranches known=%v err=%v, want the answer recorded", known, err)
 	}
-	if report.Accounts[0].BranchesRead != 1 {
-		t.Errorf("BranchesRead = %d, want 1", report.Accounts[0].BranchesRead)
+}
+
+// readWith has the server read the declared accounts through read, queueing with queue, as the
+// loop's options would.
+func readWith(srv *Server, read enumerate.Read, queue func(...string) (int, error)) {
+	srv.Enumeration = func(ask enumerate.Ask) enumerate.Options {
+		return enumerate.Options{Ask: ask, Store: srv.Store, Read: read, Queue: queue}
 	}
 }
 
@@ -277,8 +291,7 @@ func declareOwners(t *testing.T, st *store.Store, owners ...string) {
 
 func postJSON(t *testing.T, srv *Server, path string, out any) {
 	t.Helper()
-	rec := httptest.NewRecorder()
-	srv.Handler().ServeHTTP(rec, controlRequest(path))
+	rec := control(t, srv, http.MethodPost, path, "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("POST %s: status %d: %s", path, rec.Code, rec.Body.String())
 	}

@@ -4,6 +4,9 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"time"
+
+	"github.com/advanced-security/codeql-abom/internal/telemetry"
 )
 
 // SetDefaultBranch records the branch a repository currently builds from.
@@ -101,7 +104,14 @@ func (s *Store) SetProtectedBranches(fullName string, branches []string) (Branch
 	if err != nil {
 		return BranchQueue{}, err
 	}
-	return out, tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return BranchQueue{}, err
+	}
+	telemetry.Began(ViaNew, out.began)
+	for _, ended := range out.withdrawn {
+		telemetry.Settled(ended)
+	}
+	return out, nil
 }
 
 // BranchQueue is what recording a repository's protected branches did to the analysis queue.
@@ -110,6 +120,11 @@ type BranchQueue struct {
 	Queued int `json:"queued"`
 	// Removed counts rows deleted because their branch stopped being protected.
 	Removed int `json:"removed"`
+
+	// began counts the rows a branch began a spell of pending work in, and withdrawn the spells
+	// ended by deleting a row still waiting.
+	began     int
+	withdrawn []telemetry.Spell
 }
 
 // protectedBranchRow is a queue row standing for a protected branch: the repository's own key at
@@ -153,9 +168,12 @@ func queueProtectedBranches(
 		if want[ref] {
 			continue
 		}
-		removed, err := dequeueProtectedBranch(tx, fullName, ref)
+		removed, ended, err := dequeueProtectedBranch(tx, fullName, ref)
 		if err != nil {
 			return out, err
+		}
+		if ended != nil {
+			out.withdrawn = append(out.withdrawn, *ended)
 		}
 		if removed {
 			out.Removed++
@@ -168,15 +186,24 @@ func queueProtectedBranches(
 		if have[branch] {
 			continue
 		}
+		var held bool
+		if err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM abom_frontier WHERE node_key = ? AND ref = ?)`,
+			fullName, branch).Scan(&held); err != nil {
+			return out, fmt.Errorf("reading whether %s of %s is queued: %w", branch, fullName, err)
+		}
 		// A row a dependency already holds becomes the branch's too: the depth only falls, as an
-		// enqueue does, and running in the operator's own repository makes it runtime.
+		// enqueue does, and running in the operator's own repository makes it runtime. It keeps
+		// whatever spell it is in, or is not in.
 		if _, err := tx.Exec(`
 			INSERT INTO abom_frontier
-				(node_key, ref, owner, repo, depth, status, enqueued_at, supply_chain)
-			VALUES (?, ?, ?, ?, 0, 'pending', ?, 'runtime')
+				(node_key, ref, owner, repo, depth, status, enqueued_at, supply_chain, pending_since, pending_via)
+			VALUES (?, ?, ?, ?, 0, 'pending', ?, 'runtime', ?, ?)
 			ON CONFLICT(node_key, ref) DO UPDATE SET depth = 0, supply_chain = 'runtime'`,
-			fullName, branch, owner, repo, at); err != nil {
+			fullName, branch, owner, repo, at, at, ViaNew); err != nil {
 			return out, fmt.Errorf("queueing protected branch %s of %s: %w", branch, fullName, err)
+		}
+		if !held {
+			out.began++
 		}
 		out.Queued++
 	}
@@ -203,11 +230,11 @@ func protectedBranchRows(tx *transaction, fullName string) ([]string, error) {
 }
 
 // dequeueProtectedBranch removes a branch's row unless a dependency still names the repository at
-// that reference, and reports whether it did.
+// that reference, and reports whether it did and the spell it withdrew if the row was waiting.
 //
 // A kept row takes its depth from the queue rows of the repositories naming it, one hop further;
 // a referrer with no row of its own is a source, which puts the dependency at depth 1.
-func dequeueProtectedBranch(tx *transaction, fullName, ref string) (bool, error) {
+func dequeueProtectedBranch(tx *transaction, fullName, ref string) (bool, *telemetry.Spell, error) {
 	var named bool
 	var referrer sql.NullInt64
 	if err := tx.QueryRow(`
@@ -220,20 +247,29 @@ func dequeueProtectedBranch(tx *transaction, fullName, ref string) (bool, error)
 		        AND NOT (rf.node_key = n.node_key AND rf.ref = COALESCE(e.ref_value, ''))
 		 WHERE n.node_key = ? AND COALESCE(e.ref_value, '') = ? AND `+DependencyEdgeFilter,
 		fullName, ref).Scan(&named, &referrer); err != nil {
-		return false, fmt.Errorf("reading what still names %s@%s: %w", fullName, ref, err)
+		return false, nil, fmt.Errorf("reading what still names %s@%s: %w", fullName, ref, err)
 	}
 	if named {
 		if _, err := tx.Exec(`UPDATE abom_frontier SET depth = ? WHERE node_key = ? AND ref = ?`,
 			referrer.Int64+1, fullName, ref); err != nil {
-			return false, fmt.Errorf("keeping %s@%s as a dependency: %w", fullName, ref, err)
+			return false, nil, fmt.Errorf("keeping %s@%s as a dependency: %w", fullName, ref, err)
 		}
-		return false, nil
+		return false, nil, nil
+	}
+	var spell spellRow
+	if err := spell.scan(tx.QueryRow(spellRead+` WHERE node_key = ? AND ref = ?`, fullName, ref)); err != nil &&
+		!errors.Is(err, sql.ErrNoRows) {
+		return false, nil, fmt.Errorf("reading the spell of %s@%s: %w", fullName, ref, err)
 	}
 	if _, err := tx.Exec(`DELETE FROM abom_frontier WHERE node_key = ? AND ref = ?`,
 		fullName, ref); err != nil {
-		return false, fmt.Errorf("dequeueing %s@%s: %w", fullName, ref, err)
+		return false, nil, fmt.Errorf("dequeueing %s@%s: %w", fullName, ref, err)
 	}
-	return true, nil
+	if !waiting(spell.status) {
+		return true, nil, nil
+	}
+	ended := spell.ended(telemetry.Withdrawn, time.Now().UTC())
+	return true, &ended, nil
 }
 
 // ProtectedBranches reports a repository's protected branches, and whether anyone has looked.

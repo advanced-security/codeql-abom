@@ -1,13 +1,13 @@
 # Dependency Review configuration
 # https://github.com/actions/dependency-review-action?tab=readme-ov-file#configuration-options
 #
-# The whole dependency surface of this repository is three manifests:
-#   - go.mod                      one direct module, and no transitive ones
-#   - ui/Abom.WebAssembly.csproj  Blazor WebAssembly and MudBlazor
-#   - .github/workflows/*.yml     actions, pinned by commit SHA
+# This review sees what the dependency graph reads, which here is four kinds of manifest:
+#   - go.mod                        the codeql-abom binary's modules, direct and indirect
+#   - ui/**/*.csproj                Blazor WebAssembly, MudBlazor and Markdig; bUnit and xUnit for tests
+#   - ui/tests/e2e/package*.json    Playwright, the only npm package, a dev dependency of the browser tests
+#   - .github/workflows/*.yml       actions, referenced by release tag and locked in actions.lock
 #
-# There is no npm ecosystem here: the browser tests run on node's own test runner with no
-# packages at all. Anything written here about npm would review nothing.
+# The dependency graph does not read Dockerfiles, so base images are not reviewed here.
 
 # Matched to the `code_scanning` threshold in the default-branch ruleset, so that one gate
 # cannot block a pull request the other would wave through.

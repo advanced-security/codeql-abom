@@ -2,7 +2,6 @@ package enumerate
 
 import (
 	"context"
-	"slices"
 	"sync"
 )
 
@@ -14,50 +13,40 @@ type ReadSetup func(ctx context.Context, repository string) error
 // is applied. An account's whole answer, so only a full listing asks it.
 type ReadConfigurations func(ctx context.Context, account string) error
 
-// rememberSetup reads each owned repository a listing named, the way rememberBranches does: a full
-// listing asks everything once a period and a sweep asks only what moved. A read that fails leaves
-// the last reading standing, because not asked is not switched off.
-func (o Options) rememberSetup(ctx context.Context, listed []string, one *AccountEnumeration) error {
-	if o.Setup == nil || len(listed) == 0 {
+// rememberSetup reads each owned repository's setup, several at once, and reports those it could not
+// read. A read that fails leaves the last reading standing, because not asked is not switched off.
+func (r *Readings) rememberSetup(ctx context.Context, owned []string, one *AccountEnumeration) []string {
+	if r.Setup == nil {
 		return nil
 	}
-	owned, err := o.Store.OwnedRepositories()
-	if err != nil {
-		return err
-	}
-	ours := make(map[string]bool, len(owned))
-	for _, name := range owned {
-		ours[name] = true
-	}
-	todo := slices.DeleteFunc(slices.Clone(listed), func(r string) bool { return !ours[r] })
-	failed := make([]error, len(todo))
+	failed := make([]error, len(owned))
 	next := make(chan int)
 	var wg sync.WaitGroup
-	for range min(setupWorkers, len(todo)) {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for range min(setupWorkers, len(owned)) {
+		wg.Go(func() {
 			for i := range next {
-				failed[i] = o.Setup(ctx, todo[i])
+				failed[i] = r.Setup(ctx, owned[i])
 			}
-		}()
+		})
 	}
-	for i := range todo {
+	for i := range owned {
 		next <- i
 	}
 	close(next)
 	wg.Wait()
+	var unread []string
 	for i, err := range failed {
 		if err == nil {
 			one.SetupRead++
 			continue
 		}
+		unread = append(unread, owned[i])
 		one.SetupUnread++
 		if one.SetupUnreadWhy == "" {
-			one.SetupUnreadWhy = todo[i] + ": " + err.Error()
+			one.SetupUnreadWhy = owned[i] + ": " + err.Error()
 		}
 	}
-	return nil
+	return unread
 }
 
 // setupWorkers is how many repositories are read at once. Each read is round trips the pool paces,

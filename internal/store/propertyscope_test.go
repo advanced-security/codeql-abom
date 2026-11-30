@@ -358,24 +358,8 @@ func TestSQLitePropertyTestSearchesByKeyRatherThanScanning(t *testing.T) {
 	s := propertyStore(t)
 	declare(t, s, restricted(nil, []PropertyTerm{{"team", "a"}, {"region", "emea"}}))
 
-	rows, err := s.db.Query(`EXPLAIN QUERY PLAN SELECT r.repository_full_name FROM repository r WHERE ` +
+	plan := sqlitePlan(t, s, `SELECT r.repository_full_name FROM repository r WHERE `+
 		ownedFullName("r.repository_full_name"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer rows.Close()
-	var plan []string
-	for rows.Next() {
-		var id, parent, notUsed int
-		var detail string
-		if err := rows.Scan(&id, &parent, &notUsed, &detail); err != nil {
-			t.Fatal(err)
-		}
-		plan = append(plan, detail)
-	}
-	if err := rows.Err(); err != nil {
-		t.Fatal(err)
-	}
 	// SQLite flattens the held-scope view, so its clause table is planned under the view's alias c.
 	for _, step := range plan {
 		for _, table := range []string{"scope_value", "scope_term", "c"} {

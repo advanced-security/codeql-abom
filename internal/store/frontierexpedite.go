@@ -2,7 +2,6 @@ package store
 
 import (
 	"fmt"
-	"strings"
 	"time"
 )
 
@@ -20,20 +19,13 @@ func (q *Queue) Expedite(nodeKeys ...string) (int, error) {
 	if len(nodeKeys) == 0 {
 		return 0, nil
 	}
-	args := make([]any, 0, len(nodeKeys)+1)
-	args = append(args, q.now().Format(time.RFC3339Nano))
-	for _, key := range nodeKeys {
-		args = append(args, key)
-	}
-
-	res, err := q.Store.DB().Exec(`
+	nodeKeys = lastByKey(nodeKeys, func(key string) string { return key })
+	n, err := execIn(q.Store.db, `
 		UPDATE abom_frontier SET expedited_at = ?, awaiting_code_scanning = NULL,
 		       next_attempt_at = CASE WHEN awaiting_code_scanning IS NULL THEN next_attempt_at END
-		WHERE status = '`+StatusPending+`' AND node_key IN (`+
-		strings.TrimSuffix(strings.Repeat("?,", len(nodeKeys)), ",")+`)`, args...)
+		WHERE status = '`+StatusPending+`' AND node_key IN `, []any{q.now().Format(time.RFC3339Nano)}, nodeKeys)
 	if err != nil {
 		return 0, fmt.Errorf("expediting %d items: %w", len(nodeKeys), err)
 	}
-	n, err := res.RowsAffected()
-	return int(n), err
+	return n, nil
 }

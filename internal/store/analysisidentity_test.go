@@ -16,7 +16,7 @@ func TestTheQueueCarriesWhenEachDependencyWasAnalyzed(t *testing.T) {
 		t.Fatalf("recording an analysis time: %v", err)
 	}
 
-	items, err := s.FrontierSnapshot("done", 10)
+	items, err := s.FrontierSnapshot("done", 10, DefaultStuckAfter, uncaused)
 	if err != nil {
 		t.Fatalf("FrontierSnapshot: %v", err)
 	}
@@ -34,7 +34,7 @@ func TestAQueuedDependencyReportsNoAnalysisTime(t *testing.T) {
 	s := newTestStore(t)
 	queueRow(t, s, "never-analyzed", "pending", 0)
 
-	items, err := s.FrontierSnapshot("pending", 10)
+	items, err := s.FrontierSnapshot("pending", 10, DefaultStuckAfter, uncaused)
 	if err != nil {
 		t.Fatalf("FrontierSnapshot: %v", err)
 	}
@@ -109,7 +109,7 @@ func TestEachQueuedDependencyNamesItsTier(t *testing.T) {
 		t.Fatalf("inserting a transitive row: %v", err)
 	}
 
-	items, err := s.FrontierSnapshot("done", 10)
+	items, err := s.FrontierSnapshot("done", 10, DefaultStuckAfter, uncaused)
 	if err != nil {
 		t.Fatalf("FrontierSnapshot: %v", err)
 	}
@@ -132,7 +132,7 @@ func TestARowsTierAgreesWithWhatTheTierCounted(t *testing.T) {
 	queueRow(t, s, "one", "done", 0)
 	queueRow(t, s, "two", "done", 0)
 
-	items, err := s.FrontierSnapshot("", 100)
+	items, err := s.FrontierSnapshot("", 100, DefaultStuckAfter, uncaused)
 	if err != nil {
 		t.Fatalf("FrontierSnapshot: %v", err)
 	}

@@ -4,7 +4,6 @@ import (
 	"context"
 	"testing"
 
-	"github.com/advanced-security/codeql-abom/internal/frontier"
 	"github.com/advanced-security/codeql-abom/internal/store"
 )
 
@@ -67,10 +66,10 @@ func (h *harness) databasesBuilt() int {
 	return len(h.built)
 }
 
-func countRows(t *testing.T, s *store.Store, query string) int {
+func countRows(t *testing.T, s *store.Store, query string, args ...any) int {
 	t.Helper()
 	var n int
-	if err := s.DB().QueryRow(query).Scan(&n); err != nil {
+	if err := s.DB().QueryRow(query, args...).Scan(&n); err != nil {
 		t.Fatalf("%s: %v", query, err)
 	}
 	return n
@@ -122,7 +121,7 @@ func TestASkippedRepositoryStillLeavesTheQueue(t *testing.T) {
 		t.Errorf("%d items are still pending after a skipping pass", p)
 	}
 	status, sha, _ := statusOf(t, h.store, "gradle/actions/setup-gradle")
-	if status != frontier.StatusDone || sha != "sha-actions" {
+	if status != store.StatusDone || sha != "sha-actions" {
 		t.Errorf("the skipped item is %q at %q, want done at sha-actions", status, sha)
 	}
 }

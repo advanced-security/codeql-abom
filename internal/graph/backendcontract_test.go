@@ -5,8 +5,8 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/advanced-security/codeql-abom/internal/frontier"
 	"github.com/advanced-security/codeql-abom/internal/store"
+	"github.com/advanced-security/codeql-abom/internal/store/storetest"
 )
 
 type wrappedBackend struct {
@@ -42,14 +42,14 @@ type wrappedDerivation struct {
 
 var errMarkRefused = errors.New("test backend refused the reach mark")
 
-func (w *wrappedDerivation) WriteReach(node int64, reach store.ReachWrite) (int, error) {
+func (w *wrappedDerivation) ReplaceReach(reach map[int64]*store.ReachWrite, whole bool) (int, error) {
 	w.backend.reachWrites++
-	return w.DerivationWriter.WriteReach(node, reach)
+	return w.DerivationWriter.ReplaceReach(reach, whole)
 }
 
-func (w *wrappedDerivation) WriteExposure(node int64, ghsa string, routes []store.ExposureRoute) (int, error) {
+func (w *wrappedDerivation) ReplaceExposure(exposure map[int64]map[string][]store.ExposureRoute, whole bool) (int, error) {
 	w.backend.exposureWrites++
-	return w.DerivationWriter.WriteExposure(node, ghsa, routes)
+	return w.DerivationWriter.ReplaceExposure(exposure, whole)
 }
 
 func (w *wrappedDerivation) MarkReach(version string, inputs map[int64]store.ReachInput, whole bool) error {
@@ -71,7 +71,7 @@ func TestGraphAndQueueAcceptBackendAndWriterImplementationsOtherThanSQLiteTypes(
 	if _, err := b.Rebuild(); err != nil {
 		t.Fatal(err)
 	}
-	if backend.transactions != 3 || backend.reachWrites == 0 || backend.exposureWrites == 0 {
+	if backend.transactions != 1 || backend.reachWrites == 0 || backend.exposureWrites == 0 {
 		t.Fatalf("derivation bypassed its contracts: %+v", backend)
 	}
 	want := askDrillDown(t, &Builder{Store: s}, "actions/checkout")
@@ -90,8 +90,8 @@ func TestGraphAndQueueAcceptBackendAndWriterImplementationsOtherThanSQLiteTypes(
 		t.Fatal(err)
 	}
 	w.ResetLocal()
-	q := &frontier.Queue{Store: backend}
-	if n, err := q.Enqueue([]frontier.Item{{NodeKey: "vendor/contract", Owner: "vendor", Repo: "contract", Ref: "v1"}}); err != nil || n != 1 {
+	q := backend.Frontier(store.FrontierOptions{})
+	if n, err := q.Enqueue([]store.Item{{NodeKey: "vendor/contract", Owner: "vendor", Repo: "contract", Ref: "v1"}}); err != nil || n != 1 {
 		t.Fatalf("enqueue: %d, %v", n, err)
 	}
 	claimed, err := q.Claim(1)
@@ -111,7 +111,7 @@ func TestIncrementalDerivationRollsBackReachAndExposureWhenTheBackendRefusesItsM
 	if _, err := b.Rebuild(); err != nil {
 		t.Fatal(err)
 	}
-	exec(t, s, `UPDATE abom_frontier SET resolved_sha = 'c2' WHERE node_key = 'vendor/comp' AND ref = 'v1'`)
+	storetest.Exec(t, s, `UPDATE abom_frontier SET resolved_sha = 'c2' WHERE node_key = 'vendor/comp' AND ref = 'v1'`)
 	before := derivedRows(t, s)
 	mark, _, err := s.ReadReachMark()
 	if err != nil {

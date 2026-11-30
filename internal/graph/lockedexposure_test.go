@@ -1,10 +1,10 @@
 package graph
 
 import (
-	"path/filepath"
 	"testing"
 
 	"github.com/advanced-security/codeql-abom/internal/store"
+	"github.com/advanced-security/codeql-abom/internal/store/storetest"
 )
 
 // Commits of vendor/action: what its v1 tag names today, and the older one a lock selected. Each
@@ -23,27 +23,11 @@ const (
 // composite step names newer/tool@v2. An advisory covers each tool.
 func lockedVendorFixture(t *testing.T) *store.Store {
 	t.Helper()
-	s, err := store.Open(filepath.Join(t.TempDir(), "abom.db"), store.Options{BulkLoad: true})
-	if err != nil {
-		t.Fatalf("store.Open: %v", err)
-	}
-	t.Cleanup(func() { s.Close() })
-	if err := s.Migrate(); err != nil {
-		t.Fatalf("Migrate: %v", err)
-	}
-	exec := func(query string, args ...any) {
-		t.Helper()
-		if _, err := s.DB().Exec(query, args...); err != nil {
-			t.Fatalf("%s: %v", query, err)
-		}
-	}
+	s := storetest.Open(t)
+	exec := func(query string, args ...any) { t.Helper(); storetest.Exec(t, s, query, args...) }
 	id := func(query string, args ...any) int64 {
 		t.Helper()
-		var out int64
-		if err := s.DB().QueryRow(query+" RETURNING row_id", args...).Scan(&out); err != nil {
-			t.Fatalf("%s: %v", query, err)
-		}
-		return out
+		return storetest.Int(t, s, query+" RETURNING row_id", args...)
 	}
 
 	repo := map[string]int64{}
@@ -211,28 +195,12 @@ const (
 // the locked commit directly, with no lock of its own.
 func deepenLockedVendor(t *testing.T, s *store.Store) {
 	t.Helper()
-	exec := func(query string, args ...any) {
-		t.Helper()
-		if _, err := s.DB().Exec(query, args...); err != nil {
-			t.Fatalf("%s: %v", query, err)
-		}
-	}
+	exec := func(query string, args ...any) { t.Helper(); storetest.Exec(t, s, query, args...) }
 	id := func(query string, args ...any) int64 {
 		t.Helper()
-		var out int64
-		if err := s.DB().QueryRow(query+" RETURNING row_id", args...).Scan(&out); err != nil {
-			t.Fatalf("%s: %v", query, err)
-		}
-		return out
+		return storetest.Int(t, s, query+" RETURNING row_id", args...)
 	}
-	lookup := func(query string, args ...any) int64 {
-		t.Helper()
-		var out int64
-		if err := s.DB().QueryRow(query, args...).Scan(&out); err != nil {
-			t.Fatalf("%s: %v", query, err)
-		}
-		return out
-	}
+	lookup := func(query string, args ...any) int64 { t.Helper(); return storetest.Int(t, s, query, args...) }
 	vendorRepo := lookup(`SELECT row_id FROM repository WHERE repository_full_name = 'vendor/action'`)
 	vendor := lookup(`SELECT row_id FROM abom_node WHERE node_key = 'vendor/action'`)
 	vendorLockedRun := lookup(`SELECT row_id FROM abom_query_run WHERE db_commit = ?`, vendorLocked)

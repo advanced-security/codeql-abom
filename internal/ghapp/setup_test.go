@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/advanced-security/codeql-abom/internal/ghapp"
+	"github.com/advanced-security/codeql-abom/internal/ghapp/ghapptest"
 	"github.com/advanced-security/codeql-abom/internal/serve"
 	"github.com/advanced-security/codeql-abom/internal/store"
 )
@@ -69,7 +70,7 @@ func issueState(t *testing.T, h http.Handler) string {
 
 // fakeConversion answers POST /app-manifests/{code}/conversions as GitHub does, once per code.
 func fakeConversion(t *testing.T, calls *atomic.Int32) *httptest.Server {
-	key, _ := ghapp.KeysForTest(t)
+	key, _ := ghapptest.Keys(t)
 	m := ghapp.NewManifest("x", "https://example.com", "https://smee.io/x", "http://127.0.0.1/callback")
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost || r.URL.Path != "/app-manifests/"+manifestCode+"/conversions" {
@@ -81,7 +82,7 @@ func fakeConversion(t *testing.T, calls *atomic.Int32) *httptest.Server {
 		w.WriteHeader(http.StatusCreated)
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"id": 4242, "slug": "abom-has-ghas", "client_id": "Iv23liTESTCLIENT", "client_secret": clientSecret,
-			"webhook_secret": webhookSecret, "pem": ghapp.PEMForTest(key),
+			"webhook_secret": webhookSecret, "pem": ghapptest.PEM(key),
 			"html_url":    "https://github.com/apps/abom-has-ghas",
 			"owner":       map[string]string{"login": "has-ghas", "type": "Organization"},
 			"permissions": m.DefaultPermissions, "events": m.DefaultEvents,
@@ -181,8 +182,8 @@ func TestTheConversionStoresTheKeyOwnerOnlyAndTheSecretWhereTheReceiverReadsIt(t
 	if rec.Code != http.StatusOK {
 		t.Fatalf("callback = %d: %s", rec.Code, rec.Body.String())
 	}
-	key, _ := ghapp.KeysForTest(t)
-	pemText := ghapp.PEMForTest(key)
+	key, _ := ghapptest.Keys(t)
+	pemText := ghapptest.PEM(key)
 	for _, secret := range []string{manifestCode, webhookSecret, clientSecret, "PRIVATE KEY"} {
 		if strings.Contains(rec.Body.String(), secret) {
 			t.Errorf("the callback's page shows %q", secret)
@@ -204,6 +205,20 @@ func TestTheConversionStoresTheKeyOwnerOnlyAndTheSecretWhereTheReceiverReadsIt(t
 		}
 	}
 	keyBody := strings.Split(pemText, "\n")[5]
+	theKeyIsOnlyInTheKeyFile(t, root, dir, keyBody)
+	theReceiverAcceptsTheAppsSecret(t, s, dir)
+
+	if loaded, err := ghapp.Load(dir); err != nil || !loaded.Key.Equal(key) {
+		t.Errorf("Load = %v; want the converted key back", err)
+	}
+	if rec := guarded(h, http.MethodPost, "/manifest", nil); rec.Code != http.StatusConflict {
+		t.Errorf("a second manifest for a configured directory got %d, want 409", rec.Code)
+	}
+}
+
+// theKeyIsOnlyInTheKeyFile fails if the key body is anywhere under root but the key file, or the client secret anywhere at all.
+func theKeyIsOnlyInTheKeyFile(t *testing.T, root, dir, keyBody string) {
+	t.Helper()
 	var holding []string
 	_ = filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
@@ -221,12 +236,16 @@ func TestTheConversionStoresTheKeyOwnerOnlyAndTheSecretWhereTheReceiverReadsIt(t
 	if len(holding) != 1 || holding[0] != ghapp.KeyFile(dir) {
 		t.Errorf("the private key is in %v, want only %s", holding, ghapp.KeyFile(dir))
 	}
+}
 
+// theReceiverAcceptsTheAppsSecret delivers a ping signed with the stored webhook secret to the event receiver.
+func theReceiverAcceptsTheAppsSecret(t *testing.T, s *store.Store, dir string) {
+	t.Helper()
 	secret, err := ghapp.WebhookSecret(dir)
 	if err != nil || string(secret) != webhookSecret {
 		t.Fatalf("WebhookSecret = %q, %v", secret, err)
 	}
-	receiver := (&serve.Server{Store: s, Events: &serve.EventReceiver{Secret: secret}}).Handler()
+	receiver := (&serve.Server{Store: s, Config: serve.Config{Events: &serve.EventReceiver{Secret: secret}}}).Handler()
 	body := []byte(`{"zen":"Keep it logically awesome.","hook_id":1}`)
 	mac := hmac.New(sha256.New, []byte(webhookSecret))
 	mac.Write(body)
@@ -240,13 +259,6 @@ func TestTheConversionStoresTheKeyOwnerOnlyAndTheSecretWhereTheReceiverReadsIt(t
 	if delivered.Code != http.StatusAccepted {
 		t.Errorf("the receiver refused a delivery signed with the App's secret: %d %s",
 			delivered.Code, delivered.Body.String())
-	}
-
-	if loaded, err := ghapp.Load(dir); err != nil || !loaded.Key.Equal(key) {
-		t.Errorf("Load = %v; want the converted key back", err)
-	}
-	if rec := guarded(h, http.MethodPost, "/manifest", nil); rec.Code != http.StatusConflict {
-		t.Errorf("a second manifest for a configured directory got %d, want 409", rec.Code)
 	}
 }
 

@@ -4,7 +4,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/advanced-security/codeql-abom/internal/frontier"
 	"github.com/advanced-security/codeql-abom/internal/store"
 )
 
@@ -80,7 +79,7 @@ func TestAnUnanswerableProbeFallsBackToFetching(t *testing.T) {
 func TestASHAPinnedReferenceIsNotProbed(t *testing.T) {
 	const pinned = "0ad4b8fadaa221de15dcec353f45205ec38ea70b"
 	h := newHarness(t)
-	h.enqueue(frontier.Item{
+	h.enqueue(store.Item{
 		NodeKey: "actions/checkout", Owner: "actions", Repo: "checkout",
 		Ref: pinned, Depth: 1,
 	})

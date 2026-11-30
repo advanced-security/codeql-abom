@@ -114,7 +114,7 @@ func TestFrontierOrderingPreservesTimestampPrecisionAndClosesTrueTies(t *testing
 		t.Fatal(err)
 	}
 	want := []string{"vendor/z-depth@d", "vendor/z-prior@old", "vendor/alpha@b", "vendor/tool@a", "vendor/tool@z"}
-	listed, err := s.FrontierSnapshot("", 10)
+	listed, err := s.FrontierSnapshot("", 10, DefaultStuckAfter, uncaused)
 	if err != nil {
 		t.Fatal(err)
 	}

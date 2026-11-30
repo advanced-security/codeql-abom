@@ -19,7 +19,7 @@ func TestTheQueueViewShowsExpeditedWorkWhereItWillRun(t *testing.T) {
 		t.Fatalf("expediting: %v", err)
 	}
 
-	items, err := s.FrontierSnapshot("", 10)
+	items, err := s.FrontierSnapshot("", 10, DefaultStuckAfter, uncaused)
 	if err != nil {
 		t.Fatalf("FrontierSnapshot: %v", err)
 	}
@@ -42,7 +42,7 @@ func TestTheQueueViewShowsAMovedReferenceAfterWorkNeverAnalyzed(t *testing.T) {
 		t.Fatalf("marking: %v", err)
 	}
 
-	items, err := s.FrontierSnapshot("", 10)
+	items, err := s.FrontierSnapshot("", 10, DefaultStuckAfter, uncaused)
 	if err != nil {
 		t.Fatalf("FrontierSnapshot: %v", err)
 	}
@@ -64,7 +64,7 @@ func TestTheQueueViewShowsAPushWhoseDependenciesMovedFirst(t *testing.T) {
 		t.Fatalf("marking: %v", err)
 	}
 
-	items, err := s.FrontierSnapshot("", 10)
+	items, err := s.FrontierSnapshot("", 10, DefaultStuckAfter, uncaused)
 	if err != nil {
 		t.Fatalf("FrontierSnapshot: %v", err)
 	}

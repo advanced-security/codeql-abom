@@ -412,28 +412,24 @@ func buildInventoryWhere(
 	// The three default kinds match columns about being depended upon. Workflows and jobs are
 	// consumers with their own units. Naming a kind still reaches past these defaults.
 	where := `WHERE n.node_kind IN ('action', 'composite_action', 'docker_image')`
-	if len(q.Kinds) > 0 {
-		where = `WHERE n.node_kind IN (` + placeholders(len(q.Kinds)) + `)`
-	}
-	where += keep + nodeModeFilter(q.Mode) + visibleWorkflowNode
 	// Tracked apart from the select-list arguments, because the count runs the same WHERE without
 	// the select list and the two argument orders would otherwise have to be kept in step by hand.
 	var whereArgs []any
-	for _, k := range q.Kinds {
-		whereArgs = append(whereArgs, k)
+	if len(q.Kinds) > 0 {
+		var kinds string
+		kinds, whereArgs = inValues(q.Kinds)
+		where = `WHERE n.node_kind IN ` + kinds
 	}
+	where += keep + nodeModeFilter(q.Mode) + visibleWorkflowNode
 	whereArgs = append(whereArgs, keepArgs...)
 	if q.Search != "" {
 		where += ` AND n.node_key LIKE ? ESCAPE '\'`
 		whereArgs = append(whereArgs, "%"+escapeLike(q.Search)+"%")
 	}
 	if len(q.Origins) > 0 {
-		where += ` AND ` + originClause(q.Origins)
-		for _, o := range q.Origins {
-			if o != OwnedOrigin {
-				whereArgs = append(whereArgs, o)
-			}
-		}
+		origins, originArgs := originClause(q.Origins)
+		where += ` AND ` + origins
+		whereArgs = append(whereArgs, originArgs...)
 	}
 	where += inventoryScopeFilter(q)
 	findings, findingArgs := inventoryFindingFilter(q)
@@ -452,20 +448,23 @@ func buildInventoryWhere(
 
 // originClause keeps a node of any origin asked for. Owned is the declaration's answer about the
 // node's repository rather than a provenance, so it is its own arm, and seed keeps every starting
-// point whether or not it is yours. Every other origin binds one argument, in the order given.
-func originClause(origins []string) string {
-	arms, provenance := []string{}, 0
+// point whether or not it is yours.
+func originClause(origins []string) (string, []any) {
+	arms, provenance := []string{}, []string{}
 	for _, o := range origins {
 		if o == OwnedOrigin {
 			arms = append(arms, ownedNode+` = 1`)
 			continue
 		}
-		provenance++
+		provenance = append(provenance, o)
 	}
-	if provenance > 0 {
-		arms = append(arms, `COALESCE(r.origin, 'external') IN (`+placeholders(provenance)+`)`)
+	var args []any
+	if len(provenance) > 0 {
+		var list string
+		list, args = inValues(provenance)
+		arms = append(arms, `COALESCE(r.origin, 'external') IN `+list)
 	}
-	return `(` + strings.Join(arms, ` OR `) + `)`
+	return `(` + strings.Join(arms, ` OR `) + `)`, args
 }
 
 // inventoryDeclarationFilter keeps what a line names, at the commits in use, by how it is
@@ -485,10 +484,9 @@ func inventoryDeclarationFilter(q InventoryQuery, table string) (string, []any) 
 		conditions = append(conditions, `d.ref_value IS NOT NULL AND d.ref_value <> '' AND NOT (`+commit+`)`)
 	}
 	if len(q.At) > 0 {
-		conditions = append(conditions, `d.ref_value IN (`+placeholders(len(q.At))+`)`)
-		for _, ref := range q.At {
-			args = append(args, ref)
-		}
+		at, atArgs := inValues(q.At)
+		conditions = append(conditions, `d.ref_value IN `+at)
+		args = append(args, atArgs...)
 	}
 	if len(conditions) == 0 {
 		return "", nil
@@ -998,11 +996,9 @@ func (s *Store) repositoriesWhere(q RepositoriesQuery) (string, []any, error) {
 		where += ` AND EXISTS (SELECT 1 FROM abom_finding_regular f WHERE f.repository_row_id = r.row_id)`
 	}
 	if len(q.CodeScanning) > 0 {
-		marks := strings.TrimSuffix(strings.Repeat("?, ", len(q.CodeScanning)), ", ")
-		where += ` AND r.row_id IN (SELECT repository_row_id FROM abom_setup_class WHERE class IN (` + marks + `))`
-		for _, c := range q.CodeScanning {
-			args = append(args, c)
-		}
+		classes, classArgs := inValues(q.CodeScanning)
+		where += ` AND r.row_id IN (SELECT repository_row_id FROM abom_setup_class WHERE class IN ` + classes + `)`
+		args = append(args, classArgs...)
 	}
 	return where, args, nil
 }

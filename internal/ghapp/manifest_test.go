@@ -112,42 +112,51 @@ func stringLiterals(n ast.Node) []string {
 	return out
 }
 
-// processorRoutes maps each event in events.Processor.handle's switch to the method it returns through, or "".
+// processorRoutes maps each event in events.handlers to the Processor method it names, or "".
 func processorRoutes(t *testing.T) map[string]string {
 	t.Helper()
-	handle, ok := declaration(t, "events.Processor.handle").(*ast.FuncDecl)
+	spec, ok := declaration(t, "events.handlers").(*ast.ValueSpec)
+	if !ok || len(spec.Values) != 1 {
+		t.Fatal("events.handlers is gone; the event table cannot be traced")
+	}
+	table, ok := spec.Values[0].(*ast.CompositeLit)
 	if !ok {
-		t.Fatal("events.Processor.handle is gone; the event table cannot be traced")
+		t.Fatal("events.handlers is not a table; the event table cannot be traced")
 	}
 	routes := map[string]string{}
-	ast.Inspect(handle.Body, func(n ast.Node) bool {
-		clause, ok := n.(*ast.CaseClause)
+	for _, elt := range table.Elts {
+		kv, ok := elt.(*ast.KeyValueExpr)
 		if !ok {
-			return true
+			continue
 		}
-		handler := ""
-		for _, stmt := range clause.Body {
-			ret, ok := stmt.(*ast.ReturnStmt)
-			if !ok || len(ret.Results) == 0 {
-				continue
-			}
-			if call, ok := ret.Results[0].(*ast.CallExpr); ok {
-				if sel, ok := call.Fun.(*ast.SelectorExpr); ok {
-					if id, ok := sel.X.(*ast.Ident); ok && id.Name == "p" {
-						handler = "events.Processor." + sel.Sel.Name
-					}
-				}
-			}
+		lit, ok := kv.Key.(*ast.BasicLit)
+		if !ok {
+			continue
 		}
-		for _, e := range clause.List {
-			if lit, ok := e.(*ast.BasicLit); ok {
-				event, _ := strconv.Unquote(lit.Value)
-				routes[event] = handler
-			}
-		}
-		return false
-	})
+		event, _ := strconv.Unquote(lit.Value)
+		routes[event] = processorMethod(kv.Value)
+	}
 	return routes
+}
+
+// processorMethod names the Processor method expr is, as `(*Processor).name`, or nothing.
+func processorMethod(expr ast.Expr) string {
+	sel, ok := expr.(*ast.SelectorExpr)
+	if !ok {
+		return ""
+	}
+	paren, ok := sel.X.(*ast.ParenExpr)
+	if !ok {
+		return ""
+	}
+	star, ok := paren.X.(*ast.StarExpr)
+	if !ok {
+		return ""
+	}
+	if id, ok := star.X.(*ast.Ident); !ok || id.Name != "Processor" {
+		return ""
+	}
+	return "events.Processor." + sel.Sel.Name
 }
 
 // documentedWithoutPermission are the events GitHub's webhook documentation names no repository or

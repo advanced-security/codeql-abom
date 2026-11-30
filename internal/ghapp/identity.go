@@ -3,7 +3,6 @@ package ghapp
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -69,30 +68,14 @@ func (a *App) Repositories(ctx context.Context, owner string) ([]ghauth.Reposito
 	if err != nil {
 		return nil, a.problem(owner, "its repositories", err)
 	}
+	listed, err := a.repositoriesOf(ctx, token)
+	if err != nil {
+		return nil, a.problem(owner, "its repositories", err)
+	}
 	out := []ghauth.Repository{}
-	for path := fmt.Sprintf("/installation/repositories?per_page=%d", perPage); path != ""; {
-		var page struct {
-			Repositories []struct {
-				ghauth.Repository
-				Owner struct {
-					Login string `json:"login"`
-				} `json:"owner"`
-			} `json:"repositories"`
-		}
-		answer, header, err := a.exchange(ctx, http.MethodGet, path, token, nil)
-		if err == nil {
-			err = json.Unmarshal(answer, &page)
-		}
-		if err != nil {
-			return nil, a.problem(owner, "its repositories", err)
-		}
-		for _, r := range page.Repositories {
-			if r.Name != "" && strings.EqualFold(r.Owner.Login, owner) && !ghauth.IsAdvisoryFork(r.Name) {
-				out = append(out, ghauth.Repository{Name: r.Name, Private: r.Private, Archived: r.Archived, Fork: r.Fork})
-			}
-		}
-		if path, err = a.next(header); err != nil {
-			return nil, a.problem(owner, "its repositories", err)
+	for _, r := range listed {
+		if r.Name != "" && strings.EqualFold(r.Owner.Login, owner) && !ghauth.IsAdvisoryFork(r.Name) {
+			out = append(out, ghauth.Repository{Name: r.Name, Private: r.Private, Archived: r.Archived, Fork: r.Fork})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return strings.ToLower(out[i].Name) < strings.ToLower(out[j].Name) })
@@ -145,7 +128,7 @@ func (a *App) Runner() func(ctx context.Context, name string, args ...string) ([
 
 // problem says why the App could not read what about owner, without sending anyone to gh.
 func (a *App) problem(owner, what string, err error) *ghauth.Problem {
-	switch refused := new(statusError); {
+	switch {
 	case errors.Is(err, ErrNotInstalled):
 		return &ghauth.Problem{
 			Reason: "The App is not installed on " + owner + ", so " + what + " cannot be read.",
@@ -153,7 +136,7 @@ func (a *App) problem(owner, what string, err error) *ghauth.Problem {
 		}
 	case errors.Is(err, ErrNotGranted):
 		return &ghauth.Problem{Reason: err.Error(), Remedy: "An owner of " + owner + " approves the permission, then try again."}
-	case errors.As(err, &refused) && refused.Status == http.StatusNotFound:
+	case errors.Is(err, ErrNotFound):
 		return &ghauth.Problem{
 			Reason: "The App cannot see " + what + " on " + owner + ".",
 			Remedy: "Check the name; only an organization has custom properties.",
@@ -166,18 +149,8 @@ func (a *App) problem(owner, what string, err error) *ghauth.Problem {
 	}
 }
 
-var nextLink = regexp.MustCompile(`<([^>]+)>;\s*rel="next"`)
-
-// next is the path of the page after this one, refusing a link to anywhere but the configured API:
-// the token would follow it.
+// next is the path of the page after this one, refusing a link to anywhere but the configured API.
 func (a *App) next(header http.Header) (string, error) {
-	m := nextLink.FindStringSubmatch(header.Get("Link"))
-	if m == nil {
-		return "", nil
-	}
-	path, ok := strings.CutPrefix(m[1], a.base())
-	if !ok || !strings.HasPrefix(path, "/") {
-		return "", errors.New("GitHub's next page is not on the configured API")
-	}
-	return path, nil
+	next, err := Next(header, a.base())
+	return strings.TrimPrefix(next, a.base()), err
 }

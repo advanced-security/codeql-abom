@@ -3,17 +3,7 @@ package store
 import (
 	"database/sql"
 	"fmt"
-	"strings"
 )
-
-// requeueDone is what every selective requeue does to the rows it picks.
-//
-// Unavailable is left alone, and no attempt is charged: nothing failed, the work is being asked
-// for again, and charging it would let a few re-runs exhaust a dependency's retry budget.
-const requeueDone = `
-	UPDATE abom_frontier
-	SET status = 'pending', attempts = 0, next_attempt_at = NULL, claimed_at = NULL
-	WHERE status = 'done'`
 
 // RequeueStale requeues done items whose repository was not analyzed at the identity given.
 //
@@ -31,26 +21,21 @@ func (s *Store) RequeueStale(cliVersion string, packDigests []string) (int, erro
 				"an empty identity would requeue everything recorded")
 	}
 
-	args := make([]any, 0, len(packDigests)+2)
-	args = append(args, cliVersion)
-	for _, d := range packDigests {
-		args = append(args, d)
-	}
-	args = append(args, len(packDigests))
-
-	res, err := s.db.Exec(requeueDone+` AND (
+	digests, digestArgs := inValues(packDigests)
+	args := append(append([]any{cliVersion}, digestArgs...), len(packDigests))
+	// Unavailable is left alone: re-running a checkout that cannot succeed is known in advance.
+	n, err := putBack(s.db, Cause{Via: ViaReanalyze}, "", `status = 'done' AND (
 			SELECT COUNT(DISTINCT r.pack_digest) FROM abom_query_run r
 			WHERE r.repository = abom_frontier.owner || '/' || abom_frontier.repo
 			  -- A closure run under the new CodeQL is not the crawl's analysis of this row.
 			  AND r.analysis_mode = 'regular'
 			  AND r.cli_version = ?
-			  AND r.pack_digest IN (`+placeholders(len(packDigests))+`)
+			  AND r.pack_digest IN `+digests+`
 		) < ?`, args...)
 	if err != nil {
 		return 0, fmt.Errorf("requeueing what is out of date: %w", err)
 	}
-	n, err := res.RowsAffected()
-	return int(n), err
+	return n, nil
 }
 
 // RequeueRepository requeues the dependencies one repository answers.
@@ -62,23 +47,17 @@ func (s *Store) RequeueRepository(fullName string) (int, error) {
 	if fullName == "" {
 		return 0, fmt.Errorf("store: RequeueRepository needs a repository")
 	}
-	// Named by the operator, so read again whatever it last held; nothing to analyze included.
-	res, err := s.db.Exec(`
-		UPDATE abom_frontier
-		SET status = 'pending', attempts = 0, next_attempt_at = NULL, claimed_at = NULL
-		WHERE status IN ('done', 'nothing') AND LOWER(owner || '/' || repo) = LOWER(?)`, fullName)
+	// Named by you, so read again whatever it last held; nothing to analyze included.
+	n, err := putBack(s.db, Cause{Via: ViaResync}, "",
+		`status IN ('done', 'nothing') AND LOWER(owner || '/' || repo) = LOWER(?)`, fullName)
 	if err != nil {
 		return 0, fmt.Errorf("requeueing %s: %w", fullName, err)
-	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return 0, err
 	}
 	retried, err := s.retryUnavailable(` AND LOWER(owner || '/' || repo) = LOWER(?)`, fullName)
 	if err != nil {
 		return 0, err
 	}
-	return int(n) + retried.Requeued, nil
+	return n + retried.Requeued, nil
 }
 
 // UnavailableRetry is what an operator's retry of unavailable work did.
@@ -130,34 +109,27 @@ func (s *Store) retryUnavailable(filter string, args ...any) (UnavailableRetry, 
 	}
 
 	var out UnavailableRetry
-	tx, err := s.db.Begin()
-	if err != nil {
-		return out, fmt.Errorf("retrying unavailable work: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
+	var back []NodeRef
 	for _, it := range rows {
 		if !NamesARepository(it.owner, it.repo) {
 			out.NamesNoRepository++
 			continue
 		}
-		res, err := tx.Exec(`
-			UPDATE abom_frontier
-			SET status = 'pending', attempts = 0, next_attempt_at = NULL, claimed_at = NULL,
-			    completed_at = NULL, reason = NULL
-			WHERE node_key = ? AND ref = ? AND status = 'unavailable'`, it.key, it.ref)
-		if err != nil {
-			return UnavailableRetry{}, fmt.Errorf("retrying %s: %w", it.key, err)
-		}
-		n, err := res.RowsAffected()
-		if err != nil {
-			return UnavailableRetry{}, err
-		}
-		out.Requeued += int(n)
+		back = append(back, NodeRef{NodeKey: it.key, Ref: it.ref})
 	}
-	if err := tx.Commit(); err != nil {
+	if out.Requeued, err = putBackUnavailable(s.db, ViaResync, back); err != nil {
 		return UnavailableRetry{}, fmt.Errorf("retrying unavailable work: %w", err)
 	}
 	return out, nil
+}
+
+// putBackUnavailable puts back the unavailable rows refs name, forgetting why they were settled.
+func putBackUnavailable(db execer, via string, refs []NodeRef) (int, error) {
+	if len(refs) == 0 {
+		return 0, nil
+	}
+	list, args := inValues(refs)
+	return putBack(db, Cause{Via: via}, forgetSettled, `status = 'unavailable' AND (node_key, ref) IN `+list, args...)
 }
 
 // NamesARepository reports whether owner/repo could address a real repository.
@@ -185,10 +157,6 @@ func NamesARepository(owner, repo string) bool {
 
 func isASCIILetterOrDigit(r rune) bool {
 	return (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9')
-}
-
-func placeholders(n int) string {
-	return strings.TrimSuffix(strings.Repeat("?,", n), ",")
 }
 
 // FrontierKeysFor returns the queued items one repository answers.

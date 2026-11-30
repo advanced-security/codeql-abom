@@ -1,6 +1,8 @@
 package store
 
-import "fmt"
+import (
+	"fmt"
+)
 
 // Dependency tiers.
 //
@@ -58,15 +60,11 @@ func (s *Store) RequeueTier(tier string) (int, error) {
 	}
 	// Unavailable is left alone: re-running a checkout that cannot succeed is the one outcome
 	// already known in advance.
-	res, err := s.db.Exec(`
-		UPDATE abom_frontier
-		SET status = 'pending', attempts = 0, next_attempt_at = NULL, claimed_at = NULL
-		WHERE status = 'done' AND ` + where)
+	n, err := putBack(s.db, Cause{Via: ViaResync}, "", `status = 'done' AND `+where)
 	if err != nil {
 		return 0, fmt.Errorf("requeueing the %s tier: %w", tier, err)
 	}
-	n, err := res.RowsAffected()
-	return int(n), err
+	return n, nil
 }
 
 // TierCount separates how big a tier is from how much of it is currently analyzed.

@@ -16,7 +16,6 @@ import (
 	"io"
 	"io/fs"
 	"net/http"
-	"net/http/pprof"
 	"slices"
 	"strconv"
 	"strings"
@@ -27,6 +26,7 @@ import (
 	"github.com/advanced-security/codeql-abom/internal/catalog"
 	"github.com/advanced-security/codeql-abom/internal/declare"
 	"github.com/advanced-security/codeql-abom/internal/enumerate"
+	"github.com/advanced-security/codeql-abom/internal/expand"
 	"github.com/advanced-security/codeql-abom/internal/ghauth"
 	"github.com/advanced-security/codeql-abom/internal/graph"
 	"github.com/advanced-security/codeql-abom/internal/setup"
@@ -39,156 +39,12 @@ import (
 
 // Server answers interface queries from an ABOM database.
 type Server struct {
-	Store         store.Backend
-	Replica       *Server
-	MaxReplicaLag time.Duration
-	ReadOnly      bool
-	// Graphviz is the version that places every layout and figure, which a figure's bytes depend on.
-	// Empty in a server nobody started through serve, which reads it itself.
-	Graphviz string
-	// UI serves the interface assets. Nil disables it, leaving only the API.
-	UI fs.FS
-	// Verify establishes which accounts are the operator's. Nil asks the gh CLI.
-	Verify func(context.Context) (ghauth.Identity, error)
-	// ListRepositories reads an account's repositories with the operator's token, for the
-	// declaration picker. Nil asks the gh CLI.
-	ListRepositories func(ctx context.Context, owner string, own bool) ([]ghauth.Repository, error)
-	// ReadProperties reads an organization's property schema and current values with the
-	// operator's token, for the property scope picker. Nil asks the gh CLI.
-	ReadProperties func(ctx context.Context, owner string) ([]ghauth.PropertyDefinition, []ghauth.RepositoryProperties, error)
-	// IdentityBy is what a refresh asks: IdentityByApp where an App is configured, else gh.
-	IdentityBy string
-	// ReadRepositoryRole reads the verified login's role on a repository a member declared, when the
-	// accounts are refreshed. Nil asks the gh CLI.
-	ReadRepositoryRole func(ctx context.Context, owner, repo, login string) (string, error)
-	// Discovery is the expansion loop. Nil answers that discovery is unavailable here.
-	Discovery Discovery
-	// InvalidateSources refreshes remote eligibility when the operator retries unavailable work.
-	InvalidateSources func()
-	// Enumerate reads one declared account, bounded by what a previous read established. Nil
-	// answers that this build cannot enumerate, which is not the same answer as an account
-	// holding nothing.
-	Enumerate enumerate.Read
-	// EnumerateSchema reads what an account declares its custom properties to be. Nil leaves the
-	// organization's defaults unknown, so no bucket is labeled as the one nobody chose.
-	EnumerateSchema enumerate.ReadSchema
-	// EnumerateBranches reads which branches a repository protects. Nil leaves what was recorded
-	// as it was, which is not the same answer as a repository protecting nothing.
-	EnumerateBranches enumerate.ReadBranches
-	// EnumerateRepository reads one repository an event named. Nil leaves it to the next listing.
-	EnumerateRepository enumerate.ReadRepository
-	// EnumerateSetup reads each owned repository's code scanning setup as listings name it, and
-	// EnumerateConfigurations an account's code security configurations on a full listing.
-	EnumerateSetup          enumerate.ReadSetup
-	EnumerateConfigurations enumerate.ReadConfigurations
-	// CodeScanningWrites previews, approves and runs the writes that add actions to default setup.
-	// Nil offers none; one with no targets previews and writes nothing.
-	CodeScanningWrites *setup.Service
-	// FindDatabase asks code scanning for a repository's database. Nil leaves the catalog to discover.
-	FindDatabase func(ctx context.Context, repository, language string) (catalog.Database, error)
-	// Files reads the lines a request's linked example names. Nil refuses a link and takes only
-	// pasted examples.
-	Files ExampleFiles
-	// FullListingEvery is how often every page of an account is read rather than a prefix of it.
-	// Zero takes enumerate.DefaultFullListingEvery.
-	FullListingEvery time.Duration
-	// GroupProperty names the custom property a screen opens on when grouping repositories. Empty
-	// means the operator named none, and nothing is guessed in its place. It is configuration and
-	// never a term of a predicate: what a filter means travels in the filter.
-	GroupProperty string
-	// QueueOwned puts the operator's own repositories in the analysis queue. Nil leaves them
-	// recorded and never analyzed, which is the state enumeration exists to end.
-	QueueOwned func() (int, error)
-	// QueueClosure is the bound the crawl claims inside, so the objective measures the work the
-	// crawl will do. Nil measures the whole queue.
-	QueueClosure func() ([]string, error)
-	// VerifyLock runs GitHub's lock verification of a repository's current commit, within its
-	// budget. Nil leaves the action unavailable.
-	VerifyLock func(ctx context.Context, repository, mode string) (store.LockVerification, error)
-	// SnapshotPreview reports what a submission would send. Nil answers that this build cannot
-	SnapshotPreview func(repository string) (SnapshotPreview, error)
-	// SnapshotSubmit writes a snapshot to GitHub. Nil leaves the endpoint unavailable, which is
-	// the right default: the write cannot be withdrawn and there is no delete endpoint.
-	SnapshotSubmit func(repository string) (SnapshotResult, error)
-	// ApprovedTargets names the repositories that may receive a snapshot. Renewal iterates this
-	// and nothing else, so a repository the operator never approved cannot be written to by a
-	// batch pass that was aimed at something else.
-	ApprovedTargets func() []string
-	// AllowRemoteControl permits non-loopback request Hosts, for reads as well as controls.
-	// It is not authentication; an exposed server needs its own trusted network boundary.
-	AllowRemoteControl bool
-	// AllowedHosts are names admitted beside loopback, exactly as listed, such as the one a
-	// Codespace forwards the interface under.
-	AllowedHosts []string
-	// Access signs people in; nil leaves whoever is at this machine the only principal.
-	Access Access
-	// Instance is what this server is, fixed at startup; the zero value is an ordinary instance.
-	Instance Instance
-	// Served reports whether a run can fetch a repository. Nil fetches any; a Demo's names only
-	// the fictional repositories its simulated GitHub holds.
-	Served func(repository string) bool
-	// Log receives failed requests. Nil discards them, which leaves a 500 visible only to the
-	// client that hit it.
-	Log io.Writer
-	// Diagnostics exposes /api/metrics and /debug/pprof/. Off by default: route names with their
-	// latencies are a map of what exists and what is expensive, and pprof serves goroutine stacks
-	// and heap contents. One flag for both, because two invites the answer "metrics are the safe
-	// half" and the safe half is the one left running.
-	Diagnostics bool
+	Store store.Backend
+	// ReadPool answers the interface's reads when set, so none waits behind a write on Store.
+	ReadPool store.Backend
+	Config
 
-	// Pools are the token pools this process's work draws on. Nil reports the rates and spend the
-	// database records and enforces nothing, which is what a server running no work can offer.
-	Pools *work.TokenPools
-	// RecheckFloor is the shortest time between two probes of one reference. Zero leaves it unstated.
-	RecheckFloor time.Duration
-
-	// WorkDir is where checkouts are fetched, so a prune can take the working copies of what it
-	// removed. Empty means nothing is known about the disk, which is not the same as nothing
-	// being stale on it.
-	WorkDir string
-
-	// Executor carries out a recorded run. Nil records runs and refuses to start them, which is
-	// what a server built without a CodeQL runner can honestly offer.
-	Executor RunExecutor
-
-	// Comparer sets a run against the code scanning alerts GitHub holds. Nil refuses to record a
-	// comparison, which is what a server that cannot read alerts can honestly offer.
-	Comparer ComparisonExecutor
-
-	// Tester runs the tests of a query in QueryDir, the operator's pack. Both are empty unless the
-	// operator named one, and a server without one says so rather than reporting a query as
-	// untestable.
-	Tester   QueryTester
-	QueryDir string
-
-	// Toolchain checks what an authoring session needs. Nil answers that nothing is known, which is
-	// not the same as everything being ready.
-	Toolchain Toolchain
-
-	// Printer prints a query's tree over its test database, as a session's PrintAST does. Nil when
-	// there is no pack to print from.
-	Printer ASTPrinter
-
-	// Authoring runs agent sessions on requests, in QueryDir. Nil answers that this server has no
-	// pack to author in.
-	Authoring Authoring
-
-	// ReadDeclarations records what catalog versions declare, read from the files on disk that are
-	// them, and answers why for each it could not. Nil says nothing here can read one.
-	ReadDeclarations func(ctx context.Context, unread []store.CatalogQuery) (map[string]string, error)
-
-	// Events receives GitHub webhook deliveries. Nil, or one without a secret, refuses every one.
-	Events *EventReceiver
-
-	// declarations is what reading them has learned, written off the request path.
-	declarations declarationState
-
-	// refusals bounds how many of one person's refusals are signed, set up on first use.
-	refusalsOnce sync.Once
-	refusals     authz.Limiter
-
-	// running holds how to stop each run this process started. Only those: a run left `running`
-	// by a server that died is not one this server can stop.
+	// running holds how to stop each run this process started, which are the only ones it can stop.
 	runsMu  sync.Mutex
 	running map[int64]context.CancelFunc
 
@@ -196,37 +52,123 @@ type Server struct {
 	comparingMu sync.Mutex
 	comparing   map[int64]bool
 
-	// metrics is built by Handler, so a zero Server stays usable and every request is counted
-	// whether or not Log is set.
-	metrics *metrics
+	// declarations is what reading them has learned, written off the request path.
+	declarations declarationState
 
-	// pruneReviews holds what each recent removal preview kept, so a removal is applied only to a
-	// preview somebody read and never takes what that preview showed as kept.
+	// coverage is what /metrics last read of the queue, and served the instruments it adds.
+	coverage coverageCache
+	served   served
+
+	// refusals bounds how many of one person's refusals are signed, set up on first use.
+	refusalsOnce sync.Once
+	refusals     authz.Limiter
+
+	// pruneReviews holds each recent removal preview, so a removal applies only to one somebody read.
 	pruneMu      sync.Mutex
 	pruneReviews []pruneReview
 
 	// figures holds drawn figures until the graph or the Graphviz that drew them changes.
 	figures figureCache
-	// models is the graph the node page's uses and versions walks share until the database
-	// changes. Its zero value is ready, so a Server built without it still shares one.
+	// models is the graph the node page's walks share until the database changes; its zero value is ready.
 	models graph.Models
 }
 
-// diagnostics registers the surfaces an operator has to ask for by name.
-func (s *Server) diagnostics(mux *http.ServeMux) {
-	mux.HandleFunc("GET /api/metrics", func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, s.metrics.report(), nil)
-	})
-	// The whole /debug/pprof/ tree, not only the index: the profiles are separate handlers.
-	mux.HandleFunc("GET /debug/pprof/", pprof.Index)
-	mux.HandleFunc("GET /debug/pprof/cmdline", pprof.Cmdline)
-	mux.HandleFunc("GET /debug/pprof/profile", pprof.Profile)
-	mux.HandleFunc("GET /debug/pprof/symbol", pprof.Symbol)
-	mux.HandleFunc("GET /debug/pprof/trace", pprof.Trace)
+// Config is what a server is built with, which the copy answering from the read pool shares.
+type Config struct {
+	// Graphviz is the version every layout and figure is drawn with; empty reads it on first use.
+	Graphviz string
+	// UI serves the interface assets; nil serves only the API.
+	UI fs.FS
+	// Verify establishes which accounts may be declared: gh's, or the App's installations. Required.
+	Verify func(context.Context) (ghauth.Identity, error)
+	// ListRepositories reads an account's repositories, for the declaration picker. Required.
+	ListRepositories func(ctx context.Context, owner string, own bool) ([]ghauth.Repository, error)
+	// ReadProperties reads an organization's property schema and values, for the scope picker. Required.
+	ReadProperties func(ctx context.Context, owner string) ([]ghauth.PropertyDefinition, []ghauth.RepositoryProperties, error)
+	// IdentityBy is what a refresh asks: IdentityByApp where an App is configured, else gh.
+	IdentityBy string
+	// ReadRepositoryRole reads the verified login's role on a repository a member declares. Required.
+	ReadRepositoryRole func(ctx context.Context, owner, repo, login string) (string, error)
+	// Discovery is the expansion loop; nil answers that discovery is unavailable here.
+	Discovery Discovery
+	// InvalidateSources refreshes remote eligibility when you retry unavailable work.
+	InvalidateSources func()
+	// Enumeration is what the declared accounts are read with for an ask, the options the loop reads
+	// them with; nil says this build cannot enumerate, which is not an account holding nothing.
+	Enumeration func(enumerate.Ask) enumerate.Options
+	// CodeScanningWrites previews, approves and runs the writes adding actions to default setup.
+	CodeScanningWrites *setup.Service
+	// FindDatabase asks code scanning for a repository's database; nil leaves the catalog to discover.
+	FindDatabase func(ctx context.Context, repository, language string) (catalog.Database, error)
+	// Files reads the lines a request's linked example names; nil takes only pasted examples.
+	Files ExampleFiles
+	// GroupProperty is the custom property a screen groups by, which labels and never narrows.
+	GroupProperty string
+	// QueueClosure is the bound the crawl claims inside; nil measures the whole queue.
+	QueueClosure func() ([]string, error)
+	// VerifyLock runs GitHub's lock verification of a repository's current commit; nil offers none.
+	VerifyLock func(ctx context.Context, repository, mode string) (store.LockVerification, error)
+	// SnapshotPreview reports what a submission would send; nil offers none.
+	SnapshotPreview func(repository string) (SnapshotPreview, error)
+	// SnapshotSubmit writes a snapshot to GitHub, which cannot be withdrawn; nil offers none.
+	SnapshotSubmit func(repository string) (SnapshotResult, error)
+	// ApprovedTargets are the only repositories a snapshot or its renewal may be written to.
+	ApprovedTargets func() []string
+	// AllowRemoteControl admits non-loopback request hosts, which is not authentication.
+	AllowRemoteControl bool
+	// AllowedHosts are names admitted beside loopback, exactly as listed.
+	AllowedHosts []string
+	// Access signs people in; nil leaves whoever is at this machine the only principal.
+	Access Access
+	// Instance is what this server is, fixed at startup; the zero value is an ordinary instance.
+	Instance Instance
+	// Served reports whether a run can fetch a repository; nil fetches any.
+	Served func(repository string) bool
+	// Log receives failed and slow requests; nil leaves a failure visible only to its client.
+	Log io.Writer
+	// Diagnostics exposes /debug/pprof/, which serves goroutine stacks and heap contents.
+	Diagnostics bool
+	// Pools are the token pools this process draws on; nil reports what the database records.
+	Pools *work.TokenPools
+	// RecheckFloor is the shortest time between two probes of one reference; zero leaves it unstated.
+	RecheckFloor time.Duration
+	// WorkDir is where checkouts are fetched, so a prune can take what it removed; empty knows no disk.
+	WorkDir string
+	// Executor carries out a recorded run; nil records runs and refuses to start them.
+	Executor RunExecutor
+	// Comparer sets a run against GitHub's code scanning alerts; nil records no comparison.
+	Comparer ComparisonExecutor
+	// Tester runs the tests of a query in QueryDir, your pack; both are empty unless you named one.
+	Tester   QueryTester
+	QueryDir string
+	// Toolchain checks what an authoring session needs; nil says nothing is known.
+	Toolchain Toolchain
+	// Printer prints a query's tree over its test database; nil where there is no pack.
+	Printer ASTPrinter
+	// Authoring runs agent sessions on requests, in QueryDir; nil has no pack to author in.
+	Authoring Authoring
+	// ReadDeclarations records what catalog versions declare, and why each it could not; nil reads none.
+	ReadDeclarations func(ctx context.Context, unread []store.CatalogQuery) (map[string]string, error)
+	// Events receives GitHub webhook deliveries; nil, or one without a secret, refuses every one.
+	Events *EventReceiver
 }
 
-// observe records every request and logs failures or visibly slow responses.
-func (s *Server) observe(next http.Handler) http.Handler {
+func healthy(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	_, _ = io.WriteString(w, "ok\n")
+}
+
+// ProbeHandler serves health and metrics alone, for a port only the cluster reaches: its kubelet and
+// scraper address the pod, so no host list can name them and neither can sign in.
+func (s *Server) ProbeHandler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", healthy)
+	mux.HandleFunc("GET /metrics", reading(s.serveMetrics))
+	return mux
+}
+
+// observe times every request and logs failures or visibly slow responses.
+func (s *Server) observe(t routing, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// No handler here composes markup, so a browser that re-reads a body as markup can only
 		// be wrong. Set before the handler runs: a header added after WriteHeader never leaves,
@@ -235,18 +177,12 @@ func (s *Server) observe(next http.Handler) http.Handler {
 		// Framed by another site, a click on a control here would be that site's.
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("Content-Security-Policy", "frame-ancestors 'none'")
-		rec := &recorder{ResponseWriter: w, status: http.StatusOK, marshalNanos: -1}
+		rec := &recorder{ResponseWriter: w, status: http.StatusOK}
 		start := time.Now()
 		next.ServeHTTP(rec, r)
 		took := time.Since(start)
-
-		marshalMillis := int64(-1)
-		if rec.marshalNanos >= 0 {
-			marshalMillis = rec.marshalNanos / int64(time.Millisecond)
-		}
-		// ServeMux sets Pattern on this request while matching, so the route is available here
-		// without parsing the URL — which is what keeps the key bounded as the corpus grows.
-		s.metrics.record(r.Pattern, rec.status, took.Milliseconds(), rec.written, marshalMillis)
+		// guardRequests names the pattern on this request, which keeps the class bounded as the corpus grows.
+		s.timeRequest(t.class(r.Pattern), rec.status, took)
 
 		if s.Log == nil {
 			return
@@ -268,16 +204,11 @@ func (s *Server) observe(next http.Handler) http.Handler {
 // slowRequest is the point past which a reader notices waiting.
 const slowRequest = 2 * time.Second
 
-// recorder keeps the status, the bytes written, the time spent encoding, and for a failure the
-// body that explains it.
+// recorder keeps the status, and for a failure the body that explains it.
 type recorder struct {
 	http.ResponseWriter
-	status  int
-	written int64
-	// marshalNanos stays negative until something encodes, so a handler that never marshaled is
-	// distinguishable from one that marshaled instantly.
-	marshalNanos int64
-	body         bytes.Buffer
+	status int
+	body   bytes.Buffer
 }
 
 func (r *recorder) WriteHeader(status int) {
@@ -296,9 +227,7 @@ func (r *recorder) Write(b []byte) (int, error) {
 	if r.status >= http.StatusBadRequest && r.body.Len() < 2048 {
 		r.body.Write(b)
 	}
-	n, err := r.ResponseWriter.Write(b)
-	r.written += int64(n)
-	return n, err
+	return r.ResponseWriter.Write(b)
 }
 
 // assetRoots hold real files. A miss under one of them is a broken build, not a client route.
@@ -525,9 +454,6 @@ func (s *Server) graphDelta(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	delta, err := s.Store.GraphDelta(int64(intParam(r, "since", 0)), opts)
-	if err == nil && s.metrics != nil {
-		s.metrics.recordDelta(delta.Reset)
-	}
 	writeJSON(w, delta, err)
 }
 
@@ -820,7 +746,7 @@ func (s *Server) setOwnedScope(w http.ResponseWriter, r *http.Request) {
 	if !decodeBody(w, r, &accounts, "the declared scope must be a list of accounts") {
 		return
 	}
-	if err := declare.ReadClaimedRoles(r.Context(), s.Store, accounts, s.roleReader()); err != nil {
+	if err := declare.ReadClaimedRoles(r.Context(), s.Store, accounts, s.ReadRepositoryRole); err != nil {
 		writeJSON(w, nil, err)
 		return
 	}
@@ -1022,14 +948,7 @@ func (out *ScopePreview) countQueuedScope(now, next *graph.Closure, queued map[s
 // would let a moment without a network silently redraw every figure the split appears in, and
 // the operator would have no way to tell that from having genuinely lost access.
 func (s *Server) refreshAccounts(w http.ResponseWriter, r *http.Request) {
-	verify := s.Verify
-	if verify == nil {
-		verify = func(ctx context.Context) (ghauth.Identity, error) {
-			return ghauth.Verify(ctx, ghauth.Exec)
-		}
-	}
-
-	id, err := verify(r.Context())
+	id, err := s.Verify(r.Context())
 	if err != nil {
 		var p *ghauth.Problem
 		if !errors.As(err, &p) {
@@ -1047,23 +966,12 @@ func (s *Server) refreshAccounts(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, nil, err)
 		return
 	}
-	if err := declare.ReadDeclaredRoles(r.Context(), s.Store, s.roleReader()); err != nil {
+	if err := declare.ReadDeclaredRoles(r.Context(), s.Store, s.ReadRepositoryRole); err != nil {
 		writeJSON(w, nil, err)
 		return
 	}
 	stored, err := s.Store.Accounts()
 	writeJSON(w, s.view(stored, nil), err)
-}
-
-// roleReader reads the verified login's role on a repository: ReadRepositoryRole, or gh's where
-// nothing set one.
-func (s *Server) roleReader() declare.RoleReader {
-	if s.ReadRepositoryRole != nil {
-		return s.ReadRepositoryRole
-	}
-	return func(ctx context.Context, owner, repo, login string) (string, error) {
-		return ghauth.ReadRepositoryRole(ctx, ghauth.Exec, owner, repo, login)
-	}
 }
 
 func (s *Server) ownerCandidates(w http.ResponseWriter, r *http.Request) {
@@ -1126,8 +1034,8 @@ func misdirected(name string) string {
 }
 
 func (s *Server) frontier(w http.ResponseWriter, r *http.Request) {
-	items, err := s.Store.FrontierSnapshot(
-		r.URL.Query().Get("status"), intParam(r, "top", 500))
+	items, err := s.Store.FrontierSnapshot(r.URL.Query().Get("status"), intParam(r, "top", 500),
+		s.queue().StuckAfterAttempts(), expand.Cause)
 	writeJSON(w, items, err)
 }
 
@@ -1146,16 +1054,12 @@ func (s *Server) actions(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) inventoryQuery(w http.ResponseWriter, r *http.Request, cursors ...string) (store.InventoryQuery, bool) {
-	spec, err := s.graphPredicate(r, append([]string{"top", "offset", "sort", "desc"}, cursors...)...)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+	req, ok := s.unitRequest(w, r, viewspec.Spec.UnenforceableAsInventory, cursors...)
+	if !ok {
 		return store.InventoryQuery{}, false
 	}
-	if refused := spec.UnenforceableAsInventory(); len(refused) > 0 {
-		writeError(w, http.StatusBadRequest, unlistable(refused))
-		return store.InventoryQuery{}, false
-	}
-	query := store.InventoryQuery{
+	spec := req.Spec
+	return store.InventoryQuery{
 		Search:   spec.Search,
 		Kinds:    spec.Kinds,
 		Origins:  spec.Origins,
@@ -1176,15 +1080,14 @@ func (s *Server) inventoryQuery(w http.ResponseWriter, r *http.Request, cursors 
 		SecuritySeverities: spec.SecuritySeverities,
 		Repositories:       spec.Repositories,
 
-		Sort:     r.URL.Query().Get("sort"),
-		Desc:     r.URL.Query().Get("desc") == "true",
-		Offset:   intParam(r, "offset", 0),
-		Limit:    intParam(r, "top", 50),
-		Grouping: scopeFromSpec(spec),
+		Sort:     req.Sort,
+		Desc:     req.Desc,
+		Offset:   req.Offset,
+		Limit:    req.Limit,
+		Grouping: req.Grouping,
 
 		GroupProperty: s.GroupProperty,
-	}
-	return query, true
+	}, true
 }
 
 // relationships lists one page of declared relationships, ordered across the whole match.
@@ -1193,16 +1096,12 @@ func (s *Server) inventoryQuery(w http.ResponseWriter, r *http.Request, cursors 
 // boundary, a reference style and a route are facts about the line between two of them. Containment
 // is absent because nothing declares it, so the total here counts what a reader could go and edit.
 func (s *Server) relationships(w http.ResponseWriter, r *http.Request) {
-	spec, err := s.graphPredicate(r, "top", "offset", "sort", "desc")
-	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+	req, ok := s.unitRequest(w, r, viewspec.Spec.UnenforceableAsRelationships)
+	if !ok {
 		return
 	}
-	if refused := spec.UnenforceableAsRelationships(); len(refused) > 0 {
-		writeError(w, http.StatusBadRequest, unlistable(refused))
-		return
-	}
-	query := store.RelationshipsQuery{
+	spec := req.Spec
+	page, err := s.Store.RelationshipsPage(store.RelationshipsQuery{
 		Search:    spec.Search,
 		EdgeKinds: spec.EdgeKinds,
 		Boundary:  spec.Boundary,
@@ -1211,13 +1110,12 @@ func (s *Server) relationships(w http.ResponseWriter, r *http.Request) {
 		NotRules:  spec.NotRules,
 		Scope:     spec.Scope,
 		Mode:      spec.Mode,
-		Sort:      r.URL.Query().Get("sort"),
-		Desc:      r.URL.Query().Get("desc") == "true",
-		Offset:    intParam(r, "offset", 0),
-		Limit:     intParam(r, "top", 50),
-		Grouping:  scopeFromSpec(spec),
-	}
-	page, err := s.Store.RelationshipsPage(query)
+		Sort:      req.Sort,
+		Desc:      req.Desc,
+		Offset:    req.Offset,
+		Limit:     req.Limit,
+		Grouping:  req.Grouping,
+	})
 	writeJSON(w, page, err)
 }
 
@@ -1231,53 +1129,39 @@ func unlistable(terms []string) string {
 // A unit of its own rather than a kind in the node listing: a repository's measurements are its
 // own, and a `repo:` node carries none of them.
 func (s *Server) repositories(w http.ResponseWriter, r *http.Request) {
-	spec, err := s.graphPredicate(r, "top", "offset", "sort", "desc")
-	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+	req, ok := s.unitRequest(w, r, viewspec.Spec.UnenforceableAsRepositories)
+	if !ok {
 		return
 	}
-	if refused := spec.UnenforceableAsRepositories(); len(refused) > 0 {
-		writeError(w, http.StatusBadRequest, unlistable(refused))
-		return
-	}
-	query := repositoriesQuery(spec)
-	query.Sort = r.URL.Query().Get("sort")
-	query.Desc = r.URL.Query().Get("desc") == "true"
-	query.Offset = intParam(r, "offset", 0)
-	query.Limit = intParam(r, "top", 50)
+	query := repositoriesQuery(req.Spec)
+	query.Sort, query.Desc, query.Offset, query.Limit = req.Sort, req.Desc, req.Offset, req.Limit
 	page, err := s.Store.RepositoriesPage(query)
 	writeJSON(w, page, err)
 }
 
-// workflows and jobs list the units whose columns are their own.
-//
-// Separate endpoints rather than a unit parameter on /api/actions, because a unit asks for its own
-// columns: a workflow has jobs, steps and triggers, and none of them fits the shape a caller
-// expecting an action summary would parse.
+// Separate endpoints rather than a unit parameter on /api/actions: a workflow has jobs, steps and
+// triggers, and none of them fits the shape a caller expecting an action summary would parse.
 func (s *Server) workflows(w http.ResponseWriter, r *http.Request) {
-	req, ok := s.unitRequest(w, r, viewspec.Spec.UnenforceableAsWorkflows)
-	if !ok {
-		return
-	}
-	page, err := s.Store.WorkflowsPage(store.WorkflowsQuery{
-		Search: req.Spec.Search, Scope: req.Spec.Scope, Flags: req.Spec.Flags,
-		Sort: req.Sort, Desc: req.Desc,
-		Offset: req.Offset, Limit: req.Limit, Grouping: req.Grouping,
-	})
-	writeJSON(w, page, err)
+	listUnit(s, w, r, viewspec.Spec.UnenforceableAsWorkflows, s.Store.WorkflowsPage)
 }
 
 func (s *Server) jobs(w http.ResponseWriter, r *http.Request) {
-	req, ok := s.unitRequest(w, r, viewspec.Spec.UnenforceableAsJobs)
+	listUnit(s, w, r, viewspec.Spec.UnenforceableAsJobs, s.Store.JobsPage)
+}
+
+// listUnit answers a unit whose columns are its own and whose query is only the shared terms.
+func listUnit[Q store.WorkflowsQuery | store.JobsQuery, P any](
+	s *Server, w http.ResponseWriter, r *http.Request, refuse func(viewspec.Spec) []string, page func(Q) (P, error),
+) {
+	req, ok := s.unitRequest(w, r, refuse)
 	if !ok {
 		return
 	}
-	page, err := s.Store.JobsPage(store.JobsQuery{
+	out, err := page(Q(store.WorkflowsQuery{
 		Search: req.Spec.Search, Scope: req.Spec.Scope, Flags: req.Spec.Flags,
-		Sort: req.Sort, Desc: req.Desc,
-		Offset: req.Offset, Limit: req.Limit, Grouping: req.Grouping,
-	})
-	writeJSON(w, page, err)
+		Sort: req.Sort, Desc: req.Desc, Offset: req.Offset, Limit: req.Limit, Grouping: req.Grouping,
+	}))
+	writeJSON(w, out, err)
 }
 
 // unitRequest is everything a unit listing reads from a request, parsed once.
@@ -1294,9 +1178,9 @@ type unitRequest struct {
 // once it has written the refusal, so a handler that ignored the flag could not accidentally serve
 // an unscoped answer.
 func (s *Server) unitRequest(
-	w http.ResponseWriter, r *http.Request, refuse func(viewspec.Spec) []string,
+	w http.ResponseWriter, r *http.Request, refuse func(viewspec.Spec) []string, cursors ...string,
 ) (unitRequest, bool) {
-	spec, err := s.graphPredicate(r, "top", "offset", "sort", "desc")
+	spec, err := s.graphPredicate(r, append([]string{"top", "offset", "sort", "desc"}, cursors...)...)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return unitRequest{}, false
@@ -1305,15 +1189,15 @@ func (s *Server) unitRequest(
 		writeError(w, http.StatusBadRequest, unlistable(refused))
 		return unitRequest{}, false
 	}
-	req := unitRequest{
+	q := r.URL.Query()
+	return unitRequest{
 		Spec:     spec,
-		Sort:     r.URL.Query().Get("sort"),
-		Desc:     r.URL.Query().Get("desc") == "true",
+		Sort:     q.Get("sort"),
+		Desc:     q.Get("desc") == "true",
 		Offset:   intParam(r, "offset", 0),
 		Limit:    intParam(r, "top", 50),
 		Grouping: scopeFromSpec(spec),
-	}
-	return req, true
+	}, true
 }
 
 // repositoryScope reads the grouping terms through the shared parser, so a malformed one is
@@ -1384,11 +1268,7 @@ func writeJSON(w http.ResponseWriter, payload any, err error) {
 		writeProblem(w, problemInternal, internalDetail(err))
 		return
 	}
-	started := time.Now()
 	body, err := json.Marshal(payload)
-	if rec, ok := w.(*recorder); ok {
-		rec.marshalNanos = time.Since(started).Nanoseconds()
-	}
 	if err != nil {
 		writeProblem(w, problemInternal, fmt.Sprintf("encoding the answer: %v", err))
 		return

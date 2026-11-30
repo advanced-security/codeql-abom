@@ -6,7 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/advanced-security/codeql-abom/internal/frontier"
 	"github.com/advanced-security/codeql-abom/internal/store"
 	"github.com/advanced-security/codeql-abom/internal/work"
 )
@@ -34,7 +33,7 @@ func TestAReplayedClaimUsesItsReceiptAndRefusesChangedEvidence(t *testing.T) {
 		t.Fatal(err)
 	}
 	b := batch{owner: "acme", repo: "action", ref: "v1",
-		items: []frontier.Item{{NodeKey: "acme/action", Ref: "v1", ClaimID: "durable-attempt"}}}
+		items: []store.Item{{NodeKey: "acme/action", Ref: "v1", ClaimID: "durable-attempt"}}}
 	prepared := work.Prepared{Commit: "commit", ResultPath: path}
 	finish, recorded, err := e.beginReceipt(b, prepared, Options{QueryID: "abom/edges"}, tierPlan{})
 	if err != nil || recorded || finish == nil {

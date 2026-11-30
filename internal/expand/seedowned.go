@@ -4,26 +4,24 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/advanced-security/codeql-abom/internal/frontier"
 	"github.com/advanced-security/codeql-abom/internal/store"
 )
 
-// SeedOwnedRepositories queues the operator's own repositories for analysis.
+// QueueOwned queues the owned repositories of the accounts named, or of every account where none is.
 //
-// SeedFrontier reads edges, so it can only queue the dependencies of a repository that has already
-// been analyzed; the operator's own repositories need an explicit first batch.
-//
-// Analysis batches by `owner/repo@ref` (see groupByRepository), so a repository needs no different
-// treatment from a dependency: it is checked out and analyzed by the same loop. Depth 0 is what
-// distinguishes it, and claiming is depth-first, so the operator's own work precedes every hop of
-// anybody's supply chain.
-func SeedOwnedRepositories(s store.Backend, q *frontier.Queue) (int, error) {
-	owned, err := s.OwnedRepositories()
+// SeedFrontier reads edges, so it can only queue the dependencies of a repository already analyzed;
+// the operator's own repositories need an explicit first batch. They are queued at depth 0, and
+// claiming is depth-first, so the operator's own work precedes every hop of anybody's supply chain.
+func QueueOwned(s store.Backend, q store.Frontier, owners ...string) (int, error) {
+	read := s.OwnedRepositories
+	if len(owners) > 0 {
+		read = func() ([]string, error) { return s.OwnedRepositoriesOf(owners...) }
+	}
+	owned, err := read()
 	if err != nil {
 		return 0, fmt.Errorf("reading owned repositories: %w", err)
 	}
-
-	var items []frontier.Item
+	var items []store.Item
 	for _, fullName := range owned {
 		owner, repo, ok := strings.Cut(fullName, "/")
 		if !ok || owner == "" || repo == "" {
@@ -33,12 +31,7 @@ func SeedOwnedRepositories(s store.Backend, q *frontier.Queue) (int, error) {
 		}
 		// DiscoveredFrom is deliberately empty: this is queued because the operator owns it,
 		// and naming a referrer would invent a dependency nobody recorded.
-		items = append(items, frontier.Item{
-			NodeKey: fullName,
-			Owner:   owner,
-			Repo:    repo,
-			Depth:   0,
-		})
+		items = append(items, store.Item{NodeKey: fullName, Owner: owner, Repo: repo, Depth: 0})
 	}
 	return q.Enqueue(items)
 }

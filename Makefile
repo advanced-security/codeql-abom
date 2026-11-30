@@ -351,7 +351,7 @@ start: build publish
 			echo "start: the server exited during startup; see $(ABOM_LOG)"; \
 			tail -n 20 "$(ABOM_LOG)"; rm -f "$(ABOM_PID)"; exit 1; \
 		fi; \
-		if curl -fsS -o /dev/null "http://$(ABOM_ADDR)/api/summary" 2>/dev/null; then \
+		if curl -fsS -o /dev/null "http://$(ABOM_ADDR)/healthz" 2>/dev/null; then \
 			echo "start: http://$(ABOM_ADDR) (pid $$(cat $(ABOM_PID)), log $(ABOM_LOG))"; \
 			exit 0; \
 		fi; \
@@ -417,8 +417,8 @@ test-sqlite:
 	@mkdir -p "$(ABOM_TMP)/gotest"
 	@TMPDIR="$(ABOM_TMP)/gotest" go test ./... -count=1 -race -timeout=20m
 
-## test-postgres: replica routing against a Docker PostgreSQL physical standby, then the store suite
-## on that primary in ABOM_TEST_SHARDS concurrent processes (default: one per CPU, at most 4).
+## test-postgres: the read pool, store and graph suites against a Docker PostgreSQL, each in
+## ABOM_TEST_SHARDS concurrent processes (default: one per CPU, at most 4).
 test-postgres:
 	@mkdir -p "$(ABOM_TMP)/gotest"
 	@TMPDIR="$(ABOM_TMP)/gotest" python3 scripts/with-postgres.py store

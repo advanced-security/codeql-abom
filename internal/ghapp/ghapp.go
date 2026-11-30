@@ -12,7 +12,19 @@ type TokenSource interface {
 	Token(ctx context.Context, owner string) (token string, borrowed bool, err error)
 	// AccountToken reads owner as an account, which only its own installation sees whole.
 	AccountToken(ctx context.Context, owner string) (string, error)
+	// Reject is told GitHub refused token, so it is never handed out again, and reports whether
+	// another can be had in its place.
+	Reject(token string) bool
 }
+
+// Static lends token for every account, as your own credential reads; empty lends none.
+func Static(token string) TokenSource { return static(token) }
+
+type static string
+
+func (s static) Token(context.Context, string) (string, bool, error)  { return string(s), false, nil }
+func (s static) AccountToken(context.Context, string) (string, error) { return string(s), nil }
+func (static) Reject(string) bool                                     { return false }
 
 // ErrNotInstalled reports an owner the App cannot read; substituting another credential would hide that.
 var ErrNotInstalled = errors.New("the GitHub App is not installed on this account")

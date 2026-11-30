@@ -33,7 +33,7 @@ func TestWriteTransactionsOwnTheirPublicationLockBeforeTouchingRows(t *testing.T
 func assertPostgresPublicationLock(t *testing.T, other *Store) {
 	t.Helper()
 	var acquired bool
-	if err := other.db.DB.QueryRow(`SELECT pg_try_advisory_xact_lock(
+	if err := other.db.raw.QueryRow(`SELECT pg_try_advisory_xact_lock(
 		hashtextextended(current_database() || '.' || current_schema() || '.abom-write', 0))`).
 		Scan(&acquired); err != nil {
 		t.Fatal(err)
@@ -45,10 +45,10 @@ func assertPostgresPublicationLock(t *testing.T, other *Store) {
 
 func assertSQLitePublicationLock(t *testing.T, other *Store) {
 	t.Helper()
-	if _, err := other.db.DB.Exec(`PRAGMA busy_timeout = 0`); err != nil {
+	if _, err := other.db.raw.Exec(`PRAGMA busy_timeout = 0`); err != nil {
 		t.Fatal(err)
 	}
-	_, err := other.db.DB.Exec(`INSERT INTO repository(repository_full_name) VALUES ('locked/test')`)
+	_, err := other.db.raw.Exec(`INSERT INTO repository(repository_full_name) VALUES ('locked/test')`)
 	if err == nil || !strings.Contains(err.Error(), "locked") {
 		t.Fatalf("another SQLite writer can enter the publication transaction: %v", err)
 	}

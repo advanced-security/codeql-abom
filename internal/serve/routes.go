@@ -2,6 +2,7 @@ package serve
 
 import (
 	"net/http"
+	"net/http/pprof"
 	"net/url"
 	"slices"
 	"strings"
@@ -19,8 +20,19 @@ const (
 	previewing
 	// signIn is the sign-in exchange, which no session can exist before.
 	signIn
+	// probe addresses the pod, so no host list can name it; it reads nothing.
+	probe
 	// webhook authenticates the raw body by its own signature, from wherever GitHub sends it.
 	webhook
+)
+
+// source is where a GET is answered from: the read pool when there is one, unless it says writer.
+type source uint8
+
+const (
+	pool source = iota
+	// writer answers from what this process holds beside the store, which a pool's copy has not got.
+	writer
 )
 
 // demo is what a Demo instance does with a route beyond serving reads and refusing controls.
@@ -44,6 +56,7 @@ type route struct {
 	// attributed is a control that records who did it, which waits until somebody is known to have.
 	attributed bool
 	access     admission
+	reads      source
 	demo       demo
 }
 
@@ -127,7 +140,8 @@ func (s *Server) table() []route {
 		{pattern: "GET /api/policy-waivers", h: s.policyWaivers},
 		{pattern: "GET /api/match", h: s.match},
 		{pattern: "GET /api/databases", h: s.databases},
-		{pattern: "GET /api/queries", h: s.queries},
+		// What declarations were read is held by this process, which a pool's copy never learns.
+		{pattern: "GET /api/queries", h: s.queries, reads: writer},
 		{pattern: "POST /api/queries/stage", h: s.advanceQuery, op: authz.OpQueryLifecycle, attributed: true, demo: practice},
 		{pattern: "POST /api/queries/test", h: s.testQuery, op: authz.OpQueryTest, demo: practice},
 		{pattern: "POST /api/queries/ast", h: s.printQueryAST, op: authz.OpQueryTest, attributed: true, demo: practice},
@@ -178,7 +192,8 @@ func (s *Server) table() []route {
 		{pattern: "GET /api/filters", h: s.filters},
 		{pattern: "GET /api/filters/counts", h: s.filterCounts},
 		{pattern: "GET /api/filters/{term}/values", h: s.filterValues},
-		{pattern: "GET /api/prune", h: s.prune},
+		// A preview is remembered by this process, so the removal applied is the one somebody read.
+		{pattern: "GET /api/prune", h: s.prune, reads: writer},
 		{pattern: "POST /api/prune/apply", h: s.pruneApply, op: authz.OpPrune},
 		{pattern: "POST /api/prune/compact", h: s.pruneCompact, op: authz.OpPrune},
 		{pattern: "GET /api/frontier", h: s.frontier, params: []string{"status", "top"}},
@@ -202,6 +217,9 @@ func (s *Server) table() []route {
 		{pattern: "POST /api/events/github", h: s.receiveGitHubEvent, access: webhook},
 		{pattern: "GET /api/events/github", h: s.gitHubEventStatus},
 		{pattern: "GET /api/me", h: s.me, params: none},
+		// Prometheus scrapes this path by convention, outside /api/, in its own text format.
+		{pattern: "GET /metrics", h: s.serveMetrics, params: none, reads: writer},
+		{pattern: "GET /healthz", h: healthy, access: probe},
 	}
 	if s.Access != nil {
 		routes = append(routes,
@@ -226,15 +244,21 @@ func (t routing) match(r *http.Request) (route, string, bool) {
 	return rt, pattern, ok
 }
 
-// routing builds the tree from the table.
+// routing builds the tree from the table; a pooled GET is answered by a copy of this server reading the pool.
 func (s *Server) routing() routing {
-	// Here, so a zero Server stays usable and every request is counted whether or not Log is set.
-	if s.metrics == nil {
-		s.metrics = newMetrics()
-	}
 	t := routing{mux: http.NewServeMux(), routes: map[string]route{}}
-	for _, rt := range s.table() {
+	var pooled []route
+	if s.ReadPool != nil {
+		pooled = (&Server{Store: s.ReadPool, Config: s.Config}).table()
+	}
+	for i, rt := range s.table() {
 		h := rt.h
+		switch {
+		case pooled != nil && !rt.mutation() && rt.reads == pool && strings.HasPrefix(rt.pattern, "GET /api/"):
+			h = readSource("read-pool", pooled[i].h)
+		case pooled != nil:
+			h = readSource("primary", h)
+		}
 		if rt.params != nil {
 			h = reading(h, rt.params...)
 		}
@@ -246,7 +270,12 @@ func (s *Server) routing() routing {
 		t.mux.Handle("/", s.ui())
 	}
 	if s.Diagnostics {
-		s.diagnostics(t.mux)
+		// The whole /debug/pprof/ tree, not only the index: the profiles are separate handlers.
+		t.mux.HandleFunc("GET /debug/pprof/", pprof.Index)
+		t.mux.HandleFunc("GET /debug/pprof/cmdline", pprof.Cmdline)
+		t.mux.HandleFunc("GET /debug/pprof/profile", pprof.Profile)
+		t.mux.HandleFunc("GET /debug/pprof/symbol", pprof.Symbol)
+		t.mux.HandleFunc("GET /debug/pprof/trace", pprof.Trace)
 	}
 	// Absent whatever the method: a 405 for a withdrawn route says the resource is still there.
 	t.mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
@@ -255,25 +284,18 @@ func (s *Server) routing() routing {
 	return t
 }
 
+// readSource says which connection answered, so a reader can tell a pool's answer from the writer's.
+func readSource(source string, h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Abom-Read-Source", source)
+		h(w, r)
+	}
+}
+
 // Handler builds the routing tree and the middleware every request passes through.
 func (s *Server) Handler() http.Handler {
 	t := s.routing()
-	var handler http.Handler = t.mux
-	if s.Replica != nil {
-		handler = s.routeReplica(handler, s.Replica.routing().mux)
-	}
-	handler = s.guardRequests(t, s.demoPolicy(t, handler))
-	if s.ReadOnly {
-		read := handler
-		handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if !safe(r.Method) {
-				writeError(w, http.StatusForbidden, "This instance only serves reads; send controls to the coordinator.")
-				return
-			}
-			read.ServeHTTP(w, r)
-		})
-	}
-	return gzipped(s.observe(handler))
+	return gzipped(s.observe(t, s.guardRequests(t, s.demoPolicy(t, t.mux))))
 }
 
 // safe reports whether a method only reads.
@@ -289,7 +311,7 @@ func (s *Server) guardRequests(t routing, next http.Handler) http.Handler {
 		rt, pattern, known := t.match(r)
 		// Named before any copy, so observe times even a refused request by its route.
 		r.Pattern = pattern
-		if known && rt.access == webhook {
+		if known && (rt.access == webhook || rt.access == probe) {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -381,4 +403,32 @@ func (s *Server) demoPolicy(t routing, next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// class names what kind of work a route does, in words that do not say which route it is.
+func (t routing) class(pattern string) string {
+	rt, known := t.routes[pattern]
+	method, path, _ := strings.Cut(pattern, " ")
+	if path == "" {
+		method, path = "", method
+	}
+	switch {
+	case pattern == "":
+		return "other"
+	case known && rt.access == webhook:
+		return "events"
+	case pattern == "GET /metrics":
+		return "metrics"
+	case known && rt.access == signIn:
+		return "auth"
+	case known && rt.op != "":
+		return "control"
+	case strings.HasSuffix(path, "/export") || path == "/api/bom":
+		return "export"
+	case strings.HasPrefix(path, "/api/") && (method == "" || safe(method)):
+		return "read"
+	case strings.HasPrefix(path, "/api/"):
+		return "other"
+	}
+	return "interface"
 }

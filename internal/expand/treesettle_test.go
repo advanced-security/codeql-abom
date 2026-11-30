@@ -10,7 +10,6 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/advanced-security/codeql-abom/internal/frontier"
 	"github.com/advanced-security/codeql-abom/internal/lockfile"
 	"github.com/advanced-security/codeql-abom/internal/store"
 	native "github.com/github/actions-lockfile/go/pkg/lockfile"
@@ -96,7 +95,7 @@ func TestAMovedRefToIdenticalContentSettlesWithoutAClone(t *testing.T) {
 			stats.TreeReads, trees.count()-read)
 	}
 	status, sha, _ := statusOf(t, h.store, "gradle/actions/setup-gradle")
-	if status != frontier.StatusDone || sha != "released-sha" {
+	if status != store.StatusDone || sha != "released-sha" {
 		t.Errorf("setup-gradle is %s at %q, want done at the commit the reference moved to", status, sha)
 	}
 	got, ok, err := h.store.CommitContentDigest("gradle/actions", "released-sha")

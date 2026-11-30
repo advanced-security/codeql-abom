@@ -17,8 +17,7 @@ import (
 	"github.com/advanced-security/codeql-abom/internal/work"
 )
 
-// DatabaseSource supplies CodeQL databases. It is satisfied by catalog.Client and by any
-// mrva-system or mrvahepc adapter added later.
+// DatabaseSource supplies CodeQL databases; catalog.Client satisfies it.
 type DatabaseSource interface {
 	FindDatabase(ctx context.Context, repository, language string) (catalog.Database, error)
 	DownloadDatabase(ctx context.Context, repository, language, destPath string) error
@@ -40,13 +39,11 @@ type Config struct {
 	WorkDir     string
 	Concurrency int
 
-	// ExtractorVersion invalidates ledger entries when result interpretation changes, so a
-	// fixed classification bug re-runs work that is otherwise considered complete.
+	// ExtractorVersion invalidates ledger entries when result interpretation changes, so a fixed
+	// classification bug re-runs work otherwise considered complete.
 	ExtractorVersion string
-
-	// KeepArtifacts retains downloaded databases and decoded results for debugging. Left off,
-	// each repository's artifacts are removed as soon as they are ingested, which is what
-	// keeps disk usage bounded across an organization.
+	// KeepArtifacts retains databases and decoded results for debugging; left off, they are removed
+	// once ingested, which keeps disk usage bounded across an organization.
 	KeepArtifacts bool
 }
 
@@ -89,6 +86,7 @@ func (p *Pipeline) Run(ctx context.Context, repositories []string) (work.Stats, 
 	}
 
 	pool := &work.Pool{
+		Name:        "ingest",
 		Concurrency: p.Config.Concurrency,
 		Prepare:     p.prepare,
 		Consume:     p.consume,
@@ -97,8 +95,7 @@ func (p *Pipeline) Run(ctx context.Context, repositories []string) (work.Stats, 
 	return pool.Run(ctx, jobs)
 }
 
-// prepare performs the parallelizable work: metadata lookup, ledger check, download, query
-// evaluation and decoding.
+// prepare does the parallelizable work: lookup, ledger check, download, query and decode.
 func (p *Pipeline) prepare(ctx context.Context, job work.Job) (work.Prepared, error) {
 	db, err := p.Source.FindDatabase(ctx, job.Repository, p.Config.Language)
 	if err != nil {
@@ -108,8 +105,7 @@ func (p *Pipeline) prepare(ctx context.Context, job work.Job) (work.Prepared, er
 		return work.Prepared{}, err
 	}
 
-	// Consulting the ledger on the commit alone avoids downloading a database whose results
-	// are already recorded, which is the difference between thousands of downloads and none.
+	// Checking the ledger on the commit alone avoids downloading a database already recorded.
 	should, err := p.Store.ShouldProcess(p.unit(job.Repository, db.CommitOID))
 	if err != nil {
 		return work.Prepared{}, err
@@ -146,8 +142,7 @@ func (p *Pipeline) prepare(ctx context.Context, job work.Job) (work.Prepared, er
 	return work.Prepared{Job: job, ResultPath: jsonPath, Commit: db.CommitOID}, nil
 }
 
-// consume persists one repository's results. It runs serially because the store admits a
-// single writer.
+// consume persists one repository's results, serially because the store admits a single writer.
 func (p *Pipeline) consume(ctx context.Context, prepared work.Prepared) (int, error) {
 	unit := p.unit(prepared.Job.Repository, prepared.Commit)
 	if err := p.Store.BeginUnit(unit); err != nil {
@@ -186,8 +181,7 @@ func (p *Pipeline) ingestFile(prepared work.Prepared) (int, error) {
 	if err := p.Writer.Flush(); err != nil {
 		return 0, err
 	}
-	// Repository-local node ids are useless to the next repository and would otherwise grow
-	// the cache without bound.
+	// Repository-local node ids are useless to the next repository and would grow the cache unboundedly.
 	p.Writer.ResetLocal()
 	return rows, nil
 }

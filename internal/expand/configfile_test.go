@@ -4,7 +4,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/advanced-security/codeql-abom/internal/catalog"
+	"github.com/advanced-security/codeql-abom/internal/ghapp"
 	"github.com/advanced-security/codeql-abom/internal/store"
 )
 
@@ -80,7 +80,7 @@ func TestTheOrganizationsDefaultIsTheFileARepositoryWithoutAValueGets(t *testing
 func TestAConfigurationFileThatCannotBeReadIsRefused(t *testing.T) {
 	h, cs, _ := splitHarness(t, lanePacks(t, t.TempDir(), "0.6.36"))
 	setConfigFile(t, h, "remote=elsewhere/private@main:.github/codeql-config.yml")
-	cs.fileErr = &catalog.StatusError{Code: 404}
+	cs.fileErr = &ghapp.StatusError{Code: 404}
 
 	runBound(t, h)
 

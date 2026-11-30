@@ -11,20 +11,18 @@ import (
 	"sync"
 	"time"
 
+	"github.com/advanced-security/codeql-abom/internal/enumerate"
 	"github.com/advanced-security/codeql-abom/internal/expand"
-	"github.com/advanced-security/codeql-abom/internal/frontier"
 	"github.com/advanced-security/codeql-abom/internal/graph"
 	"github.com/advanced-security/codeql-abom/internal/store"
+	"github.com/advanced-security/codeql-abom/internal/telemetry"
 )
 
-// Supervisor runs discovery continuously instead of once per invocation.
-//
-// Expansion is recursive and long: analyzing a dependency reveals more dependencies, and a real
-// corpus takes far longer than anyone will sit and watch. The loop therefore has to survive its
+// Supervisor runs discovery continuously instead of once per invocation, so it has to survive its
 // own failures, hand abandoned work back, and keep saying what it is doing.
 type Supervisor struct {
 	Store     store.Backend
-	Queue     *frontier.Queue
+	Queue     store.Frontier
 	Expander  *expand.Expander
 	Rechecker *expand.Rechecker
 	Builder   *graph.Builder
@@ -38,60 +36,42 @@ type Supervisor struct {
 	RecheckLimit int
 	Aggregates   AggregatePolicy
 
-	// Preflight reports why discovery cannot run, or nil. Consulted before starting so a
-	// missing tool is answered with its remedy rather than a button that does nothing.
+	// Preflight reports why discovery cannot run, or nil, so a missing tool is answered with its remedy.
 	Preflight func() *Problem
-	// Sweeper re-checks what should be queued against everything already analyzed, and reports
-	// how much it added. Run only on a drained queue, where it is cheap and where a rule that
-	// has since changed would otherwise never reach an existing database. Nil disables it.
+	// Sweeper queues what the analyzed corpus reaches but the queue lacks, on a drained queue; nil disables it.
 	Sweeper func() (int, error)
-	// Reclassifier re-derives how queued dependencies are classified from the whole graph, and
-	// reports how many it changed. It is the only pass allowed to lower a claim, because Enqueue
-	// may only ever strengthen one; without it a tightened rule never reaches an existing
-	// database. Nil disables it.
+	// Reclassifier is the only pass allowed to lower a queued classification, which Enqueue may only
+	// strengthen; nil disables it.
 	Reclassifier func() (int, error)
-	// Advisor refreshes advisories for the packages the graph now names, reporting how many were
-	// recorded. Nil disables it.
+	// Advisor refreshes advisories for the packages the graph names; nil disables it.
 	Advisor func(context.Context) (int, error)
-	// AdvisoryMaxAge bounds how stale the advisory set may get once the crawl stops growing.
-	//
-	// Arrival alone is not enough: a finished corpus never ingests again, so a refresh keyed only
-	// on discovery would leave analyzed repositories matched forever against whatever was fetched
-	// the day the queue drained. Zero disables the ceiling.
+	// AdvisoryMaxAge bounds how stale advisories get once a finished crawl stops ingesting; zero disables it.
 	AdvisoryMaxAge time.Duration
-	// AdvisoryMinInterval floors how often the set is refetched, however much arrives.
-	//
-	// The refresh runs inside the cycle, and the loop analyzes nothing meanwhile. Without a floor
-	// a crawl ingesting on every cycle would spend most of its time re-asking the same question.
+	// AdvisoryMinInterval floors how often advisories are refetched, because the loop analyzes nothing meanwhile.
 	AdvisoryMinInterval time.Duration
-	// LastAdvisoryAt seeds the ceiling from what the store already holds, so a restart does not
-	// re-fetch a set collected minutes ago.
+	// LastAdvisoryAt seeds the ceiling from the store, so a restart does not refetch a fresh set.
 	LastAdvisoryAt time.Time
 
-	// Enumerate reads what an Ask names, every declared account for the zero Ask, reporting how
-	// many repositories it queued.
-	//
-	// Without it the loop can only work on what something else already recorded, so a repository
-	// created after the last enumeration is invisible to it however long it runs. Nil keeps that
-	// behavior, which is what every build before this one did.
-	Enumerate func(ctx context.Context, ask Ask) (int, error)
-	// EnumerateEvery bounds how often the organization is re-read. Zero uses the default.
-	//
-	// A full listing is cheap against an unchanged account — its pages are conditional, so they
-	// cost a round trip and no quota — but it is not free, and a cycle runs every thirty seconds.
-	// Reading it more cleverly than this is the sweep, which docs/architecture.md describes.
+	// Enumerate reads what an Ask names (every declared account for the zero Ask) and reports how many
+	// repositories it queued; nil reads nothing.
+	Enumerate func(ctx context.Context, ask enumerate.Ask) (int, error)
+	// Readings reads beside the loop what each listed repository protects; nil leaves that to the listing.
+	Readings *enumerate.Readings
+	// EnumerateEvery bounds how often the organization is re-read; zero uses the default.
 	EnumerateEvery time.Duration
-	// LastEnumeratedAt is when the accounts were last read, successfully or not. A failed attempt
-	// counts, or an unreachable account is retried on every cycle forever.
+	// LastEnumeratedAt counts failed attempts too, or an unreachable account is retried every cycle.
 	LastEnumeratedAt time.Time
-	// asked holds what events asked the next cycle to read before a period would.
-	asked asked
+	// Declared reads the declaration's version and accounts so another process's change is read next
+	// cycle rather than next period; nil leaves it to the period.
+	Declared func() (version string, owners []string, err error)
+	// declaration is the version Declared last answered, and declarationRead whether it has.
+	declaration     string
+	declarationRead bool
+	// asked holds what events asked the next cycle to do before a period would.
+	asked map[Asking]names
 
 	Now func() time.Time
-	// Log receives one line per event worth a human's attention. Nil discards them.
-	//
-	// A loop meant to run for hours has to leave a trail: Status carries only the most recent
-	// error, so a failure that resolves itself before anyone looks leaves nothing behind.
+	// Log receives one line per event worth a human's attention; Status keeps only the latest error.
 	Log io.Writer
 
 	mu           sync.Mutex
@@ -101,8 +81,7 @@ type Supervisor struct {
 	started      bool
 	everStarted  bool
 	sweptOnStart bool
-	// Status counters are cumulative since the process started, so a cycle's own spend is the
-	// difference from what the previous cycle had already counted.
+	// Status counters are cumulative, so a cycle's own spend is the difference from the last cycle's.
 	lastRechecked int
 	lastDrifted   int
 }
@@ -113,14 +92,11 @@ const (
 	DefaultLease        = time.Hour
 	DefaultRecheckTTL   = 24 * time.Hour
 	DefaultRecheckLimit = 50
-	// DefaultAdvisoryMaxAge matches the aggregate ceiling: new advisories are published daily,
-	// and package advisory lookups are batched.
+	// DefaultAdvisoryMaxAge matches the aggregate ceiling: new advisories are published daily.
 	DefaultAdvisoryMaxAge = 24 * time.Hour
 	// DefaultAdvisoryMinInterval keeps a productive crawl from refreshing on every cycle.
 	DefaultAdvisoryMinInterval = 15 * time.Minute
-	// DefaultEnumerateEvery bounds how stale the list of repositories may get. An hour is short
-	// enough that a repository created in the morning is analyzed the same day, and long enough
-	// that the listing is a rounding error beside the analysis.
+	// DefaultEnumerateEvery is short enough that a repository created in the morning is analyzed the same day.
 	DefaultEnumerateEvery = time.Hour
 )
 
@@ -131,25 +107,16 @@ func (s *Supervisor) now() time.Time {
 	return time.Now().UTC()
 }
 
-func (s *Supervisor) interval() time.Duration {
-	if s.Interval <= 0 {
-		return DefaultInterval
-	}
-	return s.Interval
-}
+func (s *Supervisor) interval() time.Duration { return orDefault(s.Interval, DefaultInterval) }
 
-func (s *Supervisor) lease() time.Duration {
-	if s.Lease <= 0 {
-		return DefaultLease
-	}
-	return s.Lease
-}
+func (s *Supervisor) recheckTTL() time.Duration { return orDefault(s.RecheckTTL, DefaultRecheckTTL) }
 
-// cycleProgressed reports whether a cycle is worth a log line. A re-analysis that finds
-// everything already on record still settles every repository it claimed, and staying silent
-// through that reads as a hung crawl.
+func (s *Supervisor) recheckLimit() int { return orDefault(s.RecheckLimit, DefaultRecheckLimit) }
+
+// cycleProgressed reports whether a cycle is worth a log line: a re-analysis that only skipped still
+// settled every repository it claimed, and silence through that reads as a hung crawl.
 func cycleProgressed(s expand.Stats) bool {
-	return s.Edges > 0 || s.Processed > 0 || s.Skipped > 0
+	return cycleIngested(s) || s.Skipped > 0
 }
 
 // cycleLine is the log line for a cycle that did something.
@@ -161,20 +128,21 @@ func cycleLine(cycle int, stats expand.Stats) string {
 	if stats.Nothing > 0 {
 		line += fmt.Sprintf("; %d with nothing to analyze", stats.Nothing)
 	}
+	if stats.Remote > 0 {
+		line += fmt.Sprintf("; %d analyzed by workers", stats.Remote)
+	}
 	if stats.CodeScanning.Asked() {
 		line += "; code scanning " + stats.CodeScanning.String()
 	}
 	return line
 }
 
-// cycleIngested reports whether a cycle produced new graph data. Skipping produces none, so the
-// work that follows ingestion has nothing to chew on.
+// cycleIngested reports whether a cycle produced new graph data; skipping produces none.
 func cycleIngested(s expand.Stats) bool {
 	return s.Edges > 0 || s.Processed > 0
 }
 
-// recordCycle folds a round into the running totals the interface reads. Named rather than
-// inlined so every count the cycle log reports has somewhere to land, which Skipped did not.
+// recordCycle folds a round into the running totals the interface reads.
 func recordCycle(st *Status, s expand.Stats) {
 	st.Analyzed += s.Processed
 	st.Skipped += s.Skipped
@@ -185,32 +153,6 @@ func recordCycle(st *Status, s expand.Stats) {
 	st.Nothing += s.Nothing
 	st.Discovered += s.Discovered
 	st.Edges += s.Edges
-}
-
-// Ask names what one enumeration reads. The zero Ask lists every declared account.
-type Ask struct {
-	// Owners are listed as their marks allow.
-	Owners []string
-	// Full are listed whole, which alone records what is gone.
-	Full []string
-	// Repositories are read one at a time.
-	Repositories []string
-}
-
-func (a Ask) empty() bool { return len(a.Owners)+len(a.Full)+len(a.Repositories) == 0 }
-
-func (a Ask) String() string {
-	var parts []string
-	if len(a.Owners) > 0 {
-		parts = append(parts, "listed "+strings.Join(a.Owners, ", "))
-	}
-	if len(a.Full) > 0 {
-		parts = append(parts, "listed "+strings.Join(a.Full, ", ")+" whole")
-	}
-	if len(a.Repositories) > 0 {
-		parts = append(parts, "read "+strings.Join(a.Repositories, ", "))
-	}
-	return strings.Join(parts, "; ")
 }
 
 // names is a set of names compared case-insensitively that keeps the spelling first asked for.
@@ -233,35 +175,131 @@ func (n names) sorted() []string {
 	return out
 }
 
-type asked struct {
-	owners, full, repositories names
-	advisories                 bool
+// Asking is something an event has the next cycle do rather than leave to a period.
+type Asking int
+
+const (
+	// List has an account listed as its marks allow.
+	List Asking = iota
+	// ListWhole has an account listed whole, which alone records what is gone.
+	ListWhole
+	// Read has one repository read, which no sweep of its account would name.
+	Read
+	// Reprobe has an account's unavailable references probed whatever their last probe, since an
+	// installation is when access to them arrives.
+	Reprobe
+	// RefreshAdvisories has the advisory set refreshed once the floor allows; it names nothing.
+	RefreshAdvisories
+)
+
+// Answers reports whether this loop does what an ask of kind asks, so an ask is not left to nothing.
+func (s *Supervisor) Answers(kind Asking) bool {
+	switch kind {
+	case List, ListWhole, Read:
+		return s.Enumerate != nil
+	case Reprobe:
+		return s.Rechecker != nil
+	case RefreshAdvisories:
+		return s.Advisor != nil
+	}
+	return false
 }
 
-// readOrganization re-reads the declared accounts when the period has elapsed, and reads what
-// events asked for on the next cycle whatever the period says.
-//
-// A failure is recorded and the cycle continues: an account that could not be reached is a
-// coverage gap, and stopping the analysis already queued would turn one unreachable account into
-// no progress at all.
+// Ask has the next cycle do what kind asks of each subject, and wakes the loop.
+func (s *Supervisor) Ask(kind Asking, subjects ...string) {
+	if kind == RefreshAdvisories {
+		subjects = []string{""}
+	}
+	s.mu.Lock()
+	if s.asked == nil {
+		s.asked = map[Asking]names{}
+	}
+	set := s.asked[kind]
+	for _, subject := range subjects {
+		set.add(subject)
+	}
+	s.asked[kind] = set
+	s.mu.Unlock()
+	s.Wake()
+}
+
+// taken takes what was asked of kind since it was last taken.
+func (s *Supervisor) taken(kind Asking) []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := s.asked[kind].sorted()
+	delete(s.asked, kind)
+	return out
+}
+
+// readOrganization re-reads the declared accounts when the period has elapsed, and what events asked
+// for whatever the period says. A failure is recorded and the cycle continues: one unreachable
+// account must not stop the analysis already queued.
 func (s *Supervisor) readOrganization(ctx context.Context) {
 	if s.Enumerate == nil {
 		return
 	}
-	ask := s.takeAsk()
+	ask := enumerate.Ask{Owners: s.taken(List), Full: s.taken(ListWhole), Repositories: s.taken(Read)}
+	redeclared := s.redeclared()
 	if s.enumerationDue() {
 		// Recorded before the attempt, so an account that fails is not retried every thirty seconds.
 		s.LastEnumeratedAt = s.now()
-		s.enumerate(ctx, Ask{})
+		s.enumerate(ctx, enumerate.Ask{}, "")
 		// Listed as their marks allow by the due read; whole listings and repositories are not.
 		ask.Owners = nil
 	}
-	if !ask.empty() {
-		s.enumerate(ctx, ask)
+	if len(redeclared) > 0 {
+		s.enumerate(ctx, enumerate.Ask{Full: redeclared}, "because the declaration changed")
+		// Listed whole, which answers an event's ask for them either way.
+		ask.Owners, ask.Full = without(ask.Owners, redeclared), without(ask.Full, redeclared)
+	}
+	if !ask.Empty() {
+		s.enumerate(ctx, ask, "as events asked")
 	}
 }
 
-func (s *Supervisor) enumerate(ctx context.Context, ask Ask) {
+// QueueOwned queues the owned repositories of the accounts named and has the standing pool claim them
+// while a listing goes on to the next account.
+func (s *Supervisor) QueueOwned(owners ...string) (int, error) {
+	queued, err := expand.QueueOwned(s.Store, s.Queue, owners...)
+	if queued > 0 {
+		s.Expander.Poke()
+	}
+	return queued, err
+}
+
+// redeclared names the declared accounts when the declaration changed since a cycle last read it.
+// Compared by version, not save time, so one saved mid-listing is listed again; the first read only
+// learns it, since a process's first cycle reads every account anyway.
+func (s *Supervisor) redeclared() []string {
+	if s.Declared == nil {
+		return nil
+	}
+	version, owners, err := s.Declared()
+	if err != nil {
+		s.logf("could not read the declaration: %v", err)
+		return nil
+	}
+	changed := s.declarationRead && version != s.declaration
+	s.declaration, s.declarationRead = version, true
+	if !changed {
+		return nil
+	}
+	return owners
+}
+
+// without is list less every name in drop, compared case-insensitively, and nil when nothing is left.
+func without(list, drop []string) []string {
+	list = slices.DeleteFunc(list, func(n string) bool {
+		return slices.ContainsFunc(drop, func(d string) bool { return strings.EqualFold(n, d) })
+	})
+	if len(list) == 0 {
+		return nil
+	}
+	return list
+}
+
+func (s *Supervisor) enumerate(ctx context.Context, ask enumerate.Ask, why string) {
 	queued, err := s.Enumerate(ctx, ask)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -269,56 +307,17 @@ func (s *Supervisor) enumerate(ctx context.Context, ask Ask) {
 		}
 		s.record(func(st *Status) {
 			st.LastError = fmt.Sprintf("reading the organization: %v", err)
-			st.LastErrorAt = s.now().Format(time.RFC3339)
+			st.LastErrorAt = s.timestamp()
 		})
 		s.logf("could not read the organization: %v", err)
 		return
 	}
 	switch {
-	case !ask.empty():
-		s.logf("%s as events asked, and queued %d repositories", ask, queued)
+	case !ask.Empty():
+		s.logf("%s %s, and queued %d repositories", ask, why, queued)
 	case queued > 0:
 		s.logf("read the organization and queued %d repositories", queued)
 	}
-}
-
-// ListSoon has an account listed on the next cycle rather than when the period elapses.
-func (s *Supervisor) ListSoon(owner string) { s.ask(func(a *asked) { a.owners.add(owner) }) }
-
-// ListFullySoon has an account listed whole on the next cycle, which alone records what is gone.
-func (s *Supervisor) ListFullySoon(owner string) { s.ask(func(a *asked) { a.full.add(owner) }) }
-
-// ReadSoon has one repository read on the next cycle, which no sweep of its account would name.
-func (s *Supervisor) ReadSoon(fullName string) {
-	s.ask(func(a *asked) { a.repositories.add(fullName) })
-}
-
-// RefreshAdvisoriesSoon has the advisory set refreshed once the floor allows, however fresh it is.
-func (s *Supervisor) RefreshAdvisoriesSoon() { s.ask(func(a *asked) { a.advisories = true }) }
-
-func (s *Supervisor) ask(add func(*asked)) {
-	s.mu.Lock()
-	add(&s.asked)
-	s.mu.Unlock()
-	s.Wake()
-}
-
-// takeAsk takes what events asked to have read since the last cycle.
-func (s *Supervisor) takeAsk() Ask {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	a := s.asked
-	s.asked.owners, s.asked.full, s.asked.repositories = nil, nil, nil
-	return Ask{Owners: a.owners.sorted(), Full: a.full.sorted(), Repositories: a.repositories.sorted()}
-}
-
-// takeAdvisoryAsk reports whether an event asked for an advisory refresh, and clears the ask.
-func (s *Supervisor) takeAdvisoryAsk() bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	asked := s.asked.advisories
-	s.asked.advisories = false
-	return asked
 }
 
 // enumerationDue reports whether the organization is worth re-reading.
@@ -326,16 +325,11 @@ func (s *Supervisor) enumerationDue() bool {
 	if s.LastEnumeratedAt.IsZero() {
 		return true
 	}
-	every := s.EnumerateEvery
-	if every <= 0 {
-		every = DefaultEnumerateEvery
-	}
-	return s.now().Sub(s.LastEnumeratedAt) >= every
+	return s.now().Sub(s.LastEnumeratedAt) >= orDefault(s.EnumerateEvery, DefaultEnumerateEvery)
 }
 
-// reclaimLease is zero for the first cycle of a process: the store admits a single writer, so a
-// claim that outlived the process holding it cannot be in flight anywhere, and honoring the lease
-// would only hide that work behind an hour of apparent progress.
+// reclaimLease is zero for a process's first cycle: the store admits one writer, so a claim that
+// outlived its process is in flight nowhere, and honoring the lease would hide that work for an hour.
 func (s *Supervisor) reclaimLease() time.Duration {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -343,21 +337,7 @@ func (s *Supervisor) reclaimLease() time.Duration {
 		s.sweptOnStart = true
 		return 0
 	}
-	return s.lease()
-}
-
-func (s *Supervisor) recheckTTL() time.Duration {
-	if s.RecheckTTL <= 0 {
-		return DefaultRecheckTTL
-	}
-	return s.RecheckTTL
-}
-
-func (s *Supervisor) recheckLimit() int {
-	if s.RecheckLimit <= 0 {
-		return DefaultRecheckLimit
-	}
-	return s.RecheckLimit
+	return orDefault(s.Lease, DefaultLease)
 }
 
 // Start asks the loop to work. Starting an already-running loop is a no-op rather than a second
@@ -378,6 +358,7 @@ func (s *Supervisor) Start() *Problem {
 	s.running = true
 	s.everStarted = true
 	s.mu.Unlock()
+	s.Expander.ResumeClaiming()
 	if !already {
 		s.signal()
 		s.logf("started")
@@ -388,6 +369,7 @@ func (s *Supervisor) Start() *Problem {
 
 // Pause stops claiming new work. Anything already in flight finishes.
 func (s *Supervisor) Pause() {
+	s.Expander.PauseClaiming()
 	s.mu.Lock()
 	was := s.running
 	s.running = false
@@ -399,10 +381,8 @@ func (s *Supervisor) Pause() {
 	s.signal()
 }
 
-// rememberIntent records what the operator asked for, so a restart does not undo it.
-//
-// A failure to write is logged and not returned: the loop is already doing what was asked, and
-// refusing to start because a preference could not be saved would be the worse of the two.
+// rememberIntent records what the operator asked for so a restart does not undo it. A failure is
+// logged, not returned: refusing to start because a preference could not be saved would be worse.
 func (s *Supervisor) rememberIntent(running bool) {
 	if s.Store == nil {
 		return
@@ -412,21 +392,23 @@ func (s *Supervisor) rememberIntent(running bool) {
 	}
 }
 
-// logf records one line, timestamped, so a trail read hours later can be placed in time.
+// logf records one line, timestamped so a trail read hours later can be placed in time.
 func (s *Supervisor) logf(format string, args ...any) {
 	if s.Log == nil {
 		return
 	}
-	fmt.Fprintf(s.Log, "%s discovery: %s\n",
-		s.now().Format(time.RFC3339), fmt.Sprintf(format, args...))
+	fmt.Fprintf(s.Log, "%s discovery: %s\n", s.timestamp(), fmt.Sprintf(format, args...))
 }
 
 // Wake asks a running loop to look for work now rather than at the end of its interval. It does
 // not start a paused loop: work appearing is not a reason to override someone having stopped it.
-func (s *Supervisor) Wake() { s.signal() }
+func (s *Supervisor) Wake() {
+	// A round under way claims what woke it in its free slots, not when a running one frees.
+	s.Expander.Poke()
+	s.signal()
+}
 
-// RequeueStale and RequeueRepository belong here because the interface reaches the selection
-// through the loop, and the loop is what holds the expansion that can resolve a pack identity.
+// RequeueStale and RequeueRepository are here because the loop holds the expansion that can resolve a pack identity.
 func (s *Supervisor) RequeueStale(ctx context.Context) (expand.Selection, error) {
 	return s.Expander.RequeueStale(ctx)
 }
@@ -464,8 +446,7 @@ func (s *Supervisor) restingState() string {
 	return StateStopped
 }
 
-// Run drives the loop until the context is canceled. It returns nil on cancellation: stopping is
-// how this ends, not a failure.
+// Run drives the loop until the context is canceled, returning nil because stopping is how it ends.
 func (s *Supervisor) Run(ctx context.Context) error {
 	s.mu.Lock()
 	if s.wake == nil {
@@ -475,16 +456,22 @@ func (s *Supervisor) Run(ctx context.Context) error {
 	wake := s.wake
 	s.mu.Unlock()
 	defer s.setState(StateStopped)
+	if s.Readings != nil {
+		read := make(chan struct{})
+		defer func() { <-read }()
+		go func() { defer close(read); s.Readings.Run(ctx, s.logf) }()
+	}
 
 	for {
 		if ctx.Err() != nil {
 			return nil
 		}
 		if !s.isRunning() {
+			ingested := s.settle(ctx)
 			s.setState(s.restingState())
-			// Measuring reach is not crawling: what an older build measured, or nothing did, reads
-			// wrong on every page until it is recomputed, whether or not anybody starts the crawl.
-			if err := s.refreshAggregates(false, false); err != nil {
+			// Reach an older build measured wrongly, or nothing did, reads wrong until recomputed,
+			// whether or not anybody starts the crawl.
+			if err := s.refreshAggregates(ctx, false, ingested); err != nil {
 				s.logf("could not recompute reach: %v", err)
 			}
 			select {
@@ -513,55 +500,112 @@ func (s *Supervisor) Run(ctx context.Context) error {
 	}
 }
 
-// cycle does one round of work and reports how long to wait before the next.
-//
-// It never returns an error: a failure inside one cycle is recorded and the loop continues,
-// because the alternative is a background process that dies silently hours after anyone looked.
+// settle has the workers claim nothing more and waits for what they hold, which a paused crawl must
+// not leave claimed, then attributes what it ingested. It reports whether anything was.
+func (s *Supervisor) settle(ctx context.Context) bool {
+	if s.Expander.Holding() > 0 {
+		s.setState(StateWorking)
+	}
+	// Settled whether or not anything is held: what finished since the last round is counted here.
+	stats, err := s.Expander.Settle(ctx)
+	s.record(func(st *Status) { recordCycle(st, stats) })
+	if err != nil && ctx.Err() == nil {
+		s.logf("settling what the workers held: %v", err)
+	}
+	if !cycleIngested(stats) {
+		return false
+	}
+	s.logf("%s", cycleLine(s.Status().Cycle, stats))
+	if _, err := s.Store.LinkFindingsToNodes(); err != nil {
+		s.logf("attributing findings: %v", err)
+	}
+	return true
+}
+
+// attributeFailedRound links and measures what a failed round ingested, only logging what fails in
+// turn: the round's own failure is the one the cycle reports.
+func (s *Supervisor) attributeFailedRound(ctx context.Context) {
+	if _, err := s.Store.LinkFindingsToNodes(); err != nil {
+		s.logf("attributing findings: %v", err)
+	}
+	if err := s.refreshAggregates(ctx, false, true); err != nil {
+		s.logf("could not recompute reach: %v", err)
+	}
+}
+
+// cycle does one round of work and reports how long to wait before the next. It never returns an
+// error: a failure is recorded and the loop continues, or the process would die silently hours later.
 func (s *Supervisor) cycle(ctx context.Context) time.Duration {
 	s.beginCycle()
 	started := s.now()
+	timeline := &telemetry.Timeline{}
+	ctx = telemetry.WithTimeline(ctx, timeline)
+	cycle := s.Status().Cycle
+	defer func() { telemetry.TraceCycle(cycle, started, s.now(), timeline) }()
+	// Each stage is timed from where the last ended, so the stages add up to the cycle.
+	laps := telemetry.NewLaps(ctx, "cycle", s.now)
 
-	if n, err := s.Queue.ReclaimStale(s.reclaimLease()); err != nil {
+	// What the workers still hold is in flight however long ago it was claimed; taking it back would
+	// analyze it twice.
+	if n, err := s.Queue.ReclaimStale(s.reclaimLease(), s.Expander.HeldClaims()...); err != nil {
 		return s.fail("reclaiming abandoned work", err)
 	} else if n > 0 {
 		s.record(func(st *Status) { st.Reclaimed += n })
 		s.logf("reclaimed %d dependencies left claimed by an interrupted run", n)
 	}
+	laps.Lap("reclaim")
 
-	// Before expansion, not after: a repository found now should be queued before this cycle
-	// claims its work, rather than waiting for the next one.
+	// Listing a large organization takes minutes, so queued work goes to the workers first.
+	if err := s.Expander.Stand(ctx, s.Options); err != nil {
+		s.logf("could not hand queued work to workers before reading the organization: %v", err)
+	}
+	// Before expansion, so a repository found now is queued before this cycle claims its work.
 	s.readOrganization(ctx)
+	laps.Lap("organization")
 
 	// Before the claim too, so what is put back is analyzed this cycle rather than the next.
 	if err := s.reobserve(); err != nil {
 		return s.fail("putting back commits whose declarations are not known", err)
 	}
+	laps.Lap("reobserve")
 
 	s.setState(StateWorking)
 	stats, err := s.Expander.Run(ctx, s.Options)
+	laps.Lap("expand")
 	s.record(func(st *Status) { recordCycle(st, stats) })
+	ingested := cycleIngested(stats)
 	if err != nil {
 		if ctx.Err() != nil {
 			return 0
 		}
+		// What it ingested is attributed and measured all the same, or the next round failing the
+		// same way would leave its findings off every graph.
+		if ingested {
+			s.attributeFailedRound(ctx)
+		}
 		return s.fail("expanding dependencies", err)
 	}
-
-	ingested := cycleIngested(stats)
 	if cycleProgressed(stats) {
-		// Only when something happened: a loop waiting on a queue whose next retry is hours
-		// away would otherwise write two lines a minute all night.
 		s.logf("%s", cycleLine(s.Status().Cycle, stats))
 	}
 	if ingested {
 		if _, err := s.Store.LinkFindingsToNodes(); err != nil {
 			return s.fail("attributing findings", err)
 		}
+		laps.Lap("findings")
 	}
 	if s.advisoryRefreshDue(ingested) {
 		s.refreshAdvisories(ctx)
 	}
+	laps.Lap("advisories")
+	return s.settleQueue(ctx, laps, stats, ingested, started)
+}
 
+// settleQueue is the end of a cycle: it reads the queue, sweeps and reclassifies what a drained one
+// leaves, re-derives reach, rechecks and records the spend, and reports how long to wait.
+func (s *Supervisor) settleQueue(
+	ctx context.Context, laps *telemetry.Laps, stats expand.Stats, ingested bool, started time.Time,
+) time.Duration {
 	next, pending, err := s.Queue.NextAttemptAt()
 	if err != nil {
 		return s.fail("reading the queue", err)
@@ -571,10 +615,10 @@ func (s *Supervisor) cycle(ctx context.Context) time.Duration {
 	if err != nil {
 		return s.fail("reading the queue", err)
 	}
+	laps.Lap("queue")
 
-	// Classification is a whole-graph judgement, so it is re-derived here rather than from
-	// whatever this cycle happened to analyze. It runs before the sweep because anything the
-	// sweep then enqueues is classified by the same rule on the way in.
+	// Classification is a whole-graph judgement, re-derived before the sweep so anything the sweep
+	// enqueues is classified by the same rule on the way in.
 	if drained && s.Reclassifier != nil {
 		n, err := s.Reclassifier()
 		if err != nil {
@@ -583,51 +627,56 @@ func (s *Supervisor) cycle(ctx context.Context) time.Duration {
 		if n > 0 {
 			s.logf("reclassified %d dependencies against what the seed repositories reach", n)
 		}
+		laps.Lap("reclassify")
 	}
 
-	// A drained queue is the moment to check the rule against everything already known, rather
-	// than only against whatever happened to be analyzed this cycle.
+	// A drained queue is the moment to check the rule against everything already known.
 	if drained {
 		if next, pending, drained, err = s.sweepUnqueued(next, pending); err != nil {
 			return s.fail("re-checking what should be queued", err)
 		}
 	}
+	laps.Lap("sweep")
 
-	if err := s.refreshAggregates(drained, ingested); err != nil {
+	if err := s.refreshAggregates(ctx, drained, ingested); err != nil {
 		return s.fail("recomputing aggregates", err)
 	}
+	laps.Lap("aggregates")
 	if err := s.Queue.Rescore(); err != nil {
 		return s.fail("rescoring the queue", err)
 	}
+	laps.Lap("rescore")
 
 	progress, err := s.Queue.Completeness()
 	if err != nil {
 		return s.fail("reading completeness", err)
 	}
+	laps.Lap("completeness")
 	if err := s.recheck(ctx, progress); err != nil && ctx.Err() == nil {
 		return s.fail("rechecking analyzed dependencies", err)
 	}
-	// After the recheck, so the probes it spent are in the cycle's own accounting rather than
-	// the next one's.
+	laps.Lap("recheck")
+	if err := s.reprobe(ctx); err != nil && ctx.Err() == nil {
+		return s.fail("probing unavailable references", err)
+	}
+	laps.Lap("reprobe")
+	// After the recheck, so the probes it spent are in the cycle's own accounting.
 	s.recordSpend(stats, progress, started)
 
 	return s.waitFor(next, pending)
 }
 
-// recordSpend appends what this cycle cost and what it bought.
-//
-// Failures are logged and not returned: losing a line of accounting is not a reason to fail a
-// cycle whose work already succeeded.
-func (s *Supervisor) recordSpend(stats expand.Stats, progress []frontier.DepthProgress,
+// recordSpend appends what this cycle cost and what it bought. Failures are logged, not returned:
+// losing a line of accounting must not fail a cycle whose work succeeded.
+func (s *Supervisor) recordSpend(stats expand.Stats, progress []store.DepthProgress,
 	started time.Time) {
 	st := s.Status()
 	spend := store.CycleSpend{
 		Cycle:     st.Cycle,
 		StartedAt: started.UTC().Format(time.RFC3339Nano),
 		Millis:    s.now().Sub(started).Milliseconds(),
-		// Evaluations are once per analysis, so they are the analysis count. Fetches and builds
-		// are not: a checkout served from the cache costs nothing, and neither does a database
-		// code scanning supplied or the database cache held, so each is counted where it happens.
+		// Only evaluations are once per analysis: a cached checkout, or a database code scanning
+		// supplied, costs nothing, so fetches and builds are counted where they happen.
 		Fetches:     stats.Fetched,
 		Builds:      stats.Built,
 		Evaluations: stats.Processed,
@@ -641,7 +690,7 @@ func (s *Supervisor) recordSpend(stats expand.Stats, progress []frontier.DepthPr
 		CodeScanning: &store.CycleCodeScanning{Databases: stats.CodeScanning.Databases,
 			Analyses: stats.CodeScanning.Analyses, Refused: stats.CodeScanning.Refused},
 	}
-	spend.ShallowestIncomplete, spend.HasOutstanding = frontier.ShallowestIncomplete(progress)
+	spend.ShallowestIncomplete, spend.HasOutstanding = store.ShallowestIncomplete(progress)
 	s.lastRechecked, s.lastDrifted = st.Rechecked, st.Drifted
 
 	if err := s.Store.RecordCycle(spend); err != nil {
@@ -649,8 +698,8 @@ func (s *Supervisor) recordSpend(stats expand.Stats, progress []frontier.DepthPr
 	}
 }
 
-// sweepUnqueued queues what the seed repositories reach and nothing queued, and reads the queue
-// again when it found any, since the one the cycle read is then out of date.
+// sweepUnqueued queues what the seed repositories reach and nothing queued, rereading the queue
+// when it found any, since the one the cycle read is then out of date.
 func (s *Supervisor) sweepUnqueued(next time.Time, pending bool) (time.Time, bool, bool, error) {
 	if s.Sweeper == nil {
 		return next, pending, true, nil
@@ -670,7 +719,7 @@ func (s *Supervisor) sweepUnqueued(next time.Time, pending bool) (time.Time, boo
 
 // refreshAggregates derives reach from what changed, rebuilding when the policy or a missing mark
 // says to, and records a generation whenever the graph or its reach moved, so clients can tell.
-func (s *Supervisor) refreshAggregates(drained, ingested bool) error {
+func (s *Supervisor) refreshAggregates(ctx context.Context, drained, ingested bool) error {
 	staleness, err := s.Store.ReachStaleness()
 	if err != nil {
 		return err
@@ -678,31 +727,22 @@ func (s *Supervisor) refreshAggregates(drained, ingested bool) error {
 	due, why := s.Aggregates.due(staleness, drained, s.now())
 	if !due {
 		started := time.Now()
-		derived, err := s.Builder.Derive()
-		switch {
-		case errors.Is(err, graph.ErrNoMark):
-			why = "reach carries no mark of what it was derived from"
-		case err != nil:
-			return err
-		default:
+		derived, err := s.timed(ctx, "derive").Derive()
+		if err == nil {
 			return s.derived(derived, time.Since(started), ingested)
 		}
+		if !errors.Is(err, graph.ErrNoMark) {
+			return err
+		}
+		why = "reach carries no mark of what it was derived from"
 	}
 
 	started := time.Now()
-	if _, err := s.Builder.Rebuild(); err != nil {
+	if _, err := s.timed(ctx, "rebuild").Rebuild(); err != nil {
 		return err
 	}
 	elapsed := time.Since(started)
-
-	version, err := s.Store.GraphVersion()
-	if err != nil {
-		return err
-	}
-	if _, err := s.Store.RecordGraphGeneration(store.GraphRebuild{
-		ReachRebuilt: true, Duration: elapsed,
-		Nodes: version.Nodes, Edges: version.Edges,
-	}); err != nil {
+	if err := s.recordGeneration(store.GraphRebuild{ReachRebuilt: true, Duration: elapsed}); err != nil {
 		return err
 	}
 	s.record(func(st *Status) {
@@ -714,17 +754,30 @@ func (s *Supervisor) refreshAggregates(drained, ingested bool) error {
 	return nil
 }
 
+// timed is the loop's builder timing each step of a derivation as a stage of pool, so the step that
+// grows with the graph is named.
+func (s *Supervisor) timed(ctx context.Context, pool string) *graph.Builder {
+	b := *s.Builder
+	b.Laps = telemetry.NewLaps(ctx, pool, nil)
+	return &b
+}
+
+// recordGeneration records a graph generation sized by the graph as it now stands.
+func (s *Supervisor) recordGeneration(g store.GraphRebuild) error {
+	version, err := s.Store.GraphVersion()
+	if err != nil {
+		return err
+	}
+	g.Nodes, g.Edges = version.Nodes, version.Edges
+	_, err = s.Store.RecordGraphGeneration(g)
+	return err
+}
+
 // derived records a generation where the derivation wrote or the graph grew, and logs only writes.
 func (s *Supervisor) derived(d graph.Derivation, elapsed time.Duration, ingested bool) error {
 	if d.Rows > 0 || ingested {
-		version, err := s.Store.GraphVersion()
+		err := s.recordGeneration(store.GraphRebuild{ReachRebuilt: true, Incremental: true, Duration: elapsed})
 		if err != nil {
-			return err
-		}
-		if _, err := s.Store.RecordGraphGeneration(store.GraphRebuild{
-			ReachRebuilt: true, Incremental: true, Duration: elapsed,
-			Nodes: version.Nodes, Edges: version.Edges,
-		}); err != nil {
 			return err
 		}
 	}
@@ -746,34 +799,23 @@ func (s *Supervisor) advisoryRefreshDue(ingested bool) bool {
 	if s.AdvisoryMinInterval > 0 && since < s.AdvisoryMinInterval {
 		return false
 	}
-	if asked := s.takeAdvisoryAsk(); ingested || asked {
+	if asked := len(s.taken(RefreshAdvisories)) > 0; ingested || asked {
 		return true
 	}
-	if s.AdvisoryMaxAge <= 0 {
-		return false
-	}
-	return since >= s.AdvisoryMaxAge
+	return s.AdvisoryMaxAge > 0 && since >= s.AdvisoryMaxAge
 }
 
-// refreshAdvisories brings the advisory set up to date with the packages just discovered.
-//
-// A failure is recorded and the cycle continues. Advisories enrich the graph; they are not what
-// the crawl is for, and a GitHub outage or an exhausted rate limit must not stop dependencies
-// being analyzed.
+// refreshAdvisories brings the advisory set up to date. A failure is recorded and the cycle
+// continues: a GitHub outage or an exhausted rate limit must not stop dependencies being analyzed.
 func (s *Supervisor) refreshAdvisories(ctx context.Context) {
-	if s.Advisor == nil {
-		return
-	}
 	n, err := s.Advisor(ctx)
 	if err != nil {
-		if ctx.Err() != nil {
-			return
+		if ctx.Err() == nil {
+			s.fail("refreshing advisories", err)
 		}
-		s.fail("refreshing advisories", err)
 		return
 	}
-	// Recorded even when nothing came back: the question was asked, and asking again immediately
-	// would spend the rate limit to be told the same thing.
+	// Recorded even when nothing came back, or asking again at once spends the rate limit for the same answer.
 	s.LastAdvisoryAt = s.now()
 	if n > 0 {
 		s.logf("refreshed %d advisories for the packages now in the graph", n)
@@ -781,11 +823,8 @@ func (s *Supervisor) refreshAdvisories(ctx context.Context) {
 }
 
 // reobserve returns analyzed dependencies whose commit's declarations are not known to the queue,
-// one claim's worth at a time, so the crawl analyzes those commits again.
-//
-// Claimable work rather than freshness: until a commit is observed, a walk through it can miss a
-// route it declares and a submission reading it is refused. That is a gap in what is known, and
-// freshness waits on every gap being closed.
+// one claim's worth at a time, so the crawl analyzes those commits again. It is claimable work, not
+// freshness: until a commit is observed a walk through it can miss a route it declares.
 func (s *Supervisor) reobserve() error {
 	inside, err := s.Queue.Inside()
 	if err != nil {
@@ -804,7 +843,7 @@ func (s *Supervisor) reobserve() error {
 
 // recheck probes analyzed dependencies for ref drift once completeness is satisfied. It is
 // deliberately last: re-analyzing what moved matters less than analyzing what was never seen.
-func (s *Supervisor) recheck(ctx context.Context, progress []frontier.DepthProgress) error {
+func (s *Supervisor) recheck(ctx context.Context, progress []store.DepthProgress) error {
 	if s.Rechecker == nil || !freshnessDue(progress) {
 		return nil
 	}
@@ -820,14 +859,31 @@ func (s *Supervisor) recheck(ctx context.Context, progress []frontier.DepthProgr
 	return err
 }
 
-// freshnessDue reports whether the objective has reached its third stage.
-//
-// Gated on completeness rather than on a momentarily empty queue: `drained` means nothing is
-// claimable *right now*, which is transiently true while work waits on a retry, and freshness
-// must not spend a probe while anything at any depth has never been analyzed.
-// A row stuck past the attempt ceiling is settled for now, so it cannot hold freshness off.
-func freshnessDue(progress []frontier.DepthProgress) bool {
-	_, outstanding := frontier.ShallowestIncomplete(progress)
+// reprobe probes unavailable references on the recheck's clock, and those of accounts an
+// installation named at once. Not gated on completeness as the recheck is: a reference that answers
+// again closes a coverage gap, which is the first stage's work, not freshness.
+func (s *Supervisor) reprobe(ctx context.Context) error {
+	owners := s.taken(Reprobe)
+	if s.Rechecker == nil {
+		return nil
+	}
+	stats, err := s.Rechecker.Reprobe(ctx, s.recheckTTL(), owners, s.recheckLimit())
+	if err != nil && len(owners) > 0 {
+		// Asked again, so a probe that stopped part-way does not leave them to the daily clock.
+		s.Ask(Reprobe, owners...)
+	}
+	if stats.Back > 0 {
+		s.logf("probed %d unavailable references; %d answered again and were queued", stats.Checked, stats.Back)
+		s.signal()
+	}
+	return err
+}
+
+// freshnessDue reports whether the objective has reached its third stage. It is gated on
+// completeness, not a momentarily empty queue, which is transiently true while work waits on a retry;
+// a row stuck past the attempt ceiling is settled for now and cannot hold it off.
+func freshnessDue(progress []store.DepthProgress) bool {
+	_, outstanding := store.ShallowestIncomplete(progress)
 	return !outstanding
 }
 
@@ -836,12 +892,5 @@ func (s *Supervisor) waitFor(next time.Time, pending bool) time.Duration {
 	if !pending {
 		return s.interval()
 	}
-	until := next.Sub(s.now())
-	if until <= 0 {
-		return 0
-	}
-	if until > s.interval() {
-		return s.interval()
-	}
-	return until
+	return max(0, min(next.Sub(s.now()), s.interval()))
 }

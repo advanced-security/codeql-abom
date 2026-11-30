@@ -257,11 +257,11 @@ func TestNoRecordedRunsIsAnEmptyListNotNull(t *testing.T) {
 // waits on, so each walks an index rather than the table and a sort.
 func TestSQLiteNewestRunsAndTheRunFrameAreReadFromIndexes(t *testing.T) {
 	s := newTestStore(t)
-	recent := explain(t, s, recentWorkflowRunsQuery, 10)
+	recent := strings.Join(sqlitePlan(t, s, recentWorkflowRunsQuery, 10), "\n")
 	if strings.Contains(recent, "TEMP B-TREE") || !strings.Contains(recent, "idx_workflow_run_recent") {
 		t.Errorf("the newest runs are read with\n%s\nwant idx_workflow_run_recent and no sort", recent)
 	}
-	frame := explain(t, s, workflowRunFrameQuery)
+	frame := strings.Join(sqlitePlan(t, s, workflowRunFrameQuery), "\n")
 	for _, step := range strings.Split(frame, "\n") {
 		if strings.Contains(step, "TEMP B-TREE") ||
 			strings.Contains(step, "abom_workflow_run") && !strings.Contains(step, "COVERING INDEX") {

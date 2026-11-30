@@ -1,19 +1,18 @@
 package ghapp
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
+	"maps"
 	"net/http"
-	"net/url"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/advanced-security/codeql-abom/internal/ghauth"
 	"github.com/advanced-security/codeql-abom/internal/store"
 )
 
@@ -25,12 +24,8 @@ const (
 	refreshBefore = 5 * time.Minute
 	// relistAfter bounds how often an owner nobody installed on can cost a listing.
 	relistAfter = time.Minute
-	apiVersion  = "2022-11-28"
 	perPage     = 100
-	maxAnswer   = 4 << 20
 )
-
-var defaultHTTP = &http.Client{Timeout: 30 * time.Second}
 
 // App acts as the GitHub App, and as each installation through a cached, hour-long token.
 type App struct {
@@ -71,16 +66,6 @@ type installation struct {
 	RepositorySelection string            `json:"repository_selection"`
 	SuspendedAt         *string           `json:"suspended_at"`
 	Permissions         map[string]string `json:"permissions"`
-}
-
-// statusError is GitHub refusing a request, with whatever it said about why.
-type statusError struct {
-	Status  int
-	Message string
-}
-
-func (e *statusError) Error() string {
-	return fmt.Sprintf("GitHub answered %d: %s", e.Status, e.Message)
 }
 
 func (a *App) now() time.Time {
@@ -213,9 +198,9 @@ func (a *App) mint(ctx context.Context, id int64, owner string, perms Permission
 		ExpiresAt time.Time `json:"expires_at"`
 	}
 	body := map[string]any{"permissions": perms}
-	err = a.send(ctx, http.MethodPost, fmt.Sprintf("/app/installations/%d/access_tokens", id), jwt, body, &out)
-	if refused := new(statusError); errors.As(err, &refused) {
-		switch refused.Status {
+	err = a.Do(ctx, http.MethodPost, fmt.Sprintf("/app/installations/%d/access_tokens", id), jwt, body, &out)
+	if refused := new(StatusError); errors.As(err, &refused) {
+		switch refused.Code {
 		case http.StatusNotFound:
 			a.forget(id, owner)
 			return minted{}, fmt.Errorf("%w: %s (installation %d is gone)", ErrNotInstalled, owner, id)
@@ -240,6 +225,20 @@ func (a *App) mint(ctx context.Context, id int64, owner string, perms Permission
 	return t, nil
 }
 
+// Reject drops token from the cache, since GitHub answered 401 to it: it was revoked before it
+// expired, and the next call mints another.
+func (a *App) Reject(token string) bool {
+	a.evict(token)
+	return true
+}
+
+// evict drops token from the cache, so it is never handed out again.
+func (a *App) evict(token string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	maps.DeleteFunc(a.tokens, func(_ tokenKey, t minted) bool { return t.token == token })
+}
+
 // forget drops what is cached about id, and marks the listing stale so the next lookup reads a fresh one.
 func (a *App) forget(id int64, owner string) {
 	delete(a.byOwner, strings.ToLower(owner))
@@ -257,17 +256,33 @@ func (a *App) listInstallations(ctx context.Context) ([]installation, error) {
 		return nil, err
 	}
 	var all []installation
-	for page := 1; ; page++ {
+	err = a.paged(ctx, fmt.Sprintf("/app/installations?per_page=%d", perPage), jwt, func(answer []byte) error {
 		var batch []installation
-		path := fmt.Sprintf("/app/installations?per_page=%d&page=%d", perPage, page)
-		if err := a.call(ctx, http.MethodGet, path, jwt, &batch); err != nil {
-			return nil, fmt.Errorf("listing the App's installations: %w", err)
-		}
+		err := json.Unmarshal(answer, &batch)
 		all = append(all, batch...)
-		if len(batch) < perPage {
-			return all, nil
+		return err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("listing the App's installations: %w", err)
+	}
+	return all, nil
+}
+
+// paged reads path and each page GitHub links after it, as bearer, handing page every answer.
+func (a *App) paged(ctx context.Context, path, bearer string, page func([]byte) error) error {
+	for path != "" {
+		answer, header, err := a.exchange(ctx, http.MethodGet, path, bearer, nil)
+		if err == nil {
+			err = page(answer)
+		}
+		if err != nil {
+			return err
+		}
+		if path, err = a.next(header); err != nil {
+			return err
 		}
 	}
+	return nil
 }
 
 // Verify asks GitHub whether these credentials authenticate as this App.
@@ -303,13 +318,21 @@ func (a *App) ReadInstallations(ctx context.Context) store.InstallationSync {
 		got := store.AppInstallation{
 			Owner: inst.Account.Login, Kind: strings.ToLower(inst.Account.Type),
 			InstallationID: inst.ID, RepositorySelection: inst.RepositorySelection,
-			Suspended: inst.SuspendedAt != nil,
+			Suspended: inst.SuspendedAt != nil, Permissions: inst.Permissions,
 		}
 		if got.RepositorySelection == "selected" && !got.Suspended {
-			if names, err := a.installationRepositories(ctx, inst.ID, got.Owner); err != nil {
-				got.RepositoriesUnread = err.Error()
+			token, err := a.tokenFor(ctx, inst.ID, got.Owner)
+			var listed []listedRepository
+			if err == nil {
+				listed, err = a.repositoriesOf(ctx, token)
+			}
+			if err != nil {
+				got.RepositoriesUnread = fmt.Sprintf("listing the repositories installed on %s: %v", got.Owner, err)
 			} else {
-				got.Repositories = names
+				got.Repositories = []string{}
+			}
+			for _, r := range listed {
+				got.Repositories = append(got.Repositories, r.Name)
 			}
 		}
 		sync.Installations = append(sync.Installations, got)
@@ -317,39 +340,36 @@ func (a *App) ReadInstallations(ctx context.Context) store.InstallationSync {
 	return sync
 }
 
-func (a *App) installationRepositories(ctx context.Context, id int64, owner string) ([]string, error) {
-	token, err := a.tokenFor(ctx, id, owner)
-	if err != nil {
-		return nil, err
-	}
-	names := []string{}
-	for page := 1; ; page++ {
-		var batch struct {
-			TotalCount   int `json:"total_count"`
-			Repositories []struct {
-				Name string `json:"name"`
-			} `json:"repositories"`
-		}
-		path := fmt.Sprintf("/installation/repositories?per_page=%d&page=%d", perPage, page)
-		if err := a.call(ctx, http.MethodGet, path, token, &batch); err != nil {
-			return nil, fmt.Errorf("listing the repositories installed on %s: %w", owner, err)
-		}
-		for _, r := range batch.Repositories {
-			names = append(names, r.Name)
-		}
-		if len(batch.Repositories) < perPage || len(names) >= batch.TotalCount {
-			return names, nil
-		}
-	}
+// listedRepository is one repository an installation includes, and whose it is.
+type listedRepository struct {
+	ghauth.Repository
+	Owner struct {
+		Login string `json:"login"`
+	} `json:"owner"`
 }
 
-// call makes one request whose errors carry neither the bearer, anything in hide, nor the URL.
+// repositoriesOf lists every repository the installation token reads includes.
+func (a *App) repositoriesOf(ctx context.Context, token string) ([]listedRepository, error) {
+	out := []listedRepository{}
+	err := a.paged(ctx, fmt.Sprintf("/installation/repositories?per_page=%d", perPage), token, func(answer []byte) error {
+		var page struct {
+			Repositories []listedRepository `json:"repositories"`
+		}
+		err := json.Unmarshal(answer, &page)
+		out = append(out, page.Repositories...)
+		return err
+	})
+	return out, err
+}
+
+// call makes one request whose errors carry neither the bearer, anything in hide, nor the URL's query.
 func (a *App) call(ctx context.Context, method, path, bearer string, into any, hide ...string) error {
-	return a.send(ctx, method, path, bearer, nil, into, hide...)
+	return a.Do(ctx, method, path, bearer, nil, into, hide...)
 }
 
-// send is call with a JSON body; nil sends none.
-func (a *App) send(ctx context.Context, method, path, bearer string, body, into any, hide ...string) error {
+// Do makes one request of the App's API as bearer, sending body and decoding GitHub's answer into into
+// where each is not nil; its errors carry neither the bearer nor anything in hide.
+func (a *App) Do(ctx context.Context, method, path, bearer string, body, into any, hide ...string) error {
 	answer, _, err := a.exchange(ctx, method, path, bearer, body, hide...)
 	if err != nil || into == nil {
 		return err
@@ -368,78 +388,15 @@ func (a *App) base() string {
 	return DefaultAPIURL
 }
 
-// exchange makes one request and returns GitHub's answer and headers, a refusal as a statusError.
+// exchange makes one request and returns GitHub's answer and headers, a refusal as a StatusError.
 func (a *App) exchange(ctx context.Context, method, path, bearer string, body any, hide ...string) ([]byte, http.Header, error) {
-	var payload io.Reader
-	if body != nil {
-		raw, err := json.Marshal(body)
-		if err != nil {
-			return nil, nil, fmt.Errorf("encoding a request to GitHub: %w", err)
-		}
-		payload = bytes.NewReader(raw)
-	}
-	req, err := http.NewRequestWithContext(ctx, method, a.base()+path, payload)
+	req, err := NewRequest(ctx, method, a.base()+path, bearer, body)
 	if err != nil {
-		return nil, nil, fmt.Errorf("building a request to GitHub: %w", withoutURL(err))
+		return nil, nil, err
 	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("X-GitHub-Api-Version", apiVersion)
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	if bearer != "" {
-		req.Header.Set("Authorization", "Bearer "+bearer)
-	}
-	client := a.HTTP
-	if client == nil {
-		client = defaultHTTP
-	}
-	resp, err := client.Do(req)
+	answer, header, err := Do(a.HTTP, req, hide...)
 	if err != nil {
-		return nil, nil, withoutURL(err)
+		return nil, nil, err
 	}
-	defer resp.Body.Close()
-	answer, err := io.ReadAll(io.LimitReader(resp.Body, maxAnswer))
-	if err != nil {
-		return nil, nil, fmt.Errorf("reading GitHub's answer: %w", err)
-	}
-	if resp.StatusCode/100 != 2 {
-		// Scrubbed before it is shortened, or a credential cut in half survives the scrub.
-		return nil, nil, &statusError{Status: resp.StatusCode,
-			Message: messageOf([]byte(scrub(string(answer), append(hide, bearer)...)))}
-	}
-	return answer, resp.Header, nil
-}
-
-// messageOf is GitHub's own explanation, bounded so an unexpected page cannot flood a log.
-func messageOf(body []byte) string {
-	var m struct {
-		Message string `json:"message"`
-	}
-	if json.Unmarshal(body, &m) == nil && m.Message != "" {
-		body = []byte(m.Message)
-	}
-	const limit = 300
-	if len(body) > limit {
-		body = body[:limit]
-	}
-	return strings.TrimSpace(string(body))
-}
-
-// scrub removes each secret from text. Secrets shorter than eight bytes are not credentials.
-func scrub(text string, secrets ...string) string {
-	for _, s := range secrets {
-		if len(s) >= 8 {
-			text = strings.ReplaceAll(text, s, "[redacted]")
-		}
-	}
-	return text
-}
-
-// withoutURL drops the URL net/http puts in a transport error: the manifest code travels in one.
-func withoutURL(err error) error {
-	if ue := new(url.Error); errors.As(err, &ue) {
-		return fmt.Errorf("%s request to GitHub failed: %w", ue.Op, ue.Err)
-	}
-	return err
+	return answer, header, nil
 }

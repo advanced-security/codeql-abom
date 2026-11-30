@@ -59,17 +59,21 @@ func (s *Store) leaseNow(tx *transaction) (int64, error) {
 	if s.db.postgres {
 		query = "SELECT CAST(EXTRACT(EPOCH FROM clock_timestamp()) * 1000 AS BIGINT)"
 	}
-	var ms int64
-	if err := tx.QueryRow(query).Scan(&ms); err != nil {
-		return 0, fmt.Errorf("reading the database clock: %w", err)
-	}
-	return ms, nil
+	return scalarInt64(tx, "reading the database clock", query)
 }
 
-func (s *Store) readLease(tx *transaction, resource string) (Lease, int64, error) {
+// How the lease's row is locked on PostgreSQL: a write shares its key, so renewing the expiry never waits
+// on the holder's own writes and lets the lease lapse; a takeover locks it whole, after every write in flight.
+const (
+	leaseWrite    = " FOR KEY SHARE"
+	leaseRenew    = " FOR NO KEY UPDATE"
+	leaseTakeover = " FOR UPDATE"
+)
+
+func (s *Store) readLease(tx *transaction, resource, lock string) (Lease, int64, error) {
 	query := `SELECT owner, fence, expires_ms FROM abom_coordination_lease WHERE resource = ?`
 	if s.db.postgres {
-		query += " FOR UPDATE"
+		query += lock
 	}
 	lease := Lease{Resource: resource}
 	var expires int64
@@ -96,7 +100,7 @@ func (s *Store) AcquireLease(resource, owner string, ttl time.Duration) (Lease, 
 		VALUES (?, '', 0, 0) ON CONFLICT(resource) DO NOTHING`, resource); err != nil {
 		return Lease{}, false, fmt.Errorf("creating coordinator lease: %w", err)
 	}
-	prior, expires, err := s.readLease(tx, resource)
+	prior, expires, err := s.readLease(tx, resource, leaseTakeover)
 	if err != nil {
 		return Lease{}, false, err
 	}
@@ -119,8 +123,13 @@ func (s *Store) AcquireLease(resource, owner string, ttl time.Duration) (Lease, 
 	return next, true, nil
 }
 
+// validateLease checks a write is made under the lease it names.
 func (s *Store) validateLease(tx *transaction, lease Lease) error {
-	held, expires, err := s.readLease(tx, lease.Resource)
+	return s.checkLease(tx, lease, leaseWrite)
+}
+
+func (s *Store) checkLease(tx *transaction, lease Lease, lock string) error {
+	held, expires, err := s.readLease(tx, lease.Resource, lock)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrLeaseLost
 	}
@@ -141,12 +150,12 @@ func (s *Store) RenewLease(lease Lease, ttl time.Duration) (Lease, bool, error) 
 	if err := leaseDuration(ttl); err != nil {
 		return Lease{}, false, err
 	}
-	tx, err := s.db.Begin()
+	tx, err := s.renewalTx()
 	if err != nil {
 		return Lease{}, false, err
 	}
 	defer tx.Rollback()
-	if err := s.validateLease(tx, lease); errors.Is(err, ErrLeaseLost) {
+	if err := s.checkLease(tx, lease, leaseRenew); errors.Is(err, ErrLeaseLost) {
 		return lease, false, nil
 	} else if err != nil {
 		return Lease{}, false, err
@@ -165,6 +174,33 @@ func (s *Store) RenewLease(lease Lease, ttl time.Duration) (Lease, bool, error) 
 		return Lease{}, false, err
 	}
 	return lease, true, nil
+}
+
+// renewalTx begins the transaction a lease is renewed in: on PostgreSQL on a connection of its own and
+// without the write lock, which orders only the graph and its change feed, so no long write lapses it.
+func (s *Store) renewalTx() (*transaction, error) {
+	if !s.db.postgres {
+		return s.db.Begin()
+	}
+	s.renewalMu.Lock()
+	defer s.renewalMu.Unlock()
+	if s.renewal == nil {
+		dsn, err := postgresDSN(s.dsn, false)
+		if err != nil {
+			return nil, err
+		}
+		db, err := sql.Open("postgres", dsn)
+		if err != nil {
+			return nil, fmt.Errorf("opening the lease's connection: %w", err)
+		}
+		db.SetMaxOpenConns(1)
+		s.renewal = db
+	}
+	tx, err := s.renewal.Begin()
+	if err != nil {
+		return nil, err
+	}
+	return &transaction{Tx: tx, postgres: true}, nil
 }
 
 func (s *Store) ReleaseLease(lease Lease) error {

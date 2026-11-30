@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/advanced-security/codeql-abom/internal/catalog"
+	"github.com/advanced-security/codeql-abom/internal/ghapp"
 	"github.com/advanced-security/codeql-abom/internal/store"
 )
 
@@ -269,7 +270,7 @@ func TestARepositoryNotComparedIsNamedWithWhyAndLeftOutOfTheTotals(t *testing.T)
 		alerts: map[string][]catalog.Alert{"octo/js-only": {}},
 		alertErr: map[string]error{
 			"octo/never":     &catalog.NoAnalysisError{Repository: "octo/never", Reason: "no analysis found"},
-			"octo/forbidden": &catalog.StatusError{Code: 403, Message: "Advanced Security must be enabled"},
+			"octo/forbidden": &ghapp.StatusError{Code: 403, Message: "Advanced Security must be enabled"},
 		},
 		analyses: map[string]catalog.Analysis{"octo/app": {CommitSHA: "c0"}},
 		heads:    map[string]string{"octo/app": "c9"},

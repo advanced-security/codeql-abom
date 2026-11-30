@@ -149,16 +149,14 @@ func (r Reader) needsAnalyses(repository string) (bool, error) {
 
 func (r Reader) readDatabase(ctx context.Context, repository string) error {
 	dbs, err := r.Catalog.ListDatabases(ctx, repository)
-	if errors.Is(err, catalog.ErrNoDatabase) {
-		return r.Store.UpsertCatalogEntry(store.CatalogEntry{Repository: repository, Language: actionsLanguage})
-	}
-	if _, refused := Refusal(err); refused {
+	entry := store.CatalogEntry{Repository: repository, Language: actionsLanguage}
+	switch _, refused := Refusal(err); {
+	case errors.Is(err, catalog.ErrNoDatabase):
+	case refused:
 		return nil
-	}
-	if err != nil {
+	case err != nil:
 		return err
 	}
-	entry := store.CatalogEntry{Repository: repository, Language: actionsLanguage}
 	for _, db := range dbs {
 		if strings.EqualFold(db.Language, actionsLanguage) {
 			entry = store.CatalogEntry{Repository: repository, Language: actionsLanguage, CommitOID: db.CommitOID,
@@ -192,8 +190,7 @@ func Summarize(repository string, at time.Time, analyses []catalog.Analysis) sto
 	for _, a := range analyses {
 		dynamic := strings.HasPrefix(a.AnalysisKey, catalog.DefaultSetupKeyPrefix)
 		actions := strings.Contains(a.Category, "language:actions")
-		switch {
-		case !dynamic && s.AdvancedKey == "":
+		if !dynamic && s.AdvancedKey == "" {
 			s.AdvancedKey, s.AdvancedAt = a.AnalysisKey, a.CreatedAt
 		}
 		switch {
@@ -211,7 +208,7 @@ func Summarize(repository string, at time.Time, analyses []catalog.Analysis) sto
 func (r Reader) ReadConfigurations(ctx context.Context, account string) error {
 	at := r.now()
 	configs, err := r.Catalog.SecurityConfigurations(ctx, account)
-	if errors.Is(err, catalog.ErrNoDatabase) {
+	if errors.Is(err, ghapp.ErrNotFound) {
 		// Only an organization offers configurations; a person's account answers 404 and has none.
 		return r.Store.ReplaceSecurityConfigurations(account, at, nil, nil)
 	}
@@ -260,7 +257,7 @@ func Refusal(err error) (string, bool) {
 	if errors.Is(err, ghapp.ErrNotInstalled) {
 		return err.Error(), true
 	}
-	var status *catalog.StatusError
+	var status *ghapp.StatusError
 	if errors.As(err, &status) && (status.Code == http.StatusForbidden || status.Code == http.StatusNotFound) {
 		if status.Message != "" {
 			return status.Message, true

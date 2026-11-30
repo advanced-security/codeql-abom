@@ -65,7 +65,7 @@ func TestOneFailureDoesNotAbandonTheRest(t *testing.T) {
 // A build with no renewal wiring must say so rather than answering an empty report, which reads
 // as "nothing needed renewing" and is a different claim entirely.
 func TestRenewSaysWhenTheBuildCannotDoIt(t *testing.T) {
-	s := &Server{AllowRemoteControl: true}
+	s := &Server{Config: Config{AllowRemoteControl: true}}
 
 	rec := control(t, s, http.MethodPost, "/api/submissions/renew", "")
 
@@ -83,20 +83,21 @@ func renewServer(t *testing.T, states map[string]SnapshotPreview, fail map[strin
 	sort.Strings(targets)
 
 	return &Server{
-		Store:              newStore(t),
-		AllowRemoteControl: true,
-		ApprovedTargets:    func() []string { return targets },
-		SnapshotPreview: func(repo string) (SnapshotPreview, error) {
-			p := states[repo]
-			p.Repository = repo
-			return p, nil
-		},
-		SnapshotSubmit: func(repo string) (SnapshotResult, error) {
-			if fail[repo] {
-				return SnapshotResult{}, errors.New("submission refused")
-			}
-			return SnapshotResult{Repository: repo, Result: "SUCCESS",
-				Submitted: states[repo].Transitive}, nil
+		Store: newStore(t),
+		Config: Config{AllowRemoteControl: true,
+			ApprovedTargets: func() []string { return targets },
+			SnapshotPreview: func(repo string) (SnapshotPreview, error) {
+				p := states[repo]
+				p.Repository = repo
+				return p, nil
+			},
+			SnapshotSubmit: func(repo string) (SnapshotResult, error) {
+				if fail[repo] {
+					return SnapshotResult{}, errors.New("submission refused")
+				}
+				return SnapshotResult{Repository: repo, Result: "SUCCESS",
+					Submitted: states[repo].Transitive}, nil
+			},
 		},
 	}
 }

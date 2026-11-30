@@ -7,12 +7,13 @@ import (
 	"fmt"
 	"html/template"
 	"maps"
-	"net"
 	"net/http"
 	"slices"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/advanced-security/codeql-abom/internal/loopback"
 )
 
 // Setup serves the manifest flow on loopback; the operator's click on GitHub's page is what creates the App.
@@ -59,7 +60,7 @@ func (s *Setup) Handler() http.Handler {
 		w.Header().Set("Cache-Control", "no-store")
 		// The callback's URL carries the code, and its page links to GitHub.
 		w.Header().Set("Referrer-Policy", "no-referrer")
-		if !isLoopback(r.Host) {
+		if !loopback.Is(r.Host) {
 			http.Error(w, "this setup answers only on a loopback address", http.StatusForbidden)
 			return
 		}
@@ -182,20 +183,6 @@ func granted(c Conversion) string {
 		diff = append(diff, fmt.Sprintf("events are %v, requested %v", got, w))
 	}
 	return strings.Join(diff, "; ")
-}
-
-// isLoopback checks the Host header, which a rebinding attack controls, rather than the socket.
-func isLoopback(host string) bool {
-	name := host
-	if h, _, err := net.SplitHostPort(host); err == nil {
-		name = h
-	}
-	name = strings.Trim(name, "[]")
-	if strings.EqualFold(name, "localhost") {
-		return true
-	}
-	ip := net.ParseIP(name)
-	return ip != nil && ip.IsLoopback()
 }
 
 var createdPage = template.Must(template.New("created").Parse(`<!doctype html>

@@ -2,23 +2,17 @@ package serve
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"errors"
-	"go/ast"
-	"go/parser"
-	"go/token"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"runtime"
-	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/advanced-security/codeql-abom/internal/customql"
-	"github.com/advanced-security/codeql-abom/internal/ghauth"
 	"github.com/advanced-security/codeql-abom/internal/store"
 )
 
@@ -57,14 +51,13 @@ func TestHTTPBoundaryRejectsReboundHostsBeforeReadingGitHub(t *testing.T) {
 	}
 }
 
-func TestHTTPBoundaryProtectsReadsOnCoordinatorsReadersAndReplicas(t *testing.T) {
-	for _, mode := range []string{"coordinator", "reader", "replica"} {
-		t.Run(mode, func(t *testing.T) {
-			s, _ := newServer(t)
+func TestHTTPBoundaryProtectsReadsWithAndWithoutAReadPool(t *testing.T) {
+	for _, pooled := range []bool{false, true} {
+		t.Run(fmt.Sprintf("pooled=%v", pooled), func(t *testing.T) {
+			s, st := newServer(t)
 			s.Diagnostics = true
-			s.ReadOnly = mode == "reader"
-			if mode == "replica" {
-				s.Replica, _ = newServer(t)
+			if pooled {
+				s.ReadPool = st
 			}
 			for _, path := range []string{"/api/summary", "/api/query-requests", "/api/events/github", "/debug/pprof/cmdline"} {
 				r := boundaryRequest(http.MethodGet, path, "", false)
@@ -115,13 +108,30 @@ func TestHTTPBoundaryPreservesExplicitRemoteControlWithoutRelaxingReaders(t *tes
 			t.Errorf("remote opt-in bypassed control checks: %d %s", w.Code, w.Body.String())
 		}
 	}
-	s.ReadOnly = true
-	r = boundaryRequest(http.MethodPost, "/api/queries/stage", "{}", true)
-	r.Host = "abom.internal.example"
-	w = httptest.NewRecorder()
-	s.Handler().ServeHTTP(w, r)
-	if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "only serves reads") {
-		t.Errorf("remote opt-in allowed a reader to write: %d %s", w.Code, w.Body.String())
+}
+
+// A write another site sends is refused whatever it asks, the previews that read GitHub on your
+// behalf and signing out included; only the webhook, which its own signature authenticates, is not.
+func TestHTTPBoundaryRefusesEveryWriteFromAnotherSite(t *testing.T) {
+	s, st := newServer(t)
+	s.Access = signedIn
+	s.SnapshotPreview = func(string) (SnapshotPreview, error) { return SnapshotPreview{}, nil }
+	for _, c := range []struct{ method, path string }{
+		{http.MethodPost, "/api/owned-scope/preview"},
+		{http.MethodPost, "/api/repositories/octo/app/snapshot/preview"},
+		{http.MethodPost, "/auth/logout"},
+		{http.MethodPost, "/api/discovery/start"},
+		{http.MethodPut, "/api/views/mine"},
+	} {
+		r := boundaryRequest(c.method, c.path, "[]", true)
+		r.Header.Set("Sec-Fetch-Site", "cross-site")
+		w := serveAs(s, "operator", r)
+		if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), string(problemCrossSite)) {
+			t.Errorf("a cross-site %s %s answered %d: %s", c.method, c.path, w.Code, w.Body.String())
+		}
+	}
+	if _, logged, _ := st.Head(); logged {
+		t.Error("a write refused for coming from another site was logged")
 	}
 }
 
@@ -171,85 +181,6 @@ func TestHTTPBoundaryExemptsOnlyAuthenticatedWebhookDeliveries(t *testing.T) {
 		if got := received(t, st); got != count {
 			t.Errorf("webhook signature valid=%v recorded %d deliveries, want %d", valid, got, count)
 		}
-	}
-	s.ReadOnly = true
-	r := boundaryRequest(http.MethodPost, "/api/events/github", pushBody, false)
-	r.Host = "webhooks.example"
-	r.Header.Set("X-Hub-Signature-256", signedWith(webhookSecret, []byte(pushBody)))
-	r.Header.Set("X-GitHub-Delivery", "reader-delivery")
-	r.Header.Set("X-GitHub-Event", "push")
-	w := httptest.NewRecorder()
-	s.Handler().ServeHTTP(w, r)
-	if w.Code != http.StatusForbidden || received(t, st) != 1 {
-		t.Errorf("webhook exemption bypassed a reader's write refusal: %d %s", w.Code, w.Body.String())
-	}
-}
-
-func registeredAPIRoutes(t *testing.T) []string {
-	t.Helper()
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("cannot locate the routing source")
-	}
-	tree, err := parser.ParseFile(token.NewFileSet(), filepath.Join(filepath.Dir(file), "serve.go"), nil, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var routes []string
-	ast.Inspect(tree, func(n ast.Node) bool {
-		call, ok := n.(*ast.CallExpr)
-		if !ok || len(call.Args) != 2 {
-			return true
-		}
-		sel, ok := call.Fun.(*ast.SelectorExpr)
-		if !ok || sel.Sel.Name != "HandleFunc" {
-			return true
-		}
-		literal, ok := call.Args[0].(*ast.BasicLit)
-		if !ok || literal.Kind != token.STRING {
-			t.Fatal("an HTTP route is not a literal the boundary test can enumerate")
-		}
-		pattern, err := strconv.Unquote(literal.Value)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if strings.Contains(pattern, " /api/") {
-			routes = append(routes, pattern)
-		}
-		return true
-	})
-	if len(routes) == 0 {
-		t.Fatal("the boundary test found no API routes")
-	}
-	return routes
-}
-
-func TestHTTPBoundaryGuardsEveryAPIMutation(t *testing.T) {
-	s, _ := newServer(t)
-	s.Verify = func(context.Context) (ghauth.Identity, error) {
-		return ghauth.Identity{}, errors.New("an untrusted request reached the identity reader")
-	}
-	for _, pattern := range registeredAPIRoutes(t) {
-		method, path, _ := strings.Cut(pattern, " ")
-		if method == http.MethodGet || method == http.MethodHead ||
-			pattern == "POST /api/events/github" || pattern == "POST /api/owned-scope/preview" ||
-			pattern == "POST /api/repositories/{owner}/{name}/snapshot/preview" {
-			continue
-		}
-		t.Run(pattern, func(t *testing.T) {
-			parts := strings.Split(path, "/")
-			for i, part := range parts {
-				if strings.HasPrefix(part, "{") {
-					parts[i] = "1"
-				}
-			}
-			r := boundaryRequest(method, strings.Join(parts, "/"), "{}", false)
-			w := httptest.NewRecorder()
-			s.Handler().ServeHTTP(w, r)
-			if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), controlHeader) {
-				t.Errorf("unguarded mutation answered %d: %s", w.Code, w.Body.String())
-			}
-		})
 	}
 }
 

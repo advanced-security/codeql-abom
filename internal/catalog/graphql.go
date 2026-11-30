@@ -17,6 +17,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/advanced-security/codeql-abom/internal/ghapp"
 )
 
 // graphQLEndpoint derives the GraphQL address from the REST base URL.
@@ -90,7 +92,7 @@ func (c *Client) graphQL(ctx context.Context, query string, vars map[string]any,
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return fmt.Errorf("requesting %s: %w", redact(endpoint), err)
+		return fmt.Errorf("requesting %s: %w", ghapp.Redact(endpoint), err)
 	}
 	defer resp.Body.Close()
 	c.requests.Add(1)
@@ -98,28 +100,27 @@ func (c *Client) graphQL(ctx context.Context, query string, vars map[string]any,
 
 	if resp.StatusCode != http.StatusOK {
 		c.GraphQL.Spend(1, 0)
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return fmt.Errorf("%s returned %d: %s",
-			redact(endpoint), resp.StatusCode, strings.TrimSpace(string(body)))
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, maxRefusalBody))
+		return ghapp.Refusal(req, resp.StatusCode, body)
 	}
 
 	var envelope graphQLEnvelope
 	if err := json.NewDecoder(io.LimitReader(resp.Body, maxGraphQLBody)).Decode(&envelope); err != nil {
 		c.GraphQL.Spend(1, 0)
-		return fmt.Errorf("decoding the answer from %s: %w", redact(endpoint), err)
+		return fmt.Errorf("decoding the answer from %s: %w", ghapp.Redact(endpoint), err)
 	}
 	c.chargeGraphQL(envelope.Data)
 	if len(envelope.Errors) > 0 {
 		first := envelope.Errors[0]
 		return fmt.Errorf("%s refused the query: %s%s",
-			redact(endpoint), first.Message, moreErrors(len(envelope.Errors)))
+			ghapp.Redact(endpoint), first.Message, moreErrors(len(envelope.Errors)))
 	}
 
 	if out == nil {
 		return nil
 	}
 	if err := json.Unmarshal(envelope.Data, out); err != nil {
-		return fmt.Errorf("decoding the answer from %s: %w", redact(endpoint), err)
+		return fmt.Errorf("decoding the answer from %s: %w", ghapp.Redact(endpoint), err)
 	}
 	return nil
 }

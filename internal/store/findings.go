@@ -1,6 +1,7 @@
 package store
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
@@ -267,21 +268,117 @@ func (s *Store) AddFindings(findings []Finding) (int, error) {
 	return len(rows), nil
 }
 
+// findingKey is what identifies a finding row: its rule, repository, location and fingerprint.
+type findingKey struct {
+	rule, path, fingerprint string
+	repository              int64
+	line, column            int
+}
+
+func (f Finding) key() findingKey {
+	return findingKey{f.RuleID, f.FilePath, f.Fingerprint, f.RepositoryID, f.StartLine, f.StartColumn}
+}
+
 // addFindings writes findings and their sightings inside tx, returning each one's row in order.
 func addFindings(tx *transaction, findings []Finding) ([]int64, error) {
-	// Provenance is refreshed and identity is not: a finding seen again is the same finding, but
-	// the run that reproduced it is newer evidence than the one that first saw it. Ignoring the
-	// conflict outright left 2,759 corpus findings unable to name any run at all, 2,377 of them
-	// in repositories re-analyzed since. COALESCE so a lane that carries neither cannot erase
-	// what an earlier one recorded.
-	// RETURNING rather than LastInsertId: after ON CONFLICT DO UPDATE the CLI reports one row
-	// affected and leaves LastInsertId on an unrelated row, which corrupted node identity once.
-	stmt, err := tx.Prepare(`
+	for _, f := range findings {
+		if len(f.Evidence) > 0 && !json.Valid(f.Evidence) || len(f.RuleDocumentation) > 0 && !json.Valid(f.RuleDocumentation) {
+			return nil, fmt.Errorf("invalid recorded JSON for %s", f.RuleID)
+		}
+	}
+	written := make([]int64, len(findings))
+	// A finding named again starts a new statement, which meets the row the first wrote.
+	start, in := 0, map[findingKey]bool{}
+	for i, f := range findings {
+		if in[f.key()] {
+			if err := upsertFindings(tx, findings[start:i], written[start:i]); err != nil {
+				return nil, err
+			}
+			start, in = i, map[findingKey]bool{}
+		}
+		in[f.key()] = true
+	}
+	if err := upsertFindings(tx, findings[start:], written[start:]); err != nil {
+		return nil, err
+	}
+	if err := recordSightings(tx, findings, written); err != nil {
+		return nil, err
+	}
+	return written, nil
+}
+
+// recordSightings records which run reported which finding. One finding row spans commits and can name
+// only one run, so without this "is it still reported" is unanswerable. A finding nobody attributed to a
+// run gets none: inventing one would put a claim in the relation that the sweep then trusts.
+func recordSightings(tx *transaction, findings []Finding, written []int64) error {
+	type sighting struct{ finding, run int64 }
+	var sightings []sighting
+	evidence := map[sighting]string{}
+	var documented []runRule
+	documentation := map[runRule]string{}
+	for i, f := range findings {
+		if f.QueryRunID == 0 {
+			continue
+		}
+		k := sighting{written[i], f.QueryRunID}
+		if _, ok := evidence[k]; !ok {
+			sightings = append(sightings, k)
+		}
+		evidence[k] = cmp.Or(string(f.Evidence), evidence[k])
+		if r := (runRule{f.QueryRunID, f.RuleID}); len(f.RuleDocumentation) > 0 {
+			if _, ok := documentation[r]; !ok {
+				documented = append(documented, r)
+			}
+			documentation[r] = string(f.RuleDocumentation)
+		}
+	}
+	rows := make([][]any, len(sightings))
+	for i, k := range sightings {
+		rows[i] = []any{k.finding, k.run, nullable(evidence[k])}
+	}
+	if err := insertRows(tx, `INSERT INTO abom_finding_sighting (finding_row_id, query_run_id, evidence_json)`, rows, `
+		ON CONFLICT(finding_row_id, query_run_id) DO UPDATE SET
+			evidence_json = COALESCE(excluded.evidence_json, abom_finding_sighting.evidence_json)`); err != nil {
+		return fmt.Errorf("recording %d sightings: %w", len(rows), err)
+	}
+	if len(documented) == 0 {
+		return nil
+	}
+	rows, keys := make([][]any, len(documented)), make([][]any, len(documented))
+	for i, r := range documented {
+		rows[i], keys[i] = []any{r.run, r.rule, documentation[r]}, []any{r.run, r.rule}
+	}
+	if err := insertRows(tx, `INSERT INTO abom_query_run_rule (query_run_id, rule_id, documentation_json)`, rows, `
+		ON CONFLICT(query_run_id, rule_id) DO UPDATE SET
+		documentation_json = COALESCE(excluded.documentation_json, abom_query_run_rule.documentation_json)`); err != nil {
+		return fmt.Errorf("recording the documentation of %d rules: %w", len(rows), err)
+	}
+	return refreshRuleTags(tx, keys)
+}
+
+// upsertFindings writes findings, which each name a different row, and puts each one's row in written.
+//
+// Provenance is refreshed and identity is not: a finding seen again is the same finding, but the run
+// that reproduced it is newer evidence than the one that first saw it. COALESCE so a lane that carries
+// neither cannot erase what an earlier one recorded. The rows are read back by RETURNING, never by
+// LastInsertId, which an upsert leaves on an unrelated row.
+func upsertFindings(tx *transaction, findings []Finding, written []int64) error {
+	if len(findings) == 0 {
+		return nil
+	}
+	rows := make([][]any, len(findings))
+	at := make(map[findingKey]int, len(findings))
+	for i, f := range findings {
+		rows[i] = []any{nullable(f.Provider), nullableID(f.QueryRunID), f.RuleID, f.RepositoryID,
+			nullable(f.FilePath), f.StartLine, f.StartColumn, f.EndLine, f.EndColumn, nullable(f.Message),
+			nullable(f.Severity), f.SecuritySeverity, f.Fingerprint, nullable(f.ResultHash)}
+		at[f.key()] = i
+	}
+	if err := insertRows(tx, `
 		INSERT INTO abom_finding
 			(provider, query_run_id, rule_id, repository_row_id, file_path, start_line,
 			 start_column, end_line, end_column, message, severity, security_severity,
-			 fingerprint, result_hash)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			 fingerprint, result_hash)`, rows, `
 		ON CONFLICT(rule_id, repository_row_id, file_path, start_line, start_column, fingerprint)
 		DO UPDATE SET
 			provider     = COALESCE(excluded.provider, abom_finding.provider),
@@ -293,87 +390,28 @@ func addFindings(tx *transaction, findings []Finding) ([]int64, error) {
 				THEN abom_finding.query_run_id
 				ELSE COALESCE(excluded.query_run_id, abom_finding.query_run_id) END,
 			result_hash  = COALESCE(excluded.result_hash, abom_finding.result_hash)
-		RETURNING row_id`)
-	if err != nil {
-		return nil, fmt.Errorf("preparing finding insert: %w", err)
-	}
-	defer stmt.Close()
-
-	// Which run reported which finding. One finding row spans commits and can name only one run,
-	// so without this relation "is it still reported" is unanswerable.
-	sighting, err := tx.Prepare(`
-		INSERT INTO abom_finding_sighting (finding_row_id, query_run_id, evidence_json)
-		VALUES (?, ?, ?) ON CONFLICT(finding_row_id, query_run_id) DO UPDATE SET
-			evidence_json = COALESCE(excluded.evidence_json, abom_finding_sighting.evidence_json)`)
-	if err != nil {
-		return nil, fmt.Errorf("preparing sighting insert: %w", err)
-	}
-	defer sighting.Close()
-	documentation, err := tx.Prepare(`INSERT INTO abom_query_run_rule (query_run_id, rule_id, documentation_json)
-		VALUES (?, ?, ?) ON CONFLICT(query_run_id, rule_id) DO UPDATE SET
-		documentation_json = COALESCE(excluded.documentation_json, abom_query_run_rule.documentation_json)`)
-	if err != nil {
-		return nil, fmt.Errorf("preparing rule documentation insert: %w", err)
-	}
-	defer documentation.Close()
-	docs := ruleDocs{tx: tx, stmt: documentation, tagged: map[runRule]string{}}
-
-	written := make([]int64, 0, len(findings))
-	for _, f := range findings {
-		if len(f.Evidence) > 0 && !json.Valid(f.Evidence) || len(f.RuleDocumentation) > 0 && !json.Valid(f.RuleDocumentation) {
-			return written, fmt.Errorf("invalid recorded JSON for %s", f.RuleID)
+		RETURNING row_id, rule_id, repository_row_id, COALESCE(file_path, ''), start_line, start_column,
+			fingerprint`, func(r *sql.Rows) error {
+		var id int64
+		var k findingKey
+		if err := r.Scan(&id, &k.rule, &k.repository, &k.path, &k.line, &k.column, &k.fingerprint); err != nil {
+			return err
 		}
-		var rowID int64
-		if err := stmt.QueryRow(nullable(f.Provider), nullableID(f.QueryRunID), f.RuleID,
-			f.RepositoryID, nullable(f.FilePath), f.StartLine, f.StartColumn, f.EndLine, f.EndColumn,
-			nullable(f.Message), nullable(f.Severity), f.SecuritySeverity,
-			f.Fingerprint, nullable(f.ResultHash)).Scan(&rowID); err != nil {
-			return written, fmt.Errorf("inserting finding for %s: %w", f.RuleID, err)
+		i, ok := at[k]
+		if !ok {
+			return fmt.Errorf("writing findings returned a row none of them names: %+v", k)
 		}
-		// A finding nobody attributed to a run gets no sighting. Inventing one would put a claim
-		// in the relation that the sweep then trusts.
-		if f.QueryRunID != 0 {
-			if _, err := sighting.Exec(rowID, f.QueryRunID, nullable(string(f.Evidence))); err != nil {
-				return written, fmt.Errorf("recording a sighting for %s: %w", f.RuleID, err)
-			}
-			if err := docs.record(f.QueryRunID, f.RuleID, string(f.RuleDocumentation)); err != nil {
-				return written, err
-			}
-		}
-		written = append(written, rowID)
+		written[i] = id
+		return nil
+	}); err != nil {
+		return fmt.Errorf("inserting %d findings: %w", len(findings), err)
 	}
-	return written, nil
+	return nil
 }
 
 type runRule struct {
 	run  int64
 	rule string
-}
-
-// ruleDocs records a rule's documentation for a run, and re-reads its tags only when the
-// documentation differs from what this batch last recorded.
-type ruleDocs struct {
-	tx     *transaction
-	stmt   *statement
-	tagged map[runRule]string
-}
-
-func (d ruleDocs) record(run int64, rule, documentation string) error {
-	if documentation == "" {
-		return nil
-	}
-	if _, err := d.stmt.Exec(run, rule, documentation); err != nil {
-		return fmt.Errorf("recording rule documentation for %s: %w", rule, err)
-	}
-	key := runRule{run, rule}
-	if d.tagged[key] == documentation {
-		return nil
-	}
-	if err := refreshRuleTags(d.tx, run, rule); err != nil {
-		return err
-	}
-	d.tagged[key] = documentation
-	return nil
 }
 
 // LinkFindingsToNodes attributes findings to graph nodes by source location.

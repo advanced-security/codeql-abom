@@ -9,18 +9,37 @@ import (
 
 	"github.com/advanced-security/codeql-abom/internal/catalog"
 	"github.com/advanced-security/codeql-abom/internal/expand"
-	"github.com/advanced-security/codeql-abom/internal/frontier"
 	"github.com/advanced-security/codeql-abom/internal/store"
+	"github.com/advanced-security/codeql-abom/internal/supervisor"
 )
 
-// asked records what a processor asked of discovery and the App, in order.
-type asked struct{ calls []string }
+// asked records what a processor asked of discovery and the App, in order, as a loop answering the
+// asks it is told to, or every listing, read and advisory refresh.
+type asked struct {
+	calls   []string
+	answers []supervisor.Asking
+}
+
+func (a *asked) Answers(kind supervisor.Asking) bool {
+	if a.answers == nil {
+		return kind != supervisor.Reprobe
+	}
+	return slices.Contains(a.answers, kind)
+}
+
+func (a *asked) Ask(kind supervisor.Asking, subjects ...string) {
+	verb := map[supervisor.Asking]string{supervisor.List: "list ", supervisor.ListWhole: "list whole ",
+		supervisor.Read: "read ", supervisor.Reprobe: "reprobe ", supervisor.RefreshAdvisories: "advisories"}[kind]
+	if kind == supervisor.RefreshAdvisories {
+		subjects = []string{""}
+	}
+	for _, subject := range subjects {
+		a.calls = append(a.calls, verb+subject)
+	}
+}
 
 func (a *asked) hook(p *Processor) *Processor {
-	p.List = func(owner string) { a.calls = append(a.calls, "list "+owner) }
-	p.ListFully = func(owner string) { a.calls = append(a.calls, "list whole "+owner) }
-	p.Read = func(fullName string) { a.calls = append(a.calls, "read "+fullName) }
-	p.Advisories = func() { a.calls = append(a.calls, "advisories") }
+	p.Loop = a
 	p.Installations = func() { a.calls = append(a.calls, "installations") }
 	return p
 }
@@ -33,8 +52,7 @@ func drainWith(t *testing.T, p *Processor) {
 }
 
 // Only a full listing records what is gone, and a deletion, an archive, a rename or a transfer is
-// exactly that. Anything else changed one repository, which a sweep of a large account would not
-// name for a day.
+// exactly that; anything else changed one repository, which a sweep would not name for a day.
 func TestARepositoryLifecycleEventReadsTheRepositoryOrListsItsAccountWhole(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
@@ -88,8 +106,7 @@ func TestARepositoryLifecycleEventReadsTheRepositoryOrListsItsAccountWhole(t *te
 	})
 }
 
-// A repository's custom property values place it in the groups a property defines, and no sweep
-// of its account names a repository whose values changed.
+// A sweep does not name a repository whose custom property values changed.
 func TestACustomPropertyValueChangeReadsThatRepository(t *testing.T) {
 	f := newFixture(t)
 	var a asked
@@ -113,7 +130,7 @@ func TestAnOrganizationWideChangeListsTheOrganizationWhole(t *testing.T) {
 	p := a.hook(f.processor())
 	f.deliver("c-1", "custom_property", propertyDefinitionPayload("updated", "acme"))
 	f.deliver("c-2", "custom_property", propertyDefinitionPayload("created", "other"))
-	f.deliver("r-1", "repository_ruleset", rulesetPayload("", "other"))
+	f.deliver("r-1", "repository_ruleset", orgRuleset("other", "edited", nil, nil))
 	drainWith(t, p)
 
 	if d := f.settled("c-1", store.EventDone, ReasonFullListingRequested); !strings.Contains(d.Detail, "team") {
@@ -253,8 +270,7 @@ func TestTheAppsDeletionIsRecorded(t *testing.T) {
 	}
 }
 
-// A tag moves like a branch, and a workflow elsewhere pinning it reads it through a row of its own:
-// has-ghas/x@v1 used to move only for the sweep.
+// A tag moves like a branch, and a workflow elsewhere pinning it reads it through a row of its own.
 func TestATagMoveRequeuesTheRowsStandingAtIt(t *testing.T) {
 	f := newFixture(t)
 	f.analyzed("acme/service", "v1", 1, shaA)
@@ -265,7 +281,7 @@ func TestATagMoveRequeuesTheRowsStandingAtIt(t *testing.T) {
 
 	f.settled("t-1", store.EventDone, ReasonRequeued)
 	f.settled("t-2", store.EventIgnored, ReasonNotReferenced)
-	if r := f.row("acme/service", "v1"); r.Status != frontier.StatusPending || !r.Expedited {
+	if r := f.row("acme/service", "v1"); r.Status != store.StatusPending || !r.Expedited {
 		t.Errorf("acme/service@v1 is %s (expedited %v), want requeued ahead of the ranking", r.Status, r.Expedited)
 	}
 	if !slices.Equal(f.calls, []string{"probe acme/service@v1"}) {
@@ -288,7 +304,7 @@ func TestADeletedReferenceIsMarkedGoneAndReadAgainWhenRecreated(t *testing.T) {
 	f.settled("d-1", store.EventDone, ReasonReferenceGone)
 	f.settled("d-2", store.EventDone, ReasonReferenceGone)
 	for _, ref := range []string{"v1", "feature"} {
-		if r := f.row("acme/service", ref); r.Status != frontier.StatusUnavailable {
+		if r := f.row("acme/service", ref); r.Status != store.StatusUnavailable {
 			t.Errorf("acme/service@%s is %s, want unavailable", ref, r.Status)
 		}
 	}
@@ -302,7 +318,7 @@ func TestADeletedReferenceIsMarkedGoneAndReadAgainWhenRecreated(t *testing.T) {
 	f.drain()
 
 	f.settled("c-1", store.EventDone, ReasonBack)
-	if r := f.row("acme/service", "v1"); r.Status != frontier.StatusPending || !r.Expedited {
+	if r := f.row("acme/service", "v1"); r.Status != store.StatusPending || !r.Expedited {
 		t.Errorf("acme/service@v1 is %s (expedited %v), want read again", r.Status, r.Expedited)
 	}
 }
@@ -314,16 +330,16 @@ func TestABranchEventProbesOnlyTheReferencesToIt(t *testing.T) {
 	if _, err := f.store.SetProtectedBranches("acme/service", []string{"release"}); err != nil {
 		t.Fatalf("SetProtectedBranches: %v", err)
 	}
-	if err := f.queue.Complete(frontier.Key{NodeKey: "acme/service", Ref: "release"},
-		frontier.Resolution{Ref: "release", SHA: shaA}); err != nil {
+	if err := f.queue.Complete(store.Key{NodeKey: "acme/service", Ref: "release"},
+		store.Resolution{Ref: "release", SHA: shaA}); err != nil {
 		t.Fatalf("Complete: %v", err)
 	}
-	if _, err := f.queue.Enqueue([]frontier.Item{{NodeKey: "acme/service/lint", Ref: "release",
+	if _, err := f.queue.Enqueue([]store.Item{{NodeKey: "acme/service/lint", Ref: "release",
 		Owner: "acme", Repo: "service", Subpath: "lint", Depth: 2}}); err != nil {
 		t.Fatalf("Enqueue: %v", err)
 	}
-	if err := f.queue.Complete(frontier.Key{NodeKey: "acme/service/lint", Ref: "release"},
-		frontier.Resolution{Ref: "release", SHA: shaA}); err != nil {
+	if err := f.queue.Complete(store.Key{NodeKey: "acme/service/lint", Ref: "release"},
+		store.Resolution{Ref: "release", SHA: shaA}); err != nil {
 		t.Fatalf("Complete: %v", err)
 	}
 	f.branches["acme/service"] = []string{"release"}
@@ -333,10 +349,10 @@ func TestABranchEventProbesOnlyTheReferencesToIt(t *testing.T) {
 	f.drain()
 
 	f.settled("c-1", store.EventDone, ReasonRequeued)
-	if r := f.row("acme/service/lint", "release"); r.Status != frontier.StatusPending {
+	if r := f.row("acme/service/lint", "release"); r.Status != store.StatusPending {
 		t.Errorf("the reference from elsewhere is %s, want requeued", r.Status)
 	}
-	if r := f.row("acme/service", "release"); r.Status != frontier.StatusDone || r.Depth != 0 {
+	if r := f.row("acme/service", "release"); r.Status != store.StatusDone || r.Depth != 0 {
 		t.Errorf("the branch's own row is %s at depth %d, want it left to protection and its push", r.Status, r.Depth)
 	}
 }
@@ -363,7 +379,7 @@ func TestAReferenceRecreatedAtTheSameCommitIsReadAgain(t *testing.T) {
 
 	// Not "moved": the commit is the one analyzed, and a count of moves would include it.
 	f.settled("c-1", store.EventDone, ReasonBack)
-	if r := f.row("acme/service", "v1"); r.Status != frontier.StatusPending || !r.Expedited {
+	if r := f.row("acme/service", "v1"); r.Status != store.StatusPending || !r.Expedited {
 		t.Errorf("acme/service@v1 is %s (expedited %v), want it out of unavailable and read again", r.Status, r.Expedited)
 	}
 }
@@ -378,7 +394,7 @@ func TestAProbeThatCouldNotAskMarksNothingGone(t *testing.T) {
 	f.drain()
 
 	f.settled("d-1", store.EventFailed, ReasonProbeFailed)
-	if r := f.row("acme/service", "v1"); r.Status != frontier.StatusDone {
+	if r := f.row("acme/service", "v1"); r.Status != store.StatusDone {
 		t.Errorf("acme/service@v1 is %s after a probe that could not ask, want done", r.Status)
 	}
 }
@@ -415,5 +431,73 @@ func TestCodeScanningChangesRereadTheRepositorysSetup(t *testing.T) {
 	// The database answer stands; a setup read that failed is said, not hidden behind it.
 	if d := f.settled("s-2", store.EventDone, ReasonDatabaseChecked); !strings.Contains(d.Detail, "502 Bad Gateway") {
 		t.Errorf("detail %q does not say the setup read failed", d.Detail)
+	}
+}
+
+// Admission keeps what it read of a repository's visibility for a day, so every name a repository
+// event touches is forgotten, whoever declared it: a public reading kept would admit for a day a
+// repository just made private that nobody declared.
+func TestARepositoryEventHasAdmissionReadItAgain(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		payload []byte
+		want    []string
+	}{
+		{"privatized", repositoryPayload("acme/service", "privatized"), []string{"acme/service"}},
+		{"publicized", repositoryPayload("acme/service", "publicized"), []string{"acme/service"}},
+		{"renamed", repositoryRenamedPayload("acme/renamed", "service"), []string{"acme/renamed", "acme/service"}},
+		{"transferred in", repositoryTransferredPayload("acme/service", "elsewhere"),
+			[]string{"acme/service", "elsewhere/service"}},
+		{"outside the declared scope", repositoryPayload("other/thing", "privatized"), []string{"other/thing"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			p := f.processor()
+			var forgot []string
+			p.Forget = func(repository string) { forgot = append(forgot, repository) }
+			f.deliver("d-1", "repository", tc.payload)
+			drainWith(t, p)
+
+			if !slices.Equal(forgot, tc.want) {
+				t.Errorf("admission forgot %v, want %v", forgot, tc.want)
+			}
+		})
+	}
+}
+
+// Code Security switched off on a repository ends its admission, so a security_and_analysis delivery
+// has admission read the repository again whatever else it manages: kept, the reading would admit it
+// for a day while code scanning or its setup could not be read.
+func TestASecurityAndAnalysisChangeHasAdmissionReadItAgain(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		databases func(context.Context, string, string) (catalog.Database, error)
+		setup     func(context.Context, string) error
+	}{
+		{name: "everything read"},
+		{name: "code scanning unreadable", databases: func(context.Context, string, string) (catalog.Database, error) {
+			return catalog.Database{}, fmt.Errorf("502 Bad Gateway")
+		}},
+		{name: "setup unreadable", setup: func(context.Context, string) error { return fmt.Errorf("rate limited") }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			p := f.processor()
+			p.Databases = tc.databases
+			if p.Databases == nil {
+				p.Databases = func(_ context.Context, repository, language string) (catalog.Database, error) {
+					return catalog.Database{Repository: repository, Language: language}, nil
+				}
+			}
+			p.Setup = tc.setup
+			var forgot []string
+			p.Forget = func(repository string) { forgot = append(forgot, repository) }
+			f.deliver("s-1", "security_and_analysis", securityAndAnalysisPayload("acme/service"))
+			drainWith(t, p)
+
+			if !slices.Equal(forgot, []string{"acme/service"}) {
+				t.Errorf("admission forgot %v, want acme/service", forgot)
+			}
+		})
 	}
 }

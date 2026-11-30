@@ -68,6 +68,13 @@ type FrontierItem struct {
 	// queued because a lock chose it, and UsedBy alone would call it used by nobody.
 	LockedBy      []string `json:"lockedBy"`
 	LockedByCount int      `json:"lockedByCount"`
+	// LastAttemptAt is when a retrying row last failed, or when an unavailable one was settled;
+	// empty when nothing failed or the time is not recorded. ProbedAt is when an unavailable row's
+	// reference was last probed to see whether it answers again, empty when it never was.
+	LastAttemptAt string `json:"lastAttemptAt"`
+	ProbedAt      string `json:"probedAt"`
+	Stuck         bool   `json:"stuck"`
+	Cause         string `json:"cause"`
 }
 
 // usedBySample bounds the names carried inline. The count is exact; the list is a preview, so a
@@ -261,11 +268,11 @@ func frontierWhere(status string) (string, []any) {
 	}
 }
 
-// FrontierClaimOrder is the objective's stages as the order the crawl claims in: what somebody
+// frontierClaimOrder is the objective's stages as the order the crawl claims in: what somebody
 // asked for, then what was never analyzed by depth with commits being re-observed ahead of it,
 // then references that moved since they were analyzed, the stalest first. Among moved references,
 // one whose direct Actions dependencies dependency review saw move goes first.
-var FrontierClaimOrder = `expedited_at IS NULL,
+var frontierClaimOrder = `expedited_at IS NULL,
 	requeued_for IS 'moved',
 	CASE WHEN requeued_for IS 'moved' THEN dependencies_moved IS NOT 1 END,
 	CASE WHEN requeued_for IS 'moved' THEN COALESCE(` + frontierTimestampOrder("analyzed_at") + `, '') END,
@@ -285,22 +292,27 @@ func frontierTimestampOrder(column string) string {
 
 // frontierSnapshotQuery is separate from the read so its plan can be asserted: whether this walks
 // the edge table once per queue row is a structural property, not something a stopwatch decides.
-func frontierSnapshotQuery(table, status string, limit int) (string, []any) {
+func frontierSnapshotQuery(table, status string, limit, stuckAfter int) (string, []any) {
 	query := usedByRollup(table) + `
 		SELECT node_key, COALESCE(owner,''), COALESCE(repo,''), status, depth, score,
 		       attempts, analysis_count, COALESCE(resolved_sha,''),
 		       COALESCE(discovered_from,''), COALESCE(reason,''),
 		       COALESCE(claimed_at,''), COALESCE(next_attempt_at,''), supply_chain,
 		       COALESCE(analyzed_at,''), ` + tierOfRow + `, ref,` + selectSuites + `,` +
-		selectUsedBy + `, COALESCE(awaiting_code_scanning, '')
+		selectUsedBy + `, COALESCE(awaiting_code_scanning, ''),
+		       CASE WHEN status = 'unavailable' THEN COALESCE(completed_at, '')
+		            WHEN status = 'pending' AND attempts > 0 THEN COALESCE(failed_at, '') ELSE '' END,
+		       CASE WHEN status = 'unavailable' THEN COALESCE(checked_at, '') ELSE '' END,
+		       ` + queueStateSQL + `
 		FROM abom_frontier
 		LEFT JOIN users u ON u.nk = abom_frontier.node_key AND u.rf = abom_frontier.ref`
 	where, args := frontierWhere(status)
 	query += where
+	args = append([]any{stuckAfter}, args...)
 	// Same order Claim takes, so the queue reads as what happens next rather than as a ranking
 	// the crawl is about to ignore. `ref` closes the order: a dependency queued at several
 	// references ties on everything before it, and a tie under LIMIT returns an arbitrary subset.
-	query += ` ORDER BY ` + FrontierClaimOrder
+	query += ` ORDER BY ` + frontierClaimOrder
 	if limit > 0 {
 		query += ` LIMIT ?`
 		args = append(args, limit)
@@ -308,27 +320,34 @@ func frontierSnapshotQuery(table, status string, limit int) (string, []any) {
 	return query, args
 }
 
-// FrontierSnapshot returns the discovery queue, highest value first.
+// FrontierSnapshot returns the discovery queue, highest value first: stuck past stuckAfter failed
+// attempts, and each unavailable row with the cause its reason names.
 //
 // Passing an empty status returns every state, because the Discovery view is about the shape of
 // what is known against what is not: showing only pending work would hide the progress.
-func (s *Store) FrontierSnapshot(status string, limit int) ([]FrontierItem, error) {
+func (s *Store) FrontierSnapshot(status string, limit, stuckAfter int, cause func(reason string) string) ([]FrontierItem, error) {
 	table, err := s.declaredEdgeTable(AnalysisModeRegular)
 	if err != nil {
 		return nil, err
 	}
-	query, args := frontierSnapshotQuery(table, status, limit)
+	query, args := frontierSnapshotQuery(table, status, limit, stuckAfter)
 
 	items, err := queryAll(s, "reading frontier", func(r *sql.Rows) (FrontierItem, error) {
 		var it FrontierItem
 		var suites, cli sql.NullString
 		var users sql.NullString
+		var state string
 		if err := r.Scan(&it.NodeKey, &it.Owner, &it.Repo, &it.Status, &it.Depth,
 			&it.Score, &it.Attempts, &it.AnalysisCount, &it.ResolvedSHA,
 			&it.DiscoveredFrom, &it.Reason, &it.ClaimedAt, &it.NextAttemptAt, &it.SupplyChain,
 			&it.AnalyzedAt, &it.Tier, &it.Ref, &suites, &cli,
-			&it.UsedByCount, &it.UsedByOwned, &users, &it.AwaitingCodeScanning); err != nil {
+			&it.UsedByCount, &it.UsedByOwned, &users, &it.AwaitingCodeScanning,
+			&it.LastAttemptAt, &it.ProbedAt, &state); err != nil {
 			return it, err
+		}
+		it.Stuck = state == FrontierStuck
+		if it.Status == StatusUnavailable {
+			it.Cause = cause(it.Reason)
 		}
 		it.UsedBy = []string{}
 		if users.Valid && users.String != "" {

@@ -1,7 +1,6 @@
 package submit
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -9,6 +8,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/advanced-security/codeql-abom/internal/ghapp"
 )
 
 // Client writes snapshots to GitHub and reads back what GitHub made of them.
@@ -66,38 +67,23 @@ func (c *Client) Submit(ctx context.Context, m Metadata, snap Snapshot) (Result,
 		}
 	}
 
-	body, err := json.Marshal(snap)
-	if err != nil {
-		return Result{}, err
-	}
 	url := fmt.Sprintf("%s/repos/%s/dependency-graph/snapshots", c.BaseURL, m.Repository)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
+	req, err := ghapp.NewRequest(ctx, http.MethodPost, url, c.Token, snap)
 	if err != nil {
 		return Result{}, err
 	}
-	c.headers(req)
-
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
 		return Result{}, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusCreated {
-		b, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return Result{}, fmt.Errorf("snapshot rejected: %s: %s", resp.Status, b)
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+		return Result{}, fmt.Errorf("snapshot rejected: %w", ghapp.Refusal(req, resp.StatusCode, b))
 	}
 	var out Result
 	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
 		return Result{}, err
 	}
 	return out, nil
-}
-
-func (c *Client) headers(req *http.Request) {
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
-	req.Header.Set("Content-Type", "application/json")
-	if c.Token != "" {
-		req.Header.Set("Authorization", "Bearer "+c.Token)
-	}
 }

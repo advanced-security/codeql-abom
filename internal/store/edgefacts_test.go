@@ -261,9 +261,9 @@ func TestARepointedEdgeLosesTheFactsDerivedFromItsOldTarget(t *testing.T) {
 
 func derive(t *testing.T, s *Store) int {
 	t.Helper()
-	n, err := s.DeriveEdgeFacts()
+	n, err := deriveEdgeFacts(s.db, true)
 	if err != nil {
-		t.Fatalf("DeriveEdgeFacts: %v", err)
+		t.Fatalf("deriving edge facts: %v", err)
 	}
 	return n
 }

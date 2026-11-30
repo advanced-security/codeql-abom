@@ -23,6 +23,15 @@ func queryAll[T any](s *Store, what string, scan func(*sql.Rows) (T, error),
 	return out, nil
 }
 
+// scalarInt64 reads the one integer a query answers, naming what it was reading when it cannot.
+func scalarInt64(tx *transaction, what, query string) (int64, error) {
+	var n int64
+	if err := tx.QueryRow(query).Scan(&n); err != nil {
+		return 0, fmt.Errorf("%s: %w", what, err)
+	}
+	return n, nil
+}
+
 // collectRows releases the cursor before a caller can issue another query on the single connection.
 func collectRows[T any](rows *sql.Rows, scan func(*sql.Rows) (T, error)) ([]T, error) {
 	defer rows.Close()

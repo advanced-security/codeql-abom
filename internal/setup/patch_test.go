@@ -37,7 +37,7 @@ func (f *fakeGitHub) serve(t *testing.T) *httptest.Server {
 			w.Write(raw)
 		case r.Method == http.MethodPatch:
 			f.ifMatch = r.Header.Get("If-Match")
-			// As measured on has-ghas/test-repo-2: refused before the body is read.
+			// GitHub refuses a conditional PATCH here before it reads the body.
 			if f.ifMatch != "" {
 				w.WriteHeader(http.StatusBadRequest)
 				fmt.Fprint(w, `{"message":"Bad Request","errors":["Conditional request headers are not allowed in unsafe requests unless supported by the endpoint"]}`)

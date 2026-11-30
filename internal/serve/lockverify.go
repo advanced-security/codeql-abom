@@ -1,7 +1,6 @@
 package serve
 
 import (
-	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
@@ -20,9 +19,7 @@ func (s *Server) verifyLock(w http.ResponseWriter, r *http.Request) {
 		Repository string `json:"repository"`
 		Mode       string `json:"mode"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeError(w, http.StatusBadRequest,
-			`expected a JSON object naming a repository and a mode, "local" or "network"`)
+	if !decodeBody(w, r, &body, `expected a JSON object naming a repository and a mode, "local" or "network"`) {
 		return
 	}
 	if strings.TrimSpace(body.Repository) == "" {

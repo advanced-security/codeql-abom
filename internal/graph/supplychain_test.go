@@ -1,10 +1,10 @@
 package graph
 
 import (
-	"path/filepath"
 	"testing"
 
 	"github.com/advanced-security/codeql-abom/internal/store"
+	"github.com/advanced-security/codeql-abom/internal/store/storetest"
 )
 
 // supplyChainFixture builds runtime and build-time routes a one-hop test cannot distinguish.
@@ -20,14 +20,7 @@ import (
 // referenced, but only from a workflow nothing under review reaches.
 func supplyChainFixture(t *testing.T) *store.Store {
 	t.Helper()
-	s, err := store.Open(filepath.Join(t.TempDir(), "abom.db"), store.Options{BulkLoad: true})
-	if err != nil {
-		t.Fatalf("store.Open: %v", err)
-	}
-	t.Cleanup(func() { s.Close() })
-	if err := s.Migrate(); err != nil {
-		t.Fatalf("Migrate: %v", err)
-	}
+	s := storetest.Open(t)
 
 	app, err := s.UpsertRepository("octo-org/app", "")
 	if err != nil {

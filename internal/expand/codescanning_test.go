@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/advanced-security/codeql-abom/internal/catalog"
+	"github.com/advanced-security/codeql-abom/internal/ghapp"
 	"github.com/advanced-security/codeql-abom/internal/ingest"
 	"github.com/advanced-security/codeql-abom/internal/runner"
 	"github.com/advanced-security/codeql-abom/internal/store"
@@ -111,7 +112,7 @@ func (f *fakeCodeScanning) FileContent(_ context.Context, repository, path, ref 
 	}
 	body, ok := f.files[repository+"|"+path+"|"+ref]
 	if !ok {
-		return nil, &catalog.StatusError{Code: 404}
+		return nil, &ghapp.StatusError{Code: 404}
 	}
 	return []byte(body), nil
 }
@@ -292,15 +293,15 @@ func TestADatabaseThatIsNotTheOneABuildWouldProduceIsBuiltAndTheReasonCounted(t 
 			cs.listErr = fmt.Errorf("%s has no actions database: %w", codeScanningRepo, catalog.ErrNoDatabase)
 		}},
 		{name: "the listing is refused", reason: "not readable", arrange: func(_ *harness, cs *fakeCodeScanning) {
-			cs.listErr = &catalog.StatusError{Code: 403, Message: "Resource not accessible by integration"}
+			cs.listErr = &ghapp.StatusError{Code: 403, Message: "Resource not accessible by integration"}
 		}},
 		{name: "the download is refused", reason: "not readable", downloads: 1,
 			arrange: func(_ *harness, cs *fakeCodeScanning) {
-				cs.downloadErr = &catalog.StatusError{Code: 403, Message: "Resource not accessible by integration"}
+				cs.downloadErr = &ghapp.StatusError{Code: 403, Message: "Resource not accessible by integration"}
 			}},
 		{name: "the download is gone", reason: "no database", downloads: 1,
 			arrange: func(_ *harness, cs *fakeCodeScanning) {
-				cs.downloadErr = &catalog.StatusError{Code: 404}
+				cs.downloadErr = &ghapp.StatusError{Code: 404, Absent: catalog.ErrNoDatabase}
 			}},
 		// The listing names another commit, so nothing is downloaded to find that out.
 		{name: "listed at another commit", reason: "another commit", arrange: func(h *harness, _ *fakeCodeScanning) {

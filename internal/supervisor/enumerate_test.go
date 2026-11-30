@@ -7,6 +7,9 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/advanced-security/codeql-abom/internal/enumerate"
+	"github.com/advanced-security/codeql-abom/internal/store"
 )
 
 // The hole this closes: nothing in the loop re-reads the organization, so a repository created
@@ -14,7 +17,7 @@ import (
 func TestTheFirstCycleReadsTheOrganization(t *testing.T) {
 	sup, _ := newSupervisor(t)
 	var calls int
-	sup.Enumerate = func(context.Context, Ask) (int, error) { calls++; return 0, nil }
+	sup.Enumerate = func(context.Context, enumerate.Ask) (int, error) { calls++; return 0, nil }
 
 	sup.cycle(context.Background())
 
@@ -29,7 +32,7 @@ func TestTheOrganizationIsNotReReadWithinItsPeriod(t *testing.T) {
 	sup, _ := newSupervisor(t)
 	sup.EnumerateEvery = time.Hour
 	var calls int
-	sup.Enumerate = func(context.Context, Ask) (int, error) { calls++; return 0, nil }
+	sup.Enumerate = func(context.Context, enumerate.Ask) (int, error) { calls++; return 0, nil }
 
 	sup.cycle(context.Background())
 	sup.cycle(context.Background())
@@ -43,7 +46,7 @@ func TestTheOrganizationIsReadAgainOnceThePeriodElapses(t *testing.T) {
 	sup, _ := newSupervisor(t)
 	sup.EnumerateEvery = time.Hour
 	var calls int
-	sup.Enumerate = func(context.Context, Ask) (int, error) { calls++; return 0, nil }
+	sup.Enumerate = func(context.Context, enumerate.Ask) (int, error) { calls++; return 0, nil }
 
 	sup.cycle(context.Background())
 	sup.LastEnumeratedAt = sup.now().Add(-2 * time.Hour)
@@ -70,7 +73,7 @@ func TestACycleWithNoEnumeratorStillRuns(t *testing.T) {
 // a stale graph as current. It must be visible, and it must not stop the analysis already queued.
 func TestAFailedReadIsReportedAndDoesNotStopTheCycle(t *testing.T) {
 	sup, _ := newSupervisor(t)
-	sup.Enumerate = func(context.Context, Ask) (int, error) {
+	sup.Enumerate = func(context.Context, enumerate.Ask) (int, error) {
 		return 0, errors.New("github said no")
 	}
 
@@ -91,20 +94,20 @@ func TestAFailedReadIsReportedAndDoesNotStopTheCycle(t *testing.T) {
 func TestAnAccountAnEventAsksForIsListedOnTheNextCycle(t *testing.T) {
 	sup, _ := newSupervisor(t)
 	sup.EnumerateEvery = time.Hour
-	var calls []Ask
-	sup.Enumerate = func(_ context.Context, ask Ask) (int, error) {
+	var calls []enumerate.Ask
+	sup.Enumerate = func(_ context.Context, ask enumerate.Ask) (int, error) {
 		calls = append(calls, ask)
 		return 0, nil
 	}
 
 	sup.cycle(context.Background())
 	listedAt := sup.LastEnumeratedAt
-	sup.ListSoon("has-ghas")
-	sup.ListSoon("Has-GHAS")
+	sup.Ask(List, "has-ghas")
+	sup.Ask(List, "Has-GHAS")
 	sup.cycle(context.Background())
 	sup.cycle(context.Background())
 
-	if len(calls) != 2 || !calls[0].empty() || !slices.Equal(calls[1].Owners, []string{"has-ghas"}) ||
+	if len(calls) != 2 || !calls[0].Empty() || !slices.Equal(calls[1].Owners, []string{"has-ghas"}) ||
 		len(calls[1].Full)+len(calls[1].Repositories) != 0 {
 		t.Errorf("reads = %+v, want every account, then has-ghas once", calls)
 	}
@@ -117,22 +120,76 @@ func TestAnAccountAnEventAsksForIsListedOnTheNextCycle(t *testing.T) {
 // an ask to list one whole or to read one repository: a sweep names neither.
 func TestWhatADueListingCannotAnswerIsAskedBesideIt(t *testing.T) {
 	sup, _ := newSupervisor(t)
-	var calls []Ask
-	sup.Enumerate = func(_ context.Context, ask Ask) (int, error) {
+	var calls []enumerate.Ask
+	sup.Enumerate = func(_ context.Context, ask enumerate.Ask) (int, error) {
 		calls = append(calls, ask)
 		return 0, nil
 	}
-	sup.ListSoon("has-ghas")
-	sup.ListFullySoon("acme")
-	sup.ReadSoon("has-ghas/Test-Repo-3")
-	sup.ReadSoon("has-ghas/test-repo-3")
+	sup.Ask(List, "has-ghas")
+	sup.Ask(ListWhole, "acme")
+	sup.Ask(Read, "has-ghas/Test-Repo-3")
+	sup.Ask(Read, "has-ghas/test-repo-3")
 
 	sup.cycle(context.Background())
 	sup.cycle(context.Background())
 
-	want := Ask{Full: []string{"acme"}, Repositories: []string{"has-ghas/Test-Repo-3"}}
-	if len(calls) != 2 || !calls[0].empty() || !reflect.DeepEqual(calls[1], want) {
+	want := enumerate.Ask{Full: []string{"acme"}, Repositories: []string{"has-ghas/Test-Repo-3"}}
+	if len(calls) != 2 || !calls[0].Empty() || !reflect.DeepEqual(calls[1], want) {
 		t.Errorf("reads = %+v, want every account, then %+v once", calls, want)
+	}
+}
+
+// A declaration saved in Settings or with `own` is read on the next cycle rather than the next period.
+// A sweep would not name a repository it newly includes that has not moved, so the accounts are
+// listed whole, and an event's ask for one of them is not listed a second time.
+func TestAChangedDeclarationListsItsAccountsWholeOnTheNextCycle(t *testing.T) {
+	sup, _ := newSupervisor(t)
+	sup.EnumerateEvery = time.Hour
+	version := "sha256:a"
+	sup.Declared = func() (string, []string, error) { return version, []string{"has-ghas", "octo"}, nil }
+	var calls []enumerate.Ask
+	sup.Enumerate = func(_ context.Context, ask enumerate.Ask) (int, error) {
+		calls = append(calls, ask)
+		return 0, nil
+	}
+
+	sup.cycle(context.Background())
+	sup.cycle(context.Background())
+	version = "sha256:b"
+	sup.Ask(ListWhole, "Has-GHAS")
+	sup.Ask(Read, "has-ghas/new")
+	sup.cycle(context.Background())
+	sup.cycle(context.Background())
+
+	want := []enumerate.Ask{{}, {Full: []string{"has-ghas", "octo"}}, {Repositories: []string{"has-ghas/new"}}}
+	if !reflect.DeepEqual(calls, want) {
+		t.Errorf("reads = %+v, want %+v", calls, want)
+	}
+}
+
+// A declaration that could not be read says nothing about whether it changed, and treating it as
+// changed would list every account whole each time the read fails.
+func TestAnUnreadableDeclarationIsNotAChange(t *testing.T) {
+	sup, _ := newSupervisor(t)
+	sup.EnumerateEvery = time.Hour
+	var fail bool
+	sup.Declared = func() (string, []string, error) {
+		if fail {
+			return "", nil, errors.New("the store is busy")
+		}
+		return "sha256:a", []string{"has-ghas"}, nil
+	}
+	var calls int
+	sup.Enumerate = func(context.Context, enumerate.Ask) (int, error) { calls++; return 0, nil }
+
+	sup.cycle(context.Background())
+	fail = true
+	sup.cycle(context.Background())
+	fail = false
+	sup.cycle(context.Background())
+
+	if calls != 1 {
+		t.Errorf("read %d times, want only the first: the declaration never changed", calls)
 	}
 }
 
@@ -149,7 +206,7 @@ func TestAnAdvisoryEventRefreshesOnceTheFloorAllows(t *testing.T) {
 		return 0, nil
 	}
 
-	sup.RefreshAdvisoriesSoon()
+	sup.Ask(RefreshAdvisories)
 	sup.cycle(context.Background())
 	if asked != 0 {
 		t.Fatalf("refreshed %d times inside the floor", asked)
@@ -162,4 +219,43 @@ func TestAnAdvisoryEventRefreshesOnceTheFloorAllows(t *testing.T) {
 	if asked != 1 {
 		t.Errorf("refreshed %d times, want once past the floor and not again for the same ask", asked)
 	}
+}
+
+// What each listed repository protects is read beside the loop rather than before its queue, so
+// the loop runs the reader, and the status says how many wait: a crawl analyzing while they are
+// read must not read as one that has read them.
+func TestTheLoopReadsWhatAListingHandedOverWhileItRuns(t *testing.T) {
+	sup, s := newSupervisor(t)
+	if err := s.DeclareOwnedScope(context.Background(), []store.DeclaredAccount{
+		{Owner: "octo", Kind: store.AccountOrganization, Enabled: true},
+	}, store.DeclaredByCLI); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"octo/app", "octo/lib"} {
+		if _, err := s.InsertOwnedRepository(name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reading, release := make(chan string, 2), make(chan struct{})
+	sup.Readings = &enumerate.Readings{Store: s,
+		Branches: func(_ context.Context, repository string) ([]string, error) {
+			reading <- repository
+			<-release
+			return nil, nil
+		}}
+	sup.Readings.Add([]string{"octo/app"})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { _ = sup.Run(ctx) }()
+
+	select {
+	case <-reading:
+	case <-time.After(5 * time.Second):
+		t.Fatal("a running loop never read what a listing handed over")
+	}
+	sup.Readings.Add([]string{"octo/lib"})
+	if got := sup.Status().Readings; got == nil || got.Pending != 1 {
+		t.Errorf("status reports readings %+v while octo/lib waits; want 1 pending", got)
+	}
+	close(release)
 }

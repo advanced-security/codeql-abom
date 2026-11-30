@@ -226,22 +226,24 @@ func TestASignedInDeploymentGuardsEveryRouteButSigningIn(t *testing.T) {
 	s.UI = fstest.MapFS{"index.html": {Data: []byte("<html></html>")}}
 	s.Diagnostics = true
 	for path, want := range map[string]int{
+		"/metrics":       http.StatusUnauthorized,
 		"/debug/pprof/":  http.StatusUnauthorized,
 		"/api/metrics":   http.StatusUnauthorized,
 		"/":              http.StatusFound,
 		"/auth/":         http.StatusOK,
 		"/auth/login":    http.StatusFound,
+		"/healthz":       http.StatusOK,
 		"/no-such-thing": http.StatusFound,
 	} {
 		if w := serveAs(s, "", localRequest(http.MethodGet, path, nil)); w.Code != want {
 			t.Errorf("anonymous GET %s answered %d: %s; want %d", path, w.Code, w.Body.String(), want)
 		}
 	}
-	if w := serveAs(s, "nobody", localRequest(http.MethodGet, "/api/summary", nil)); w.Code != http.StatusForbidden {
-		t.Errorf("GET /api/summary with no role answered %d", w.Code)
+	if w := serveAs(s, "nobody", localRequest(http.MethodGet, "/metrics", nil)); w.Code != http.StatusForbidden {
+		t.Errorf("GET /metrics with no role answered %d", w.Code)
 	}
-	if w := serveAs(s, "viewer", localRequest(http.MethodGet, "/api/summary", nil)); w.Code != http.StatusOK {
-		t.Errorf("a viewer's GET /api/summary answered %d: %s", w.Code, w.Body.String())
+	if w := serveAs(s, "viewer", localRequest(http.MethodGet, "/metrics", nil)); w.Code != http.StatusOK {
+		t.Errorf("a viewer's GET /metrics answered %d: %s", w.Code, w.Body.String())
 	}
 }
 
@@ -283,6 +285,59 @@ func TestTheInterfaceIsOnlyServedToASession(t *testing.T) {
 		if w := serveAs(s, "viewer", localRequest(http.MethodGet, path, nil)); w.Code != http.StatusOK {
 			t.Errorf("a viewer's GET %s answered %d", path, w.Code)
 		}
+	}
+}
+
+// A load balancer probes by the target's address, which no host list names and which signs in as
+// nobody: /healthz answers it with a constant and nothing else, and every other route still refuses.
+func TestALoadBalancerCanProbeHealthAndNothingElse(t *testing.T) {
+	s, _ := newServer(t)
+	for path, want := range map[string]int{"/healthz": http.StatusOK, "/api/frontier": http.StatusForbidden} {
+		r := httptest.NewRequest(http.MethodGet, path, nil)
+		r.Host = "10.0.42.7:8080"
+		w := httptest.NewRecorder()
+		s.Handler().ServeHTTP(w, r)
+		if w.Code != want || (path == "/healthz" && w.Body.String() != "ok\n") {
+			t.Errorf("GET %s by address = %d %q; want %d", path, w.Code, w.Body.String(), want)
+		}
+	}
+}
+
+// The probe port is what a cluster's kubelet and scraper reach by the pod's address, with no session
+// and no host list to name them. It answers health and metrics, and nothing that reads or changes
+// what ABOM holds, so binding the interface to loopback leaves nothing else reachable that way.
+func TestTheProbePortServesHealthAndMetricsAndNothingElse(t *testing.T) {
+	s, _, _ := controlServer(t, "")
+	s.Access = signedIn
+	s.Diagnostics = true
+	probes := s.ProbeHandler()
+	for _, c := range []struct {
+		method, path string
+		want         int
+	}{
+		{http.MethodGet, "/healthz", http.StatusOK},
+		{http.MethodGet, "/metrics", http.StatusOK},
+		{http.MethodGet, "/api/summary", http.StatusNotFound},
+		{http.MethodGet, "/api/me", http.StatusNotFound},
+		{http.MethodGet, "/debug/pprof/", http.StatusNotFound},
+		{http.MethodPost, "/api/discovery/start", http.StatusNotFound},
+		{http.MethodGet, "/", http.StatusNotFound},
+	} {
+		r := httptest.NewRequest(c.method, c.path, nil)
+		r.Host = "10.0.42.7:9090"
+		w := httptest.NewRecorder()
+		probes.ServeHTTP(w, r)
+		if w.Code != c.want {
+			t.Errorf("%s %s on the probe port answered %d; want %d", c.method, c.path, w.Code, c.want)
+		}
+	}
+	r := httptest.NewRequest(http.MethodGet, "/metrics", nil)
+	r.Host = "10.0.42.7:9090"
+	read(t, s, func() { probes.ServeHTTP(httptest.NewRecorder(), r) })
+	w := httptest.NewRecorder()
+	probes.ServeHTTP(w, r)
+	if !strings.Contains(w.Body.String(), "# TYPE abom_frontier_rows gauge") {
+		t.Errorf("the probe port's metrics are not the coverage metrics: %.200s", w.Body.String())
 	}
 }
 

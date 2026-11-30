@@ -2,6 +2,7 @@ package main
 
 import (
 	"flag"
+	"net/url"
 	"os"
 	"strings"
 )
@@ -31,4 +32,14 @@ func splitList(s string) []string {
 		}
 	}
 	return out
+}
+
+// redactURL is a URL as it may be printed: without the credentials, query or fragment that can carry a secret.
+func redactURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "an unreadable URL"
+	}
+	u.User, u.RawQuery, u.ForceQuery, u.Fragment = nil, "", false, ""
+	return u.String()
 }

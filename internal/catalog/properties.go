@@ -1,7 +1,4 @@
 // Custom property values are the dividing line an organization already administers.
-//
-// `repositoryCustomPropertyValues` is a connection rather than a list, and a multi-select property's
-// value is itself a list.
 
 package catalog
 
@@ -22,15 +19,14 @@ type PropertyValue struct {
 // maxRepositoryProperties is the nested page asked for per repository.
 const maxRepositoryProperties = 100
 
-// propertyNode is the shape a nested connection answers with. `value` is a `CustomPropertyValue`
-// scalar, which is a string for a single-select property and a list for a multi-select one.
+// propertyNode is a nested connection's shape; `value` is a string for a single-select property
+// and a list for a multi-select one.
 type propertyNode struct {
 	PropertyName string          `json:"propertyName"`
 	Value        json.RawMessage `json:"value"`
 }
 
-// values flattens one property into one row per value, so that "matches if any value matches" is a
-// plain comparison rather than a parse of a joined string.
+// values flattens one property into one row per value, so "matches if any value matches" is a plain comparison.
 func (p propertyNode) values() []PropertyValue {
 	if p.PropertyName == "" {
 		return nil
@@ -59,48 +55,37 @@ type restPropertyEntry struct {
 	} `json:"properties"`
 }
 
-// PropertyDefinition is one property as the organization declares it, rather than as any repository
-// carries it.
+// PropertyDefinition is one property as the organization declares it, not as a repository carries it.
 type PropertyDefinition struct {
 	Name string
-	// HasDefault separates "no default declared" from "the default is the empty string". A
-	// required property with a default has no unset state, so the biggest bucket can be the one
-	// nobody chose, and only the schema can say which one that is.
+	// HasDefault separates "no default declared" from "the default is the empty string": only the
+	// schema can say which value nobody chose.
 	HasDefault   bool
 	DefaultValue string
-	// DefaultValues is a multi-select's default, which GitHub answers as a list: a repository that
-	// chose nothing carries every one of them, so it has no single default.
+	// DefaultValues is a multi-select's default: a repository that chose nothing carries every one,
+	// so it has no single default.
 	DefaultValues []string
 	// ValueType is GitHub's `value_type`; only `multi_select` lets a repository carry two values.
 	ValueType string
-	// ValuesEditableBy is GitHub's `values_editable_by`. Empty when the answer did not say, which is
-	// unknown and never "anybody".
+	// ValuesEditableBy is GitHub's `values_editable_by`; empty is unknown, never "anybody".
 	ValuesEditableBy string
 }
 
-// PropertySchema reads what an account declares its custom properties to be.
-//
-// One call for the organization, not per repository, and it answers for both routes: GraphQL
-// exposes the values on a repository but not the schema behind them.
+// PropertySchema reads what an account declares its custom properties to be: one call for the
+// organization, for both routes, since GraphQL exposes the values on a repository but not the schema.
 func (c *Client) PropertySchema(ctx context.Context, account string) ([]PropertyDefinition, error) {
 	if account == "" || strings.ContainsAny(account, "/?#") {
 		return nil, fmt.Errorf("account %q is not a valid name", account)
 	}
-	resp, err := c.do(ctx, fmt.Sprintf("%s/orgs/%s/properties/schema",
-		c.baseURL, url.PathEscape(account)), jsonAccept)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
 	var page []struct {
 		PropertyName     string          `json:"property_name"`
 		DefaultValue     json.RawMessage `json:"default_value"`
 		ValueType        string          `json:"value_type"`
 		ValuesEditableBy string          `json:"values_editable_by"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&page); err != nil {
-		return nil, fmt.Errorf("decoding the property schema for %s: %w", account, err)
+	endpoint := fmt.Sprintf("%s/orgs/%s/properties/schema", c.baseURL, url.PathEscape(account))
+	if _, err := c.getJSON(ctx, endpoint, &page, "the property schema for "+account); err != nil {
+		return nil, err
 	}
 
 	out := make([]PropertyDefinition, 0, len(page))
@@ -131,15 +116,12 @@ func defaultOf(raw json.RawMessage) (one *string, many []string) {
 
 // attachRESTProperties reads every repository's values in one walk and joins them to the listing.
 //
-// One walk for the whole organization rather than a call per repository: `/properties/values`
-// returns a hundred repositories at a time, so the shape is the same as the listing's. Joining on
-// name is the weakness — a repository renamed between the two walks is attributed to neither — and
-// it is why GraphQL, where the values arrive already joined, is the preferred route.
+// Joining on name is the weakness: a repository renamed between the two walks is attributed to
+// neither, which is why GraphQL, where the values arrive joined, is the preferred route.
 //
-// Any failure leaves the values *unknown* rather than empty, and says why. An organization whose
-// token cannot read properties still has repositories, so losing the listing over a permission that
-// only affects grouping would be the wrong trade — but reporting the grouping as empty would be a
-// claim about the organization that nobody established.
+// Any failure leaves the values *unknown* rather than empty, and says why: losing the listing over a
+// permission that only affects grouping would be the wrong trade, and reporting the grouping as
+// empty would be a claim nobody established.
 func (c *Client) attachRESTProperties(
 	ctx context.Context, account string, repos []Repository,
 ) (read bool, why string) {
@@ -150,19 +132,7 @@ func (c *Client) attachRESTProperties(
 		c.baseURL, url.PathEscape(account), reposPerPage)
 
 	byName := map[string][]PropertyValue{}
-	for next != "" {
-		resp, err := c.do(ctx, next, jsonAccept)
-		if err != nil {
-			return false, err.Error()
-		}
-		var page []restPropertyEntry
-		decodeErr := json.NewDecoder(resp.Body).Decode(&page)
-		link := resp.Header.Get("Link")
-		resp.Body.Close()
-		if decodeErr != nil {
-			return false, fmt.Sprintf("decoding property values for %s: %v", account, decodeErr)
-		}
-
+	err := eachPage(ctx, c, next, "property values for "+account, func(page []restPropertyEntry) bool {
 		for _, entry := range page {
 			key := strings.ToLower(entry.RepositoryFullName)
 			for _, p := range entry.Properties {
@@ -170,7 +140,10 @@ func (c *Client) attachRESTProperties(
 				byName[key] = append(byName[key], node.values()...)
 			}
 		}
-		next = nextLink(link)
+		return false
+	})
+	if err != nil {
+		return false, err.Error()
 	}
 
 	for i := range repos {

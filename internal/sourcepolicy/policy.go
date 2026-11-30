@@ -1,19 +1,28 @@
-// Package sourcepolicy makes best-effort eligibility checks before remote content is acquired.
+// Package sourcepolicy decides whether remote content may be acquired, refusing what it cannot confirm.
 package sourcepolicy
 
 import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/advanced-security/codeql-abom/internal/catalog"
+	"github.com/advanced-security/codeql-abom/internal/ghapp"
 )
 
 const RefusalPrefix = "source policy: "
+
+// maxAge is how long a declared repository's eligibility read is used; a delivery reads it again
+// at once, so only a change whose delivery was lost waits this long.
+const maxAge = 24 * time.Hour
+
+// readSoon is how long a reading nothing else would correct is used: a failed one kept for the day
+// would refuse a repository on one transient error, and a public one nobody declared sends no
+// delivery when it goes private.
+const readSoon = 5 * time.Minute
 
 type Reader interface {
 	SourceAccess(context.Context, string) (catalog.SourceAccess, error)
@@ -26,7 +35,7 @@ type Policy struct {
 	Read     Reader
 	Owned    func(string) (bool, error)
 	Evidence func(string) (string, error)
-	Warn     func(repository, reason string)
+	Now      func() time.Time
 	entries  sync.Map
 }
 
@@ -37,7 +46,8 @@ type entry struct {
 	err      error
 	probed   bool
 	probeErr error
-	warning  string
+	// declared is whether a public repository was declared owned when it was read.
+	declared bool
 }
 
 // Denied is a source left remote, not a failed CodeQL analysis.
@@ -63,7 +73,11 @@ func (p *Policy) Invalidate(repository string) {
 	if p == nil {
 		return
 	}
-	e := p.item(repository)
+	held, ok := p.entries.Load(strings.ToLower(repository))
+	if !ok {
+		return
+	}
+	e := held.(*entry)
 	e.mu.Lock()
 	e.at = time.Time{}
 	e.mu.Unlock()
@@ -77,65 +91,113 @@ func (p *Policy) InvalidateAll() {
 }
 
 func (p *Policy) Check(ctx context.Context, repository string) error {
+	_, err := p.Admission(ctx, repository)
+	return err
+}
+
+// Admission says why a repository's content may be read: public, or declared owned with evidence
+// that code scanning is licensed there. Eligibility GitHub cannot confirm is refused; a read a
+// retry could change is an error that is not a refusal, so the work is asked about again.
+func (p *Policy) Admission(ctx context.Context, repository string) (string, error) {
 	if err := ctx.Err(); err != nil {
-		return err
+		return "", err
 	}
 	e := p.item(repository)
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if time.Since(e.at) >= 5*time.Minute {
+	if p.now().Sub(e.at) >= p.window(e) {
 		e.meta, e.err = p.Read.SourceAccess(ctx, repository)
 		if err := ctx.Err(); err != nil {
-			return err
+			return "", err
 		}
-		e.at, e.probed, e.probeErr = time.Now(), false, nil
+		e.at, e.probed, e.probeErr, e.declared = p.now(), false, nil, false
+		if e.err == nil && e.meta.Visibility == "public" {
+			owned, err := p.Owned(nameOf(e, repository))
+			if err != nil {
+				return "", fmt.Errorf("checking source ownership of %s: %w", nameOf(e, repository), err)
+			}
+			e.declared = owned
+		}
 	}
-	name := e.meta.Repository
-	if name == "" {
-		name = repository
-	}
+	name := nameOf(e, repository)
 	if e.err == nil && e.meta.Visibility == "public" {
-		e.warning = ""
-		return nil
+		return "public", nil
 	}
 	owned, err := p.Owned(name)
 	if err != nil {
-		return fmt.Errorf("checking source ownership of %s: %w", name, err)
+		return "", fmt.Errorf("checking source ownership of %s: %w", name, err)
 	}
 	if !owned {
 		reason := "not declared owned and not confirmed public; declare ownership or check public access"
 		if e.err != nil {
 			reason += ": " + e.err.Error()
 		}
-		return &Denied{name, reason}
+		return "", &Denied{name, reason}
 	}
 	if e.err != nil {
-		p.warn(e, name, e.err.Error())
-		return nil
+		return "", unconfirmed(name, e.err)
 	}
 	if e.meta.Visibility != "private" && e.meta.Visibility != "internal" {
-		p.warn(e, name, "GitHub did not report repository visibility")
-		return nil
+		return "", &Denied{name, notConfirmed + "GitHub did not report the repository's visibility"}
 	}
 	return p.checkPrivate(ctx, e, name)
 }
 
-func (p *Policy) checkPrivate(ctx context.Context, e *entry, repository string) error {
-	if e.meta.CodeSecurity == "enabled" || e.meta.AdvancedSecurity == "enabled" {
-		e.warning = ""
-		return nil
+func (p *Policy) now() time.Time {
+	if p.Now != nil {
+		return p.Now()
 	}
-	if e.meta.CodeSecurity == "disabled" || e.meta.AdvancedSecurity == "disabled" {
-		return &Denied{repository, "GitHub reports Code Security/Advanced Security disabled; enable it and retry"}
+	return time.Now()
+}
+
+// nameOf is what GitHub calls the repository e read, which a transfer or rename moves.
+func nameOf(e *entry, asked string) string {
+	if e.meta.Repository == "" {
+		return asked
+	}
+	return e.meta.Repository
+}
+
+// window is how long e's read is used: a failed one, or a public one nobody declared, only until it is
+// worth asking again.
+func (p *Policy) window(e *entry) time.Duration {
+	if e.err != nil || (e.meta.Visibility == "public" && !e.declared) {
+		return readSoon
+	}
+	return maxAge
+}
+
+// notConfirmed opens every refusal of eligibility nobody could establish, so it reads as not known
+// rather than as ineligible.
+const notConfirmed = "code-scanning eligibility not confirmed: "
+
+// unconfirmed is what a failed read of eligibility means: GitHub declining to say is a refusal, and
+// anything else is asked again.
+func unconfirmed(repository string, err error) error {
+	var status *ghapp.StatusError
+	if errors.As(err, &status) && (status.Code == 401 || status.Code == 403 || status.Code == 404) {
+		return &Denied{repository, notConfirmed + err.Error() + "; grant the App access to read it, then requeue it"}
+	}
+	return fmt.Errorf("the eligibility of %s could not be read, and is asked again: %w", repository, err)
+}
+
+func (p *Policy) checkPrivate(ctx context.Context, e *entry, repository string) (string, error) {
+	const owned = "declared owned; "
+	switch {
+	case e.meta.CodeSecurity == "enabled":
+		return owned + "GitHub reports Code Security enabled", nil
+	case e.meta.AdvancedSecurity == "enabled":
+		return owned + "GitHub reports Advanced Security enabled", nil
+	case e.meta.CodeSecurity == "disabled" || e.meta.AdvancedSecurity == "disabled":
+		return "", &Denied{repository, "GitHub reports Code Security/Advanced Security disabled; enable it and retry"}
 	}
 	if p.Evidence != nil {
 		evidence, err := p.Evidence(repository)
 		if err != nil {
-			return fmt.Errorf("reading scanning evidence for %s: %w", repository, err)
+			return "", fmt.Errorf("reading scanning evidence for %s: %w", repository, err)
 		}
 		if evidence != "" {
-			e.warning = ""
-			return nil
+			return owned + evidence, nil
 		}
 	}
 	if !e.probed {
@@ -149,36 +211,21 @@ func (p *Policy) checkPrivate(ctx context.Context, e *entry, repository string) 
 			e.probeErr = p.Read.CheckScanningAccess(ctx, repository)
 		}
 		if err := ctx.Err(); err != nil {
-			return err
+			return "", err
 		}
 		e.probed = true
 	}
 	if scanningDisabled(e.probeErr) {
-		return &Denied{repository, "GitHub reports code scanning disabled; enable it and retry"}
+		return "", &Denied{repository, "GitHub reports code scanning disabled; enable it and retry"}
 	}
 	if e.probeErr != nil {
-		p.warn(e, repository, e.probeErr.Error())
-	} else {
-		e.warning = ""
+		return "", unconfirmed(repository, e.probeErr)
 	}
-	return nil
-}
-
-func (p *Policy) warn(e *entry, repository, reason string) {
-	if e.warning == reason {
-		return
-	}
-	e.warning = reason
-	message := "code-scanning eligibility could not be confirmed; continuing for this declared repository: " + reason
-	if p.Warn != nil {
-		p.Warn(repository, message)
-	} else {
-		log.Printf("source policy: %s: %s", repository, message)
-	}
+	return owned + "code scanning answers for it", nil
 }
 
 func scanningDisabled(err error) bool {
-	var status *catalog.StatusError
+	var status *ghapp.StatusError
 	if !errors.As(err, &status) || (status.Code != 403 && status.Code != 404) {
 		return false
 	}

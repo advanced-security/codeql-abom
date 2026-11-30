@@ -37,7 +37,7 @@ func TestReadOnlyBackendsReadButCannotMigrateOrWrite(t *testing.T) {
 	reader := backend.(*Store)
 	if reader.db.postgres {
 		var setting string
-		if err := reader.db.DB.QueryRow(`SELECT current_setting('default_transaction_read_only')`).Scan(&setting); err != nil || setting != "on" {
+		if err := reader.db.raw.QueryRow(`SELECT current_setting('default_transaction_read_only')`).Scan(&setting); err != nil || setting != "on" {
 			t.Fatalf("PostgreSQL is not enforcing read-only transactions: %q %v", setting, err)
 		}
 	}

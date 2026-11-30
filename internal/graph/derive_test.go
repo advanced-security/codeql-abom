@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/advanced-security/codeql-abom/internal/store"
+	"github.com/advanced-security/codeql-abom/internal/store/storetest"
 )
 
 // derivedRows reads every maintained row, the way check 7 reads both copies it compares.
@@ -82,13 +83,6 @@ func bystanders(t *testing.T, s *store.Store) {
 	affects(t, s, "GHSA-checkout", "actions/checkout", "")
 }
 
-func exec(t *testing.T, s *store.Store, query string, args ...any) {
-	t.Helper()
-	if _, err := s.DB().Exec(query, args...); err != nil {
-		t.Fatalf("%s: %v", query, err)
-	}
-}
-
 // derivationFixture is vendor/comp's releases in use beside repositories that never touch it.
 func derivationFixture(t *testing.T) *store.Store {
 	t.Helper()
@@ -135,6 +129,57 @@ func assertDerivedIsTheRebuild(t *testing.T, s *store.Store, before []store.Deri
 	return derived, rebuilt, len(differences(before, want)) > 0
 }
 
+// stmt is a change made by one statement.
+func stmt(q string) func(*testing.T, *store.Store) {
+	return func(t *testing.T, s *store.Store) {
+		t.Helper()
+		storetest.Exec(t, s, q)
+	}
+}
+
+// onto writes through a derivation fixture's store as the releases' fixture does.
+func onto(t *testing.T, s *store.Store) *releaseFixture {
+	t.Helper()
+	f := &releaseFixture{s: s, w: store.NewWriter(s, 0), runs: map[string]int64{}}
+	if err := s.DB().QueryRow(`SELECT row_id FROM repository WHERE repository_full_name = 'vendor/comp'`).
+		Scan(&f.comp); err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+// declareChild has vendor/comp's step declare an action at a commit nothing analyzed before.
+func declareChild(t *testing.T, s *store.Store, commit, action, ref string) {
+	t.Helper()
+	f := onto(t, s)
+	owner, repo, _ := strings.Cut(action, "/")
+	f.node(t, store.Node{Key: "vendor/comp", Kind: "action", Owner: "vendor", Repo: "comp", IsExternal: true})
+	f.node(t, store.Node{Key: "comp-step", Kind: "step", RepositoryID: f.comp, ContainerKey: "vendor/comp"})
+	f.node(t, store.Node{Key: action, Kind: "action", Owner: owner, Repo: repo, IsExternal: true})
+	f.flush(t)
+	f.declare(t, commit, action, ref)
+}
+
+// referenceFresh has a repository's build job start using octo/fresh, which nothing referenced.
+func referenceFresh(t *testing.T, s *store.Store, repository string) {
+	t.Helper()
+	f := onto(t, s)
+	repo, err := s.UpsertRepository(repository, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	step := repository + "-build-9"
+	f.node(t, store.Node{Key: "octo/fresh", Kind: "action", Owner: "octo", Repo: "fresh", IsExternal: true})
+	f.node(t, store.Node{Key: step, Kind: "step", RepositoryID: repo,
+		ContainerKey: repository + "/.github/workflows/build.yml", JobID: "build"})
+	if err := f.w.AddEdge(store.Edge{Key: step + ":uses", SrcKey: step, DstKey: "octo/fresh",
+		Kind: store.EdgeKindStepUsesAction, RefRaw: "octo/fresh@v1", RefValue: "v1", RepositoryID: repo,
+		FilePath: ".github/workflows/build.yml", StartLine: 30, StartColumn: 9}); err != nil {
+		t.Fatal(err)
+	}
+	f.flush(t)
+}
+
 // A derived row the rebuild would not write is a figure shown as measured that nothing measured.
 func TestIncrementalDerivationEqualsTheRebuildAfterEachChange(t *testing.T) {
 	cases := []struct {
@@ -143,127 +188,69 @@ func TestIncrementalDerivationEqualsTheRebuildAfterEachChange(t *testing.T) {
 		change  func(*testing.T, *store.Store)
 	}{
 		{"a ref moves to a commit declaring different children", derivationFixture,
-			func(t *testing.T, s *store.Store) {
-				exec(t, s, `UPDATE abom_frontier SET resolved_sha = 'c2'
-				             WHERE node_key = 'vendor/comp' AND ref = 'v1'`)
-			}},
+			stmt(`UPDATE abom_frontier SET resolved_sha = 'c2' WHERE node_key = 'vendor/comp' AND ref = 'v1'`)},
 		{"a commit is observed for the first time and a ref moves to it", derivationFixture,
 			func(t *testing.T, s *store.Store) {
-				f := &releaseFixture{s: s, w: store.NewWriter(s, 0), runs: map[string]int64{}}
-				if err := s.DB().QueryRow(`SELECT row_id FROM repository
-					WHERE repository_full_name = 'vendor/comp'`).Scan(&f.comp); err != nil {
-					t.Fatal(err)
-				}
-				f.node(t, store.Node{Key: "vendor/comp", Kind: "action", Owner: "vendor", Repo: "comp",
-					IsExternal: true})
-				f.node(t, store.Node{Key: "comp-step", Kind: "step", RepositoryID: f.comp,
-					ContainerKey: "vendor/comp"})
-				f.node(t, store.Node{Key: "actions/upload-artifact", Kind: "action", Owner: "actions",
-					Repo: "upload-artifact", IsExternal: true})
-				f.flush(t)
-				f.declare(t, "c3", "actions/upload-artifact", "v4")
-				exec(t, s, `UPDATE abom_frontier SET resolved_sha = 'c3'
-				             WHERE node_key = 'vendor/comp' AND ref = 'v2'`)
+				declareChild(t, s, "c3", "actions/upload-artifact", "v4")
+				stmt(`UPDATE abom_frontier SET resolved_sha = 'c3' WHERE node_key = 'vendor/comp' AND ref = 'v2'`)(t, s)
 			}},
 		{"a commit a reference already resolved to is analyzed", unanalyzedResolutionFixture,
-			func(t *testing.T, s *store.Store) {
-				f := &releaseFixture{s: s, w: store.NewWriter(s, 0), runs: map[string]int64{}}
-				if err := s.DB().QueryRow(`SELECT row_id FROM repository
-					WHERE repository_full_name = 'vendor/comp'`).Scan(&f.comp); err != nil {
-					t.Fatal(err)
-				}
-				for _, n := range []store.Node{
-					{Key: "vendor/comp", Kind: "action", Owner: "vendor", Repo: "comp", IsExternal: true},
-					{Key: "comp-step", Kind: "step", RepositoryID: f.comp, ContainerKey: "vendor/comp"},
-					{Key: "actions/cache", Kind: "action", Owner: "actions", Repo: "cache", IsExternal: true},
-				} {
-					f.node(t, n)
-				}
-				f.flush(t)
-				f.declare(t, "c9", "actions/cache", "v3")
-			}},
+			func(t *testing.T, s *store.Store) { declareChild(t, s, "c9", "actions/cache", "v3") }},
 		{"a step moves to another job", derivationFixture,
-			func(t *testing.T, s *store.Store) {
-				exec(t, s, `UPDATE abom_node SET job_id = 'build' WHERE node_key = 'octo/web-test-0'`)
-			}},
+			stmt(`UPDATE abom_node SET job_id = 'build' WHERE node_key = 'octo/web-test-0'`)},
 		{"a step moves to another workflow", derivationFixture,
-			func(t *testing.T, s *store.Store) {
-				exec(t, s, `UPDATE abom_node SET container_node_row_id = (SELECT row_id FROM abom_node
+			stmt(`UPDATE abom_node SET container_node_row_id = (SELECT row_id FROM abom_node
 				              WHERE node_key = 'octo/web/.github/workflows/release.yml')
-				             WHERE node_key = 'octo/web-test-0'`)
-			}},
+				             WHERE node_key = 'octo/web-test-0'`)},
 		{"a step is attributed to another repository", derivationFixture,
-			func(t *testing.T, s *store.Store) {
-				exec(t, s, `UPDATE abom_node SET repository_row_id = (SELECT row_id FROM repository
+			stmt(`UPDATE abom_node SET repository_row_id = (SELECT row_id FROM repository
 				              WHERE repository_full_name = 'octo/api')
-				             WHERE node_key = 'octo/web-test-0'`)
-			}},
+				             WHERE node_key = 'octo/web-test-0'`)},
 		{"a starting point adds a reference", derivationFixture,
 			func(t *testing.T, s *store.Store) {
-				f := &releaseFixture{s: s, w: store.NewWriter(s, 0), runs: map[string]int64{}}
+				f := onto(t, s)
 				f.node(t, store.Node{Key: "vendor/comp", Kind: "action", Owner: "vendor", Repo: "comp",
 					IsExternal: true})
 				f.pins(t, "octo/new", "v2")
 			}},
 		{"a dependency nothing referenced before is referenced", derivationFixture,
+			func(t *testing.T, s *store.Store) { referenceFresh(t, s, "octo/web") }},
+		{"a file another repository named first is analyzed in its own", derivationFixture,
 			func(t *testing.T, s *store.Store) {
-				w := store.NewWriter(s, 0)
-				repo, err := s.UpsertRepository("octo/web", "")
+				fresh, err := s.UpsertRepository("octo/fresh", "")
 				if err != nil {
 					t.Fatal(err)
 				}
-				for _, n := range []store.Node{
-					{Key: "octo/fresh", Kind: "action", Owner: "octo", Repo: "fresh", IsExternal: true},
-					{Key: "octo/web-build-9", Kind: "step", RepositoryID: repo,
-						ContainerKey: "octo/web/.github/workflows/build.yml", JobID: "build"},
-				} {
-					if err := w.AddNode(n); err != nil {
-						t.Fatal(err)
-					}
-				}
-				if err := w.AddEdge(store.Edge{Key: "octo/web-build-9:uses", SrcKey: "octo/web-build-9",
-					DstKey: "octo/fresh", Kind: store.EdgeKindStepUsesAction, RefRaw: "octo/fresh@v1",
-					RefValue: "v1", RepositoryID: repo, FilePath: ".github/workflows/build.yml",
-					StartLine: 30, StartColumn: 9}); err != nil {
+				referenceFresh(t, s, "octo/web")
+				if _, err := (&Builder{Store: s}).Derive(); err != nil {
 					t.Fatal(err)
 				}
-				if err := w.Flush(); err != nil {
-					t.Fatal(err)
-				}
+				own := onto(t, s)
+				own.node(t, store.Node{Key: "octo/fresh", Kind: "composite_action", RepositoryID: fresh})
+				own.node(t, store.Node{Key: "octo/fresh-step-0", Kind: "step", RepositoryID: fresh,
+					ContainerKey: "octo/fresh"})
+				own.flush(t)
 			}},
 		{"nothing resolves a ref any more", derivationFixture,
-			func(t *testing.T, s *store.Store) {
-				exec(t, s, `UPDATE abom_frontier SET resolved_sha = NULL
-				             WHERE node_key = 'vendor/comp' AND ref = 'v2'`)
-			}},
+			stmt(`UPDATE abom_frontier SET resolved_sha = NULL WHERE node_key = 'vendor/comp' AND ref = 'v2'`)},
 		{"a reference is tombstoned", derivationFixture,
-			func(t *testing.T, s *store.Store) {
-				exec(t, s, `UPDATE abom_edge SET removed_at = '2026-10-01T00:00:00Z'
-				             WHERE edge_key = 'octo/other:.github/workflows/ci.yml:9:9'`)
-			}},
+			stmt(`UPDATE abom_edge SET removed_at = '2026-10-01T00:00:00Z'
+				             WHERE edge_key = 'octo/other:.github/workflows/ci.yml:9:9'`)},
 		{"an upstream repository becomes a starting point", derivationFixture,
 			func(t *testing.T, s *store.Store) {
-				exec(t, s, `UPDATE repository SET origin = 'seed'
-				             WHERE repository_full_name = 'vendor/comp'`)
+				stmt(`UPDATE repository SET origin = 'seed' WHERE repository_full_name = 'vendor/comp'`)(t, s)
 				startingPointOf(s).queued(t, "vendor/comp", "", 0, "c2")
 			}},
 		{"a commit live as a dependency becomes a protected branch's",
 			func(t *testing.T) *store.Store { return toolFixture(t, true).s },
-			func(t *testing.T, s *store.Store) {
-				startingPointOf(s).queued(t, "acme/tool", "release", 0, "r1")
-			}},
+			func(t *testing.T, s *store.Store) { startingPointOf(s).queued(t, "acme/tool", "release", 0, "r1") }},
 		{"a starting point's default branch is recorded",
 			func(t *testing.T) *store.Store { return toolFixture(t, false).s },
-			func(t *testing.T, s *store.Store) {
-				startingPointOf(s).queued(t, "acme/tool", "", 0, "d1")
-			}},
+			func(t *testing.T, s *store.Store) { startingPointOf(s).queued(t, "acme/tool", "", 0, "d1") }},
 		{"an advisory arrives", derivationFixture,
 			func(t *testing.T, s *store.Store) { affects(t, s, "GHSA-comp", "vendor/comp", "") }},
 		{"an advisory is withdrawn", derivationFixture,
-			func(t *testing.T, s *store.Store) {
-				exec(t, s, `UPDATE abom_advisory SET withdrawn_at = '2026-10-01T00:00:00Z'
-				             WHERE ghsa_id = 'GHSA-cache'`)
-			}},
+			stmt(`UPDATE abom_advisory SET withdrawn_at = '2026-10-01T00:00:00Z' WHERE ghsa_id = 'GHSA-cache'`)},
 		{"a lock selects another commit", lockedDerivationFixture,
 			func(t *testing.T, s *store.Store) {
 				if err := s.RecordLockReading("octo/unlocked", unlockedRoot, "test-reader",
@@ -369,7 +356,7 @@ func TestIncrementalDerivationEqualsTheRebuildWhenAnyReferenceMoves(t *testing.T
 				others.Close()
 				for _, to := range append(commits, r.commit) {
 					before := derivedRows(t, s)
-					exec(t, s, `UPDATE abom_frontier SET resolved_sha = ? WHERE node_key = ? AND ref = ?`,
+					storetest.Exec(t, s, `UPDATE abom_frontier SET resolved_sha = ? WHERE node_key = ? AND ref = ?`,
 						to, r.key, r.ref)
 					if _, _, changed := assertDerivedIsTheRebuild(t, s, before); changed {
 						moved++
@@ -410,34 +397,18 @@ func TestADerivationWithNothingChangedWalksAndWritesNothing(t *testing.T) {
 func TestDerivingWithoutAMarkRefusesRatherThanGuessing(t *testing.T) {
 	for name, prepare := range map[string]func(*testing.T, *store.Store, *Builder){
 		"nothing was ever derived": func(*testing.T, *store.Store, *Builder) {},
-		"reach was rewritten without saying what it read": func(t *testing.T, s *store.Store, b *Builder) {
-			if _, err := b.Rebuild(); err != nil {
-				t.Fatal(err)
-			}
-			if err := b.BuildBlastRadius(); err != nil {
-				t.Fatal(err)
-			}
-		},
-		"exposure was rewritten without saying what it read": func(t *testing.T, s *store.Store, b *Builder) {
-			if _, err := b.Rebuild(); err != nil {
-				t.Fatal(err)
-			}
-			if err := b.BuildExposure(); err != nil {
-				t.Fatal(err)
-			}
-		},
 		"the walk before this one wrote the mark": func(t *testing.T, s *store.Store, b *Builder) {
 			if _, err := b.Rebuild(); err != nil {
 				t.Fatal(err)
 			}
-			exec(t, s, `UPDATE abom_reach_mark SET version = replace(version, ?, 'reach-inputs/1')`,
+			storetest.Exec(t, s, `UPDATE abom_reach_mark SET version = replace(version, ?, 'reach-inputs/1')`,
 				ReachMarkVersion)
 		},
 		"another derivation wrote the mark": func(t *testing.T, s *store.Store, b *Builder) {
 			if _, err := b.Rebuild(); err != nil {
 				t.Fatal(err)
 			}
-			exec(t, s, `UPDATE abom_reach_mark SET version = 'another build'`)
+			storetest.Exec(t, s, `UPDATE abom_reach_mark SET version = 'another build'`)
 		},
 		"the walk was bounded differently": func(t *testing.T, s *store.Store, b *Builder) {
 			if _, err := (&Builder{Store: s, MaxDepth: 1}).Rebuild(); err != nil {
@@ -449,7 +420,7 @@ func TestDerivingWithoutAMarkRefusesRatherThanGuessing(t *testing.T) {
 			s := derivationFixture(t)
 			b := &Builder{Store: s}
 			prepare(t, s, b)
-			exec(t, s, `UPDATE abom_frontier SET resolved_sha = 'c2'
+			storetest.Exec(t, s, `UPDATE abom_frontier SET resolved_sha = 'c2'
 			             WHERE node_key = 'vendor/comp' AND ref = 'v1'`)
 			before := derivedRows(t, s)
 
@@ -471,29 +442,13 @@ func TestANodeFirstReferencedSinceTheMarkIsMeasuredNotLeftMissing(t *testing.T) 
 	if _, err := b.Rebuild(); err != nil {
 		t.Fatal(err)
 	}
-	f := &releaseFixture{s: s, w: store.NewWriter(s, 0), runs: map[string]int64{}}
-	f.node(t, store.Node{Key: "octo/fresh", Kind: "action", Owner: "octo", Repo: "fresh", IsExternal: true})
-	f.flush(t)
-	repo, err := s.UpsertRepository("octo/api", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	f.node(t, store.Node{Key: "octo/api-build-9", Kind: "step", RepositoryID: repo,
-		ContainerKey: "octo/api/.github/workflows/build.yml", JobID: "build"})
-	f.flush(t)
-	if err := f.w.AddEdge(store.Edge{Key: "octo/api-build-9:uses", SrcKey: "octo/api-build-9",
-		DstKey: "octo/fresh", Kind: store.EdgeKindStepUsesAction, RefRaw: "octo/fresh@v1",
-		RefValue: "v1", RepositoryID: repo, FilePath: ".github/workflows/build.yml",
-		StartLine: 30, StartColumn: 9}); err != nil {
-		t.Fatal(err)
-	}
-	f.flush(t)
+	referenceFresh(t, s, "octo/api")
 
 	if _, err := b.Derive(); err != nil {
 		t.Fatalf("Derive: %v", err)
 	}
 	var repos int
-	err = s.DB().QueryRow(`SELECT b.dependent_repos FROM abom_blast_radius b
+	err := s.DB().QueryRow(`SELECT b.dependent_repos FROM abom_blast_radius b
 		JOIN abom_node n ON n.row_id = b.node_row_id WHERE n.node_key = 'octo/fresh'`).Scan(&repos)
 	if errors.Is(err, sql.ErrNoRows) {
 		t.Fatal("octo/fresh has no reach row after the derivation, which reads as nothing depending on it")

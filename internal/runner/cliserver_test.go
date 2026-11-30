@@ -106,3 +106,16 @@ func TestOneCommandAtATimeReachesTheServer(t *testing.T) {
 		t.Errorf("the server saw %d commands, want 8", len(f.calls))
 	}
 }
+
+// A server's stderr runs for its whole life, so what it said last is why it stopped: a 2 KiB stderr
+// ending in the heap it was refused keeps that sentence.
+func TestAStoppedServerIsReportedByTheLastThingItSaid(t *testing.T) {
+	said := strings.Repeat("Evaluating a query… done.\n", 80) +
+		"A fatal error occurred: Evaluator heap must be at least 384.00 MiB\n\n"
+	if got := lastLine(strings.TrimSpace(said)); got != "A fatal error occurred: Evaluator heap must be at least 384.00 MiB" {
+		t.Errorf("the server is reported as saying %q", got)
+	}
+	if got := lastLine("only line"); got != "only line" {
+		t.Errorf("a one-line stderr is reported as %q", got)
+	}
+}

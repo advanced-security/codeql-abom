@@ -46,8 +46,8 @@ func versionsReaching(t *testing.T, s *store.Store, key string) map[string]map[s
 func assertReachIsTheExposureWalk(t *testing.T, s *store.Store) {
 	t.Helper()
 	b := &Builder{Store: s}
-	if err := b.BuildBlastRadius(); err != nil {
-		t.Fatalf("BuildBlastRadius: %v", err)
+	if _, err := b.Rebuild(); err != nil {
+		t.Fatalf("Rebuild: %v", err)
 	}
 	parts, err := b.ExposureWalkAgreement()
 	if err != nil {
@@ -76,8 +76,8 @@ func TestReachCountsOnlyTheRepositoriesRunningAReleaseThatDeclaresIt(t *testing.
 	f := newReleaseFixture(t)
 	f.pins(t, "octo/app", "v1")
 	f.pins(t, "octo/other", "v2")
-	if err := (&Builder{Store: f.s}).BuildBlastRadius(); err != nil {
-		t.Fatalf("BuildBlastRadius: %v", err)
+	if _, err := (&Builder{Store: f.s}).Rebuild(); err != nil {
+		t.Fatalf("Rebuild: %v", err)
 	}
 
 	for key, want := range map[string]string{
@@ -184,8 +184,8 @@ func TestReachRecordsWhichReleaseEachRepositoryRuns(t *testing.T) {
 	f.pins(t, "octo/other", "v2")
 	f.pins(t, "octo/patched", "v1.0.1")
 	f.pins(t, "octo/unanalyzed", "v9")
-	if err := (&Builder{Store: f.s}).BuildBlastRadius(); err != nil {
-		t.Fatalf("BuildBlastRadius: %v", err)
+	if _, err := (&Builder{Store: f.s}).Rebuild(); err != nil {
+		t.Fatalf("Rebuild: %v", err)
 	}
 
 	want := map[string]map[string]int{
@@ -211,8 +211,8 @@ func TestReachRecordsWhichReleaseEachRepositoryRuns(t *testing.T) {
 func TestReachPerVersionFollowsTheCommitALockSelects(t *testing.T) {
 	s := lockedVendorFixture(t)
 	deepenLockedVendor(t, s)
-	if err := (&Builder{Store: s}).BuildBlastRadius(); err != nil {
-		t.Fatalf("BuildBlastRadius: %v", err)
+	if _, err := (&Builder{Store: s}).Rebuild(); err != nil {
+		t.Fatalf("Rebuild: %v", err)
 	}
 
 	if got := versionsReaching(t, s, "vendor/action"); got["octo/locked"][vendorLocked] != 1 ||
@@ -249,8 +249,8 @@ func unresolvedLockedMid(t *testing.T) *store.Store {
 // dependent, attributed to no commit, and never through the locked caller's route.
 func TestAnUnresolvedReferenceUnderACallersLockRunsAnUnknownVersionForEveryoneElse(t *testing.T) {
 	s := unresolvedLockedMid(t)
-	if err := (&Builder{Store: s}).BuildBlastRadius(); err != nil {
-		t.Fatalf("BuildBlastRadius: %v", err)
+	if _, err := (&Builder{Store: s}).Rebuild(); err != nil {
+		t.Fatalf("Rebuild: %v", err)
 	}
 
 	want := map[string]map[string]int{

@@ -1,10 +1,12 @@
 package store
 
 import (
+	"cmp"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 )
 
 // DefaultBatchSize is the number of rows buffered before a flush. Large enough to amortize
@@ -51,10 +53,8 @@ type Edge struct {
 	Provenance   string
 }
 
-// Writer accumulates graph rows and flushes them in batches.
-//
-// Node row IDs are resolved through a cache because edges reference nodes by generated ID; the
-// cache turns what would be two round-trips per edge endpoint into one lookup per distinct node.
+// Writer accumulates graph rows and flushes them in batches, caching each node's row id for the edges
+// that name it.
 type Writer struct {
 	store     *Store
 	batchSize int
@@ -62,9 +62,7 @@ type Writer struct {
 	nodes []Node
 	edges []Edge
 
-	// nodeIDs holds every node key seen since the last Reset. Entries for repository-local
-	// nodes are dropped by ResetLocal so the map stays bounded by the largest single
-	// repository rather than growing with the whole organization.
+	// nodeIDs holds every node key seen; ResetLocal drops a repository's own, bounding it by one repository.
 	nodeIDs map[string]int64
 	// external records which cached keys are shared across repositories and must survive Reset.
 	external map[string]bool
@@ -132,57 +130,119 @@ func (w *Writer) flushNodes() error {
 	for i, n := range pending {
 		keys[i] = n.Key
 	}
-	revived := false
-
+	revived, claimed := false, false
 	if err := w.inTx(func(tx *transaction) error {
 		var err error
-		if revived, err = anyRemoved(tx, "abom_node", "node_key", keys); err != nil {
+		if revived, err = namesRemoved(tx, keys, false); err != nil {
 			return err
 		}
-		// A run naming a pruned node is the world saying it exists, so it comes back.
-		insert, err := tx.Prepare(`
-			INSERT INTO abom_node
-				(node_key, node_kind, owner, repo, path, job_id, step_index,
-				 display_name, is_external, repository_row_id, container_node_row_id)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-			ON CONFLICT(node_key) DO UPDATE SET
-				container_node_row_id = COALESCE(excluded.container_node_row_id,
-				                                 abom_node.container_node_row_id),
-				removed_at = NULL, removed_generation = NULL`)
-		if err != nil {
-			return fmt.Errorf("preparing node insert: %w", err)
-		}
-		defer insert.Close()
-
-		lookup, err := tx.Prepare(`SELECT row_id FROM abom_node WHERE node_key = ?`)
-		if err != nil {
-			return fmt.Errorf("preparing node lookup: %w", err)
-		}
-		defer lookup.Close()
-
-		for _, n := range pending {
-			if _, cached := w.nodeIDs[n.Key]; cached {
-				continue
+		for _, round := range w.nodeRounds(pending) {
+			held, err := claimsUnheld(tx, round)
+			if err != nil {
+				return err
 			}
-			if _, err := insert.Exec(n.Key, n.Kind, nullable(n.Owner), nullable(n.Repo),
-				nullable(n.Path), nullable(n.JobID), n.StepIndex, nullable(n.DisplayName),
-				n.IsExternal, nullableID(n.RepositoryID), nullableID(w.nodeIDs[n.ContainerKey])); err != nil {
-				return fmt.Errorf("inserting node %q: %w", n.Key, err)
+			claimed = claimed || held
+			if err := w.upsertNodes(tx, round); err != nil {
+				return err
 			}
-			// The id is always read back rather than taken from LastInsertId, because an
-			// upsert that updates still reports a row affected while leaving LastInsertId
-			// pointing at an unrelated row.
-			var id int64
-			if err := lookup.QueryRow(n.Key).Scan(&id); err != nil {
-				return fmt.Errorf("resolving node %q: %w", n.Key, err)
-			}
-			w.nodeIDs[n.Key] = id
 		}
 		return nil
 	}); err != nil {
 		return err
 	}
-	return w.reloadAfterRevival(revived)
+	// A page drew the claimed file outside its repository, under a row id below its watermark.
+	return w.reloadAfterRevival(revived || claimed)
+}
+
+// nodeRounds splits pending into statements that each write a node at most once and after its container,
+// skipping what a cached id says is written, so they leave what writing one at a time would.
+func (w *Writer) nodeRounds(pending []Node) [][]Node {
+	var rounds [][]Node
+	var round []Node
+	in, written := map[string]bool{}, map[string]bool{}
+	for _, n := range pending {
+		if _, cached := w.nodeIDs[n.Key]; (cached || written[n.Key]) && !w.mayClaim(n) {
+			continue
+		}
+		if in[n.Key] || in[n.ContainerKey] {
+			rounds, round, in = append(rounds, round), nil, map[string]bool{}
+		}
+		round, in[n.Key], written[n.Key] = append(round, n), true, true
+		if n.RepositoryID != 0 {
+			delete(w.external, n.Key)
+		}
+	}
+	if len(round) > 0 {
+		rounds = append(rounds, round)
+	}
+	return rounds
+}
+
+// claimsUnheld reports whether a repository under review is claiming its own file another repository
+// named first, which left it external and held by nobody.
+func claimsUnheld(tx *transaction, round []Node) (bool, error) {
+	var held [][]any
+	for _, n := range round {
+		if n.RepositoryID != 0 {
+			held = append(held, []any{n.Key, n.RepositoryID})
+		}
+	}
+	if len(held) == 0 {
+		return false, nil
+	}
+	list, args := inValues(held)
+	var claimed bool
+	if err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM abom_node n, repository r
+		WHERE (n.node_key, r.row_id) IN `+list+` AND n.repository_row_id IS NULL AND r.origin = 'seed')`,
+		args...).Scan(&claimed); err != nil {
+		return false, fmt.Errorf("reading who holds the nodes: %w", err)
+	}
+	return claimed, nil
+}
+
+// upsertNodes writes round and caches the id each node has: a run naming a pruned node is the world
+// saying it exists, so it comes back. A repository under review claims its own file another repository
+// named first; a later reference never takes a file from the repository holding it, and a repository
+// fetched only as a dependency, whose reference always comes first, claims nothing.
+func (w *Writer) upsertNodes(tx *transaction, round []Node) error {
+	rows := make([][]any, len(round))
+	for i, n := range round {
+		rows[i] = []any{n.Key, n.Kind, nullable(n.Owner), nullable(n.Repo), nullable(n.Path), nullable(n.JobID),
+			n.StepIndex, nullable(n.DisplayName), n.IsExternal, nullableID(n.RepositoryID),
+			nullableID(w.nodeIDs[n.ContainerKey])}
+	}
+	if err := insertRows(tx, `
+		INSERT INTO abom_node
+			(node_key, node_kind, owner, repo, path, job_id, step_index,
+			 display_name, is_external, repository_row_id, container_node_row_id)`, rows, `
+		ON CONFLICT(node_key) DO UPDATE SET
+			container_node_row_id = COALESCE(excluded.container_node_row_id,
+			                                 abom_node.container_node_row_id),
+			is_external = CASE WHEN abom_node.repository_row_id IS NULL AND excluded.repository_row_id IN
+			                        (SELECT row_id FROM repository WHERE origin = 'seed')
+			                   THEN excluded.is_external ELSE abom_node.is_external END,
+			repository_row_id = CASE WHEN abom_node.repository_row_id IS NULL AND excluded.repository_row_id IN
+			                        (SELECT row_id FROM repository WHERE origin = 'seed')
+			                   THEN excluded.repository_row_id ELSE abom_node.repository_row_id END,
+			removed_at = NULL, removed_generation = NULL
+		RETURNING node_key, row_id`, func(r *sql.Rows) error {
+		var key string
+		var id int64
+		if err := r.Scan(&key, &id); err != nil {
+			return err
+		}
+		w.nodeIDs[key] = id
+		return nil
+	}); err != nil {
+		return fmt.Errorf("writing %d nodes: %w", len(rows), err)
+	}
+	return nil
+}
+
+// mayClaim reports whether n is a repository's own file the writer knows only from another
+// repository's reference: a cached id says the row exists, not who holds it.
+func (w *Writer) mayClaim(n Node) bool {
+	return n.RepositoryID != 0 && w.external[n.Key]
 }
 
 // reloadAfterRevival tells every open cursor to load the graph again when something removed came
@@ -195,100 +255,42 @@ func (w *Writer) reloadAfterRevival(revived bool) error {
 	return err
 }
 
-// anyRemoved reports whether any of keys names a tombstoned row of table.
-//
-// table and column are constants at every call site, never input.
-func anyRemoved(tx *transaction, table, column string, keys []string) (bool, error) {
-	list, err := json.Marshal(keys)
-	if err != nil {
-		return false, err
-	}
-	var removed bool
-	if err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM `+table+` WHERE removed_at IS NOT NULL
-		AND `+column+` IN (SELECT value FROM json_each(?)))`, string(list)).Scan(&removed); err != nil {
-		return false, fmt.Errorf("reading what %s would bring back: %w", table, err)
-	}
-	return removed, nil
-}
-
 func (w *Writer) flushEdges() error {
 	if len(w.edges) == 0 {
 		return nil
 	}
 	pending := w.edges
 	w.edges = nil
-	broadened, revived := false, false
 	keys := make([]string, len(pending))
 	for i, e := range pending {
 		keys[i] = e.Key
 	}
-
+	broadened, revived := false, false
 	if err := w.inTx(func(tx *transaction) error {
 		var err error
-		if revived, err = anyRemoved(tx, "abom_edge", "edge_key", keys); err != nil {
+		if revived, err = namesRemoved(tx, keys, true); err != nil {
 			return err
 		}
-		stmt, err := tx.Prepare(`
-			INSERT INTO abom_edge
-				(edge_key, query_run_id, src_node_row_id, dst_node_row_id, edge_kind,
-				 ref_raw, ref_value, pin_comment, file_path, start_line, start_column,
-				 end_line, end_column, repository_row_id, provenance)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-			ON CONFLICT(edge_key) DO UPDATE SET
-				query_run_id    = CASE WHEN ` + keepsRegularWriter + `
-					THEN abom_edge.query_run_id ELSE excluded.query_run_id END,
-				-- The row is its writer's declaration whole: a target beside another commit's
-				-- kind or declaring node is a row no reader can take at its word.
-				edge_kind       = CASE WHEN ` + keepsRegularWriter + `
-					THEN abom_edge.edge_kind ELSE excluded.edge_kind END,
-				src_node_row_id = CASE WHEN ` + keepsRegularWriter + `
-					THEN abom_edge.src_node_row_id ELSE excluded.src_node_row_id END,
-				ref_raw         = excluded.ref_raw,
-				ref_value       = excluded.ref_value,
-				pin_comment     = excluded.pin_comment,
-				dst_node_row_id = excluded.dst_node_row_id,
-				-- ClassifyEdgeBoundaries only fills what is unset, so an edge whose target
-				-- moved would keep the class of a target it no longer points at.
-				boundary        = CASE WHEN abom_edge.dst_node_row_id = excluded.dst_node_row_id
-				                       THEN abom_edge.boundary END,
-				-- The same for every fact derived from where the edge points. They return as
-				-- unknown rather than as a guess, and the next aggregate pass fills them again.
-				-- owned_depth is not here: it measures the source's container, which is the
-				-- location's own file however the source moves within it.
-				-- ref_style reads the reference as well as the target, so a line rewritten from
-				-- @v4 to a commit on the same action has to forget it: keeping the old answer
-				-- would report a tag until some later aggregate rebuild.
-				ref_style       = CASE WHEN abom_edge.dst_node_row_id = excluded.dst_node_row_id
-				                        AND abom_edge.ref_value IS excluded.ref_value
-				                       THEN abom_edge.ref_style END,
-				advisory_route  = CASE WHEN abom_edge.dst_node_row_id = excluded.dst_node_row_id
-				                       THEN abom_edge.advisory_route END,
-				finding_route   = CASE WHEN abom_edge.dst_node_row_id = excluded.dst_node_row_id
-				                       THEN abom_edge.finding_route END,
-				removed_at      = NULL,
-				removed_generation = NULL`)
-		if err != nil {
-			return fmt.Errorf("preparing edge insert: %w", err)
-		}
-		defer stmt.Close()
-
-		for _, e := range pending {
-			srcID, ok := w.nodeIDs[e.SrcKey]
-			if !ok {
-				return fmt.Errorf("edge %q references unknown source node %q", e.Key, e.SrcKey)
+		for _, round := range edgeRounds(pending) {
+			incoming := make([]incomingEdge, len(round))
+			for i, e := range round {
+				src, ok := w.nodeIDs[e.SrcKey]
+				if !ok {
+					return fmt.Errorf("edge %q references unknown source node %q", e.Key, e.SrcKey)
+				}
+				dst, ok := w.nodeIDs[e.DstKey]
+				if !ok {
+					return fmt.Errorf("edge %q references unknown target node %q", e.Key, e.DstKey)
+				}
+				incoming[i] = incomingEdge{e, src, dst}
 			}
-			dstID, ok := w.nodeIDs[e.DstKey]
-			if !ok {
-				return fmt.Errorf("edge %q references unknown target node %q", e.Key, e.DstKey)
-			}
-			gained, err := writeEdge(tx, stmt, e, srcID, dstID)
+			gained, err := writeEdges(tx, incoming)
 			if err != nil {
 				return err
 			}
 			broadened = broadened || gained
 		}
-		// Endpoints too: a node the writer already knew skips its upsert, and a live edge under a
-		// removed node is the inconsistency this exists to prevent.
+		// A node the writer knew skipped its upsert, and a live edge under a removed node contradicts it.
 		named, err := reviveNamedBy(tx, keys)
 		revived = revived || named > 0
 		return err
@@ -298,9 +300,7 @@ func (w *Writer) flushEdges() error {
 	if revived && !broadened {
 		return w.reloadAfterRevival(true)
 	}
-	// A shared observation changes no row id, so the delta cannot describe it and every open
-	// cursor is told to load the graph again. Only on a broadening: an ordinary crawl re-observes
-	// what it already saw, and resetting for that would cost the whole payload every cycle.
+	// A broadening changes no row id, so no delta describes it; an ordinary re-observation reloads nothing.
 	if broadened {
 		if _, err := w.store.nextGeneration(true); err != nil {
 			return err
@@ -309,21 +309,87 @@ func (w *Writer) flushEdges() error {
 	return nil
 }
 
-func writeEdge(tx *transaction, statement *statement, edge Edge, sourceID, targetID int64) (bool, error) {
-	if err := guardEdgeAnalysisMode(tx, edge, targetID); err != nil {
-		return false, err
+// edgeRounds splits pending where an edge is named again, so each statement writes an edge once and a
+// second observation meets the first's row, as writing one at a time would.
+func edgeRounds(pending []Edge) [][]Edge {
+	var rounds [][]Edge
+	start, in := 0, map[string]bool{}
+	for i, e := range pending {
+		if in[e.Key] {
+			rounds, start, in = append(rounds, pending[start:i]), i, map[string]bool{}
+		}
+		in[e.Key] = true
 	}
-	broadens, err := edgeModeBroadens(tx, edge)
-	if err != nil {
-		return false, err
+	return append(rounds, pending[start:])
+}
+
+// incomingEdge is an edge to write with its endpoints' row ids.
+type incomingEdge struct {
+	Edge
+	src, dst int64
+}
+
+// writeEdges writes edges that each name a different row, and reports whether one broadens an edge on
+// record into a shape it was not a member of.
+func writeEdges(tx *transaction, edges []incomingEdge) (bool, error) {
+	broadened := false
+	for batch := range slices.Chunk(edges, listLimit) {
+		if err := guardEdgeAnalysisModes(tx, batch); err != nil {
+			return false, err
+		}
+		broadens, err := edgeModesBroaden(tx, batch)
+		if err != nil {
+			return false, err
+		}
+		broadened = broadened || broadens
 	}
-	if _, err := statement.Exec(edge.Key, nullableID(edge.QueryRunID), sourceID, targetID, edge.Kind,
-		nullable(edge.RefRaw), nullable(edge.RefValue), nullable(edge.PinComment),
-		nullable(edge.FilePath), edge.StartLine, edge.StartColumn, edge.EndLine, edge.EndColumn,
-		nullableID(edge.RepositoryID), nullable(edge.Provenance)); err != nil {
-		return false, fmt.Errorf("inserting edge %q: %w", edge.Key, err)
+	rows := make([][]any, len(edges))
+	for i, e := range edges {
+		rows[i] = []any{e.Key, nullableID(e.QueryRunID), e.src, e.dst, e.Kind, nullable(e.RefRaw),
+			nullable(e.RefValue), nullable(e.PinComment), nullable(e.FilePath), e.StartLine, e.StartColumn,
+			e.EndLine, e.EndColumn, nullableID(e.RepositoryID), nullable(e.Provenance)}
 	}
-	return broadens, recordEdgeSighting(tx, edge, sourceID, targetID)
+	if err := insertRows(tx, `
+		INSERT INTO abom_edge
+			(edge_key, query_run_id, src_node_row_id, dst_node_row_id, edge_kind,
+			 ref_raw, ref_value, pin_comment, file_path, start_line, start_column,
+			 end_line, end_column, repository_row_id, provenance)`, rows, `
+		ON CONFLICT(edge_key) DO UPDATE SET
+			query_run_id    = CASE WHEN `+keepsRegularWriter+`
+				THEN abom_edge.query_run_id ELSE excluded.query_run_id END,
+			-- The row is its writer's declaration whole: a target beside another commit's
+			-- kind or declaring node is a row no reader can take at its word.
+			edge_kind       = CASE WHEN `+keepsRegularWriter+`
+				THEN abom_edge.edge_kind ELSE excluded.edge_kind END,
+			src_node_row_id = CASE WHEN `+keepsRegularWriter+`
+				THEN abom_edge.src_node_row_id ELSE excluded.src_node_row_id END,
+			ref_raw         = excluded.ref_raw,
+			ref_value       = excluded.ref_value,
+			pin_comment     = excluded.pin_comment,
+			dst_node_row_id = excluded.dst_node_row_id,
+			-- ClassifyEdgeBoundaries fills only what is unset, so a moved target forgets its class.
+			boundary        = CASE WHEN abom_edge.dst_node_row_id = excluded.dst_node_row_id
+			                       THEN abom_edge.boundary END,
+			-- Every fact derived from where the edge points returns as unknown until the next pass;
+			-- owned_depth measures the source's container, which a moving target leaves alone.
+			-- ref_style reads the reference as well, so a line rewritten from @v4 to a commit forgets it.
+			ref_style       = CASE WHEN abom_edge.dst_node_row_id = excluded.dst_node_row_id
+			                        AND abom_edge.ref_value IS excluded.ref_value
+			                       THEN abom_edge.ref_style END,
+			advisory_route  = CASE WHEN abom_edge.dst_node_row_id = excluded.dst_node_row_id
+			                       THEN abom_edge.advisory_route END,
+			finding_route   = CASE WHEN abom_edge.dst_node_row_id = excluded.dst_node_row_id
+			                       THEN abom_edge.finding_route END,
+			removed_at      = NULL,
+			removed_generation = NULL`); err != nil {
+		return false, fmt.Errorf("writing %d edges: %w", len(rows), err)
+	}
+	for batch := range slices.Chunk(edges, listLimit) {
+		if err := recordEdgeSightings(tx, batch); err != nil {
+			return false, err
+		}
+	}
+	return broadened, nil
 }
 
 // keepsRegularWriter holds, in the edge upsert, where an extended run re-observes a row a regular run
@@ -343,12 +409,9 @@ const impliedEdgeKind = `CASE
 	WHEN e.edge_kind = '` + EdgeKindCompositeStepUsesAction + `' THEN '` + EdgeKindCompositeStepUsesAction + `'
 	ELSE '` + EdgeKindStepUsesAction + `' END`
 
-// fillDeclarationKinds completes what was written before sightings kept their declaration's kind and
-// source. Each such sighting takes the kind its target implies and its row's source, the only one on
-// record. Each row whose kind contradicts its own target, which the upsert left by taking its last
-// writer's target and keeping its first writer's kind, takes the kind its target implies. Both change
-// what a page drew under row ids it holds, so every page is told to load the graph again. Live rows
-// of every shape are filled; a removed one is filled at the first open after a run brings it back.
+// fillDeclarationKinds gives a sighting written without its kind and source the kind its target implies
+// and its row's source, and a row whose kind contradicts its target the kind the target implies; both
+// change what a page drew under row ids it holds, so every page loads the graph again.
 func (s *Store) fillDeclarationKinds() error {
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -455,6 +518,103 @@ func (s *Store) InsertOwnedRepository(fullName string) (int64, error) {
 		return 0, fmt.Errorf("inserting owned repository %q: %w", fullName, err)
 	}
 	return s.repositoryID(fullName)
+}
+
+// ListedRepository is what one listing said about a repository the operator owns.
+type ListedRepository struct {
+	Repository string
+	// DefaultBranch is empty when the listing named none, which leaves the recorded one as it was.
+	DefaultBranch string
+	// ReplaceProperties says the listing carried every value the repository has, so Properties replaces
+	// what is recorded; without it, Properties is ignored and nothing recorded changes.
+	ReplaceProperties bool
+	Properties        []PropertyValue
+}
+
+// RecordListedRepositories records, in one transaction, what InsertOwnedRepository, SetDefaultBranch
+// and ReplacePropertyValues would for each repository, and answers how each was recorded before, ""
+// for one the corpus had never seen.
+func (s *Store) RecordListedRepositories(listed []ListedRepository) ([]string, error) {
+	before := make([]string, len(listed))
+	if len(listed) == 0 {
+		return before, nil
+	}
+	names := make([]string, 0, len(listed))
+	for _, r := range listed {
+		if r.Repository == "" {
+			return nil, fmt.Errorf("store: RecordListedRepositories needs every repository named")
+		}
+		names = append(names, r.Repository)
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return nil, fmt.Errorf("recording listed repositories: %w", err)
+	}
+	defer tx.Rollback()
+	list, args := inValues(names)
+	rows, err := tx.Query(`SELECT repository_full_name, origin FROM repository WHERE repository_full_name IN `+list, args...)
+	if err != nil {
+		return nil, fmt.Errorf("reading the origins of %d repositories: %w", len(names), err)
+	}
+	origins, err := collectRows(rows, func(r *sql.Rows) ([2]string, error) {
+		var o [2]string
+		return o, r.Scan(&o[0], &o[1])
+	})
+	if err != nil {
+		return nil, fmt.Errorf("reading the origins of %d repositories: %w", len(names), err)
+	}
+	was := make(map[string]string, len(origins))
+	for _, o := range origins {
+		was[o[0]] = o[1]
+	}
+
+	// A repository listed twice is recorded as the second listing would find the first's.
+	type owned struct{ name, branch string }
+	var repositories []owned
+	at := map[string]int{}
+	properties := map[string][]PropertyValue{}
+	for i, r := range listed {
+		before[i] = was[r.Repository]
+		was[r.Repository] = OriginSeed
+		if k, ok := at[r.Repository]; ok {
+			repositories[k].branch = cmp.Or(r.DefaultBranch, repositories[k].branch)
+		} else {
+			at[r.Repository] = len(repositories)
+			repositories = append(repositories, owned{r.Repository, r.DefaultBranch})
+		}
+		if r.ReplaceProperties {
+			properties[r.Repository] = r.Properties
+		}
+	}
+	upserts := make([][]any, 0, len(repositories))
+	for _, r := range repositories {
+		upserts = append(upserts, []any{r.name, OriginSeed, nullable(r.branch)})
+	}
+	if err := insertRows(tx, `INSERT INTO repository (repository_full_name, origin, default_branch)`, upserts, `
+		ON CONFLICT(repository_full_name) DO UPDATE SET origin = excluded.origin,
+		default_branch = COALESCE(excluded.default_branch, repository.default_branch)`); err != nil {
+		return nil, fmt.Errorf("inserting %d owned repositories: %w", len(upserts), err)
+	}
+	replaced := slices.Sorted(maps.Keys(properties))
+	if _, err := execIn(tx, `DELETE FROM abom_repository_property WHERE repository_full_name IN `, nil, replaced); err != nil {
+		return nil, fmt.Errorf("replacing the property values of %d repositories: %w", len(replaced), err)
+	}
+	var values [][]any
+	for _, name := range replaced {
+		for _, v := range properties[name] {
+			if v.Name != "" {
+				values = append(values, []any{name, v.Name, v.Value})
+			}
+		}
+	}
+	if err := insertRows(tx, `INSERT INTO abom_repository_property (repository_full_name, property_name, value)`,
+		values, `ON CONFLICT DO NOTHING`); err != nil {
+		return nil, fmt.Errorf("replacing the property values of %d repositories: %w", len(replaced), err)
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("recording listed repositories: %w", err)
+	}
+	return before, nil
 }
 
 // Upserts can update a row, so LastInsertId cannot identify the repository they wrote.

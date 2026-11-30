@@ -174,7 +174,7 @@ func rebuildCorpusGraph(s store.Backend) error {
 	if _, err := s.LinkFindingsToNodes(); err != nil {
 		return fmt.Errorf("linking findings: %w", err)
 	}
-	if err := (&graph.Builder{Store: s}).RebuildAggregates(); err != nil {
+	if _, err := (&graph.Builder{Store: s}).Rebuild(); err != nil {
 		return fmt.Errorf("rebuilding aggregates: %w", err)
 	}
 	return nil

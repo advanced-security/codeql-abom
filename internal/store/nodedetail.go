@@ -117,17 +117,14 @@ func (s *Store) readAt(d *NodeDetail, at []string) ([]int64, []string, error) {
 		FROM abom_node_live WHERE node_key = ?`, d.Key).Scan(&repository); err != nil {
 		return nil, nil, fmt.Errorf("reading the repository of %q: %w", d.Key, err)
 	}
-	args := make([]any, len(at))
-	for i, ref := range at {
-		args[i] = ref
-	}
+	list, args := inValues(at)
 	resolved := map[string]string{}
 	rows, err := queryAll(s, "resolving references", func(r *sql.Rows) ([2]string, error) {
 		var p [2]string
 		return p, r.Scan(&p[0], &p[1])
 	}, `SELECT COALESCE(ref, ''), LOWER(resolved_sha) FROM abom_frontier
 	     WHERE node_key = ? AND COALESCE(resolved_sha, '') <> ''
-	       AND COALESCE(ref, '') IN (`+placeholders(len(at))+`)`,
+	       AND COALESCE(ref, '') IN `+list,
 		append([]any{d.Key}, args...)...)
 	if err != nil {
 		return nil, nil, err
@@ -168,10 +165,15 @@ func (s *Store) readAt(d *NodeDetail, at []string) ([]int64, []string, error) {
 func (s *Store) nodeRules(key string, findings []int64, narrowed bool) ([]RuleCount, error) {
 	only, args := "", []any{key}
 	if narrowed {
-		list, ids := idList(findings)
+		list, ids := inValues(findings)
 		only, args = ` AND f.row_id IN `+list, append(args, ids...)
 	}
-	rows, err := s.db.Query(`
+	out, err := queryAll(s, fmt.Sprintf("reading rules for %q", key), func(r *sql.Rows) (c RuleCount, err error) {
+		var sources sql.NullString
+		err = r.Scan(append([]any{&c.RuleID, &c.Count, &sources, &c.Unsourced}, c.Severity.targets()...)...)
+		c.Sources = distinctSources(sources)
+		return c, err
+	}, `
 		SELECT rule_id, COUNT(*), GROUP_CONCAT(sources), COUNT(*) - COUNT(sources), `+
 		bandSums("score")+`
 		FROM (SELECT f.rule_id, `+findingSourcesIn(AnalysisModeRegular)+` AS sources, f.security_severity AS score
@@ -182,22 +184,6 @@ func (s *Store) nodeRules(key string, findings []int64, narrowed bool) ([]RuleCo
 		GROUP BY rule_id
 		ORDER BY COUNT(*) DESC, rule_id`, args...)
 	if err != nil {
-		return nil, fmt.Errorf("reading rules for %q: %w", key, err)
-	}
-	defer rows.Close()
-
-	out := []RuleCount{}
-	for rows.Next() {
-		var c RuleCount
-		var sources sql.NullString
-		if err := rows.Scan(append([]any{&c.RuleID, &c.Count, &sources, &c.Unsourced},
-			c.Severity.targets()...)...); err != nil {
-			return nil, fmt.Errorf("scanning rule count: %w", err)
-		}
-		c.Sources = distinctSources(sources)
-		out = append(out, c)
-	}
-	if err := rows.Err(); err != nil {
 		return nil, err
 	}
 	mostSevereFirst(out)
@@ -217,7 +203,12 @@ func (s *Store) nodeUses(key string, commits []string, narrowed bool) ([]NodeNei
 		from, args = `(SELECT src_node_row_id, dst_node_row_id, ref FROM observed
 		 WHERE edge_kind IN (?, ?, ?) AND commit_sha IN `+list+`)`, append(uses, at...)
 	}
-	rows, err := s.db.Query(`WITH `+observedEdges+`
+	return queryAll(s, fmt.Sprintf("reading neighbors of %q", key), func(r *sql.Rows) (n NodeNeighbor, err error) {
+		var refs string
+		err = r.Scan(&n.Key, &n.Kind, &n.Repository, &n.Origin, &n.Count, &refs)
+		n.Refs = splitRefs(refs)
+		return n, err
+	}, `WITH `+observedEdges+`
 		SELECT shown.node_key, shown.node_kind, COALESCE(r.repository_full_name, ''),
 		       COALESCE(r.origin, ''), COUNT(*), COALESCE(GROUP_CONCAT(DISTINCT NULLIF(e.ref, '')), '')
 		FROM `+from+` e
@@ -230,22 +221,6 @@ func (s *Store) nodeUses(key string, commits []string, narrowed bool) ([]NodeNei
 		GROUP BY shown.node_key, shown.node_kind, r.repository_full_name, r.origin
 		ORDER BY COUNT(*) DESC, shown.node_key
 		LIMIT 500`, append(args, key)...)
-	if err != nil {
-		return nil, fmt.Errorf("reading neighbors of %q: %w", key, err)
-	}
-	defer rows.Close()
-
-	out := []NodeNeighbor{}
-	for rows.Next() {
-		var n NodeNeighbor
-		var refs string
-		if err := rows.Scan(&n.Key, &n.Kind, &n.Repository, &n.Origin, &n.Count, &refs); err != nil {
-			return nil, fmt.Errorf("scanning neighbor: %w", err)
-		}
-		n.Refs = splitRefs(refs)
-		out = append(out, n)
-	}
-	return out, rows.Err()
 }
 
 func splitRefs(joined string) []string {

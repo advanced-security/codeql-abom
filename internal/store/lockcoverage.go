@@ -366,7 +366,7 @@ func (s *Store) RequeueLocksReadByAnotherReader(reader string) (int, error) {
 	if reader == "" {
 		return 0, fmt.Errorf("store: RequeueLocksReadByAnotherReader needs the current reader")
 	}
-	res, err := s.db.Exec(requeueDone+`
+	n, err := putBack(s.db, Cause{Via: ViaReanalyze}, "", `status = 'done'
 		AND COALESCE(resolved_sha, '') <> ''
 		AND EXISTS (
 		  SELECT 1 FROM abom_lock_coverage c
@@ -376,6 +376,5 @@ func (s *Store) RequeueLocksReadByAnotherReader(reader string) (int, error) {
 	if err != nil {
 		return 0, fmt.Errorf("requeueing locks another reader read: %w", err)
 	}
-	n, err := res.RowsAffected()
-	return int(n), err
+	return n, nil
 }

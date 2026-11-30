@@ -132,7 +132,7 @@ func TestEveryScopedReaderSharesStartingMembershipAndInvalidatesIt(t *testing.T)
 			for _, commit := range []string{"history", "m1"} {
 				declaredAt(t, s, "acme/service", commit, ".github/workflows/ci.yml", 10,
 					"vendor/changed", "v1")
-				state, err := s.connectionState()
+				state, err := s.DatabaseState()
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -141,7 +141,7 @@ func TestEveryScopedReaderSharesStartingMembershipAndInvalidatesIt(t *testing.T)
 						t.Fatal(err)
 					}
 				}
-				after, err := s.connectionState()
+				after, err := s.DatabaseState()
 				if err != nil || after != state {
 					t.Fatalf("a scoped read changed database state: %v", err)
 				}

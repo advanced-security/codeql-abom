@@ -6,7 +6,6 @@ import (
 	"slices"
 
 	"github.com/advanced-security/codeql-abom/internal/catalog"
-	"github.com/advanced-security/codeql-abom/internal/frontier"
 	"github.com/advanced-security/codeql-abom/internal/store"
 )
 
@@ -132,7 +131,7 @@ func bounded(p *store.CheckPart) {
 
 // queued says the queue holds a row for work, so its next analysis resolves the reference again.
 func queued(status string) bool {
-	return status == frontier.StatusPending || status == frontier.StatusRunning
+	return status == store.StatusPending || status == store.StatusRunning
 }
 
 // classOf is the rule: a move the queue already holds for work is staleness the work will clear;

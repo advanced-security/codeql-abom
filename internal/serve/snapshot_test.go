@@ -16,12 +16,13 @@ import (
 func TestPreviewDoesNotSubmit(t *testing.T) {
 	var submitted bool
 	s := &Server{
-		SnapshotPreview: func(repo string) (SnapshotPreview, error) {
+		Config: Config{SnapshotPreview: func(repo string) (SnapshotPreview, error) {
 			return SnapshotPreview{Repository: repo, Transitive: 2, Approved: true}, nil
 		},
-		SnapshotSubmit: func(string) (SnapshotResult, error) {
-			submitted = true
-			return SnapshotResult{}, nil
+			SnapshotSubmit: func(string) (SnapshotResult, error) {
+				submitted = true
+				return SnapshotResult{}, nil
+			},
 		},
 	}
 
@@ -54,10 +55,11 @@ func TestPreviewDoesNotSubmit(t *testing.T) {
 // type did not, so the running server answered 500 and this test still passed.
 func TestSubmitReportsWhyATargetWasRefused(t *testing.T) {
 	s := &Server{
-		Store:              newStore(t),
-		AllowRemoteControl: true,
-		SnapshotSubmit: func(repo string) (SnapshotResult, error) {
-			return SnapshotResult{}, &submit.ErrNotApproved{Repository: repo}
+		Store: newStore(t),
+		Config: Config{AllowRemoteControl: true,
+			SnapshotSubmit: func(repo string) (SnapshotResult, error) {
+				return SnapshotResult{}, &submit.ErrNotApproved{Repository: repo}
+			},
 		},
 	}
 
@@ -82,11 +84,12 @@ func TestSubmitReportsWhyATargetWasRefused(t *testing.T) {
 // the test above gives.
 func TestSubmitSaysWhichCommitsMustBeAnalyzedAgainBeforeItWillWrite(t *testing.T) {
 	s := &Server{
-		Store:              newStore(t),
-		AllowRemoteControl: true,
-		SnapshotSubmit: func(repo string) (SnapshotResult, error) {
-			return SnapshotResult{}, &store.UnobservedClosureError{
-				Repository: repo, Commits: []string{"vendor/comp@c1"}}
+		Store: newStore(t),
+		Config: Config{AllowRemoteControl: true,
+			SnapshotSubmit: func(repo string) (SnapshotResult, error) {
+				return SnapshotResult{}, &store.UnobservedClosureError{
+					Repository: repo, Commits: []string{"vendor/comp@c1"}}
+			},
 		},
 	}
 

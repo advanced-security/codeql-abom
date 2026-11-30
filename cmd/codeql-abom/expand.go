@@ -12,7 +12,6 @@ import (
 
 	"github.com/advanced-security/codeql-abom/internal/coordination"
 	"github.com/advanced-security/codeql-abom/internal/expand"
-	"github.com/advanced-security/codeql-abom/internal/frontier"
 	"github.com/advanced-security/codeql-abom/internal/ghapp"
 	"github.com/advanced-security/codeql-abom/internal/graph"
 	"github.com/advanced-security/codeql-abom/internal/ingest"
@@ -143,7 +142,7 @@ func runExpandAll(ctx context.Context, args []string, stdout, stderr io.Writer) 
 	if cfg.tokens, err = dbReaderTokens(cfg.dbPath); err != nil {
 		return fmt.Errorf("expand-all: %w", err)
 	}
-	queue := crawlQueue(s, cfg.maxDepth)
+	queue, walks := crawlQueue(s, cfg.maxDepth)
 	if err := prepareExpandAllQueue(s, queue, stdout); err != nil {
 		return err
 	}
@@ -152,6 +151,7 @@ func runExpandAll(ctx context.Context, args []string, stdout, stderr io.Writer) 
 	if err != nil {
 		return fmt.Errorf("expand-all: %w", err)
 	}
+	e.Walks = walks
 	defer cleanupRunner()
 	defer cache.Release()
 
@@ -204,7 +204,7 @@ func reportExpandAllSummary(stdout io.Writer, total expand.Stats, cache *expand.
 	}
 }
 
-func finishExpandAll(s store.Backend, queue *frontier.Queue) error {
+func finishExpandAll(s store.Backend, queue store.Frontier) error {
 	if err := (&graph.Builder{Store: s}).BuildAll(); err != nil {
 		return fmt.Errorf("expand-all: rebuilding aggregates: %w", err)
 	}
@@ -222,21 +222,11 @@ func parseExpandAllArgs(args []string, stderr io.Writer) (expandAllConfig, error
 	fs.SetOutput(stderr)
 	dbPath := databaseFlag(fs)
 	queryPath := fs.String("query", defaultEdgesQuery, "edges query to run against each database")
-	queryID := fs.String("query-id", defaultEdgesQueryID, "ledger identity for the query")
-	codeqlPath := fs.String("codeql", "", "codeql CLI to invoke (default: codeql on PATH)")
-	workDir := fs.String("work-dir", "", "scratch directory for checkouts (default: a temp dir)")
+	var d discoveryOptions
+	d.registerShared(fs)
 	concurrency := fs.Int("concurrency", defaultConcurrency, "repositories processed at once")
 	limit := fs.Int("limit", 200, "frontier items claimed per round")
-	maxDepth := fs.Int("max-depth", frontier.DefaultMaxDepth, "hops beyond a seed repository to follow")
 	rateLimitPerHour := fs.Int("rate-limit-per-hour", 0, "cap checkouts per hour (0: unlimited)")
-	cacheDir := fs.String("cache-dir", "",
-		"retain fetched checkouts here and reuse each commit across references (default: off)")
-	cacheMaxMB := fs.Int64("cache-max-mb", defaultCacheMaxMB,
-		"ceiling for retained checkouts, least recently used evicted first (0: unbounded)")
-	databaseCacheDir := fs.String("database-cache-dir", "",
-		"retain built CodeQL databases here and analyze them again without extracting (default: off)")
-	databaseCacheMaxMB := fs.Int64("database-cache-max-mb", defaultDatabaseCacheMaxMB,
-		"ceiling for retained databases, least recently used evicted first (0: unbounded)")
 	keepArtifacts := fs.Bool("keep-artifacts", false, "keep downloaded databases and results")
 	requeueStale := fs.Bool("requeue-stale", false,
 		"first requeue analyzed dependencies whose packs or CodeQL have since changed")
@@ -253,24 +243,24 @@ func parseExpandAllArgs(args []string, stderr io.Writer) (expandAllConfig, error
 	return expandAllConfig{
 		dbPath:             *dbPath,
 		queryPath:          *queryPath,
-		queryID:            *queryID,
-		codeqlPath:         *codeqlPath,
-		workDir:            *workDir,
+		queryID:            d.queryID,
+		codeqlPath:         d.codeqlPath,
+		workDir:            d.workDir,
 		concurrency:        *concurrency,
 		limit:              *limit,
-		maxDepth:           *maxDepth,
+		maxDepth:           d.maxDepth,
 		rateLimitPerHour:   *rateLimitPerHour,
-		cacheDir:           *cacheDir,
-		cacheMaxMB:         *cacheMaxMB,
-		databaseCacheDir:   *databaseCacheDir,
-		databaseCacheMaxMB: *databaseCacheMaxMB,
+		cacheDir:           d.cacheDir,
+		cacheMaxMB:         d.cacheMaxMB,
+		databaseCacheDir:   d.databaseCacheDir,
+		databaseCacheMaxMB: d.databaseCacheMaxMB,
 		keepArtifacts:      *keepArtifacts,
 		requeueStale:       *requeueStale,
 		requeueRepo:        *requeueRepo,
 	}, nil
 }
 
-func prepareExpandAllQueue(s store.Backend, queue *frontier.Queue, stdout io.Writer) error {
+func prepareExpandAllQueue(s store.Backend, queue store.Frontier, stdout io.Writer) error {
 	reclaimed, err := queue.ReclaimStale(staleClaimLease)
 	if err != nil {
 		return fmt.Errorf("expand-all: reclaiming abandoned work: %w", err)
@@ -300,22 +290,15 @@ func prepareExpandAllQueue(s store.Backend, queue *frontier.Queue, stdout io.Wri
 // newExpander is the expander a command analyzes with, the checkout cache it holds, and what
 // closes its CodeQL processes. A closure has no queue and passes nil.
 func newExpander(
-	s store.Backend, queue *frontier.Queue, cfg expandAllConfig, stdout io.Writer,
+	s store.Backend, queue store.Frontier, cfg expandAllConfig, stdout io.Writer,
 ) (*expand.Expander, *expand.CheckoutCache, func(), error) {
 	pace := processPools.Pool(work.PoolFetching, work.UnitGit)
 	pace.Configure(cfg.rateLimitPerHour, 1)
 
 	w := s.NewWriter(0)
-	server := &runner.CLIServer{CodeQLPath: cfg.codeqlPath}
-	evaluator := &runner.QueryServer{CodeQLPath: cfg.codeqlPath}
-	cleanup := func() {
-		_ = evaluator.Close()
-		_ = server.Close()
-	}
-	r := &runner.Runner{
-		CodeQLPath: cfg.codeqlPath, Lock: runner.SharedLock(),
-		Server: server, Evaluator: evaluator,
-	}
+	r := runner.New(runner.Settings{CodeQLPath: cfg.codeqlPath})
+	r.Lock = runner.SharedLock()
+	cleanup := func() { _ = r.Close() }
 	checkout := &expand.Checkout{Tokens: cfg.tokens}
 	cache, err := checkoutCache(cfg.cacheDir, cfg.cacheMaxMB)
 	if err != nil {
@@ -346,12 +329,12 @@ func newExpander(
 		Databases: databases,
 		OnEvent:   logFailures(stdout),
 	}
-	wireSourcePolicy(context.Background(), e, s, defaultAPIURL(), cfg.tokens, stdout)
+	wireSourcePolicy(context.Background(), e, s, defaultAPIURL(), cfg.tokens)
 	return e, cache, cleanup, nil
 }
 
 func runExpandRounds(
-	ctx context.Context, e *expand.Expander, opts expand.Options, s store.Backend, queue *frontier.Queue,
+	ctx context.Context, e *expand.Expander, opts expand.Options, s store.Backend, queue store.Frontier,
 ) (expand.Stats, error) {
 	var total expand.Stats
 	for round := 0; round < maxExpandRounds; round++ {
@@ -381,8 +364,8 @@ func runExpandRounds(
 //
 // Commonality is only partly known when a dependency is first discovered, so a score means
 // nothing until reach has been derived from the edges ingested so far.
-func rank(s store.Backend, queue *frontier.Queue) error {
-	if err := (&graph.Builder{Store: s}).BuildBlastRadius(); err != nil {
+func rank(s store.Backend, queue store.Frontier) error {
+	if _, err := (&graph.Builder{Store: s}).Rebuild(); err != nil {
 		return fmt.Errorf("recomputing reach: %w", err)
 	}
 	if err := queue.Rescore(); err != nil {
@@ -395,7 +378,7 @@ func rank(s store.Backend, queue *frontier.Queue) error {
 //
 // A round claims nothing while every remaining item waits on a retry, which is indistinguishable
 // from an empty queue unless it is said out loud.
-func reportWorkLeftWaiting(stdout io.Writer, queue *frontier.Queue) error {
+func reportWorkLeftWaiting(stdout io.Writer, queue store.Frontier) error {
 	at, ok, err := queue.NextAttemptAt()
 	if err != nil || !ok || !at.After(time.Now().UTC()) {
 		return err
@@ -405,6 +388,6 @@ func reportWorkLeftWaiting(stdout io.Writer, queue *frontier.Queue) error {
 		return err
 	}
 	fmt.Fprintf(stdout, "expand-all: %d dependencies are waiting on a retry, the first at %s\n",
-		stats[frontier.StatusPending], at.Local().Format(time.RFC1123))
+		stats[store.StatusPending], at.Local().Format(time.RFC1123))
 	return nil
 }

@@ -17,26 +17,9 @@ func TestSQLiteFrontierQueryDoesNotWalkTheEdgeTablePerQueueRow(t *testing.T) {
 		t.Fatalf("building the declarations the queue counts users from: %v", err)
 	}
 
-	query, args := frontierSnapshotQuery(table, "", 500)
+	query, args := frontierSnapshotQuery(table, "", 500, DefaultStuckAfter)
 
-	rows, err := s.db.Query("EXPLAIN QUERY PLAN "+query, args...)
-	if err != nil {
-		t.Fatalf("explaining the frontier query: %v", err)
-	}
-	defer rows.Close()
-
-	var plan []string
-	for rows.Next() {
-		var id, parent, notused int
-		var detail string
-		if err := rows.Scan(&id, &parent, &notused, &detail); err != nil {
-			t.Fatalf("scanning the query plan: %v", err)
-		}
-		plan = append(plan, detail)
-	}
-	if err := rows.Err(); err != nil {
-		t.Fatalf("reading the query plan: %v", err)
-	}
+	plan := sqlitePlan(t, s, query, args...)
 
 	// A correlated subquery reading the edge table is the per-row walk. The rollup reads the same
 	// table once to build an aggregate, which is a scan and is the fix, so correlation is what

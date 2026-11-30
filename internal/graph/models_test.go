@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/advanced-security/codeql-abom/internal/store"
+	"github.com/advanced-security/codeql-abom/internal/store/storetest"
 )
 
 // everyOrigin lists upstream rows too, so a write that only an upstream repository sees still shows.
@@ -117,19 +118,7 @@ func TestAnyCommitRetiresTheLoadedGraph(t *testing.T) {
 				}
 			}, true},
 		"a write from another connection": {shared, "actions/checkout",
-			func(t *testing.T, s *store.Store) {
-				var path string
-				if err := s.DB().QueryRow(
-					`SELECT file FROM pragma_database_list WHERE name = 'main'`).Scan(&path); err != nil {
-					t.Fatal(err)
-				}
-				other, err := store.Open(path, store.Options{})
-				if err != nil {
-					t.Fatal(err)
-				}
-				defer other.Close()
-				resolveCheckout(t, other)
-			}, true},
+			func(t *testing.T, s *store.Store) { resolveCheckout(t, storetest.Reopen(t, s)) }, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := c.base(t)

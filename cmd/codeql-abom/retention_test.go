@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/advanced-security/codeql-abom/internal/store"
+	"github.com/advanced-security/codeql-abom/internal/waittest"
 )
 
 // syncBuffer is a log the loop writes while the test reads it.
@@ -56,16 +57,6 @@ func (c *fakeClock) calls() int {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.asked
-}
-
-// waitFor polls until cond holds; the bound only stops a broken loop hanging the suite.
-func waitFor(t *testing.T, what string, cond func() bool) {
-	t.Helper()
-	for give := time.Now().Add(10 * time.Second); !cond(); time.Sleep(time.Millisecond) {
-		if time.Now().After(give) {
-			t.Fatalf("still waiting for %s", what)
-		}
-	}
 }
 
 // startRetention runs the loop until the test ends, and fails the test if it outlives its context.
@@ -123,12 +114,12 @@ func seedRunRecordedAt(t *testing.T, s *store.Store, id int64, recorded time.Tim
 
 // Serve may run for weeks; the first prune cannot wait a period, or a restart loop would never prune.
 func TestRetentionPrunesOnceAtStartWithoutWaitingAPeriod(t *testing.T) {
-	s := newTestStore(t)
+	s := openStore(t)
 	clock := &fakeClock{at: time.Date(2026, 10, 5, 16, 0, 0, 0, time.UTC)}
 	seedSettledDelivery(t, s, "old", store.EventDone, clock.at.Add(-store.HistoryRetention-time.Hour))
 
 	log, stop := startRetention(t, s, time.Hour, clock)
-	waitFor(t, "the prune at start", func() bool { return len(log.lines()) == 1 })
+	waittest.Until(t, "the prune at start", func() bool { return len(log.lines()) == 1 })
 	stop()
 
 	if clock.calls() != 1 {
@@ -138,7 +129,7 @@ func TestRetentionPrunesOnceAtStartWithoutWaitingAPeriod(t *testing.T) {
 
 // One line per prune that removed something, and none for one that did not, or the log is all retention.
 func TestRetentionSaysWhatEachPeriodRemovedAndNothingWhenItRemovedNothing(t *testing.T) {
-	s := newTestStore(t)
+	s := openStore(t)
 	start := time.Date(2026, 10, 5, 16, 0, 0, 0, time.UTC)
 	clock := &fakeClock{at: start}
 	cutoff := start.Add(-store.HistoryRetention)
@@ -158,15 +149,15 @@ func TestRetentionSaysWhatEachPeriodRemovedAndNothingWhenItRemovedNothing(t *tes
 	seedRunRecordedAt(t, s, 3, start)
 
 	log, stop := startRetention(t, s, time.Millisecond, clock)
-	waitFor(t, "the first prune", func() bool { return len(log.lines()) >= 1 })
+	waittest.Until(t, "the first prune", func() bool { return len(log.lines()) >= 1 })
 	asked := clock.calls()
-	waitFor(t, "three more periods", func() bool { return clock.calls() >= asked+3 })
+	waittest.Until(t, "three more periods", func() bool { return clock.calls() >= asked+3 })
 	if got := log.lines(); len(got) != 1 {
 		t.Fatalf("logged %q, want one line: the periods after it removed nothing", got)
 	}
 
 	clock.set(start.AddDate(0, 0, 31))
-	waitFor(t, "the prune a month on", func() bool { return len(log.lines()) >= 2 })
+	waittest.Until(t, "the prune a month on", func() bool { return len(log.lines()) >= 2 })
 	stop()
 
 	want := []string{
@@ -191,7 +182,7 @@ func TestRetentionSaysWhatEachPeriodRemovedAndNothingWhenItRemovedNothing(t *tes
 
 // A prune that failed is said, and the next period tries again rather than the loop giving up.
 func TestAFailedPruneIsLoggedAndTheLoopCarriesOn(t *testing.T) {
-	s := newTestStore(t)
+	s := openStore(t)
 	start := time.Date(2026, 10, 5, 16, 0, 0, 0, time.UTC)
 	clock := &fakeClock{at: start}
 	seedSettledDelivery(t, s, "old", store.EventDone, start.Add(-store.HistoryRetention-time.Hour))
@@ -200,13 +191,13 @@ func TestAFailedPruneIsLoggedAndTheLoopCarriesOn(t *testing.T) {
 	}
 
 	log, stop := startRetention(t, s, time.Millisecond, clock)
-	waitFor(t, "the failure to be said", func() bool { return len(log.lines()) >= 1 })
+	waittest.Until(t, "the failure to be said", func() bool { return len(log.lines()) >= 1 })
 	if err := s.Migrate(); err != nil {
 		t.Fatal(err)
 	}
 	removed := "2026-10-05T16:00:00Z serve: kept 30 days of history: removed 1 delivery, 0 meter minutes and " +
 		"0 workflow runs older than 2026-09-05T16:00:00Z"
-	waitFor(t, "a prune after the failure", func() bool {
+	waittest.Until(t, "a prune after the failure", func() bool {
 		got := log.lines()
 		return len(got) > 0 && got[len(got)-1] == removed
 	})

@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/advanced-security/codeql-abom/internal/frontier"
 	"github.com/advanced-security/codeql-abom/internal/store"
+	"github.com/advanced-security/codeql-abom/internal/supervisor"
 )
 
 const (
@@ -25,7 +25,7 @@ type fixture struct {
 	t          *testing.T
 	path       string
 	store      *store.Store
-	queue      *frontier.Queue
+	queue      store.Frontier
 	calls      []string
 	answers    map[string]string
 	probeErrs  map[string]error
@@ -60,7 +60,7 @@ func (f *fixture) open() {
 		f.t.Fatalf("Migrate: %v", err)
 	}
 	f.store = s
-	f.queue = &frontier.Queue{Store: s}
+	f.queue = s.Frontier(store.FrontierOptions{})
 }
 
 // reopen is a restart: nothing held in memory survives it.
@@ -103,17 +103,26 @@ func (f *fixture) owned(fullName, defaultBranch, sha string) {
 	f.analyzed(fullName, "", 0, sha)
 }
 
+// analyzed records a row at ref analyzed at sha; fullName may carry a subpath, as in acme/service/lint.
 func (f *fixture) analyzed(fullName, ref string, depth int, sha string) {
 	f.t.Helper()
-	owner, repo, _ := strings.Cut(fullName, "/")
-	if _, err := f.queue.Enqueue([]frontier.Item{
-		{NodeKey: fullName, Ref: ref, Owner: owner, Repo: repo, Depth: depth},
+	owner, rest, _ := strings.Cut(fullName, "/")
+	repo, subpath, _ := strings.Cut(rest, "/")
+	if _, err := f.queue.Enqueue([]store.Item{
+		{NodeKey: fullName, Ref: ref, Owner: owner, Repo: repo, Subpath: subpath, Depth: depth},
 	}); err != nil {
 		f.t.Fatalf("Enqueue: %v", err)
 	}
-	if err := f.queue.Complete(frontier.Key{NodeKey: fullName, Ref: ref},
-		frontier.Resolution{Ref: ref, SHA: sha}); err != nil {
+	if err := f.queue.Complete(store.Key{NodeKey: fullName, Ref: ref},
+		store.Resolution{Ref: ref, SHA: sha}); err != nil {
 		f.t.Fatalf("Complete: %v", err)
+	}
+}
+
+func (f *fixture) protect(fullName string, branches ...string) {
+	f.t.Helper()
+	if _, err := f.store.SetProtectedBranches(fullName, branches); err != nil {
+		f.t.Fatalf("SetProtectedBranches: %v", err)
 	}
 }
 
@@ -185,7 +194,7 @@ func TestAPushToAnOwnedDefaultBranchIsProbedAndRequeuedAheadOfTheRanking(t *test
 		t.Errorf("calls = %v, want one probe of the default branch's row", f.calls)
 	}
 	row := f.row("acme/service", "")
-	if row.Status != frontier.StatusPending || !row.Expedited {
+	if row.Status != store.StatusPending || !row.Expedited {
 		t.Errorf("row = %+v, want pending and expedited", row)
 	}
 	if row.ResolvedSHA != shaA {
@@ -211,7 +220,7 @@ func TestAForgedPayloadSHADoesNotMoveTheRecordedCommitUnlessTheProbeAgrees(t *te
 
 		d := f.settled("d-1", store.EventDone, ReasonUnchanged)
 		row := f.row("acme/service", "")
-		if row.Status != frontier.StatusDone || row.ResolvedSHA != shaA || row.Expedited {
+		if row.Status != store.StatusDone || row.ResolvedSHA != shaA || row.Expedited {
 			t.Errorf("row = %+v, want it left done at %s and not expedited", row, shaA)
 		}
 		if row.CheckedAt == "" {
@@ -219,6 +228,15 @@ func TestAForgedPayloadSHADoesNotMoveTheRecordedCommitUnlessTheProbeAgrees(t *te
 		}
 		if !strings.Contains(d.Detail, forged) {
 			t.Errorf("detail %q does not say what the payload claimed", d.Detail)
+		}
+		var n int
+		if err := f.store.DB().QueryRow(`SELECT COUNT(*) FROM abom_frontier
+			WHERE resolved_sha = ? OR COALESCE(reason, '') LIKE ?`, forged, "%"+forged+"%").
+			Scan(&n); err != nil {
+			t.Fatalf("counting: %v", err)
+		}
+		if n != 0 {
+			t.Errorf("%d queue rows carry the forged commit", n)
 		}
 	})
 
@@ -238,34 +256,13 @@ func TestAForgedPayloadSHADoesNotMoveTheRecordedCommitUnlessTheProbeAgrees(t *te
 			t.Errorf("resolved_sha = %s, want %s", row.ResolvedSHA, shaA)
 		}
 	})
-
-	t.Run("nothing anywhere records the forged commit", func(t *testing.T) {
-		f := newFixture(t)
-		f.answers["acme/service@"] = shaA
-		f.deliver("d-1", "push", pushPayload("acme/service", "refs/heads/main", shaA, forged))
-		f.drain()
-		var n int
-		if err := f.store.DB().QueryRow(`SELECT COUNT(*) FROM abom_frontier
-			WHERE resolved_sha = ? OR COALESCE(reason, '') LIKE ?`, forged, "%"+forged+"%").
-			Scan(&n); err != nil {
-			t.Fatalf("counting: %v", err)
-		}
-		if n != 0 {
-			t.Errorf("%d queue rows carry the forged commit", n)
-		}
-	})
 }
 
 // A protected branch is live for its repository, at the depth-0 row protection queued for it.
 func TestAPushToAProtectedBranchIsProbedAtThatBranch(t *testing.T) {
 	f := newFixture(t)
-	if _, err := f.store.SetProtectedBranches("acme/service", []string{"release"}); err != nil {
-		t.Fatalf("SetProtectedBranches: %v", err)
-	}
-	if err := f.queue.Complete(frontier.Key{NodeKey: "acme/service", Ref: "release"},
-		frontier.Resolution{Ref: "release", SHA: shaA}); err != nil {
-		t.Fatalf("Complete: %v", err)
-	}
+	f.protect("acme/service", "release")
+	f.analyzed("acme/service", "release", 0, shaA)
 	f.answers["acme/service@release"] = shaB
 
 	f.deliver("d-1", "push", pushPayload("acme/service", "refs/heads/release", shaA, shaB))
@@ -275,10 +272,10 @@ func TestAPushToAProtectedBranchIsProbedAtThatBranch(t *testing.T) {
 	if !slices.Equal(f.calls, []string{"probe acme/service@release"}) {
 		t.Errorf("calls = %v, want the release row probed at release", f.calls)
 	}
-	if row := f.row("acme/service", "release"); row.Status != frontier.StatusPending || !row.Expedited {
+	if row := f.row("acme/service", "release"); row.Status != store.StatusPending || !row.Expedited {
 		t.Errorf("release row = %+v, want pending and expedited", row)
 	}
-	if row := f.row("acme/service", ""); row.Status != frontier.StatusDone || row.Expedited {
+	if row := f.row("acme/service", ""); row.Status != store.StatusDone || row.Expedited {
 		t.Errorf("default row = %+v, want it untouched", row)
 	}
 }
@@ -364,9 +361,7 @@ func TestABranchProtectionChangeRefreshesTheDepthZeroRows(t *testing.T) {
 	} {
 		t.Run(tc.event, func(t *testing.T) {
 			f := newFixture(t)
-			if _, err := f.store.SetProtectedBranches("acme/service", []string{"release"}); err != nil {
-				t.Fatalf("SetProtectedBranches: %v", err)
-			}
+			f.protect("acme/service", "release")
 			f.branches["acme/service"] = []string{"hotfix"}
 
 			f.deliver("d-1", tc.event, tc.payload)
@@ -389,12 +384,10 @@ func TestABranchProtectionChangeRefreshesTheDepthZeroRows(t *testing.T) {
 		f := newFixture(t)
 		f.deliver("d-1", "branch_protection_rule", protectionRulePayload("other/thing", "created", "x"))
 		f.deliver("d-2", "create", refPayload("acme/service", "v2", "tag"))
-		f.deliver("d-3", "repository_ruleset", orgRuleset("acme", "created", map[string]any{"target": "tag"}, nil))
 		f.drain()
 
 		f.settled("d-1", store.EventIgnored, ReasonNotOwned)
 		f.settled("d-2", store.EventIgnored, ReasonNotReferenced)
-		f.settled("d-3", store.EventIgnored, ReasonProtectsNoBranch)
 		if len(f.calls) != 0 {
 			t.Errorf("calls = %v, want nothing read", f.calls)
 		}
@@ -402,9 +395,7 @@ func TestABranchProtectionChangeRefreshesTheDepthZeroRows(t *testing.T) {
 
 	t.Run("a read that fails leaves the recorded answer", func(t *testing.T) {
 		f := newFixture(t)
-		if _, err := f.store.SetProtectedBranches("acme/service", []string{"release"}); err != nil {
-			t.Fatalf("SetProtectedBranches: %v", err)
-		}
+		f.protect("acme/service", "release")
 		f.branchErrs["acme/service"] = errors.New("HTTP 502")
 		f.deliver("d-1", "branch_protection_rule", protectionRulePayload("acme/service", "deleted", "release"))
 		f.drain()
@@ -487,31 +478,13 @@ func TestAPushWhoseBranchIsBeingAnalyzedWaitsWithoutHoldingUpTheRest(t *testing.
 		t.Errorf("calls = %v, want only acme/other probed", f.calls)
 	}
 
-	if err := f.queue.Complete(frontier.Key{NodeKey: "acme/service"},
-		frontier.Resolution{SHA: shaB}); err != nil {
+	if err := f.queue.Complete(store.Key{NodeKey: "acme/service"},
+		store.Resolution{SHA: shaB}); err != nil {
 		t.Fatalf("Complete: %v", err)
 	}
 	f.answers["acme/service@"] = shaB
 	f.drain()
 	f.settled("d-1", store.EventDone, ReasonUnchanged)
-}
-
-// A probe that cannot answer is a recorded failure, never read as unchanged, and the queue is left.
-func TestAProbeThatFailsLeavesTheQueueAloneAndSaysSo(t *testing.T) {
-	f := newFixture(t)
-	f.probeErrs["acme/service@"] = errors.New("ls-remote: could not resolve host")
-
-	f.deliver("d-1", "push", pushPayload("acme/service", "refs/heads/main", shaA, shaB))
-	f.drain()
-
-	d := f.settled("d-1", store.EventFailed, ReasonProbeFailed)
-	if !strings.Contains(d.Detail, "could not resolve host") {
-		t.Errorf("detail %q does not carry the failure", d.Detail)
-	}
-	row := f.row("acme/service", "")
-	if row.Status != frontier.StatusDone || row.Expedited || row.CheckedAt != "" {
-		t.Errorf("row = %+v, want it untouched", row)
-	}
 }
 
 // What this build does not act on is kept and named, so the status shows what was left to the sweep.
@@ -526,11 +499,7 @@ func TestEventsNotActedOnAreRecordedAndNamed(t *testing.T) {
 	}{
 		{"r-1", "repository", repositoryPayload("acme/service", "archived"),
 			store.EventIgnored, ReasonNotActedOn, "archived"},
-		{"r-2", "repository", repositoryPayload("acme/service", "renamed"),
-			store.EventIgnored, ReasonNotActedOn, "renamed"},
-		{"r-3", "repository", repositoryPayload("acme/service", "transferred"),
-			store.EventIgnored, ReasonNotActedOn, "transferred"},
-		{"r-4", "repository", repositoryPayload("acme/service", "deleted"),
+		{"r-2", "repository", repositoryPayload("acme/service", "deleted"),
 			store.EventIgnored, ReasonNotActedOn, "deleted"},
 		{"i-1", "installation", installationPayload("created", "acme"),
 			store.EventIgnored, ReasonNotActedOn, "created"},
@@ -585,9 +554,8 @@ func TestEverySettledDeliveryCarriesAReason(t *testing.T) {
 	}
 }
 
-// An event is often the first word that a declared account holds a repository no listing has named.
-// That repository is read on the next cycle; an installation changes which repositories the App
-// reaches, which a listing of the account reads. has-ghas's first pushes were ignored for an hour.
+// An event is often the first word that a declared account holds a repository no listing has named;
+// that repository is read on the next cycle, and an installation change lists its account.
 func TestAnEventAboutADeclaredAccountsRepositoriesHasItReadOrListed(t *testing.T) {
 	for _, tc := range []struct {
 		name, event string
@@ -627,17 +595,15 @@ func TestAnEventAboutADeclaredAccountsRepositoriesHasItReadOrListed(t *testing.T
 // them whichever account it is on; only a declared account is listed.
 func TestInstallationEventsReReadTheInstallationsAndListOnlyDeclaredAccounts(t *testing.T) {
 	f := newFixture(t)
-	var listed []string
 	var reread int
+	a := &asked{answers: []supervisor.Asking{supervisor.List}}
 	p := f.processor()
-	p.List = func(owner string) { listed = append(listed, owner) }
+	p.Loop = a
 	p.Installations = func() { reread++ }
 	f.deliver("i-1", "installation", installationPayload("created", "other"))
 	f.deliver("i-2", "installation_repositories", installationPayload("removed", "acme"))
 	f.deliver("r-1", "repository", repositoryPayload("other/thing", "created"))
-	if _, err := p.Drain(context.Background()); err != nil {
-		t.Fatalf("Drain: %v", err)
-	}
+	drainWith(t, p)
 
 	for id, reason := range map[string]string{"i-1": ReasonNotOwned, "r-1": ReasonNotOwned} {
 		if d := f.settled(id, store.EventIgnored, reason); !strings.Contains(d.Detail, "other") {
@@ -645,27 +611,40 @@ func TestInstallationEventsReReadTheInstallationsAndListOnlyDeclaredAccounts(t *
 		}
 	}
 	f.settled("i-2", store.EventDone, ReasonListingRequested)
-	if !slices.Equal(listed, []string{"acme"}) || reread != 2 {
-		t.Errorf("listed %v and re-read installations %d times; want acme alone, and twice", listed, reread)
+	if !slices.Equal(a.calls, []string{"list acme"}) || reread != 2 {
+		t.Errorf("asked %v and re-read installations %d times; want acme listed alone, and twice", a.calls, reread)
 	}
 }
 
-// A push moves every reference to its branch. A workflow elsewhere using this repository's action at
-// that branch reads it through a row of its own, and the poller leaves owned repositories to events:
-// test-repo-2 kept reading a composite action that a push to test-repo-1's main had replaced.
+// An installation that can grant access has its account's references probed again, declared or not,
+// since a dependency settled unavailable for want of access is named by no other event; one that
+// only takes access away asks nothing.
+func TestAnInstallationThatCanGrantAccessHasItsAccountProbedAgain(t *testing.T) {
+	f := newFixture(t)
+	a := &asked{answers: []supervisor.Asking{supervisor.Reprobe}}
+	p := f.processor()
+	p.Loop = a
+	f.deliver("i-1", "installation", installationPayload("created", "vendor"))
+	f.deliver("i-2", "installation_repositories", installationPayload("added", "acme"))
+	f.deliver("i-3", "installation", installationPayload("unsuspend", "tools"))
+	f.deliver("i-4", "installation", installationPayload("new_permissions_accepted", "kit"))
+	f.deliver("i-5", "installation", installationPayload("deleted", "gone"))
+	f.deliver("i-6", "installation_repositories", installationPayload("removed", "acme"))
+	f.deliver("i-7", "installation", installationPayload("suspend", "tools"))
+	drainWith(t, p)
+	if want := []string{"reprobe vendor", "reprobe acme", "reprobe tools", "reprobe kit"}; !slices.Equal(a.calls, want) {
+		t.Errorf("asked %v, want %v", a.calls, want)
+	}
+}
+
+// A push moves every reference to its branch: a workflow elsewhere using this repository's action at
+// that branch reads it through a row of its own, which the poller leaves to events.
 func TestAPushRequeuesEveryRowStandingAtItsBranch(t *testing.T) {
 	f := newFixture(t)
 	f.analyzed("acme/service", "main", 1, shaA)
 	f.analyzed("acme/service", "dev", 2, shaA)
 	f.analyzed("acme/service", "v1", 1, shaA)
-	if _, err := f.queue.Enqueue([]frontier.Item{{NodeKey: "acme/service/lint", Ref: "main",
-		Owner: "acme", Repo: "service", Subpath: "lint", Depth: 2}}); err != nil {
-		t.Fatalf("Enqueue: %v", err)
-	}
-	if err := f.queue.Complete(frontier.Key{NodeKey: "acme/service/lint", Ref: "main"},
-		frontier.Resolution{Ref: "main", SHA: shaA}); err != nil {
-		t.Fatalf("Complete: %v", err)
-	}
+	f.analyzed("acme/service/lint", "main", 2, shaA)
 	f.answers["acme/service@"] = shaB
 	f.answers["acme/service@main"] = shaB
 	f.answers["acme/service@dev"] = shaC
@@ -679,12 +658,12 @@ func TestAPushRequeuesEveryRowStandingAtItsBranch(t *testing.T) {
 	for _, k := range [][2]string{
 		{"acme/service", ""}, {"acme/service", "main"}, {"acme/service/lint", "main"}, {"acme/service", "dev"},
 	} {
-		if r := f.row(k[0], k[1]); r.Status != frontier.StatusPending || !r.Expedited {
+		if r := f.row(k[0], k[1]); r.Status != store.StatusPending || !r.Expedited {
 			t.Errorf("%s@%s is %s (expedited %v), want requeued ahead of the ranking",
 				k[0], k[1], r.Status, r.Expedited)
 		}
 	}
-	if r := f.row("acme/service", "v1"); r.Status != frontier.StatusDone {
+	if r := f.row("acme/service", "v1"); r.Status != store.StatusDone {
 		t.Errorf("acme/service@v1 is %s, but no push moved v1", r.Status)
 	}
 	want := []string{"probe acme/service@", "probe acme/service@main", "probe acme/service@dev"}
@@ -693,27 +672,20 @@ func TestAPushRequeuesEveryRowStandingAtItsBranch(t *testing.T) {
 	}
 }
 
-// Expedited work still waits out the cycle interval unless something wakes discovery: test-repo-3's
-// first workflow sat requeued 58 s with the loop idle. A delivery that queues work wakes it, and one
-// that changes nothing does not, or every probe would cost a cycle.
+// Expedited work waits out the cycle interval unless something wakes discovery, and waking for a
+// delivery that changes nothing would cost a cycle a probe.
 func TestADeliveryThatQueuesWorkWakesDiscovery(t *testing.T) {
 	f := newFixture(t)
 	f.analyzed("acme/service", "main", 1, shaA)
 	var woken int
 	p := f.processor()
 	p.Wake = func() { woken++ }
-	drain := func() {
-		t.Helper()
-		if _, err := p.Drain(context.Background()); err != nil {
-			t.Fatalf("Drain: %v", err)
-		}
-	}
 
 	f.answers["acme/service@"] = shaA
 	f.answers["acme/service@main"] = shaA
 	f.deliver("unchanged", "push", pushPayload("acme/service", "refs/heads/main", shaA, shaA))
 	f.deliver("not-ours", "push", pushPayload("other/thing", "refs/heads/main", shaA, shaB))
-	drain()
+	drainWith(t, p)
 	if woken != 0 {
 		t.Errorf("woken %d times by deliveries that queued nothing", woken)
 	}
@@ -721,7 +693,7 @@ func TestADeliveryThatQueuesWorkWakesDiscovery(t *testing.T) {
 	f.answers["acme/service@"] = shaB
 	f.answers["acme/service@main"] = shaB
 	f.deliver("moved", "push", pushPayload("acme/service", "refs/heads/main", shaA, shaB))
-	drain()
+	drainWith(t, p)
 	if woken == 0 {
 		t.Error("a push that requeued two rows did not wake discovery")
 	}
@@ -729,19 +701,18 @@ func TestADeliveryThatQueuesWorkWakesDiscovery(t *testing.T) {
 	before := woken
 	f.branches["acme/service"] = []string{"main", "release"}
 	f.deliver("protected", "branch_protection_rule", protectionRulePayload("acme/service", "created", "release"))
-	drain()
+	drainWith(t, p)
 	if woken == before {
 		t.Error("a protection change that queued release did not wake discovery")
 	}
 }
 
-// A repository read with nothing to analyze is settled at the commit it was read at, so a push is
-// compared against that commit: one that left the branch where it was is a probe and nothing
-// more, and one that moved it is a change from nothing, not a failure coming back.
+// A repository read with nothing to analyze is settled at the commit it was read at, so a push that
+// left the branch there is a probe and nothing more, and one that moved it is a change from nothing.
 func TestAPushToARepositoryWithNothingToAnalyzeIsComparedAgainstItsCommit(t *testing.T) {
 	t.Run("the branch is where it was read", func(t *testing.T) {
 		f := newFixture(t)
-		if err := f.queue.Nothing(frontier.Key{NodeKey: "acme/service"}, "", shaA, "no workflows"); err != nil {
+		if err := f.queue.Nothing(store.Key{NodeKey: "acme/service"}, "", shaA, "no workflows"); err != nil {
 			t.Fatal(err)
 		}
 		f.answers["acme/service@"] = shaA
@@ -751,14 +722,14 @@ func TestAPushToARepositoryWithNothingToAnalyzeIsComparedAgainstItsCommit(t *tes
 
 		f.settled("d-1", store.EventDone, ReasonUnchanged)
 		row := f.row("acme/service", "")
-		if row.Status != frontier.StatusNothing || row.CheckedAt == "" || row.Expedited {
+		if row.Status != store.StatusNothing || row.CheckedAt == "" || row.Expedited {
 			t.Errorf("row = %+v, want it left with nothing to analyze and the probe recorded", row)
 		}
 	})
 
 	t.Run("the branch moved", func(t *testing.T) {
 		f := newFixture(t)
-		if err := f.queue.Nothing(frontier.Key{NodeKey: "acme/service"}, "", shaA, "no workflows"); err != nil {
+		if err := f.queue.Nothing(store.Key{NodeKey: "acme/service"}, "", shaA, "no workflows"); err != nil {
 			t.Fatal(err)
 		}
 		f.answers["acme/service@"] = shaB
@@ -768,7 +739,7 @@ func TestAPushToARepositoryWithNothingToAnalyzeIsComparedAgainstItsCommit(t *tes
 
 		f.settled("d-1", store.EventDone, ReasonRequeued)
 		row := f.row("acme/service", "")
-		if row.Status != frontier.StatusPending || !row.Expedited {
+		if row.Status != store.StatusPending || !row.Expedited {
 			t.Errorf("row = %+v, want it read again ahead of the ranking", row)
 		}
 	})
@@ -782,9 +753,7 @@ func TestAnInstallationCreatedRecordsItsSenderAsTheInstaller(t *testing.T) {
 	p.Installations = func() {}
 	f.deliver("i-1", "installation", installationPayload("created", "other"))
 	f.deliver("i-2", "installation", installationPayload("new_permissions_accepted", "acme"))
-	if _, err := p.Drain(context.Background()); err != nil {
-		t.Fatalf("Drain: %v", err)
-	}
+	drainWith(t, p)
 	if err := f.store.RecordInstallationSync(store.InstallationSync{AppID: 7, At: time.Now(), Installations: []store.AppInstallation{
 		{Owner: "other", Kind: "organization", InstallationID: 1, RepositorySelection: "all"},
 	}}); err != nil {

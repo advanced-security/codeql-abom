@@ -105,7 +105,7 @@ func (q *Queue) Stages() (QueueStages, error) {
 	err = q.Store.DB().QueryRow(`
 		SELECT `+stageOfRow+` FROM abom_frontier
 		WHERE status = ? AND (next_attempt_at IS NULL OR next_attempt_at <= ?) AND `+inside+`
-		ORDER BY `+FrontierClaimOrder+`
+		ORDER BY `+frontierClaimOrder+`
 		LIMIT 1`, append([]any{working, StatusPending, now}, bound...)...).Scan(&out.Next)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return out, fmt.Errorf("reading the next stage: %w", err)

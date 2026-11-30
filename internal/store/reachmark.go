@@ -62,45 +62,28 @@ func (s *Store) ReadReachMark() (ReachMark, bool, error) {
 	return out, true, rows.Err()
 }
 
-// ClearReachMark makes the next derivation rebuild, in a transaction rewriting reach unmarked.
-func ClearReachMark(tx *transaction) error {
-	for _, table := range []string{"abom_reach_mark", "abom_reach_input"} {
-		if _, err := tx.Exec(`DELETE FROM ` + table); err != nil {
-			return fmt.Errorf("clearing %s: %w", table, err)
-		}
-	}
-	return nil
-}
-
-// MarkReach records what tx's derivation read: every input when whole, else those named.
-func MarkReach(tx *transaction, version string, inputs map[int64]ReachInput, whole bool) error {
+// markReach records what tx's derivation read: every input when whole, else those named.
+func markReach(tx *transaction, version string, inputs map[int64]ReachInput, whole bool) error {
 	if whole {
 		if _, err := tx.Exec(`DELETE FROM abom_reach_input`); err != nil {
 			return fmt.Errorf("clearing what reach was derived from: %w", err)
 		}
 	}
-	put, err := tx.Prepare(`INSERT INTO abom_reach_input (node_row_id, walk, advisories)
-		VALUES (?, ?, ?)
-		ON CONFLICT(node_row_id) DO UPDATE SET walk = excluded.walk, advisories = excluded.advisories`)
-	if err != nil {
-		return fmt.Errorf("preparing the reach input upsert: %w", err)
-	}
-	defer put.Close()
-	drop, err := tx.Prepare(`DELETE FROM abom_reach_input WHERE node_row_id = ?`)
-	if err != nil {
-		return fmt.Errorf("preparing the reach input delete: %w", err)
-	}
-	defer drop.Close()
+	var put [][]any
+	var drop []int64
 	for node, in := range inputs {
 		if in == (ReachInput{}) {
-			if _, err := drop.Exec(node); err != nil {
-				return fmt.Errorf("forgetting what node %d read: %w", node, err)
-			}
+			drop = append(drop, node)
 			continue
 		}
-		if _, err := put.Exec(node, in.Walk, in.Advisories); err != nil {
-			return fmt.Errorf("recording what node %d read: %w", node, err)
-		}
+		put = append(put, []any{node, in.Walk, in.Advisories})
+	}
+	if _, err := execIn(tx, `DELETE FROM abom_reach_input WHERE node_row_id IN `, nil, drop); err != nil {
+		return fmt.Errorf("forgetting what %d nodes read: %w", len(drop), err)
+	}
+	if err := insertRows(tx, `INSERT INTO abom_reach_input (node_row_id, walk, advisories)`, put, `
+		ON CONFLICT(node_row_id) DO UPDATE SET walk = excluded.walk, advisories = excluded.advisories`); err != nil {
+		return fmt.Errorf("recording what %d nodes read: %w", len(put), err)
 	}
 	if _, err := tx.Exec(`INSERT INTO abom_reach_mark (singleton, version, marked_at) VALUES (1, ?, ?)
 		ON CONFLICT(singleton) DO UPDATE SET version = excluded.version, marked_at = excluded.marked_at`,

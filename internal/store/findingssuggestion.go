@@ -50,7 +50,7 @@ func (s *Store) SuggestFindings(queries []AnalysisQuery) (FindingsSuggestion, er
 	if refining != nil {
 		out.Findings = false
 		out.Reason = fmt.Sprintf("%s is still being refined (%s), so what this run finds is held "+
-			"until somebody converts it", refining.QueryID, refining.Why)
+			"until you convert it", refining.QueryID, refining.Why)
 		return out, nil
 	}
 	out.Reason = "Every query is a version a pack published or a suite promoted, so what this run " +
