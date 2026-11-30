@@ -364,6 +364,33 @@ public sealed class FilterPickerTests : AbomTestContext
         });
     }
 
+    /// <summary>
+    /// A catalog that could not be read leaves what is set still set, so it is still shown, as
+    /// written, and still removable, and the failure is said beside it rather than inside the
+    /// closed menu.
+    /// </summary>
+    [Fact]
+    public void AnUnreadCatalogStillShowsWhatIsSetAndLetsItBeRemoved()
+    {
+        Fail("api/filters", System.Net.HttpStatusCode.InternalServerError);
+        Scope.Set(new ViewSpec { Scope = "owned", Search = "checkout" });
+
+        var (_, page) = Picker("inventory");
+
+        page.WaitForElement("[data-abom-picker-unread]");
+        Assert.Contains("owned", page.Find("[data-abom-filter-chip='scope']").TextContent);
+        Assert.Contains("checkout", page.Find("[data-abom-filter-chip='q']").TextContent);
+        page.Find("[data-abom-filter-chip='scope'] [data-abom-chip-remove]").Click();
+        page.WaitForAssertion(() => Assert.Equal("", Scope.Spec.Scope));
+        Assert.Equal("checkout", Scope.Spec.Search);
+
+        Recover("api/filters");
+        page.Find("[data-abom-picker-unread-retry]").Click();
+
+        page.WaitForAssertion(() => Assert.Empty(page.FindAll("[data-abom-picker-unread]")));
+        Assert.Contains("Name contains", page.Find("[data-abom-filter-chip='q']").TextContent);
+    }
+
     /// The picker owns no scope state. Everything goes through ScopeService, or the address and
     /// the screen come to disagree about what is being asked.
     [Fact]

@@ -31,6 +31,33 @@
         </MudChip>
     }
 
+    @if (_terms is null)
+    {
+        @* Still set, so still shown and still removable: without the catalog, a term is named as
+           the address writes it, and whether this view applies it is not known. *@
+        @foreach (var (name, values) in Current)
+        {
+            var value = string.Join(", ", values);
+            <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Color="Color.Default"
+                     title="@($"This view is filtered by {name}: {value}, as the address writes it.")"
+                     data-abom-filter-chip="@name">
+                <span class="abom-chip-label">@name</span>
+                <span class="abom-chip-value">@Summarize(value)</span>
+                <MudIconButton Icon="@Icons.Material.Filled.Close" Size="Size.Small"
+                               aria-label="@($"Remove the {name} filter")"
+                               title="@($"Remove the {name} filter and widen the view again.")"
+                               OnClick="@(() => Clear(name))"
+                               data-abom-chip-remove />
+            </MudChip>
+        }
+        <MudText Typo="Typo.caption" Color="Color.Warning" data-abom-picker-unread>
+            ABOM could not read its filters, so what is set is named as the address writes it.
+        </MudText>
+        <MudButton Size="Size.Small" DropShadow="false" Variant="Variant.Text" OnClick="ReadTerms"
+                   title="Ask ABOM again which filters there are."
+                   data-abom-picker-unread-retry>Read again</MudButton>
+    }
+
     @if (Unapplied)
     {
         <MudText Typo="Typo.caption" Class="mud-text-secondary" data-abom-unapplied>Not applied here</MudText>
@@ -298,9 +325,14 @@
         // narrowed view under a picker claiming nothing is set. Subscribing makes what is drawn a
         // reading of the scope rather than a memory of it.
         Scope.Changed += Redraw;
+        await ReadTerms();
+        await ReadUnvalued();
+    }
+
+    private async Task ReadTerms()
+    {
         _terms = await Api.GetFilterTermsAsync();
         _valueCounts = await Api.GetFilterValueCountsAsync() ?? new Dictionary<string, int>(StringComparer.Ordinal);
-        await ReadUnvalued();
     }
 
     private void Redraw() => InvokeAsync(async () =>
