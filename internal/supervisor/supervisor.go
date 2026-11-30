@@ -69,6 +69,8 @@ type Supervisor struct {
 	declarationRead bool
 	// asked holds what events asked the next cycle to do before a period would.
 	asked map[Asking]names
+	// held are the rows a resync holds out of claims until the next cycle has read what decides them.
+	held []store.NodeRef
 
 	Now func() time.Time
 	// Log receives one line per event worth a human's attention; Status keeps only the latest error.
@@ -98,6 +100,9 @@ const (
 	DefaultAdvisoryMinInterval = 15 * time.Minute
 	// DefaultEnumerateEvery is short enough that a repository created in the morning is analyzed the same day.
 	DefaultEnumerateEvery = time.Hour
+	// ResyncHoldFor bounds how long a resync holds a row for the read that decides it, should nothing
+	// release it first: a restart forgets what the next cycle was asked to read.
+	ResyncHoldFor = time.Hour
 )
 
 func (s *Supervisor) now() time.Time {
@@ -207,10 +212,17 @@ func (s *Supervisor) Answers(kind Asking) bool {
 
 // Ask has the next cycle do what kind asks of each subject, and wakes the loop.
 func (s *Supervisor) Ask(kind Asking, subjects ...string) {
+	s.mu.Lock()
+	s.add(kind, subjects...)
+	s.mu.Unlock()
+	s.Wake()
+}
+
+// add records an ask; the caller holds s.mu.
+func (s *Supervisor) add(kind Asking, subjects ...string) {
 	if kind == RefreshAdvisories {
 		subjects = []string{""}
 	}
-	s.mu.Lock()
 	if s.asked == nil {
 		s.asked = map[Asking]names{}
 	}
@@ -219,17 +231,30 @@ func (s *Supervisor) Ask(kind Asking, subjects ...string) {
 		set.add(subject)
 	}
 	s.asked[kind] = set
-	s.mu.Unlock()
-	s.Wake()
 }
 
 // taken takes what was asked of kind since it was last taken.
 func (s *Supervisor) taken(kind Asking) []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.take(kind)
+}
+
+// take is taken for a caller holding s.mu.
+func (s *Supervisor) take(kind Asking) []string {
 	out := s.asked[kind].sorted()
 	delete(s.asked, kind)
 	return out
+}
+
+// takeReads takes what the next read of the organization was asked for, with the rows held until it
+// is done: taken together, so no row is released by a read that did not take its ask.
+func (s *Supervisor) takeReads() (enumerate.Ask, []store.NodeRef) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	held := s.held
+	s.held = nil
+	return enumerate.Ask{Owners: s.take(List), Full: s.take(ListWhole), Repositories: s.take(Read)}, held
 }
 
 // readOrganization re-reads the declared accounts when the period has elapsed, and what events asked
@@ -239,7 +264,7 @@ func (s *Supervisor) readOrganization(ctx context.Context) {
 	if s.Enumerate == nil {
 		return
 	}
-	ask := enumerate.Ask{Owners: s.taken(List), Full: s.taken(ListWhole), Repositories: s.taken(Read)}
+	ask, held := s.takeReads()
 	redeclared := s.redeclared()
 	if s.enumerationDue() {
 		// Recorded before the attempt, so an account that fails is not retried every thirty seconds.
@@ -255,6 +280,39 @@ func (s *Supervisor) readOrganization(ctx context.Context) {
 	}
 	if !ask.Empty() {
 		s.enumerate(ctx, ask, "as events asked")
+	}
+	if ctx.Err() == nil {
+		s.release(held)
+	}
+}
+
+// release lets the rows a resync held be claimed once what decides them has been read, whether or
+// not the read answered: a failure is kept beside the account, and the rows go on to admission.
+func (s *Supervisor) release(held []store.NodeRef) {
+	if len(held) == 0 {
+		return
+	}
+	n, err := s.Queue.ReleaseResynced(held)
+	if err != nil {
+		s.logf("could not release resynced rows after reading what decides them: %v", err)
+		return
+	}
+	if n > 0 {
+		s.Expander.Poke()
+	}
+}
+
+// holdResynced renews the hold on what a resync put back and no read has taken yet, before a pool
+// claims anything: a crawl paused past the ceiling would otherwise analyze it before reading it.
+func (s *Supervisor) holdResynced() {
+	s.mu.Lock()
+	held := slices.Clone(s.held)
+	s.mu.Unlock()
+	if len(held) == 0 {
+		return
+	}
+	if _, err := s.Queue.HoldResynced(held, s.now().Add(ResyncHoldFor)); err != nil {
+		s.logf("could not keep resynced rows for the reads that decide them: %v", err)
 	}
 }
 
@@ -417,6 +475,62 @@ func (s *Supervisor) RequeueRepository(name string) (expand.Selection, error) {
 	return s.Expander.RequeueRepository(name)
 }
 
+// Resynced is what a resync put back, and what the next cycle reads before it analyzes anything.
+type Resynced struct {
+	store.Resync
+	Expedited int `json:"expedited"`
+	// Reread names the owned repositories, and Relisted the accounts, read again first; empty where
+	// this server does not enumerate.
+	Reread   []string `json:"reread"`
+	Relisted []string `json:"relisted"`
+}
+
+// Resync puts back the rows somebody chose, ahead of the ranking, and has the next cycle read again
+// what decides them (each owned repository, each named account listed whole) before analyzing,
+// since the fix that prompts a resync is as often to the declaration or the token as the repository.
+// A row waiting on such a read is held out of every claim until the read is done.
+func (s *Supervisor) Resync(refs []store.NodeRef, accounts []string) (Resynced, error) {
+	var hold func(store.Resync) store.ResyncHold
+	if s.Enumerate != nil {
+		hold = func(found store.Resync) store.ResyncHold {
+			return store.ResyncHold{Repositories: readFirst(found, accounts), Until: s.now().Add(ResyncHoldFor)}
+		}
+	}
+	got, expedited, err := s.Expander.PutBack(refs, hold)
+	if err != nil {
+		return Resynced{}, err
+	}
+	out := Resynced{Resync: got, Expedited: expedited, Reread: []string{}, Relisted: []string{}}
+	if s.Enumerate != nil {
+		out.Reread, out.Relisted = got.Owned, slices.Clone(accounts)
+	}
+	if out.Requeued+out.Expedited+len(out.Reread)+len(out.Relisted) == 0 {
+		return out, nil
+	}
+	s.mu.Lock()
+	if hold != nil {
+		s.held = append(s.held, refs...)
+	}
+	s.add(Read, out.Reread...)
+	s.add(ListWhole, out.Relisted...)
+	s.mu.Unlock()
+	s.Wake()
+	return out, nil
+}
+
+// readFirst names the chosen rows' repositories the next cycle reads before analyzing them: each
+// owned one, and each in an account listed again.
+func readFirst(found store.Resync, accounts []string) []string {
+	out := slices.Clone(found.Owned)
+	for _, repository := range found.Repositories {
+		owner, _, _ := strings.Cut(repository, "/")
+		if slices.ContainsFunc(accounts, func(a string) bool { return strings.EqualFold(a, owner) }) {
+			out = append(out, repository)
+		}
+	}
+	return out
+}
+
 func (s *Supervisor) signal() {
 	s.mu.Lock()
 	ch := s.wake
@@ -555,6 +669,8 @@ func (s *Supervisor) cycle(ctx context.Context) time.Duration {
 	}
 	laps.Lap("reclaim")
 
+	// Before the pool starts, so what a resync holds for this cycle's reads is not claimed first.
+	s.holdResynced()
 	// Listing a large organization takes minutes, so queued work goes to the workers first.
 	if err := s.Expander.Stand(ctx, s.Options); err != nil {
 		s.logf("could not hand queued work to workers before reading the organization: %v", err)

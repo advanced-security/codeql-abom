@@ -272,7 +272,7 @@ type OwnershipStore interface {
 	EnumerationState(owner string) (EnumerationMarks, bool, error)
 	RecordEnumerationFailure(subject, reason string, at time.Time) error
 	ClearEnumerationFailure(subject string) error
-	ResyncRows(refs []NodeRef, beforeClaimable func(repositories []string)) (Resync, error)
+	ResyncRows(refs []NodeRef, beforeClaimable func(found Resync) ResyncHold) (Resync, error)
 	UnavailableRows() ([]UnavailableRow, error)
 	FrontierTallies(stuckAfter int) ([]FrontierTally, error)
 	SpellTallies(stuckAfter int) ([]SpellTally, error)

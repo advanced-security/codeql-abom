@@ -12,7 +12,7 @@
             <MudText Typo="Typo.caption">
                 @ast.Query over <span class="abom-path">@ast.Database</span>
                 @(ast.SourceFiles.Length > 0 ? $"for {ast.SourceFiles}" : ""),
-                @TimeText.DayAndTime(ast.PrintedAt), @SizeText(ast.Size)@(ast.Truncated ? ", cut short" : ""),
+                @TimeText.DayAndTime(ast.PrintedAt), @CountText.Size(ast.Size)@(ast.Truncated ? ", cut short" : ""),
                 @Who(ast), @(ast.CliVersion.Length > 0 ? $"CodeQL {ast.CliVersion}" : "CodeQL not recorded")
             </MudText>
             <Tip Text="@(_shown?.RowId == ast.RowId ? "Fold this printed syntax tree away." : "Load the syntax tree CodeQL printed for this database.")">
@@ -43,7 +43,4 @@
     private static string Who(AuthoringAst ast) =>
         ast.SessionId != 0 ? $"printed in session #{ast.SessionId}" : $"printed by ABOM for {ast.PrintedBy}";
 
-    private static string SizeText(int bytes) =>
-        bytes < 1024 ? CountText.Of(bytes, "byte", "bytes")
-        : (bytes / 1024.0).ToString("0.#", CultureInfo.CurrentCulture) + " KB";
 }

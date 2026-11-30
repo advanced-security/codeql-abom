@@ -204,6 +204,84 @@ func TestResyncingPutsBackOnlyTheChosenRowsAsTheirStateAllows(t *testing.T) {
 	}
 }
 
+// A row put back to run after what decides it is read is pending and claimed by nobody until that
+// read releases it, or its ceiling passes; a row held for code scanning keeps that hold, and a row of
+// a repository nothing reads first runs at once.
+func TestAResyncHoldsTheRowsOfTheRepositoriesNamedUntilTheyAreReleased(t *testing.T) {
+	s := newTestStore(t)
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	q := s.Frontier(FrontierOptions{MaxDepth: 5, Now: func() time.Time { return now }})
+	for _, r := range []resyncRow{
+		{key: "octo/mine", owner: "octo", repo: "mine", status: "done"},
+		{key: "octo/queued", owner: "octo", repo: "queued", status: "pending"},
+		{key: "octo/flaky", owner: "octo", repo: "flaky", status: "pending", attempts: 2, next: "2099-01-01T00:00:00Z"},
+		{key: "octo/scanned", owner: "octo", repo: "scanned", status: "pending", next: "2099-01-01T00:00:00Z",
+			awaiting: "abc123"},
+		{key: "other/dep", owner: "other", repo: "dep", status: "done", depth: 1},
+	} {
+		insertResyncRow(t, s, r)
+	}
+	chosen := []NodeRef{{NodeKey: "octo/mine"}, {NodeKey: "octo/queued"}, {NodeKey: "octo/flaky"},
+		{NodeKey: "octo/scanned"}, {NodeKey: "other/dep"}}
+	until := now.Add(time.Hour)
+	var found Resync
+	if _, err := s.ResyncRows(chosen, func(got Resync) ResyncHold {
+		found = got
+		return ResyncHold{Repositories: []string{"OCTO/mine", "octo/queued", "octo/flaky", "octo/scanned"}, Until: until}
+	}); err != nil {
+		t.Fatalf("ResyncRows: %v", err)
+	}
+	if !slices.Contains(found.Repositories, "octo/mine") {
+		t.Errorf("before any row was pending, the caller was told %+v", found)
+	}
+	claim := func() []string {
+		t.Helper()
+		items, err := q.Claim(10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		keys := []string{}
+		for _, it := range items {
+			keys = append(keys, it.NodeKey)
+		}
+		slices.Sort(keys)
+		return keys
+	}
+	if got := claim(); !slices.Equal(got, []string{"other/dep"}) {
+		t.Errorf("claimed %v while the rest were held, want only other/dep", got)
+	}
+	states := rowStates(t, s)
+	for _, key := range []string{"octo/mine", "octo/queued", "octo/flaky"} {
+		if st := states[NodeRef{NodeKey: key}]; st.Status != "pending" || st.Attempts != 0 ||
+			st.Next != until.Format(time.RFC3339Nano) {
+			t.Errorf("%s = %+v, want pending with a fresh budget, held until %s", key, st, until)
+		}
+	}
+	if st := states[NodeRef{NodeKey: "octo/scanned"}]; st.Next != "2099-01-01T00:00:00Z" {
+		t.Errorf("octo/scanned = %+v, want it still held for code scanning", st)
+	}
+
+	// Past the ceiling, renewing the hold is what keeps a pool starting first from claiming them.
+	now = until.Add(time.Minute)
+	if n, err := q.HoldResynced(chosen, now.Add(time.Hour)); err != nil || n != 3 {
+		t.Fatalf("HoldResynced = %d, %v; want the 3 held rows", n, err)
+	}
+	if got := claim(); len(got) != 0 {
+		t.Errorf("claimed %v once the hold was renewed", got)
+	}
+	if n, err := q.ReleaseResynced(chosen); err != nil || n != 3 {
+		t.Fatalf("ReleaseResynced = %d, %v; want the 3 held rows", n, err)
+	}
+	if got := claim(); !slices.Equal(got, []string{"octo/flaky", "octo/mine", "octo/queued"}) {
+		t.Errorf("claimed %v once released, want the 3 released rows", got)
+	}
+	var awaiting string
+	if err := s.DB().QueryRow(`SELECT COALESCE(awaiting_code_scanning, '') FROM abom_frontier WHERE node_key = 'octo/scanned'`).
+		Scan(&awaiting); err != nil || awaiting != "abc123" {
+		t.Errorf("octo/scanned awaits %q, %v; releasing a resync released its code scanning hold", awaiting, err)
+	}
+}
+
 // Settled before the classification existed, a row can be unavailable for a reason no longer
 // terminal. Each is reconsidered with what the store knows of it, and only those the decision names
 // go back, with a fresh budget and no reason left describing a failure that is no longer current.

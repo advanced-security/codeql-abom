@@ -27,8 +27,8 @@ public sealed class ExplorerDrawCeilingTests : AbomTestContext
 
         var page = Render<Explorer>();
 
-        var refusal = Assert.Single(page.FindAll("[data-abom-draw-refused]"));
-        Assert.Contains("3,703", refusal.TextContent);
+        page.WaitForElement("[data-abom-draw-refused]");
+        Assert.Contains("3,703", Assert.Single(page.FindAll("[data-abom-draw-refused]")).TextContent);
     }
 
     /// A refusal that only says no is an obstacle. The reader came to find something, and the
@@ -42,7 +42,7 @@ public sealed class ExplorerDrawCeilingTests : AbomTestContext
 
         var page = Render<Explorer>();
 
-        var refusal = page.Find("[data-abom-draw-refused]");
+        var refusal = page.WaitForElement("[data-abom-draw-refused]");
         Assert.Contains("filter", refusal.TextContent, System.StringComparison.OrdinalIgnoreCase);
     }
 
@@ -57,18 +57,22 @@ public sealed class ExplorerDrawCeilingTests : AbomTestContext
 
         var provider = Render<MudBlazor.MudDialogProvider>();
         var page = Render<Explorer>();
+        var anyway = page.WaitForElement("[data-abom-draw-anyway]");
 
-        // Asserted before the press, or the check below passes on markup that was always there
-        // and the "explicit approval" it is protecting is not being tested at all.
+        // Asserted before the press, or the check below passes on markup that was always there.
         Assert.DoesNotContain("data-abom-draw-warning", page.Markup + provider.Markup);
 
-        page.Find("[data-abom-draw-anyway]").Click();
+        anyway.Click();
 
-        var markup = page.Markup + provider.Markup;
-        Assert.Contains("data-abom-draw-warning", markup);
-        Assert.Contains("3,703", markup);
-        // The warning has to say what the reader is trading, not merely ask twice.
-        Assert.Contains("unreadable", markup, System.StringComparison.OrdinalIgnoreCase);
+        // The dialog is shown through the provider, after the press returns.
+        provider.WaitForAssertion(() =>
+        {
+            var markup = page.Markup + provider.Markup;
+            Assert.Contains("data-abom-draw-warning", markup);
+            Assert.Contains("3,703", markup);
+            // The warning says what you are trading, not merely asks twice.
+            Assert.Contains("unreadable", markup, System.StringComparison.OrdinalIgnoreCase);
+        });
     }
 
     /// Below the ceiling nothing is withheld, so nothing is said: a refusal panel on an ordinary
@@ -82,30 +86,8 @@ public sealed class ExplorerDrawCeilingTests : AbomTestContext
 
         var page = Render<Explorer>();
 
+        // Absence means something only once the counts are drawn.
+        page.WaitForAssertion(() => Assert.Contains("120 nodes", page.Markup));
         Assert.Empty(page.FindAll("[data-abom-draw-refused]"));
-    }
-
-    private void StubGraphModule(Explorer.Counts? counts = null)
-    {
-        var module = JSInterop.SetupModule("./js/graph.js");
-        module.Setup<bool>("create", _ => true).SetResult(true);
-        module.Setup<Explorer.LoadResult>("loadFull", _ => true)
-              .SetResult(new Explorer.LoadResult(0, 0, [], false, 0));
-        module.Setup<Explorer.Counts>("applyFilters", _ => true)
-              .SetResult(counts ?? new Explorer.Counts(0, 0, 0, 0));
-        module.Setup<Explorer.Counts>("approveLargeGraph", _ => true)
-              .SetResult(counts ?? new Explorer.Counts(0, 0, 0, 0));
-        module.Setup<Explorer.LayoutState>("applyServerLayout", _ => true)
-              .SetResult(new Explorer.LayoutState(false, "Force layout", 0, 0));
-        module.SetupVoid("clearServerLayout", _ => true).SetVoidResult();
-        module.SetupVoid("setPalette", _ => true).SetVoidResult();
-        module.SetupVoid("setAnimate", _ => true).SetVoidResult();
-        module.SetupVoid("setGroupBy", _ => true).SetVoidResult();
-        module.SetupVoid("setCollapsed", _ => true).SetVoidResult();
-        module.SetupVoid("setView", _ => true).SetVoidResult();
-        module.SetupVoid("setGeneration", _ => true).SetVoidResult();
-        module.SetupVoid("setSelection", _ => true).SetVoidResult();
-        module.SetupVoid("resize", _ => true).SetVoidResult();
-        module.SetupVoid("rebuildNodes", _ => true).SetVoidResult();
     }
 }

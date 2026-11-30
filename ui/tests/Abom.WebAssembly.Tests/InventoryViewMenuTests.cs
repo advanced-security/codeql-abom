@@ -5,13 +5,7 @@ using Xunit;
 namespace Abom.WebAssembly.Tests;
 
 /// <summary>
-/// A named view is a predicate, not a page and no longer a tab. The tab strip is the unit switch —
-/// a node kind whose columns are its own — so the views moved into the scope bar, where choosing
-/// one sets the scope and the reader can then narrow further.
-///
-/// <para>Chips rather than a dropdown, for the reason the exports are not in one either: MudMenu
-/// and MudSelect render their items into a popover only once opened, so what is on offer is
-/// neither discoverable to a reader nor assertable by a test.</para>
+/// A named view is a predicate, offered as chips in the scope bar so what is on offer is visible without opening anything.
 /// </summary>
 public class InventoryViewMenuTests : AbomTestContext
 {

@@ -1,9 +1,9 @@
 namespace Abom.WebAssembly.Services;
 
-/// <summary>How a commit is written where a whole one would not fit.</summary>
+/// <summary>How a commit, version or digest is written where a whole one would not fit.</summary>
 public static class CommitText
 {
-    /// <summary>The first twelve characters; the whole commit belongs in the title beside it.</summary>
+    /// <summary>The first twelve characters; the whole hash belongs in the title beside it.</summary>
     public static string Short(string commit) => commit.Length <= 12 ? commit : commit[..12];
 
     /// <summary>

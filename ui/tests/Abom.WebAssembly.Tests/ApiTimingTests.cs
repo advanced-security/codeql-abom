@@ -6,15 +6,7 @@ using Xunit;
 namespace Abom.WebAssembly.Tests;
 
 /// <summary>
-/// The interface must be able to say whether it was waiting or drawing.
-///
-/// `ui/performance.md` reports 3.4 FPS at 9,811 nodes, and until now that named two suspects at
-/// once: the API taking its time, and the browser taking its time with what arrived. `AbomApi`
-/// timed nothing at all, so the split could not be made from the client side.
-///
-/// Server-side timing cannot close this. `/api/metrics` measures from the first byte of the
-/// request to the last byte written, and knows nothing about transfer, deserialization, or the
-/// render that follows.
+/// The interface says whether it was waiting or drawing, which server-side timing cannot tell apart.
 /// </summary>
 public sealed class ApiTimingTests
 {

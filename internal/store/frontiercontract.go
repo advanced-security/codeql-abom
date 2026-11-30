@@ -27,6 +27,8 @@ type Frontier interface {
 	ReleaseCodeScanningHolds(string) ([]Key, error)
 	Expedite(...string) (int, error)
 	ExpediteRefs([]NodeRef) (int, error)
+	HoldResynced([]NodeRef, time.Time) (int, error)
+	ReleaseResynced([]NodeRef) (int, error)
 	Reclassify(Classification) (int, error)
 	Completeness() ([]DepthProgress, error)
 	StuckAfterAttempts() int

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -221,6 +222,135 @@ func TestAnAdvisoryEventRefreshesOnceTheFloorAllows(t *testing.T) {
 	}
 }
 
+// A resync follows a fix to whatever failed the rows chosen, and for a repository the operator owns
+// that may be the declaration, the App or the token: the next cycle reads each owned repository again
+// before analyzing it, and lists each chosen account whole. Where nothing enumerates, nothing is
+// promised.
+func TestResyncHasTheNextCycleReadWhatDecidesTheChosenRowsFirst(t *testing.T) {
+	sup, s := newSupervisor(t)
+	if err := s.DeclareOwnedScope(context.Background(), []store.DeclaredAccount{{Owner: "octo", Kind: store.AccountOrganization, Enabled: true}},
+		store.DeclaredByInterface); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"octo/mine", "other/dep"} {
+		owner, repo, _ := strings.Cut(key, "/")
+		if _, err := s.DB().Exec(`INSERT INTO abom_frontier (node_key, owner, repo, depth, status, score, enqueued_at)
+			VALUES (?, ?, ?, 1, 'done', 1, '2026-01-01')`, key, owner, repo); err != nil {
+			t.Fatal(err)
+		}
+	}
+	chosen := []store.NodeRef{{NodeKey: "octo/mine"}, {NodeKey: "other/dep"}}
+
+	sup.Enumerate = nil
+	got, err := sup.Resync(chosen[:1], []string{"octo"})
+	if err != nil {
+		t.Fatalf("Resync: %v", err)
+	}
+	if len(got.Reread)+len(got.Relisted) != 0 || !askedToRead(sup).Empty() {
+		t.Errorf("with nothing to enumerate, resync promised reads: %+v", got)
+	}
+
+	sup.Enumerate = func(context.Context, enumerate.Ask) (int, error) { return 0, nil }
+	got, err = sup.Resync(chosen, []string{"octo"})
+	if err != nil {
+		t.Fatalf("Resync: %v", err)
+	}
+	if got.Requeued != 1 || got.Queued != 1 || got.Expedited != 2 {
+		t.Errorf("resync = %+v, want other/dep put back and both run next", got)
+	}
+	want := enumerate.Ask{Full: []string{"octo"}, Repositories: []string{"octo/mine"}}
+	if !slices.Equal(got.Reread, want.Repositories) || !slices.Equal(got.Relisted, want.Full) {
+		t.Errorf("resync says it rereads %v and relists %v, want %+v", got.Reread, got.Relisted, want)
+	}
+	if ask := askedToRead(sup); !reflect.DeepEqual(ask, want) {
+		t.Errorf("the next cycle reads %+v, want %+v", ask, want)
+	}
+}
+
+// A resync follows a fix the next cycle reads first, so a row waiting on that read is claimed by no
+// worker, a standing pool's or the cycle's own, until it has been read; a row nothing reads runs at
+// once.
+func TestAResyncedRowWaitingOnAReadIsClaimedOnlyOnceItHasBeenRead(t *testing.T) {
+	sup, s := newSupervisor(t)
+	resyncFixture(t, s)
+	sup.LastEnumeratedAt = time.Now()
+	var claimedDuringRead []string
+	sup.Enumerate = func(context.Context, enumerate.Ask) (int, error) {
+		claimedDuringRead = claimedKeys(t, sup)
+		return 0, nil
+	}
+
+	if _, err := sup.Resync([]store.NodeRef{{NodeKey: "octo/mine"}, {NodeKey: "other/dep"}}, nil); err != nil {
+		t.Fatalf("Resync: %v", err)
+	}
+	if got := claimedKeys(t, sup); !slices.Equal(got, []string{"other/dep"}) {
+		t.Errorf("claimed %v before the cycle read octo/mine, want only other/dep", got)
+	}
+	sup.readOrganization(context.Background())
+	if len(claimedDuringRead) != 0 {
+		t.Errorf("claimed %v while octo/mine was being read", claimedDuringRead)
+	}
+	if got := claimedKeys(t, sup); !slices.Equal(got, []string{"octo/mine"}) {
+		t.Errorf("claimed %v once octo/mine was read, want it", got)
+	}
+}
+
+// A hold has a ceiling, so a resync whose reads were never asked, as after a restart, does not hold
+// its rows for ever. Paused past it, the next cycle renews the hold before its pool claims anything.
+func TestAResyncHoldThatLapsedWhilePausedIsRenewedBeforeTheNextCycleClaims(t *testing.T) {
+	sup, s := newSupervisor(t)
+	resyncFixture(t, s)
+	sup.LastEnumeratedAt = time.Now()
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	sup.Now = func() time.Time { return now }
+	sup.Queue.(*store.Queue).Now = func() time.Time { return now }
+	sup.Enumerate = func(context.Context, enumerate.Ask) (int, error) { return 0, nil }
+
+	if _, err := sup.Resync([]store.NodeRef{{NodeKey: "octo/mine"}}, nil); err != nil {
+		t.Fatalf("Resync: %v", err)
+	}
+	now = now.Add(ResyncHoldFor + time.Minute)
+	sup.holdResynced()
+	if got := claimedKeys(t, sup); len(got) != 0 {
+		t.Errorf("claimed %v at the next cycle's start, before octo/mine was read", got)
+	}
+	sup.readOrganization(context.Background())
+	if got := claimedKeys(t, sup); !slices.Equal(got, []string{"octo/mine"}) {
+		t.Errorf("claimed %v once octo/mine was read, want it", got)
+	}
+}
+
+// resyncFixture declares octo and settles one row it owns and one dependency nothing declares.
+func resyncFixture(t *testing.T, s *store.Store) {
+	t.Helper()
+	if err := s.DeclareOwnedScope(context.Background(), []store.DeclaredAccount{{Owner: "octo", Kind: store.AccountOrganization, Enabled: true}},
+		store.DeclaredByInterface); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"octo/mine", "other/dep"} {
+		owner, repo, _ := strings.Cut(key, "/")
+		if _, err := s.DB().Exec(`INSERT INTO abom_frontier (node_key, owner, repo, depth, status, score, enqueued_at)
+			VALUES (?, ?, ?, 1, 'done', 1, '2026-01-01')`, key, owner, repo); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// claimedKeys claims what a worker could now, and names it.
+func claimedKeys(t *testing.T, sup *Supervisor) []string {
+	t.Helper()
+	items, err := sup.Queue.Claim(10)
+	if err != nil {
+		t.Fatalf("Claim: %v", err)
+	}
+	keys := []string{}
+	for _, it := range items {
+		keys = append(keys, it.NodeKey)
+	}
+	slices.Sort(keys)
+	return keys
+}
+
 // What each listed repository protects is read beside the loop rather than before its queue, so
 // the loop runs the reader, and the status says how many wait: a crawl analyzing while they are
 // read must not read as one that has read them.
@@ -258,4 +388,9 @@ func TestTheLoopReadsWhatAListingHandedOverWhileItRuns(t *testing.T) {
 		t.Errorf("status reports readings %+v while octo/lib waits; want 1 pending", got)
 	}
 	close(release)
+}
+
+// askedToRead takes what the next cycle was asked to list and read.
+func askedToRead(sup *Supervisor) enumerate.Ask {
+	return enumerate.Ask{Owners: sup.taken(List), Full: sup.taken(ListWhole), Repositories: sup.taken(Read)}
 }

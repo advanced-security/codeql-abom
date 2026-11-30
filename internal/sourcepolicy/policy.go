@@ -176,7 +176,7 @@ const notConfirmed = "code-scanning eligibility not confirmed: "
 func unconfirmed(repository string, err error) error {
 	var status *ghapp.StatusError
 	if errors.As(err, &status) && (status.Code == 401 || status.Code == 403 || status.Code == 404) {
-		return &Denied{repository, notConfirmed + err.Error() + "; grant the App access to read it, then requeue it"}
+		return &Denied{repository, notConfirmed + err.Error() + "; grant the App access to read it, then resync"}
 	}
 	return fmt.Errorf("the eligibility of %s could not be read, and is asked again: %w", repository, err)
 }

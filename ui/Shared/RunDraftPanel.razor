@@ -2,7 +2,6 @@
 @using Abom.WebAssembly.Services
 @implements IDisposable
 @inject AbomApi Api
-@inject AccountService Accounts
 @inject NavigationManager Nav
 @inject RunDraft Draft
 
@@ -32,9 +31,9 @@
                 <Tip Text="Add another query version to this run." Class="abom-tip-fill">
                 <MudSelect T="string" Value="@string.Empty" ValueChanged="Pick" Dense="true"
                            Variant="Variant.Outlined" Margin="Margin.Dense"
-                           Placeholder="@(Draft.Queries.Count == 0 ? "Choose a query" : "Add a query")"
+                           Placeholder="@(_runnable is null ? "The query catalog could not be read" : Draft.Queries.Count == 0 ? "Choose a query" : "Add a query")"
                            aria-label="Add a query version to the run">
-                    @foreach (var q in _runnable.Where(r => !Draft.Queries.Any(p => SameVersion(p, r))))
+                    @foreach (var q in (_runnable ?? []).Where(r => !Draft.Queries.Any(p => SameVersion(p, r))))
                     {
                         <MudSelectItem T="string" Value="@VersionKey(q)">@q.QueryId @Short(q.QueryVersion)</MudSelectItem>
                     }
@@ -79,10 +78,7 @@
             </span>
         </div>
     </div>
-    @if (_runRefusal is { Length: > 0 } refusedRun)
-    {
-        <MudAlert Severity="MudBlazor.Severity.Warning" Dense="true" Class="mt-2">@refusedRun</MudAlert>
-    }
+    <AbomAlert Problem="@_runRefusal" Class="mt-2" data-abom-run-refusal />
     <div class="abom-run-actions">
         <Tip Text="Drop this run without starting it.">
             <MudButton Size="Size.Small" Variant="Variant.Outlined" DropShadow="false"
@@ -115,8 +111,8 @@
     /// <summary>Told which chosen repositories this instance cannot fetch, each time the scope resolves.</summary>
     [Parameter] public EventCallback<IReadOnlyList<string>> OutsideFound { get; set; }
 
-    private IReadOnlyList<CatalogQuery> _runnable = [];
-    private string? _runRefusal;
+    private IReadOnlyList<CatalogQuery>? _runnable = [];
+    private ApiProblem? _runRefusal;
     private bool _starting;
 
     // Whether the run stores what it finds as findings, and what the server suggested for its
@@ -131,13 +127,11 @@
     private string? _sizeRefusal;
     private string _sized = string.Empty;
 
-    private bool CanStartRun =>
-        !_starting && Draft.Queries.Count > 0 && Predicate.Length > 0 && Accounts.Identity.Login.Length > 0;
+    private bool CanStartRun => !_starting && Draft.Queries.Count > 0 && Predicate.Length > 0;
 
     private string RunReason =>
         Draft.Queries.Count == 0 ? "Choose a query to run first."
         : Predicate.Length == 0 ? "Choose what to run it on first."
-        : Accounts.Identity.Login.Length == 0 ? "Sign in with GitHub to start a run."
         : "Start this run over the scope and open its results.";
 
     private string FindingsReason => _suggestion is not { } s
@@ -149,10 +143,9 @@
     protected override async Task OnInitializedAsync()
     {
         Draft.Changed += OnDraftChanged;
-        await Accounts.EnsureLoadedAsync();
         // The crawl's own queries build the graph and report nothing, so they are not on offer.
         var catalog = await Api.GetQueryCatalogAsync();
-        _runnable = [.. catalog.Queries.Where(q => !q.Discovery && !q.Lane && q.QueryVersion.Length > 0)];
+        _runnable = catalog?.Queries.Where(q => !q.Discovery && !q.Lane && q.QueryVersion.Length > 0).ToList();
         await Suggest();
     }
 
@@ -264,7 +257,7 @@
 
     private void Pick(string key)
     {
-        if (_runnable.FirstOrDefault(r => VersionKey(r) == key) is { } q)
+        if (_runnable?.FirstOrDefault(r => VersionKey(r) == key) is { } q)
         {
             Draft.Add(new AnalysisQueryRef { QueryId = q.QueryId, QueryVersion = q.QueryVersion });
         }
@@ -278,10 +271,7 @@
         await Closed.InvokeAsync();
     }
 
-    /// <summary>
-    /// Findings off holds what it finds apart until somebody converts it. A run that is recorded
-    /// and does not start says so here, where it was asked for.
-    /// </summary>
+    // Findings off holds what it finds apart until you convert it; a run recorded and not started says so here.
     private async Task StartRun()
     {
         if (!CanStartRun)
@@ -291,17 +281,15 @@
         _starting = true;
         try
         {
-            var (run, refusal) = await Api.StartAnalysisRunAsync(
-                Predicate, Draft.Queries, Accounts.Identity.Actor, held: !_findings);
+            (var run, _runRefusal) = await Api.StartAnalysisRunAsync(Predicate, Draft.Queries, held: !_findings);
             if (run is null)
             {
-                _runRefusal = refusal ?? Api.LastError;
                 return;
             }
             var (_, notStarted) = await Api.ExecuteAnalysisRunAsync(run.RowId);
             if (notStarted is not null)
             {
-                _runRefusal = $"Run #{run.RowId} is recorded and has not started: {notStarted}";
+                _runRefusal = notStarted with { Title = $"Run #{run.RowId} is recorded and has not started" };
                 return;
             }
             Draft.Clear();

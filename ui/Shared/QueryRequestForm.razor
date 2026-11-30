@@ -127,11 +127,7 @@
                                     </MudText>
                                     <pre class="abom-code">@read.Text</pre>
                                 }
-                                @if (example.Refused is { Length: > 0 } why)
-                                {
-                                    <MudText Typo="Typo.caption" Color="Color.Error" Class="d-block"
-                                             data-abom-example-refused>@why</MudText>
-                                }
+                                <AbomAlert Problem="@example.Refused" data-abom-example-refused />
                             }
                             else
                             {
@@ -308,17 +304,14 @@
         </div>
     }
 
-    @if (_refusal is { Length: > 0 } refused)
-    {
-        <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-3">@refused</MudAlert>
-    }
+    <AbomAlert Problem="@_refusal" Class="mt-3" data-abom-request-save-refusal />
     @if (!ReadOnly)
     {
     <div class="d-flex gap-2 mt-3">
-        <Tip Text="File this request so an agent or a person can work it.">
+        <Guarded Operation="abom/query-request" Context="denied" Tip="File this request, for an agent or your team to work.">
             <MudButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Primary" DropShadow="false"
-                       Disabled="@(!Complete || _saving)" OnClick="Save" data-abom-request-save>Save</MudButton>
-        </Tip>
+                       Disabled="@(!Complete || _saving || denied is not null)" OnClick="Save" data-abom-request-save>Save</MudButton>
+        </Guarded>
         <Tip Text="Close the form without saving.">
             <MudButton Size="Size.Small" Variant="Variant.Outlined" DropShadow="false"
                        OnClick="OnDiscard" data-abom-request-discard>Discard</MudButton>
@@ -334,8 +327,6 @@
     [Parameter] public QueryCatalog? Catalog { get; set; }
     [Parameter] public bool ReadOnly { get; set; }
 
-    /// <summary>Who files a new request; an edit keeps who filed it.</summary>
-    [Parameter] public string Login { get; set; } = string.Empty;
     [Parameter] public EventCallback<QueryRequestList> OnSaved { get; set; }
     [Parameter] public EventCallback OnDiscard { get; set; }
 
@@ -348,7 +339,7 @@
 
         /// <summary>What the server read the link as; cleared when the link changes.</summary>
         public RequestExample? Read { get; set; }
-        public string? Refused { get; set; }
+        public ApiProblem? Refused { get; set; }
         public bool Reading { get; set; }
     }
 
@@ -389,7 +380,7 @@
     private bool _metadataOpen;
     private MetadataDraft _meta = new();
     private string _tag = "";
-    private string? _refusal;
+    private ApiProblem? _refusal;
     private bool _saving;
     private IDisposable? _editBlock;
 
@@ -599,10 +590,8 @@
         example.Refused = null;
         try
         {
-            var (read, refusal) = await Api.ReadRequestExampleAsync(
+            (example.Read, example.Refused) = await Api.ReadRequestExampleAsync(
                 new RequestExample { Side = example.Side, Url = example.Url.Trim() });
-            example.Read = read;
-            example.Refused = refusal;
         }
         finally
         {
@@ -736,7 +725,7 @@
         try
         {
             var examples = Examples();
-            var (list, refusal) = await Api.SaveQueryRequestAsync(Request with
+            (var list, _refusal) = await Api.SaveQueryRequestAsync(Request with
             {
                 SourceDraftId = _sourceDraftId != 0 ? _sourceDraftId : Request.SourceDraftId,
                 Title = _title.Trim(),
@@ -751,9 +740,7 @@
                 QueryId = _queryId.Trim(),
                 Kind = _kind,
                 Status = _status,
-                RequestedBy = Request.RowId == 0 ? Login : Request.RequestedBy,
             });
-            _refusal = refusal ?? (list is null ? Api.LastError : null);
             if (list is not null)
             {
                 await OnSaved.InvokeAsync(list);

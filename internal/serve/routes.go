@@ -94,6 +94,7 @@ func (s *Server) table() []route {
 		{pattern: "POST /api/discovery/requeue/{tier}", h: s.discoveryRequeue, op: authz.OpDiscoveryControl},
 		{pattern: "POST /api/discovery/requeue-stale", h: s.discoveryRequeueStale, op: authz.OpDiscoveryControl},
 		{pattern: "POST /api/discovery/requeue-repository", h: s.discoveryRequeueRepository, op: authz.OpDiscoveryControl},
+		{pattern: "POST /api/discovery/resync", h: s.discoveryResync, op: authz.OpDiscoveryControl},
 		{pattern: "POST /api/discovery/retry-unavailable", h: s.discoveryRetryUnavailable, op: authz.OpDiscoveryControl},
 		{pattern: "POST /api/locks/verify", h: s.verifyLock, op: authz.OpLockVerify},
 		{pattern: "GET /api/locks/verifications", h: s.lockVerifications},

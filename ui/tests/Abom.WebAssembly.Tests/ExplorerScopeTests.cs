@@ -6,19 +6,7 @@ using Xunit;
 namespace Abom.WebAssembly.Tests;
 
 /// <summary>
-/// The Explorer draws only a scope somebody chose.
-///
-/// <para>It used to open on the whole corpus grouped by owner, which the interface audit measured
-/// as 614 owner-groups gathered from 12,489 nodes — a saturated starburst in which no single edge
-/// can be followed from one end to the other. Grouping by repository made it worse, at 3,356
-/// groups over the same nodes, so the fix is a smaller scope rather than a better fold.</para>
-///
-/// <para>Then it opened on the advisory routes with findings, which draws <b>205</b> nodes on the
-/// one crawled organization. That is a measurement of this corpus, not a property of the scope:
-/// a large account produces a different number from the same predicate, and an arrival scope is a
-/// promise about size that the corpus decides. So there is no arrival scope. Nothing is drawn
-/// until a reader picks a view, builds one with the filter picker, or arrives from another page
-/// with terms already in the address.</para>
+/// The Explorer draws only a scope you chose: any arrival scope is a promise about size that the graph decides.
 /// </summary>
 public sealed class ExplorerScopeTests : AbomTestContext
 {
@@ -69,19 +57,18 @@ public sealed class ExplorerScopeTests : AbomTestContext
     public void TheChooserWaitsForTheRendererToStart()
     {
         Answer("api/owned-scope", "[]");
-        StubGraphModule(started: false);
+        // Registered after the stub's, so this one answers: the renderer has not started yet.
+        var created = StubGraphModule().Setup<bool>("create", _ => true);
 
         var page = Render<Explorer>();
         page.WaitForAssertion(() => Assert.Contains(Sent, r => r.Url.EndsWith("api/owned-scope", StringComparison.Ordinal)));
 
         Assert.Empty(page.FindAll("[data-abom-no-scope]"));
-        _created!.SetResult(true);
+        created.SetResult(true);
         page.WaitForAssertion(() => Assert.Equal("declare",
             page.Find("[data-abom-explorer-frame]").GetAttribute("data-abom-explorer-frame")));
         Assert.Empty(page.FindAll("[data-abom-no-scope]"));
     }
-
-    private JSRuntimeInvocationHandler<bool>? _created;
 
     /// <summary>
     /// A declaration that could not be read is not one still arriving: the reader can still
@@ -231,10 +218,7 @@ public sealed class ExplorerScopeTests : AbomTestContext
             "collapsing hides the nodes this scope exists to show");
     }
 
-    /// The whole corpus is not on offer. Measured in a browser on 2026-09-11 it draws at **1.5
-    /// FPS** — and removing every edge in it only reaches 4.8, so no amount of edge reduction
-    /// rescues it. It is unscalable by construction: it grows with what the crawl walked through
-    /// rather than with anything the operator owns.
+    /// The whole graph is not on offer: it grows with what the crawl walked through, not with what you own.
     [Fact]
     public void TheWholeCorpusIsNotOfferedAsAView()
     {
@@ -283,23 +267,4 @@ public sealed class ExplorerScopeTests : AbomTestContext
         return (bool)spec.GetType().GetProperty(field)!.GetValue(spec)!;
     }
 
-    private void StubGraphModule(bool started = true)
-    {
-        var module = JSInterop.SetupModule("./js/graph.js");
-        _created = module.Setup<bool>("create", _ => true);
-        if (started) _created.SetResult(true);
-        module.Setup<Explorer.LoadResult>("loadFull", _ => true)
-              .SetResult(new Explorer.LoadResult(0, 0, [], false, 0));
-        module.Setup<Explorer.Counts>("applyFilters", _ => true)
-              .SetResult(new Explorer.Counts(0, 0, 0, 0));
-        module.SetupVoid("setPalette", _ => true).SetVoidResult();
-        module.SetupVoid("setAnimate", _ => true).SetVoidResult();
-        module.SetupVoid("setGroupBy", _ => true).SetVoidResult();
-        module.SetupVoid("setCollapsed", _ => true).SetVoidResult();
-        module.SetupVoid("setView", _ => true).SetVoidResult();
-        module.SetupVoid("setGeneration", _ => true).SetVoidResult();
-        module.SetupVoid("setSelection", _ => true).SetVoidResult();
-        module.SetupVoid("resize", _ => true).SetVoidResult();
-        module.SetupVoid("rebuildNodes", _ => true).SetVoidResult();
-    }
 }

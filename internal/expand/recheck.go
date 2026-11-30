@@ -179,7 +179,7 @@ func (r *Rechecker) Reprobe(ctx context.Context, every time.Duration, owners []s
 		func(item store.Recheck, _ error) error { return q.Touch(item.Key()) },
 		func(item store.Recheck, _ string) error {
 			stats.Back++
-			_, _, err := r.Expander.PutBack([]store.NodeRef{{NodeKey: item.NodeKey, Ref: item.Requested}})
+			_, _, err := r.Expander.PutBack([]store.NodeRef{{NodeKey: item.NodeKey, Ref: item.Requested}}, nil)
 			return err
 		})
 	return stats, err

@@ -45,6 +45,12 @@ test('a viewer sees the controls a viewer cannot use disabled, naming the role t
         await expect(page.locator('[data-abom-tip]').filter({ has: page.locator(control) }))
             .toHaveAttribute('data-abom-tip', /operator role/);
     }
+
+    await page.goto('/settings');
+    await expect(page.locator('[data-abom-run]')).toBeDisabled();
+    await expect(page.locator('[data-abom-crawl-toggle]')).toBeDisabled();
+    await expect(page.locator('[data-abom-tip]').filter({ has: page.locator('[data-abom-run]') }))
+        .toHaveAttribute('data-abom-tip', /operator role/);
 });
 
 // Signing out stays signed out: the page that says so does not sign straight back in through a

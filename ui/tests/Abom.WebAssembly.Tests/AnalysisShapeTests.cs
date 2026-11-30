@@ -92,11 +92,7 @@ public class AnalysisShapeTests : AbomTestContext
         });
     }
 
-    /// <summary>
-    /// A document the endpoint refuses to narrow must not be offered under a narrowing it does not
-    /// apply. It used to be offered carrying the term, so the refusal arrived as a failed
-    /// download; the control refuses first now, with the term that cannot be applied named.
-    /// </summary>
+    /// <summary>A document is refused before download, naming the term it cannot apply, rather than failing as one.</summary>
     [Fact]
     public void AnExtendedExportIsRefusedRatherThanOfferedAsADocumentItCannotBe()
     {
@@ -125,19 +121,7 @@ public class AnalysisShapeTests : AbomTestContext
     public async Task TheGraphIsRequestedForTheShapeTheAddressNames()
     {
         Answer("api/owned-scope", """[{"owner":"octo-org"}]""");
-        var module = JSInterop.SetupModule("./js/graph.js");
-        module.Setup<bool>("create", _ => true).SetResult(true);
-        module.Setup<Pages.Explorer.LoadResult>("loadFull", _ => true)
-              .SetResult(new Pages.Explorer.LoadResult(0, 0, [], false, 0));
-        module.Setup<Pages.Explorer.Counts>("applyFilters", _ => true)
-              .SetResult(new Pages.Explorer.Counts(0, 0, 0, 0));
-        foreach (var name in new[]
-                 {
-                     "setPalette", "setAnimate", "setGroupBy", "setCollapsed", "setView",
-                 })
-        {
-            module.SetupVoid(name, _ => true).SetVoidResult();
-        }
+        StubGraphModule();
         Services.GetService<Bunit.TestDoubles.BunitNavigationManager>()!
             .NavigateTo("/explore?mode=extended&scope=owned");
 
@@ -170,23 +154,12 @@ public class AnalysisShapeTests : AbomTestContext
     {
         Answer("api/owned-scope", """[{"owner":"octo-org"}]""");
         Answer("api/graph/version", """{"generation":9,"nodes":0,"edges":0}""");
-        var module = JSInterop.SetupModule("./js/graph.js");
-        module.Setup<bool>("create", _ => true).SetResult(true);
+        var module = StubGraphModule();
         // Cached, so the page holds a cursor and catches up rather than loading afresh.
         module.Setup<Pages.Explorer.LoadResult>("loadFull", _ => true)
               .SetResult(new Pages.Explorer.LoadResult(0, 0, [], true, 7));
         module.Setup<Pages.Explorer.MergeResult>("mergeDelta", _ => true)
               .SetResult(new Pages.Explorer.MergeResult(false, 9, 0, 0, []));
-        module.Setup<Pages.Explorer.Counts>("applyFilters", _ => true)
-              .SetResult(new Pages.Explorer.Counts(0, 0, 0, 0));
-        foreach (var name in new[]
-                 {
-                     "setPalette", "setAnimate", "setGroupBy", "setCollapsed", "setView",
-                     "setGeneration",
-                 })
-        {
-            module.SetupVoid(name, _ => true).SetVoidResult();
-        }
         Services.GetService<Bunit.TestDoubles.BunitNavigationManager>()!
             .NavigateTo("/explore?mode=extended&scope=owned");
 

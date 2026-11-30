@@ -71,7 +71,7 @@ public sealed class ThemeService(IJSRuntime js)
             // be validated against the known kinds.
             var colon = parts[0].IndexOf(':');
             var kind = colon >= 0 ? parts[0][(colon + 1)..] : parts[0];
-            if (KindNames.ContainsKey(kind))
+            if (KindNames.ContainsKey(kind) && IsHexColor(parts[1]))
             {
                 map[parts[0]] = parts[1];
             }
@@ -79,11 +79,15 @@ public sealed class ThemeService(IJSRuntime js)
         return map;
     }
 
-    /// <summary>Reassigns one kind's color, or clears it when the value is null.</summary>
+    // A kind's color is written into the legend's markup, so nothing but #rrggbb is ever kept.
+    private static bool IsHexColor(string color) =>
+        color.Length == 7 && color[0] == '#' && color[1..].All(char.IsAsciiHexDigit);
+
+    /// <summary>Reassigns one kind's color, or clears it when the value is null or not #rrggbb.</summary>
     public async Task SetKindColorAsync(string kind, string? color)
     {
         var key = $"{(IsDark ? "d" : "l")}:{kind}";
-        if (string.IsNullOrWhiteSpace(color))
+        if (string.IsNullOrWhiteSpace(color) || !IsHexColor(color))
         {
             _kindOverrides.Remove(key);
         }
@@ -168,6 +172,9 @@ public sealed class ThemeService(IJSRuntime js)
     /// Severity colors, chosen to stay distinguishable on both backgrounds. Severity is never
     /// encoded by color alone in this interface; the label always travels with it.
     /// </summary>
+    /// <summary>A queue state's color; anything without one is muted.</summary>
+    public string DiscoveryColor(string state) => Palette.Discovery.TryGetValue(state, out var c) ? c : Palette.Muted;
+
     public string SeverityColor(string severity) => (severity.ToLowerInvariant(), IsDark) switch
     {
         ("critical", true) => "#FF6B6B",

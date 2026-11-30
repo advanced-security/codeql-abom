@@ -135,7 +135,7 @@ public static class TutorialLessons
             ("test", "This exact version's own tests must pass. An empty test directory is not a pass."),
             ("extended-test", "The required authoring checks must pass. The target decision belongs to the request."),
             ("review", "A completed comparison must cover at least one repository for this version and the current CodeQL."),
-            ("deploy", "A person chooses this version for the local deployed suite. No pack is published and no alert is uploaded."),
+            ("deploy", "You choose this version for the local deployed suite. No pack is published and no alert is uploaded."),
         })
             yield return new("stage-" + id, id, text, "/codeql?tab=catalog",
                 "[data-abom-queries-table], [data-abom-queries-empty]");

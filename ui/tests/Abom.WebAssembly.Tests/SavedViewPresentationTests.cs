@@ -54,6 +54,6 @@ public sealed class SavedViewPresentationTests : AbomTestContext
         var views = await Services.GetService<Services.AbomApi>()!
             .GetViewsAsync(TestContext.Current.CancellationToken);
 
-        Assert.Equal("view=priority", Assert.Single(views).Presentation);
+        Assert.Equal("view=priority", Assert.Single(views!).Presentation);
     }
 }

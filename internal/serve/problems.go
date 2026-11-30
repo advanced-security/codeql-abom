@@ -25,6 +25,7 @@ const (
 	problemScopeUndecided       problemCode = "scope-undecided"
 	problemDeclarationRefused   problemCode = "declaration-refused"
 	problemRoleCannotDeclare    problemCode = "declaration-refused-by-role"
+	problemAccountNotListable   problemCode = "account-not-listable"
 	problemReviewStale          problemCode = "review-stale"
 	problemIdentityRequired     problemCode = "identity-required"
 )
@@ -65,6 +66,7 @@ var problems = map[problemCode]problemSpec{
 	problemScopeUndecided:       {status: http.StatusConflict, title: "The declared scope is not confirmed"},
 	problemDeclarationRefused:   {status: http.StatusBadRequest, title: "Not a declaration ABOM accepts"},
 	problemRoleCannotDeclare:    {status: http.StatusForbidden, title: "Your role cannot declare this"},
+	problemAccountNotListable:   {status: http.StatusBadRequest, title: "Not an account discovery lists"},
 	problemReviewStale:          {status: http.StatusConflict, title: "What you reviewed no longer holds"},
 	problemIdentityRequired:     {status: http.StatusForbidden, title: "Nobody to record this as"},
 

@@ -60,7 +60,7 @@
     private (string Label, string Href)? NextStep(ApiProblem p) => p.Code switch
     {
         "scope-undecided" => ("Confirm the declaration in Settings", "/settings?tab=accounts#declared-accounts"),
-        "declaration-refused" or "declaration-refused-by-role" =>
+        "declaration-refused" or "declaration-refused-by-role" or "account-not-listable" =>
             ("Review the declaration in Settings", "/settings?tab=accounts#declared-accounts"),
         ApiProblem.IdentityRequiredCode => ("Check the GitHub account ABOM verified, in Settings", "/settings?tab=accounts"),
         "sign-in-required" => ("Sign in", QueryHelpHtml.SafeUrl(p.Login, Nav.BaseUri) ?? "/auth/login"),

@@ -111,6 +111,13 @@ public abstract class AbomTestContext : BunitContext
         return Render<Pages.Settings>();
     }
 
+    /// <summary>Opens the Inventory at one of its units, as a link with <c>?unit=</c> does.</summary>
+    protected IRenderedComponent<Pages.Inventory> RenderInventory(string unit)
+    {
+        Services.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>().NavigateTo("/inventory?unit=" + unit);
+        return Render<Pages.Inventory>();
+    }
+
     /// <summary>Answers <c>/api/me</c> as signed in with <paramref name="role"/>, allowed only <paramref name="may"/>.</summary>
     protected void SignedInAs(string role, params string[] may)
     {
@@ -151,6 +158,31 @@ public abstract class AbomTestContext : BunitContext
     /// <summary>The <c>words</c> and <c>ranks</c> members of an <c>/api/me</c> answer, as JSON to splice into one.</summary>
     protected static string MeWordsAndRanks => "\"words\":" + System.Text.Json.JsonSerializer.Serialize(OperationWords) +
         ",\"ranks\":" + System.Text.Json.JsonSerializer.Serialize(RoleRanks);
+
+    /// <summary>The Explorer's graph module, answering every call; an answer a test registers afterwards wins.</summary>
+    private protected BunitJSModuleInterop StubGraphModule(
+        Pages.Explorer.Counts? counts = null, Pages.Explorer.LayoutState? layout = null)
+    {
+        var module = JSInterop.SetupModule("./js/graph.js");
+        module.Setup<bool>("create", _ => true).SetResult(true);
+        module.Setup<Pages.Explorer.LoadResult>("loadFull", _ => true)
+              .SetResult(new Pages.Explorer.LoadResult(0, 0, [], false, 0));
+        module.Setup<Pages.Explorer.Counts>("applyFilters", _ => true)
+              .SetResult(counts ?? new Pages.Explorer.Counts(0, 0, 0, 0));
+        module.Setup<Pages.Explorer.Counts>("approveLargeGraph", _ => true)
+              .SetResult(counts ?? new Pages.Explorer.Counts(0, 0, 0, 0));
+        module.Setup<Pages.Explorer.LayoutState>("applyServerLayout", _ => true)
+              .SetResult(layout ?? new Pages.Explorer.LayoutState(false, "Force layout", 0, 0));
+        foreach (var call in new[]
+                 {
+                     "clearServerLayout", "setPalette", "setAnimate", "setGroupBy", "setCollapsed", "setView",
+                     "setGeneration", "setSelection", "resize", "rebuildNodes", "setMode", "setPriorities", "fit", "focus",
+                 })
+        {
+            module.SetupVoid(call, _ => true).SetVoidResult();
+        }
+        return module;
+    }
 
     /// <summary>
     /// Puts a scope in the address, which the Explorer requires before it draws anything. A test

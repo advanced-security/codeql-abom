@@ -217,7 +217,7 @@
                 _ => "Cannot load this session's limits. This is not evidence that the session had none.",
             };
         }
-        // A session being worked is followed as it happens, until somebody chooses otherwise.
+        // A session being worked is followed as it happens, until the reader chooses otherwise.
         if (!_chosen && Running && ShowEvents && !Compact)
         {
             _tab = "events";

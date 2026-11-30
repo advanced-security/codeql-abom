@@ -48,7 +48,6 @@ public class RunComparisonTests : AbomTestContext
 
     public RunComparisonTests()
     {
-        Answer("api/accounts", """{"authenticated":true,"login":"operator","accounts":[]}""");
     }
 
     private IRenderedComponent<Shared.RunResults> Opened(string comparisons, string run = Run,
@@ -128,9 +127,9 @@ public class RunComparisonTests : AbomTestContext
         Assert.Contains("came from CodeQL 2.27.1", old);
     }
 
-    /// <summary>Comparing records who asked.</summary>
+    // Who asked is the identity the server verified, never one the interface names.
     [Fact]
-    public void ComparingSendsWhoAsked()
+    public void ComparingLeavesWhoAskedToTheServer()
     {
         var cut = Opened("""{"comparisons":[]}""");
 
@@ -141,7 +140,7 @@ public class RunComparisonTests : AbomTestContext
         cut.WaitForAssertion(() =>
         {
             var sent = Assert.Single(Sent, r => r.Method == "POST" && r.Url.EndsWith("api/runs/7/comparisons"));
-            Assert.Contains("\"by\":\"operator\"", sent.Body);
+            Assert.DoesNotContain("\"by\"", sent.Body);
         });
     }
 

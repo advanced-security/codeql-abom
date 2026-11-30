@@ -212,6 +212,24 @@ public class AnalysisRunsTests : AbomTestContext
         Assert.Equal(["CodeQL 2.27.1", "CodeQL not recorded"], named);
     }
 
+    /// <summary>
+    /// A list read once and not again is the list as it was: the failure is said above it, however
+    /// it read before, and no earlier answer stands in for the current one unmarked.
+    /// </summary>
+    [Fact]
+    public void AListThatCouldNotBeReadAgainSaysSoAboveWhatWasLastRead()
+    {
+        var cut = Render(RunJson(5, "interrupted"));
+        Refuse("api/runs", System.Net.HttpStatusCode.InternalServerError, "the store is unavailable");
+
+        cut.Find("[data-abom-run-again]").Click();
+
+        var unread = cut.WaitForElement("[data-abom-runs-unread]");
+        Assert.Contains("as last read", unread.TextContent);
+        Assert.Contains("the store is unavailable", unread.TextContent);
+        Assert.Single(cut.FindAll("[data-abom-run-id]"));
+    }
+
     [Fact]
     public void NoRunsSaysWhereOneIsStarted()
     {

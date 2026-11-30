@@ -5,11 +5,7 @@ using Xunit;
 namespace Abom.WebAssembly.Tests;
 
 /// <summary>
-/// Every term a scope carries is applied on this page, handed to the browser filter, or refused
-/// on screen. Measured on the crawled organization before these existed: a scope carrying
-/// <c>boundary</c>, <c>edgeKinds</c>, <c>notRules</c>, <c>provider</c> or <c>severity</c> opened
-/// enabled and drew exactly what <c>scope=owned</c> alone draws, and one carrying <c>source</c> or
-/// <c>repositories</c> drew it too with nothing saying so.
+/// Every term a scope carries is applied on this page, handed to the browser filter, or refused on screen.
 /// </summary>
 public sealed class ExplorerTermsTests : AbomTestContext
 {
@@ -120,10 +116,41 @@ public sealed class ExplorerTermsTests : AbomTestContext
     }
 
     /// <summary>
-    /// Silence means the question was not asked, on every consumer. This page used to read an
-    /// absent <c>flags</c> as <c>findings</c>, so <c>?scope=owned</c> and the "What you own" chip
-    /// drew two different pictures of one predicate, and "every flag off" could not be shared.
+    /// A catalog that could not be read says nothing about which terms the graph applies, so nothing
+    /// is drawn until it is read: drawn around an unread refusal, the picture would answer a wider
+    /// question than the address asks.
     /// </summary>
+    [Theory]
+    [InlineData("scope=owned&source=custom", true)]
+    [InlineData("scope=owned", false)]
+    public void AnUnreadCatalogDrawsNothingUntilItIsReadAgain(string query, bool refused)
+    {
+        var module = StubGraphModule();
+        Fail("api/filters", System.Net.HttpStatusCode.InternalServerError);
+        Arrive(query);
+
+        var page = Render<Explorer>();
+
+        page.WaitForElement("[data-abom-graph-unread]");
+        Assert.Empty(module.Invocations["loadFull"]);
+        Assert.Empty(page.FindAll("[data-abom-graph-refused]"));
+
+        Recover("api/filters");
+        page.Find("[data-abom-graph-unread-retry]").Click();
+
+        page.WaitForAssertion(() => Assert.Empty(page.FindAll("[data-abom-graph-unread]")));
+        if (refused)
+        {
+            Assert.Contains("Source", page.Find("[data-abom-graph-refused]").TextContent);
+            Assert.Empty(module.Invocations["loadFull"]);
+        }
+        else
+        {
+            page.WaitForAssertion(() => Assert.NotEmpty(module.Invocations["loadFull"]));
+        }
+    }
+
+    /// <summary>An absent <c>flags</c> asks nothing, as on every consumer, so one predicate draws one picture.</summary>
     [Fact]
     public void AnAbsentFlagsTermAsksNothing()
     {
@@ -151,10 +178,7 @@ public sealed class ExplorerTermsTests : AbomTestContext
         Assert.Equal("any", Field<string>(LastFilter(module), "refStyle"));
     }
 
-    /// <summary>
-    /// Closing the scope chip clears the scope, and what is left is drawn the way a named scope
-    /// without one already is. It used to come straight back, so the close button did nothing.
-    /// </summary>
+    /// <summary>Closing the scope chip clears the scope, and it stays cleared.</summary>
     [Fact]
     public void RemovingTheScopeChipTakesTheScopeAway()
     {
@@ -186,22 +210,4 @@ public sealed class ExplorerTermsTests : AbomTestContext
         Assert.Single(module.Invocations["loadFull"]);
     }
 
-    private BunitJSModuleInterop StubGraphModule()
-    {
-        var module = JSInterop.SetupModule("./js/graph.js");
-        module.Setup<bool>("create", _ => true).SetResult(true);
-        module.Setup<Explorer.LoadResult>("loadFull", _ => true)
-              .SetResult(new Explorer.LoadResult(0, 0, [], false, 0));
-        module.Setup<Explorer.Counts>("applyFilters", _ => true)
-              .SetResult(new Explorer.Counts(0, 0, 0, 0));
-        foreach (var name in new[]
-                 {
-                     "setPalette", "setAnimate", "setGroupBy", "setCollapsed", "setView",
-                     "setGeneration", "setSelection", "resize", "rebuildNodes",
-                 })
-        {
-            module.SetupVoid(name, _ => true).SetVoidResult();
-        }
-        return module;
-    }
 }

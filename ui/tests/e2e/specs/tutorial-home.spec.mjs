@@ -104,3 +104,26 @@ test('Settings leaves tutorials to Home and keeps the header discovery tracker',
     await expect(page.locator('[data-abom-crawl]')).toBeVisible();
     await expect(page.locator('[data-abom-tutorial-title]')).toHaveCount(0);
 });
+
+test.describe('a first visit', () => {
+    test.use({ tutorialFresh: true });
+
+    // The invitation sat above an open dialog, covering what somebody had just asked to see.
+    test('the welcome prompt waits while a dialog is open', on('/codeql?tab=catalog'), async ({ page }) => {
+        await page.goto('/codeql?tab=catalog');
+        await ready(page);
+        await expect(page.locator('[data-abom-queries-table], [data-abom-queries-empty]').first()).toBeVisible({ timeout: 30_000 });
+        const open = page.locator('[data-abom-query-components]').first();
+        test.skip(!(await open.count()), 'no query version with components in this corpus');
+        const welcome = page.locator('[data-abom-tutorial-welcome]');
+        await expect(welcome).toBeVisible();
+
+        await open.click();
+        await expect(page.locator('.mud-dialog')).toBeVisible();
+        await expect(welcome).toBeHidden();
+
+        await page.keyboard.press('Escape');
+        await expect(page.locator('.mud-dialog')).toHaveCount(0);
+        await expect(welcome).toBeVisible();
+    });
+});

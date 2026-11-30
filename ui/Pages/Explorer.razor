@@ -231,6 +231,25 @@
                     </MudText>
                 </div>
             }
+            else if (_catalogUnread)
+            {
+                @* Not drawn either: which terms the graph applies is the catalog's to say, and drawn
+                   around one it refuses, the picture would answer a wider question than the address asks. *@
+                <div class="abom-graph-busy abom-graph-busy-opaque" data-abom-graph-unread>
+                    <MudText Typo="Typo.body1">
+                        ABOM could not read which terms this graph applies.
+                    </MudText>
+                    <MudText Typo="Typo.caption" Class="mt-2 mud-text-secondary abom-refusal-help">
+                        Nothing is drawn until it can, so no term in your filter is left out unsaid.
+                    </MudText>
+                    <MudButton Variant="Variant.Text" Color="Color.Default" Size="Size.Small"
+                               Class="mt-2" OnClick="@(() => LoadGraph(force: true))"
+                               title="Ask ABOM again which terms the graph applies, and draw if it can."
+                               data-abom-graph-unread-retry>
+                        Read again
+                    </MudButton>
+                </div>
+            }
             else if (_refused.Count > 0)
             {
                 @* Replaces the canvas rather than warning over it: drawn without the term, the
@@ -465,6 +484,10 @@
             @* "0 of 0" is a measurement of nothing written as a measurement. Nothing was asked,
                so there is no count to report. *@
             <span data-abom-nothing-counted>Nothing is drawn yet.</span>
+        }
+        else if (_catalogUnread)
+        {
+            <span>Nothing is drawn: which terms the graph applies could not be read.</span>
         }
         else if (_refused.Count > 0)
         {
@@ -1022,8 +1045,10 @@
 
     /// <summary>What the scope carries that the graph applies on neither side, by label.</summary>
     private IReadOnlyList<string> _refused = [];
+    // The catalog could not be read, so nothing says which of the scope's terms the graph applies.
+    private bool _catalogUnread;
 
-    private Task<IReadOnlyList<FilterTerm>>? _catalog;
+    private Task<IReadOnlyList<FilterTerm>?>? _catalog;
 
     private sealed record ScopeChoice(string Key, string Label, string Help);
 
@@ -1210,8 +1235,7 @@
     private string KindColor(string kind) =>
         Theme.Palette.Kinds.TryGetValue(kind, out var c) ? c : Theme.Palette.Muted;
 
-    private string DiscoveryColor(string state) =>
-        Theme.Palette.Discovery.TryGetValue(state, out var c) ? c : Theme.Palette.Muted;
+    private string DiscoveryColor(string state) => Theme.DiscoveryColor(state);
 
     protected override void OnInitialized()
     {
@@ -1336,7 +1360,7 @@
         // measurement as an empty corpus.
         : !HasScope ? null
         // A refused scope was never asked of the server, so nothing is being waited for.
-        : _refused.Count > 0 ? null
+        : _refused.Count > 0 || _catalogUnread ? null
         : "waiting";
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
@@ -1397,16 +1421,22 @@
 
     /// <summary>
     /// The labels of the terms the scope carries that the graph applies on neither side, read from
-    /// the catalog the server declares rather than from a list kept here.
+    /// the catalog the server declares rather than from a list kept here; null when it could not be read.
     /// </summary>
-    private async Task<IReadOnlyList<string>> RefusedHere()
+    private async Task<IReadOnlyList<string>?> RefusedHere()
     {
-        _catalog ??= Api.GetFilterTermsAsync();
+        var catalog = await (_catalog ??= Api.GetFilterTermsAsync());
+        if (catalog is null)
+        {
+            // Asked again next time: a catalog that could not be read is not one that refuses nothing.
+            _catalog = null;
+            return null;
+        }
         var carried = Scope.Spec.ToQueryString()
             .Split('&', StringSplitOptions.RemoveEmptyEntries)
             .Select(pair => Uri.UnescapeDataString(pair.Split('=')[0]))
             .ToHashSet(StringComparer.Ordinal);
-        return [.. (await _catalog)
+        return [.. catalog
             .Where(t => carried.Contains(t.Name) && !t.Surfaces.Contains("graph"))
             .Select(t => t.Label)];
     }
@@ -1415,9 +1445,11 @@
     {
         if (_module is null) return;
         // Refused rather than drawn around: the whole scope's picture under a chip naming one
-        // source is the wider answer a refusal exists to prevent.
-        _refused = await RefusedHere();
-        if (_refused.Count > 0)
+        // source is the wider answer a refusal exists to prevent. Unread, any term might be one.
+        var refused = await RefusedHere();
+        _catalogUnread = refused is null;
+        _refused = refused ?? [];
+        if (_catalogUnread || _refused.Count > 0)
         {
             _requestedTerms = null;
             _loading = false;
@@ -1444,7 +1476,7 @@
         }
         else
         {
-            _generation = (await Api.GetGraphVersionAsync()).Generation;
+            _generation = (await Api.GetGraphVersionAsync())?.Generation ?? _generation;
             await _module.InvokeVoidAsync("setGeneration", "abom-graph", _generation);
         }
 
@@ -1473,6 +1505,10 @@
         if (_module is null || !_ready || _loading) return;
 
         var version = await Api.GetGraphVersionAsync();
+        if (version is null)
+        {
+            return;
+        }
         _lastPoll = DateTime.UtcNow;
         if (version.Generation == _generation)
         {
@@ -1513,8 +1549,7 @@
             try
             {
                 await InvokeAsync(FollowGraph);
-                // A read that failed returns an empty result rather than throwing, so the
-                // transport's own account is the only sign the picture has stopped moving.
+                // The transport's own account is the only sign the picture has stopped moving.
                 _pollError = Api.LastError;
             }
             catch (Exception ex)
@@ -1803,7 +1838,7 @@
     /// <summary>The advisories unit's rank drives the Priority force: the first-ranked sits closest in.</summary>
     private async Task PushPriorities()
     {
-        var items = await Api.GetRemediationAsync(300);
+        var items = await Api.GetRemediationAsync(300) ?? [];
         var map = new Dictionary<string, int>();
         foreach (var item in items)
         {
@@ -1845,6 +1880,7 @@
         {
             _requestedTerms = null;
             _refused = [];
+            _catalogUnread = false;
             _counts = new Counts(0, 0, 0, 0);
             StateHasChanged();
             return;
