@@ -98,10 +98,13 @@ else if (_read && _decision is null)
     // and found clean.
     private string? Said(Entry e) =>
         !_read ? "\u2026"
-        : _summary is null || (e.Owned && _decision is null) ? "not read"
+        : Unread(e) ? "not read"
         : e.Owned && DeclarationService.Unconfirmed(_decision) ? DeclarationWords.NotConfirmed
-        : e.Owned && _summary.OwnedRepos == 0 ? "none"
+        : e.Owned && S.OwnedRepos == 0 ? "none"
         : null;
+
+    // A figure is unread with the summary, and one counting what is yours with the decision too.
+    private bool Unread(Entry e) => _summary is null || (e.Owned && _decision is null);
 
     private Summary S => _summary ?? new();
 
