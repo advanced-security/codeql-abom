@@ -15,13 +15,9 @@ import (
 	"github.com/advanced-security/codeql-abom/internal/store"
 )
 
-// Executor carries out a run somebody asked for: an explicit list of queries against the
-// databases a scope resolved to.
-//
-// Apart from the crawl, which decides for itself what to analyze from the frontier. This runs
-// what it was told to, over a set that was resolved and shown to a reader before anything
-// started. It shares the CodeQL lock with the crawl rather than racing it: every `codeql`
-// invocation on this machine contends for one compilation cache.
+// Executor carries out a run somebody asked for: an explicit list of queries against the databases
+// a scope resolved to, shown to a reader before anything started. Unlike the crawl it decides
+// nothing itself, and it shares the CodeQL lock with it rather than racing its compilation cache.
 type Executor struct {
 	Store    store.Backend
 	Resolver Resolver
@@ -31,6 +27,8 @@ type Executor struct {
 	Ingester *ingest.Ingester
 	// Crawl builds a member's missing database through the crawl's own fetch, caches and lock.
 	Crawl *Expander
+	// Remote analyzes a member with no database here in a worker of the run pool; nil builds here.
+	Remote RemoteRunner
 	// Suites are where a query id is resolved to a path. A run names ids because that is what a
 	// catalog holds; only the CLI can say which file an id came from.
 	Suites []string
@@ -44,12 +42,10 @@ type Executor struct {
 	Install func(context.Context) error
 }
 
-// Run analyzes every member, building the database a member lacks, and says what became of each.
-//
-// A member that fails does not stop the others: stopping would discard the work already done and
-// leave a reader unable to tell a broken query from a broken repository. One whose database cannot
-// be built says why, so a complete run never reads as a clean result for a repository nothing ran
-// against.
+// Run analyzes every member, building the database a member lacks, and says what became of each. A
+// failing member does not stop the others (that would discard work and blur a broken query with a
+// broken repository), and one whose database cannot be built says why, so a complete run never
+// reads as clean for a repository nothing ran against.
 func (e *Executor) Run(ctx context.Context, runID int64) error {
 	run, err := e.Store.AnalysisRun(runID)
 	if err != nil {
@@ -166,6 +162,9 @@ func (e *Executor) carryOut(
 			return err
 		}
 	}
+	if !held && e.Remote != nil {
+		return e.carryOutRemote(ctx, runID, dir, member, want, planned, hold)
+	}
 	if !held {
 		if err := e.Store.SetAnalysisMemberStatus(
 			runID, member.DatabaseIdentity, store.AnalysisRunning, building); err != nil {
@@ -229,6 +228,14 @@ func (e *Executor) skipAnswered(
 func (e *Executor) unbuilt(
 	ctx context.Context, runID int64, id store.DatabaseIdentity, cause error,
 ) error {
+	return e.unanalyzed(ctx, runID, id, "building its database", cause)
+}
+
+// unanalyzed records why a member produced nothing at stage, unless the run was stopped: nothing to
+// analyze is a settled answer, and anything else a failure.
+func (e *Executor) unanalyzed(
+	ctx context.Context, runID int64, id store.DatabaseIdentity, stage string, cause error,
+) error {
 	if ctx.Err() != nil {
 		return e.interrupted(runID, id, ctx.Err())
 	}
@@ -239,8 +246,20 @@ func (e *Executor) unbuilt(
 		})
 	}
 	return e.Store.RecordAnalysisMemberResult(runID, id, store.MemberResult{
-		Status: store.AnalysisFailed, Detail: "building its database: " + cause.Error(),
+		Status: store.AnalysisFailed, Detail: stage + ": " + cause.Error(),
 	})
+}
+
+// regularRepository names the repository of a member a run can build: a regular database's.
+func regularRepository(id store.DatabaseIdentity) (owner, repo string, err error) {
+	if id.Mode != store.AnalysisModeRegular {
+		return "", "", fmt.Errorf("a run builds only regular databases, not %s ones", id.Mode)
+	}
+	owner, repo, ok := splitRepository(id.Repository)
+	if !ok {
+		return "", "", fmt.Errorf("%q does not name a repository", id.Repository)
+	}
+	return owner, repo, nil
 }
 
 // interrupted puts a member the run was stopped during back to pending, which can be started again.
@@ -276,12 +295,9 @@ type builtDatabase struct {
 func (e *Expander) buildDatabase(
 	ctx context.Context, want store.DatabaseIdentity, dir, cliVersion string,
 ) (builtDatabase, error) {
-	if want.Mode != store.AnalysisModeRegular {
-		return builtDatabase{}, fmt.Errorf("a run builds only regular databases, not %s ones", want.Mode)
-	}
-	owner, repo, ok := splitRepository(want.Repository)
-	if !ok {
-		return builtDatabase{}, fmt.Errorf("%q does not name a repository", want.Repository)
+	owner, repo, err := regularRepository(want)
+	if err != nil {
+		return builtDatabase{}, err
 	}
 	built := builtDatabase{release: func() { os.RemoveAll(dir) }}
 	fail := func(err error) (builtDatabase, error) {
@@ -350,6 +366,58 @@ func (e *Executor) analyze(
 		return e.Store.RecordAnalysisMemberResult(runID, member.DatabaseIdentity,
 			store.MemberResult{Status: store.AnalysisFailed, Detail: err.Error()})
 	}
+	return e.record(runID, out, member, want, planned, hold)
+}
+
+// carryOutRemote has a worker fetch, build and analyze a member with no database here, at the
+// commit on record, and records what comes back exactly as a member analyzed here. The source
+// policy admits it first, as it admits every repository the crawl hands a worker.
+func (e *Executor) carryOutRemote(
+	ctx context.Context, runID int64, dir string, member store.AnalysisMember,
+	want []store.AnalysisQuery, planned tierPlan, hold bool,
+) error {
+	id := member.DatabaseIdentity
+	if err := e.Store.SetAnalysisMemberStatus(runID, id, store.AnalysisRunning, "analyzing in a worker"); err != nil {
+		return err
+	}
+	fail := func(cause error) error { return e.unanalyzed(ctx, runID, id, "analyzing in a worker", cause) }
+	owner, repo, err := regularRepository(id)
+	if err != nil {
+		return fail(err)
+	}
+	task, err := e.Crawl.remoteTask(ctx, owner, repo, member.Commit)
+	if err != nil {
+		return fail(err)
+	}
+	task.Findings = planned.findings
+	scratch := filepath.Join(dir, cacheName(member.Repository))
+	// Only the findings are kept, moved out below; the rest goes as a member built here does.
+	defer func() { _ = os.RemoveAll(scratch) }()
+	got, err := e.Remote.Run(ctx, task, scratch)
+	e.report(member.Repository, "analyze", err)
+	if err != nil {
+		return fail(err)
+	}
+	if got.SarifPath == "" {
+		return fail(errors.New("the worker returned no findings document"))
+	}
+	at := store.DatabaseIdentity{Repository: member.Repository, Commit: got.Commit,
+		SourceFilter: e.Crawl.sourceFilter(), Mode: member.Mode}
+	if err := e.Store.SetAnalysisMemberDatabase(runID, id, at, ""); err != nil {
+		return err
+	}
+	member.DatabaseIdentity = at
+	out := filepath.Join(dir, cacheName(member.Repository)+".sarif")
+	if err := os.Rename(got.SarifPath, out); err != nil {
+		return err
+	}
+	return e.record(runID, out, member, want, planned, hold)
+}
+
+// record stores what one member's SARIF at out holds: held apart, or ingested where the crawl's go.
+func (e *Executor) record(
+	runID int64, out string, member store.AnalysisMember, want []store.AnalysisQuery, planned tierPlan, hold bool,
+) error {
 	if hold {
 		return e.hold(runID, out, member, want, planned)
 	}
@@ -373,12 +441,10 @@ func (e *Executor) analyze(
 	return e.Store.RecordAnalysisMemberResult(runID, member.DatabaseIdentity, result)
 }
 
-// ingest records the evaluation and stores what it found, returning the count in the SARIF and
-// the ledger row it was stored under.
-//
-// The count is what the document holds, not what the write returned: findings are unique on their
-// location and fingerprint, so a rule that has fired here before stores nothing and a member that
-// reported two results would otherwise read as having found none.
+// ingest records the evaluation and stores what it found, returning the count in the SARIF and the
+// ledger row it was stored under. The count is what the document holds, not what the write
+// returned: findings are unique on location and fingerprint, so a rule that fired before stores
+// nothing and would otherwise read as found none.
 func (e *Executor) ingest(
 	path string, member store.AnalysisMember, want []store.AnalysisQuery, planned tierPlan,
 ) (int, map[string]int, int64, error) {
@@ -457,12 +523,9 @@ func readHeld(path string, member store.AnalysisMember, planned tierPlan) ([]sto
 	})
 }
 
-// memberRun is the ledger row for analyzing one member.
-//
-// Keyed on the query *ids* the request named rather than on the paths the crawl's lane joins: the
-// catalog and `abom_analysis_query` both speak ids, and a row keyed on a path could not be
-// attributed to the version somebody asked to run. Identity comes from the crawl's own
-// `identifyFindings`, because a second implementation of it would drift.
+// memberRun is the ledger row for analyzing one member, keyed on the query *ids* the request named
+// (the catalog and `abom_analysis_query` speak ids; a path could not be attributed to the version
+// asked for). Identity comes from the crawl's `identifyFindings`, so there is one implementation.
 func memberRun(
 	member store.AnalysisMember, want []store.AnalysisQuery, planned tierPlan,
 ) store.QueryRun {
@@ -572,9 +635,9 @@ func (e *Executor) report(repository, stage string, err error) {
 	}
 }
 
-// cacheName makes a repository safe to use as a file name, refusing nothing: unlike a cache key
-// this only has to be unique and readable, and the separator is the one thing that must not
-// survive.
+// cacheName makes a repository or a reference safe to use as a file name, refusing nothing: unlike a
+// cache key this only has to be unique and readable, and a separator is the one thing that must not
+// survive into a path.
 func cacheName(repository string) string {
 	name := make([]rune, 0, len(repository))
 	for _, r := range repository {

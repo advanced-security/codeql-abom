@@ -24,10 +24,8 @@ var ErrServerUnavailable = errors.New("the CodeQL server is unavailable")
 
 // CLIServer runs CodeQL's small commands through one long-lived JVM.
 //
-// A fresh `codeql` process spends about 0.7s starting the JVM before it does any work, which is
-// most of what a `resolve metadata` or a `bqrs decode` costs. Through the server the same calls
-// answer in about 0.004s. A crawl pays that per query per round and per decode per repository, so
-// it is the difference between minutes and seconds across a round.
+// Starting a JVM is most of what a `resolve metadata` or a `bqrs decode` costs, and a crawl pays it
+// per query per round and per decode per repository.
 //
 // Not everything can come here. Commands that spawn extractors, stream multi-event output, or are
 // compound orchestration have to be their own process, and the server's working directory and
@@ -35,6 +33,8 @@ var ErrServerUnavailable = errors.New("the CodeQL server is unavailable")
 type CLIServer struct {
 	// CodeQLPath is the CLI to invoke. Empty means "codeql" from PATH.
 	CodeQLPath string
+	// JVM are options for the JVM the server runs in, fixed when it starts.
+	JVM []string
 
 	// One command at a time: the protocol is a single stream of NUL-delimited answers, so a
 	// second command in flight would read the first one's response.
@@ -81,7 +81,7 @@ func (c *CLIServer) Close() error {
 }
 
 func (c *CLIServer) start(ctx context.Context) error {
-	return c.startProcess(ctx, c.CodeQLPath, "execute", "cli-server")
+	return c.startProcess(ctx, c.CodeQLPath, append([]string{"execute", "cli-server"}, jvm(c.JVM)...)...)
 }
 
 // serverProcess owns the common lifecycle; each protocol holds its lock across a whole exchange.
@@ -138,13 +138,11 @@ func (p *serverProcess) stop() string {
 	return diagnostic
 }
 
-// lastLine keeps the line that names the problem. CodeQL prefixes a stack trace with it and the
-// rest is noise in a crawl log.
+// lastLine keeps the last thing the server said: its stderr runs for its whole life, and what ended
+// it comes last.
 func lastLine(s string) string {
-	if i := strings.IndexByte(s, '\n'); i >= 0 {
-		return s[:i]
-	}
-	return s
+	lines := strings.Split(strings.TrimSpace(s), "\n")
+	return strings.TrimSpace(lines[len(lines)-1])
 }
 
 // writeCommand frames one command: the argv as a JSON array, then a NUL.

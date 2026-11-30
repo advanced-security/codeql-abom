@@ -6,8 +6,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -116,16 +116,8 @@ func (r *Runner) runTests(ctx context.Context, dirs []string, lock bool) (TestRe
 			return TestResult{}, fmt.Errorf("runner: test run needs a directory")
 		}
 	}
-	args := append([]string{"test", "run"}, dirs...)
-	args = append(args, localPackArgs()...)
 	// The CLI deletes a passing test's database, and the AST step is read from it.
-	args = append(args, "--format=json", "--keep-databases")
-	if r.Threads > 0 {
-		args = append(args, fmt.Sprintf("--threads=%d", r.Threads))
-	}
-	if r.RAMMB > 0 {
-		args = append(args, fmt.Sprintf("--ram=%d", r.RAMMB))
-	}
+	args := slices.Concat([]string{"test", "run"}, dirs, localPackArgs(), []string{"--format=json", "--keep-databases"}, r.limits())
 
 	if lock {
 		release, err := r.Lock.Acquire(ctx)
@@ -135,7 +127,7 @@ func (r *Runner) runTests(ctx context.Context, dirs []string, lock bool) (TestRe
 		defer release()
 	}
 
-	cmd := exec.CommandContext(ctx, r.codeql(), args...)
+	cmd := r.command(ctx, args...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	runErr := cmd.Run()

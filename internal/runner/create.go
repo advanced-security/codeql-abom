@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -77,13 +76,8 @@ var untracedAutobuild = map[string]bool{"go": true}
 // relaunches the build through a copy of a system shell, which an arm64 Mac without Rosetta cannot
 // start, and nothing ABOM analyzes needs a traced build to be read.
 func (r *Runner) createSteps(srcDir, dbDir, language string) [][]string {
-	var limits, config []string
-	if r.Threads > 0 {
-		limits = append(limits, fmt.Sprintf("--threads=%d", r.Threads))
-	}
-	if r.RAMMB > 0 {
-		limits = append(limits, fmt.Sprintf("--ram=%d", r.RAMMB))
-	}
+	var config []string
+	limits := r.limits()
 	if r.CodeScanningConfig != "" {
 		config = []string{"--codescanning-config=" + r.CodeScanningConfig}
 	}
@@ -104,7 +98,7 @@ func (r *Runner) createSteps(srcDir, dbDir, language string) [][]string {
 
 // runCreateStep runs one invocation, telling a tree with nothing to extract from a failure.
 func (r *Runner) runCreateStep(ctx context.Context, srcDir string, args, env []string) error {
-	cmd := exec.CommandContext(ctx, r.codeql(), args...)
+	cmd := r.command(ctx, args...)
 	cmd.Env = env
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr

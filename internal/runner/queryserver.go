@@ -8,30 +8,25 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 )
 
-// QueryServer evaluates queries through one long-lived CodeQL evaluator.
-//
-// `database run-queries` already amortizes the process across a lane, which is most of the win.
-// What it cannot amortize is the process itself: every repository still pays library-path
-// resolution, pack resolution and evaluator startup once. A session that outlives the repository
-// pays them once for the crawl.
-//
-// The protocol is JSON-RPC 2.0 with LSP framing, and it is much larger than the cli-server's one
-// command in and one answer out: databases are registered, evaluation is a request against a
-// registered database, and progress arrives as interleaved notifications. That is why every
-// failure degrades to `ErrServerUnavailable` and the caller re-runs the batch as its own process
-// — a protocol this size will meet a CLI that has moved, and a slower crawl is a better answer
-// than a stopped one.
+// QueryServer evaluates queries through one long-lived CodeQL evaluator, so library-path and pack
+// resolution and evaluator startup are paid once per crawl rather than once per repository. Its
+// protocol (JSON-RPC 2.0, LSP framing, registered databases, interleaved progress) will meet a CLI
+// that has moved, so every failure degrades to `ErrServerUnavailable` and the caller re-runs the
+// batch as its own process: a slower crawl beats a stopped one.
 type QueryServer struct {
 	// CodeQLPath is the CLI to invoke. Empty means "codeql" from PATH.
 	CodeQLPath string
 	// Threads and RAMMB are fixed when the server starts, unlike a per-invocation flag.
 	Threads int
 	RAMMB   int
+	// JVM are options for the JVM the server runs in, fixed when it starts.
+	JVM []string
 
 	// One evaluation at a time: responses arrive on one stream, so a second request in flight
 	// would race for the first one's answer.
@@ -205,15 +200,8 @@ func (q *QueryServer) call(method string, params any) (json.RawMessage, error) {
 }
 
 func (q *QueryServer) start(ctx context.Context) error {
-	args := []string{"execute", "query-server2"}
-	if q.Threads > 0 {
-		args = append(args, fmt.Sprintf("--threads=%d", q.Threads))
-	}
-	if q.RAMMB > 0 {
-		args = append(args, fmt.Sprintf("--ram=%d", q.RAMMB))
-	}
-
-	return q.startProcess(ctx, q.CodeQLPath, args...)
+	return q.startProcess(ctx, q.CodeQLPath,
+		slices.Concat([]string{"execute", "query-server2"}, jvm(q.JVM), limitArgs(q.Threads, q.RAMMB))...)
 }
 
 // writeMessage frames one JSON-RPC message the way the query server expects: an LSP header, a

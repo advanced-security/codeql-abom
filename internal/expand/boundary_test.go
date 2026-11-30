@@ -4,7 +4,6 @@ import (
 	"context"
 	"testing"
 
-	"github.com/advanced-security/codeql-abom/internal/frontier"
 	"github.com/advanced-security/codeql-abom/internal/store"
 )
 
@@ -122,4 +121,4 @@ func (h *harness) sweep() int {
 	return n
 }
 
-var _ = frontier.StatusPending
+var _ = store.StatusPending

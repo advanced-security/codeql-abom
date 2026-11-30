@@ -3,12 +3,12 @@ package expand
 import (
 	"strings"
 	"testing"
+
+	"github.com/advanced-security/codeql-abom/internal/store"
 )
 
-// SeedFrontier reads edges, so it can only queue the dependencies of a repository that has
-// already been analyzed. Nothing ever analyzed the operator's own repositories: on the reference
-// corpus 198 of them sat in the corpus as roots with an empty queue and an empty database
-// catalog, and the crawl ran entirely on other people's code.
+// SeedFrontier reads edges, so it can only queue the dependencies of a repository already analyzed;
+// your own repositories are queued for analysis, or the crawl runs entirely on other people's code.
 func TestOwnedRepositoriesAreQueuedForAnalysis(t *testing.T) {
 	h := newSeedHarness(t)
 	h.declare("acme/service")
@@ -16,9 +16,9 @@ func TestOwnedRepositoriesAreQueuedForAnalysis(t *testing.T) {
 		t.Fatalf("InsertOwnedRepository: %v", err)
 	}
 
-	n, err := SeedOwnedRepositories(h.store, h.queue)
+	n, err := QueueOwned(h.store, h.queue)
 	if err != nil {
-		t.Fatalf("SeedOwnedRepositories: %v", err)
+		t.Fatalf("QueueOwned: %v", err)
 	}
 
 	if n != 1 {
@@ -39,8 +39,8 @@ func TestAnOwnedRepositoryIsQueuedAtDepthZero(t *testing.T) {
 		t.Fatalf("InsertOwnedRepository: %v", err)
 	}
 
-	if _, err := SeedOwnedRepositories(h.store, h.queue); err != nil {
-		t.Fatalf("SeedOwnedRepositories: %v", err)
+	if _, err := QueueOwned(h.store, h.queue); err != nil {
+		t.Fatalf("QueueOwned: %v", err)
 	}
 
 	if got := h.queued(); len(got) != 1 || got[0].Depth != 0 {
@@ -57,8 +57,8 @@ func TestAQueuedOwnedRepositoryCarriesItsOwnerAndRepo(t *testing.T) {
 		t.Fatalf("InsertOwnedRepository: %v", err)
 	}
 
-	if _, err := SeedOwnedRepositories(h.store, h.queue); err != nil {
-		t.Fatalf("SeedOwnedRepositories: %v", err)
+	if _, err := QueueOwned(h.store, h.queue); err != nil {
+		t.Fatalf("QueueOwned: %v", err)
 	}
 
 	it := h.queued()[0]
@@ -79,8 +79,8 @@ func TestAnUndeclaredRepositoryIsNotQueued(t *testing.T) {
 		t.Fatalf("InsertUpstreamRepository: %v", err)
 	}
 
-	if _, err := SeedOwnedRepositories(h.store, h.queue); err != nil {
-		t.Fatalf("SeedOwnedRepositories: %v", err)
+	if _, err := QueueOwned(h.store, h.queue); err != nil {
+		t.Fatalf("QueueOwned: %v", err)
 	}
 
 	for _, it := range h.queued() {
@@ -98,13 +98,13 @@ func TestSeedingTwiceDoesNotQueueTheSameRepositoryAgain(t *testing.T) {
 	if _, err := h.store.InsertOwnedRepository("acme/service"); err != nil {
 		t.Fatalf("InsertOwnedRepository: %v", err)
 	}
-	if _, err := SeedOwnedRepositories(h.store, h.queue); err != nil {
-		t.Fatalf("first SeedOwnedRepositories: %v", err)
+	if _, err := QueueOwned(h.store, h.queue); err != nil {
+		t.Fatalf("first QueueOwned: %v", err)
 	}
 
-	again, err := SeedOwnedRepositories(h.store, h.queue)
+	again, err := QueueOwned(h.store, h.queue)
 	if err != nil {
-		t.Fatalf("second SeedOwnedRepositories: %v", err)
+		t.Fatalf("second QueueOwned: %v", err)
 	}
 
 	if again != 0 {
@@ -124,8 +124,8 @@ func TestAnOwnedRepositoryIsNotAttributedToAReferrer(t *testing.T) {
 		t.Fatalf("InsertOwnedRepository: %v", err)
 	}
 
-	if _, err := SeedOwnedRepositories(h.store, h.queue); err != nil {
-		t.Fatalf("SeedOwnedRepositories: %v", err)
+	if _, err := QueueOwned(h.store, h.queue); err != nil {
+		t.Fatalf("QueueOwned: %v", err)
 	}
 
 	var from string
@@ -169,4 +169,44 @@ type queuedRow struct {
 	Owner   string
 	Repo    string
 	Depth   int
+}
+
+// wholeOwned counts reads of every owned repository in the organization.
+type wholeOwned struct {
+	store.Backend
+	reads int
+}
+
+func (w *wholeOwned) OwnedRepositories() ([]string, error) {
+	w.reads++
+	return w.Backend.OwnedRepositories()
+}
+
+// Each account's owned repositories are queued as soon as its listing is recorded, so seeding one
+// account queues that account alone, whatever case its name is given in, and reads no other's.
+func TestSeedingOneAccountQueuesThatAccountAlone(t *testing.T) {
+	h := newSeedHarness(t)
+	for _, name := range []string{"acme/service", "acme/worker", "octo/tool"} {
+		h.declare(name)
+		if _, err := h.store.InsertOwnedRepository(name); err != nil {
+			t.Fatalf("InsertOwnedRepository: %v", err)
+		}
+	}
+
+	counted := &wholeOwned{Backend: h.store}
+	n, err := QueueOwned(counted, h.queue, "ACME")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if counted.reads != 0 {
+		t.Errorf("queueing one account read every owned repository %d times; want that account's alone", counted.reads)
+	}
+
+	var keys []string
+	for _, item := range h.queued() {
+		keys = append(keys, item.NodeKey)
+	}
+	if n != 2 || strings.Join(keys, " ") != "acme/service acme/worker" {
+		t.Errorf("queued %d: %v, want acme's two repositories and nothing of octo's", n, keys)
+	}
 }

@@ -11,27 +11,8 @@ import (
 	"testing"
 
 	"github.com/advanced-security/codeql-abom/internal/ghapp"
+	"github.com/advanced-security/codeql-abom/internal/ghapp/ghapptest"
 )
-
-type installedTokens struct {
-	own  map[string]string
-	lent string
-	err  error
-}
-
-func (s installedTokens) Token(_ context.Context, owner string) (string, bool, error) {
-	if s.err != nil {
-		return "", false, s.err
-	}
-	if token, ok := s.own[owner]; ok {
-		return token, false, nil
-	}
-	return s.lent, true, nil
-}
-
-func (s installedTokens) AccountToken(_ context.Context, owner string) (string, error) {
-	return "", ghapp.ErrNotInstalled
-}
 
 // gitRecorder is a git stand-in recording each call's arguments and the token its environment carried.
 func gitRecorder(t *testing.T, exit int) (string, func() [][]string) {
@@ -84,7 +65,7 @@ func TestWithoutAnAppGitRunsExactlyAsBefore(t *testing.T) {
 // With an App every git call carries the owner's or the lent token by environment; a missing credential is retryable.
 func TestWithAnAppEveryGitCallAuthenticatesAsTheOwnersInstallationOrTheLentOne(t *testing.T) {
 	stub, calls := gitRecorder(t, 0)
-	c := &Checkout{Git: stub, Tokens: installedTokens{own: map[string]string{"has-ghas": "own-has-ghas"}, lent: "lent-designated"}}
+	c := &Checkout{Git: stub, Tokens: ghapptest.Installed{Own: map[string]string{"has-ghas": "own-has-ghas"}, Lent: "lent-designated"}}
 	ctx := context.Background()
 	if _, err := c.Resolve(ctx, "has-ghas", "widgets", ""); err != nil {
 		t.Fatalf("Resolve: %v", err)
@@ -116,14 +97,23 @@ func TestWithAnAppEveryGitCallAuthenticatesAsTheOwnersInstallationOrTheLentOne(t
 			}
 		}
 	}
+}
 
-	failing, _ := gitRecorder(t, 2)
-	c.Git = failing
+// A repository the lent token cannot see is unavailable and names the missing installation; an outage and a
+// missing credential say nothing about the repository, so they stay retryable.
+func TestARefusedLentTokenIsUnavailableAndAMissingCredentialIsRetryable(t *testing.T) {
+	ctx := context.Background()
+	c := &Checkout{Git: gitSaying(t, "remote: Repository not found.\nfatal: repository 'https://github.com/acme/private.git/' not found"),
+		Tokens: ghapptest.Installed{Lent: "lent-designated"}}
 	_, err := c.Resolve(ctx, "acme", "private", "")
 	if !IsUnavailable(err) || !errors.Is(err, ghapp.ErrNotInstalled) || !strings.Contains(err.Error(), "acme") {
 		t.Errorf("a lent token refused = %v; want unavailable, naming acme as not installed", err)
 	}
-	c.Tokens = installedTokens{err: ghapp.ErrNoInstallation}
+	c.Git = gitSaying(t, resolverOutage)
+	if _, err := c.Resolve(ctx, "acme", "private", ""); IsUnavailable(err) || errors.Is(err, ghapp.ErrNotInstalled) {
+		t.Errorf("an outage under a lent token = %v; want a retryable failure, not an App missing", err)
+	}
+	c.Tokens = ghapptest.Installed{Err: ghapp.ErrNoInstallation}
 	_, err = c.Resolve(ctx, "actions", "checkout", "v4")
 	if IsUnavailable(err) || !errors.Is(err, ghapp.ErrNoInstallation) {
 		t.Errorf("no credential to be had = %v; want a retryable failure, not an unavailable repository", err)

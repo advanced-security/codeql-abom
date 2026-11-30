@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/advanced-security/codeql-abom/internal/frontier"
 	"github.com/advanced-security/codeql-abom/internal/store"
 )
 
@@ -25,7 +24,7 @@ type probeFunc struct {
 // and resolving the default branch are different questions with different answers.
 func probeKey(owner, repo, ref string) string {
 	if ref == "" {
-		ref = frontier.HeadRef
+		ref = store.HeadRef
 	}
 	return owner + "/" + repo + "@" + ref
 }
@@ -40,35 +39,35 @@ func (p *probeFunc) Resolve(_ context.Context, owner, repo, ref string) (string,
 }
 
 // analyzedAtRef puts a completed analysis of one reference in the queue, as an expansion would.
-func analyzedAtRef(t *testing.T, q *frontier.Queue, owner, repo, ref, sha string) {
+func analyzedAtRef(t *testing.T, q store.Frontier, owner, repo, ref, sha string) {
 	t.Helper()
 	key := owner + "/" + repo
-	if _, err := q.Enqueue([]frontier.Item{
+	if _, err := q.Enqueue([]store.Item{
 		{NodeKey: key, Owner: owner, Repo: repo, Ref: ref, Depth: 1},
 	}); err != nil {
 		t.Fatalf("Enqueue: %v", err)
 	}
-	if err := q.Complete(frontier.Key{NodeKey: key, Ref: ref},
-		frontier.Resolution{Ref: ref, SHA: sha}); err != nil {
+	if err := q.Complete(store.Key{NodeKey: key, Ref: ref},
+		store.Resolution{Ref: ref, SHA: sha}); err != nil {
 		t.Fatalf("Complete: %v", err)
 	}
 }
 
 // analyzed puts a completed analysis in the queue, as a finished expansion would.
-func analyzed(t *testing.T, q *frontier.Queue, owner, repo, ref, sha string) {
+func analyzed(t *testing.T, q store.Frontier, owner, repo, ref, sha string) {
 	t.Helper()
 	key := owner + "/" + repo
-	if _, err := q.Enqueue([]frontier.Item{
+	if _, err := q.Enqueue([]store.Item{
 		{NodeKey: key, Owner: owner, Repo: repo, Depth: 1},
 	}); err != nil {
 		t.Fatalf("Enqueue: %v", err)
 	}
-	if err := q.Complete(frontier.Key{NodeKey: key}, frontier.Resolution{Ref: ref, SHA: sha}); err != nil {
+	if err := q.Complete(store.Key{NodeKey: key}, store.Resolution{Ref: ref, SHA: sha}); err != nil {
 		t.Fatalf("Complete: %v", err)
 	}
 }
 
-func newRechecker(t *testing.T) (*Rechecker, *frontier.Queue, *probeFunc, *store.Store) {
+func newRechecker(t *testing.T) (*Rechecker, *store.Queue, *probeFunc, *store.Store) {
 	t.Helper()
 	s, err := store.Open(filepath.Join(t.TempDir(), "abom.db"), store.Options{BulkLoad: true})
 	if err != nil {
@@ -79,13 +78,13 @@ func newRechecker(t *testing.T) (*Rechecker, *frontier.Queue, *probeFunc, *store
 		t.Fatalf("Migrate: %v", err)
 	}
 
-	q := &frontier.Queue{Store: s, MaxDepth: 5}
+	q := &store.Queue{Store: s, FrontierOptions: store.FrontierOptions{MaxDepth: 5}}
 	p := &probeFunc{answers: map[string]string{}, errs: map[string]error{}}
-	return &Rechecker{Queue: q, Probe: p}, q, p, s
+	return &Rechecker{Expander: &Expander{Queue: q, Store: s}, Probe: p}, q, p, s
 }
 
 // stale advances the queue's clock so analyzes fall outside the freshness window.
-func stale(q *frontier.Queue, by time.Duration) {
+func stale(q *store.Queue, by time.Duration) {
 	q.Now = func() time.Time { return time.Now().UTC().Add(by) }
 }
 
@@ -102,7 +101,7 @@ func frontierStatus(t *testing.T, s *store.Store, key string) string {
 // A moved tag means the stored graph describes code that is no longer what consumers get.
 func TestRecheckRequeuesDriftedRefs(t *testing.T) {
 	r, q, p, s := newRechecker(t)
-	analyzed(t, q, "actions", "checkout", frontier.HeadRef, "old-sha")
+	analyzed(t, q, "actions", "checkout", store.HeadRef, "old-sha")
 	p.answers["actions/checkout@HEAD"] = "new-sha"
 	stale(q, 48*time.Hour)
 
@@ -114,7 +113,7 @@ func TestRecheckRequeuesDriftedRefs(t *testing.T) {
 	if stats.Drifted != 1 || stats.Checked != 1 {
 		t.Errorf("stats = %+v, want one checked and one drifted", stats)
 	}
-	if got := frontierStatus(t, s, "actions/checkout"); got != frontier.StatusPending {
+	if got := frontierStatus(t, s, "actions/checkout"); got != store.StatusPending {
 		t.Errorf("status = %q, want pending for re-analysis", got)
 	}
 }
@@ -122,7 +121,7 @@ func TestRecheckRequeuesDriftedRefs(t *testing.T) {
 // Most probes find nothing changed, and that outcome must be cheap: no re-analysis is queued.
 func TestRecheckLeavesUnchangedRefsAnalyzed(t *testing.T) {
 	r, q, p, s := newRechecker(t)
-	analyzed(t, q, "actions", "checkout", frontier.HeadRef, "same-sha")
+	analyzed(t, q, "actions", "checkout", store.HeadRef, "same-sha")
 	p.answers["actions/checkout@HEAD"] = "same-sha"
 	stale(q, 48*time.Hour)
 
@@ -134,7 +133,7 @@ func TestRecheckLeavesUnchangedRefsAnalyzed(t *testing.T) {
 	if stats.Unchanged != 1 || stats.Drifted != 0 {
 		t.Errorf("stats = %+v, want one unchanged", stats)
 	}
-	if got := frontierStatus(t, s, "actions/checkout"); got != frontier.StatusDone {
+	if got := frontierStatus(t, s, "actions/checkout"); got != store.StatusDone {
 		t.Errorf("status = %q, want it to stay done", got)
 	}
 }
@@ -143,7 +142,7 @@ func TestRecheckLeavesUnchangedRefsAnalyzed(t *testing.T) {
 // it would either lose good data or spend a full re-analysis on a network blip.
 func TestRecheckFailureKeepsTheExistingAnalysis(t *testing.T) {
 	r, q, p, s := newRechecker(t)
-	analyzed(t, q, "actions", "checkout", frontier.HeadRef, "old-sha")
+	analyzed(t, q, "actions", "checkout", store.HeadRef, "old-sha")
 	p.errs["actions/checkout@HEAD"] = fmt.Errorf("connection reset")
 	stale(q, 48*time.Hour)
 
@@ -155,7 +154,7 @@ func TestRecheckFailureKeepsTheExistingAnalysis(t *testing.T) {
 	if stats.Failed != 1 {
 		t.Errorf("stats = %+v, want one failure", stats)
 	}
-	if got := frontierStatus(t, s, "actions/checkout"); got != frontier.StatusDone {
+	if got := frontierStatus(t, s, "actions/checkout"); got != store.StatusDone {
 		t.Errorf("status = %q, want the analysis retained", got)
 	}
 	// Not having been touched, it stays due, so the next pass tries again.
@@ -171,7 +170,7 @@ func TestRecheckFailureKeepsTheExistingAnalysis(t *testing.T) {
 // A repository that has been deleted or made private will not come back by retrying.
 func TestRecheckMarksVanishedRepositoriesUnavailable(t *testing.T) {
 	r, q, p, s := newRechecker(t)
-	analyzed(t, q, "octo", "gone", frontier.HeadRef, "old-sha")
+	analyzed(t, q, "octo", "gone", store.HeadRef, "old-sha")
 	p.errs["octo/gone@HEAD"] = fmt.Errorf("%w: repository not found", ErrUnavailable)
 	stale(q, 48*time.Hour)
 
@@ -183,7 +182,7 @@ func TestRecheckMarksVanishedRepositoriesUnavailable(t *testing.T) {
 	if stats.Unavailable != 1 {
 		t.Errorf("stats = %+v, want one unavailable", stats)
 	}
-	if got := frontierStatus(t, s, "octo/gone"); got != frontier.StatusUnavailable {
+	if got := frontierStatus(t, s, "octo/gone"); got != store.StatusUnavailable {
 		t.Errorf("status = %q, want unavailable", got)
 	}
 }
@@ -211,7 +210,7 @@ func TestRecheckSkipsImmutableRefs(t *testing.T) {
 func TestRecheckRespectsTheLimit(t *testing.T) {
 	r, q, p, _ := newRechecker(t)
 	for _, name := range []string{"one", "two", "three", "four"} {
-		analyzed(t, q, "octo", name, frontier.HeadRef, "old-sha")
+		analyzed(t, q, "octo", name, store.HeadRef, "old-sha")
 		p.answers["octo/"+name+"@HEAD"] = "old-sha"
 	}
 	stale(q, 48*time.Hour)
@@ -244,7 +243,7 @@ func TestARefIsProbedAgainstItselfRatherThanTheDefaultBranch(t *testing.T) {
 	if stats.Unchanged != 1 || stats.Drifted != 0 {
 		t.Errorf("stats = %+v, want the unmoved tag reported unchanged", stats)
 	}
-	if got := frontierStatus(t, s, "actions/checkout"); got != frontier.StatusDone {
+	if got := frontierStatus(t, s, "actions/checkout"); got != store.StatusDone {
 		t.Errorf("status = %q, want it left analyzed", got)
 	}
 	if len(p.asked) != 1 || p.asked[0] != "actions/checkout@v4" {
@@ -255,7 +254,7 @@ func TestARefIsProbedAgainstItselfRatherThanTheDefaultBranch(t *testing.T) {
 // Freshly analyzed work must not be re-probed on the next pass.
 func TestRecheckIgnoresFreshAnalyzes(t *testing.T) {
 	r, q, p, _ := newRechecker(t)
-	analyzed(t, q, "actions", "checkout", frontier.HeadRef, "old-sha")
+	analyzed(t, q, "actions", "checkout", store.HeadRef, "old-sha")
 
 	stats, err := r.Run(context.Background(), 24*time.Hour, 10)
 	if err != nil {

@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/advanced-security/codeql-abom/internal/expand"
-	"github.com/advanced-security/codeql-abom/internal/frontier"
 	"github.com/advanced-security/codeql-abom/internal/store"
 )
 
@@ -54,12 +53,12 @@ func analyzedBeforeContent(t *testing.T, sup *Supervisor, s *store.Store, commit
 			t.Fatal(err)
 		}
 		ref := fmt.Sprintf("v%d", i+1)
-		key := frontier.Key{NodeKey: "vendor/comp", Ref: ref}
-		if _, err := sup.Queue.Enqueue([]frontier.Item{{NodeKey: key.NodeKey, Ref: ref,
+		key := store.Key{NodeKey: "vendor/comp", Ref: ref}
+		if _, err := sup.Queue.Enqueue([]store.Item{{NodeKey: key.NodeKey, Ref: ref,
 			Owner: "vendor", Repo: "comp", Depth: 1}}); err != nil {
 			t.Fatal(err)
 		}
-		if err := sup.Queue.Complete(key, frontier.Resolution{Ref: ref, SHA: commit}); err != nil {
+		if err := sup.Queue.Complete(key, store.Resolution{Ref: ref, SHA: commit}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -89,7 +88,7 @@ func attemptsByRef(t *testing.T, s *store.Store) map[string]string {
 }
 
 // Nothing re-observes a commit analyzed before sightings kept content unless the crawl meets it
-// again, and a server start must not put them all back: that was 2,456 rows, a re-crawl. A running
+// again, and a server start must not put them all back, which would be a re-crawl. A running
 // cycle puts back one claim's worth before it claims, so it analyzes them itself, and the window
 // stays occupied by work that failed rather than letting the backlog drain into retrying.
 func TestACycleReobservesCommitsWhoseDeclarationsAreNotKnownAClaimAtATime(t *testing.T) {
@@ -124,7 +123,7 @@ func TestACycleReobservesOnlyInsideTheOwnedClosure(t *testing.T) {
 	analyzedBeforeContent(t, sup, s, "c1", "c2")
 	sup.Options.Limit = 2
 	sup.Expander.Fetcher = refusingFetcher{}
-	sup.Queue.Closure = func() ([]string, error) { return []string{"octo/mine"}, nil }
+	sup.Queue.(*store.Queue).Closure = func() ([]string, error) { return []string{"octo/mine"}, nil }
 
 	sup.cycle(context.Background())
 

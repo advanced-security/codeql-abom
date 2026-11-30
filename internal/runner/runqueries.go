@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -20,11 +20,9 @@ type Evaluator interface {
 // RunQueries evaluates every query against one database in a single CodeQL invocation, returning
 // the BQRS each wrote keyed by the query path asked for.
 //
-// One invocation rather than one `query run` per query, because the cost is per *process*: on one
-// repository's three graph queries, 11.76 s against 4.34 s, of which 1.47 s is evaluation. A JVM
-// start is only 0.72 s of the ~3.4 s each process wastes; the rest is library-path resolution,
-// pack resolution, opening the dataset and tearing the evaluator down. It also takes the CodeQL
-// lock once instead of three times, and that lock is machine-wide.
+// One invocation rather than one `query run` per query, because most of the cost is per process:
+// starting the JVM, resolving the library path and packs, opening the dataset and tearing the
+// evaluator down. It also takes the machine-wide CodeQL lock once.
 func (r *Runner) RunQueries(
 	ctx context.Context, dbPath string, queryPaths []string,
 ) (map[string]string, error) {
@@ -83,18 +81,10 @@ func (r *Runner) runQueriesInOwnProcess(
 	ctx context.Context, dbPath string, byName map[string]string, queryPaths []string,
 	results string,
 ) (map[string]string, error) {
-	args := []string{"database", "run-queries"}
-	if r.Threads > 0 {
-		args = append(args, fmt.Sprintf("--threads=%d", r.Threads))
-	}
-	if r.RAMMB > 0 {
-		args = append(args, fmt.Sprintf("--ram=%d", r.RAMMB))
-	}
 	// Everything after the separator is data, so a query path is never read as a flag.
-	args = append(args, "--", dbPath)
-	args = append(args, queryPaths...)
+	args := slices.Concat([]string{"database", "run-queries"}, r.limits(), []string{"--", dbPath}, queryPaths)
 
-	cmd := exec.CommandContext(ctx, r.codeql(), args...)
+	cmd := r.command(ctx, args...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {

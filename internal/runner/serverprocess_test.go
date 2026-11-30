@@ -7,10 +7,11 @@ import (
 	"testing"
 )
 
-func TestBothServersRestartAndKeepTheFirstDiagnosticLine(t *testing.T) {
+// A server stopped is reported by what it said last, and a server started again says nothing of the last.
+func TestBothServersRestartAndKeepTheirLastDiagnosticLine(t *testing.T) {
 	for _, evaluator := range []bool{false, true} {
 		t.Run(map[bool]string{false: "CLI", true: "evaluator"}[evaluator], func(t *testing.T) {
-			path, argsFile := stubCodeQL(t, "cat >/dev/null\nprintf 'problem\\nstack trace\\n' >&2\n")
+			path, argsFile := stubCodeQL(t, "cat >/dev/null\nprintf 'starting\\nproblem\\n\\n' >&2\n")
 			c := &CLIServer{CodeQLPath: path}
 			q := &QueryServer{CodeQLPath: path, Threads: 2, RAMMB: 512}
 			start, stop := c.start, c.stop
@@ -31,7 +32,7 @@ func TestBothServersRestartAndKeepTheFirstDiagnosticLine(t *testing.T) {
 					t.Fatal(err)
 				}
 				if got := stop(); got != ": problem" {
-					t.Fatalf("stop = %q, want the first diagnostic line", got)
+					t.Fatalf("stop = %q, want the last diagnostic line", got)
 				}
 				args, err := os.ReadFile(argsFile)
 				if err != nil || strings.TrimSpace(string(args)) != want {

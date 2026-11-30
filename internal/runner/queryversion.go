@@ -10,23 +10,11 @@ import (
 	"strings"
 )
 
-// QueryVersion is the content identity of a query: the query text plus every library in its
-// pack that it transitively imports.
-//
-// This is what `abom_query_run.query_version` holds and what a catalog tracks a query by. It is
-// deliberately narrower than the pack digest beside it in a run key: a pack digest moves when any
-// file in the pack moves, so it cannot answer "which queries did this edit actually affect", and
-// re-running every query in a pack because one unrelated library changed is the cost worth
-// avoiding.
-//
-// Imports that leave the pack contribute their **name** rather than their content. The pack that
-// supplies them is already identified on the run by `pack_version` and `pack_digest`, and hashing
-// an installed upstream pack per query would read a few hundred files for every query in a suite.
-// The name still contributes, so two queries importing different unresolvable modules never share
-// a version -- an import nobody could resolve is recorded as such rather than treated as absent.
-//
-// Comments are not stripped, so a commented-out import contributes a library the query does not
-// really use. That direction is safe: it can only make a version move when it did not have to.
+// QueryVersion is the content identity of a query (`abom_query_run.query_version`): its text plus
+// every pack library it transitively imports. It is narrower than the pack digest, which moves when
+// any file does, so an unrelated library edit does not re-run the pack. Imports that leave the pack
+// contribute their name, not their content (the run's pack identity covers that). Comments are not
+// stripped: a commented-out import can only move a version that need not have moved.
 func QueryVersion(queryPath string) (string, error) {
 	versions, err := QueryVersions([]string{queryPath})
 	if err != nil {

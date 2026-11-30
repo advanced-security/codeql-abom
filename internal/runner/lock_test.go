@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -35,14 +36,20 @@ func TestSharedLockNeverFallsBackToTheOSTempDirectory(t *testing.T) {
 func TestOnlyOneCodeQLInvocationHoldsTheLockAtATime(t *testing.T) {
 	lock := &Lock{Path: filepath.Join(t.TempDir(), "codeql.lock")}
 
+	const callers = 8
 	var mu sync.Mutex
 	inside, overlaps := 0, 0
 	var wg sync.WaitGroup
+	var asking atomic.Int32
+	everyoneAsked := make(chan struct{})
 
-	for i := 0; i < 8; i++ {
+	for i := 0; i < callers; i++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			if asking.Add(1) == callers {
+				close(everyoneAsked)
+			}
 			release, err := lock.Acquire(context.Background())
 			if err != nil {
 				t.Errorf("Acquire: %v", err)
@@ -57,7 +64,8 @@ func TestOnlyOneCodeQLInvocationHoldsTheLockAtATime(t *testing.T) {
 			}
 			mu.Unlock()
 
-			time.Sleep(time.Millisecond)
+			// The first holder keeps the lock until every other caller is asking for it.
+			<-everyoneAsked
 
 			mu.Lock()
 			inside--

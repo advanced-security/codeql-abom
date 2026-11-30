@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/advanced-security/codeql-abom/internal/catalog"
+	"github.com/advanced-security/codeql-abom/internal/ghapp"
 	"github.com/advanced-security/codeql-abom/internal/runner"
 	"github.com/advanced-security/codeql-abom/internal/sarifin"
 	"github.com/advanced-security/codeql-abom/internal/store"
@@ -324,7 +325,7 @@ func TestAnAnalysisThatIsNotTheOneABOMWouldRunLeavesTheWholeLane(t *testing.T) {
 				cs.analysesErr = &catalog.NoAnalysisError{Repository: codeScanningRepo, Reason: "no analysis found"}
 			}},
 		{name: "its document is not readable", reason: "not readable",
-			arrange: func(cs *fakeCodeScanning) { cs.sarifErr = &catalog.StatusError{Code: 403} }},
+			arrange: func(cs *fakeCodeScanning) { cs.sarifErr = &ghapp.StatusError{Code: 403} }},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			h, cs, a := splitHarness(t, lanePacks(t, t.TempDir(), "0.6.36"))
