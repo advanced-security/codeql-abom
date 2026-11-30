@@ -36,9 +36,9 @@ LDFLAGS := -X main.codeqlVersion=$(CODEQL_VERSION) $(if $(ABOM_VERSION),-X main.
 # What every platform's archive shares: the published interface, its notices and its SDK.
 ABOM_RELEASE ?= $(ABOM_TMP)/release
 
-.PHONY: backend-test bench build check check-corrupt corpus check-release-version check-versions clean demo demo-check demo-login \
+.PHONY: backend-test bench build chart check check-corrupt corpus check-release-version check-versions clean demo demo-check demo-login \
 	demo-reset download e2e e2e-corpus e2e-corpus-run e2e-run e2e-signin e2e-signin-run oidc-issuer go-test test-postgres test-sqlite \
-	fmt itest js lint logs package pins publish ql \
+	fmt itest js kind-up lint logs package pins publish ql \
 	quality release-archive release-ui restart script-test security-test selfcheck serve shellcheck start status stop style \
 	test ui ui-test verify vet workflows
 
@@ -191,6 +191,10 @@ fmt:
 	if [ -n "$$out" ]; then echo "gofmt needed:"; echo "$$out"; exit 1; fi; \
 	echo "gofmt: clean"
 
+## kind-up: run ABOM on a local kind cluster with its PKI, PostgreSQL and object store; safe to rerun.
+kind-up:
+	@infra/tests/kind/up.sh
+
 ## js: test browser code that Go and Razor checks do not see.
 js:
 	@node --test ui/wwwroot/js/*.test.js ui/tests/e2e/*.test.mjs ui/tools/*.test.mjs && echo "js: ok"
@@ -244,6 +248,10 @@ release-archive:
 	fi
 	@scripts/release/assemble.sh "$(ABOM_VERSION)" "$(ABOM_RELEASE)" dist
 
+## chart: lint and render the Helm chart for each profile, and check its refusals still refuse.
+chart:
+	@scripts/check-chart.sh
+
 ## pins: verify `.github/workflows/actions.lock` without editing it.
 pins:
 	@if ! gh actions-lock --help >/dev/null 2>&1; then \
@@ -260,7 +268,7 @@ shellcheck:
 	@if ! command -v shellcheck >/dev/null 2>&1; then \
 		echo "shellcheck is not installed: brew install shellcheck, or apt-get install shellcheck"; exit 1; \
 	fi
-	@shellcheck -x scripts/*.sh scripts/release/*.sh .github/actions/*/*.sh && echo "shellcheck: clean"
+	@shellcheck -x scripts/*.sh scripts/release/*.sh .github/actions/*/*.sh infra/tests/kind/*.sh && echo "shellcheck: clean"
 
 ## publish: build the interface into $(ABOM_UI). Separate from `ui`, which only typechecks it.
 publish:
@@ -313,8 +321,8 @@ quality: selfcheck
 	@go run ./cmd/codeql-abom selfcheck --language=python --source-root=scripts \
 		--suite advanced-security/abom-python-quality-src:codeql-suites/abom-python-quality.qls
 
-## security-test: enforce the HTTP and deployed-query trust boundaries, and that every way to change
-## ABOM is a signed decision, without external services.
+## security-test: enforce the HTTP, deployed-query and worker trust boundaries, and that every way to
+## change ABOM is a signed decision, without external services.
 security-test:
 	@scripts/security-test.sh
 

@@ -14,7 +14,8 @@ on:
       # Fixtures are test input. Without them a regenerated fixture changes what every test
       # asserts and nothing re-runs to say so.
       - '**/testdata/**'
-      # The checks job lints every workflow and the actions they use.
+      # The checks job lints every workflow and the actions they use, and holds every pin the
+      # Dockerfile and the kind cluster name.
       - 'scripts/**'
       - '.github/actionlint.yaml'
       - '.github/actions/**'
@@ -22,6 +23,9 @@ on:
       - 'go.mod'
       - 'go.sum'
       - 'Makefile'
+      - 'infra/docker/**'
+      - 'infra/k8s/**'
+      - 'infra/tests/kind/**'
   push:
     branches: ['main']
     paths:
@@ -34,6 +38,9 @@ on:
       - 'go.mod'
       - 'go.sum'
       - 'Makefile'
+      - 'infra/docker/**'
+      - 'infra/k8s/**'
+      - 'infra/tests/kind/**'
 
 permissions:
   contents: read
@@ -51,7 +58,7 @@ jobs:
     with:
       # check-corrupt first, because a duplicated package clause reads as a syntax error
       # everywhere else and sends the reader looking in the wrong place.
-      targets: check-corrupt fmt vet script-test build workflows shellcheck check-versions check-release-version
+      targets: check-corrupt fmt vet script-test build chart workflows shellcheck check-versions check-release-version
       cache: true
 
   sqlite:
@@ -93,7 +100,7 @@ jobs:
           {
             echo "## Go"
             echo ""
-            echo "- Checks (corrupted writes, gofmt, vet, scripts, build, workflows, shellcheck, versions): $CHECKS"
+            echo "- Checks (corrupted writes, gofmt, vet, scripts, build, chart, workflows, shellcheck, versions): $CHECKS"
             echo "- \`go test ./... -race\` with the store on SQLite: $SQLITE"
             echo "- The read pool, store and graph suites on PostgreSQL: $POSTGRES"
           } >> "$GITHUB_STEP_SUMMARY"

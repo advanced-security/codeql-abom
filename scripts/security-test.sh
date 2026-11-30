@@ -8,7 +8,8 @@ set -uo pipefail
 
 cd "$(dirname "$0")/.." || exit 1
 
-packages=(./internal/serve ./internal/customql ./internal/store ./cmd/codeql-abom ./internal/authz ./internal/access ./internal/loopback)
+packages=(./internal/serve ./internal/customql ./internal/store ./cmd/codeql-abom ./internal/execution
+	./internal/authz ./internal/access ./internal/egress ./internal/loopback)
 prefixes=(
 	TestHTTPBoundary
 	TestQueryLifecycle
@@ -20,6 +21,14 @@ prefixes=(
 	TestEveryCommand
 	TestEveryDecidingCommand
 	TestEveryEntryPoint
+	TestOnlyASessionsAgentHoldsItsCopilotToken
+	TestASealedSessionsAgentWritesNothingTheWorkerReads
+	TestAReportThatIsNotTheNextOfThisAttemptsChainIsRefused
+	TestWhatASessionLeftIsReadOnlyAsItLeftIt
+	TestASessionsPackIsPreparedWhereTheAgentCannotWrite
+	TestASessionsTestsRunOnACopyOfThePackTheAgentCannotWrite
+	TestASessionsTestsRefuseALinkOrAPipeInThePack
+	TestWhatASessionsTestsLeftGoesBackThroughNoLink
 	TestACommandsEvidenceCarriesNoCredential
 	TestTheSignedBytesAreDSSEsPreAuthenticationEncoding
 	TestAnEnvelopeOpensOnlyAsSignedByAKeyTrustedAtTheTime
@@ -50,6 +59,17 @@ prefixes=(
 	TestAMembershipThatCannotBeReadRefusesTheChange
 	TestARoleMapThatCannotBeReadIsRefused
 	TestOnlyThisMachineIsLoopback
+	TestEgressTunnelsOnlyToAllowedHosts
+	TestEgressRefusesEverythingButATunnel
+	TestEgressMatchesHostsExactly
+	TestEgressForwardsOnlyCopilotPathsOnAnInspectedHost
+	TestTheAuthorityIsConstrainedToTheInspectedHosts
+	TestTheProxyReachesAnAllowedNameOnlyAtPublicAddresses
+	TestOnlyAnAddressOnThePublicInternetIsPublic
+	TestTheProxyAnswersOnlyTheClientsItAdmits
+	TestTheProxyHoldsNoMoreTunnelsThanItsBound
+	TestAnInspectedConnectionCountsAgainstTheTunnelBound
+	TestAPrivateDestinationIs
 )
 
 pattern="^($(IFS='|'; echo "${prefixes[*]}"))"

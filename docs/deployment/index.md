@@ -2,15 +2,15 @@
 
 Deployment means installing and configuring ABOM itself. **ABOM is published as
 [GitHub Release](https://github.com/advanced-security/codeql-abom/releases) archives, and can be
-built from source.** There are no container images or Helm installation instructions to use yet.
+built from source.** No container image is published: the Helm chart runs an image you build, on
+a local kind cluster, or on Amazon EKS by the [runbook](kubernetes.md#on-eks), which has not yet
+been run end to end.
 
 ```mermaid
 flowchart LR
     SOURCE["Build from source"] -->|"source setup"| LOCAL["Local ABOM<br/>API and browser UI"]
     RELEASE["GitHub Release archives"] -->|"release notes"| LOCAL
-    HELM["Helm deployment"] -. "not available" .-> CLUSTER["Distributed Kubernetes execution"]
-    style HELM fill:#3d2d1d
-    style CLUSTER fill:#3d2d1d
+    HELM["Helm chart"] -->|"image you build"| CLUSTER["Distributed Kubernetes execution"]
 ```
 
 ## Install and configure
@@ -19,6 +19,7 @@ flowchart LR
 | --- | --- |
 | Verify, unpack and start a published release archive | That release's [notes](https://github.com/advanced-security/codeql-abom/releases) |
 | Install tools, query packs and the local application | [Build from source](source.md) |
+| Run the coordinator and worker pools on kind or EKS | [Kubernetes](kubernetes.md) |
 | Authenticate, declare ownership and choose paths or optional features | [Configuration](configuration.md) |
 | Start, stop, inspect, back up or troubleshoot an installation | [Operations](operations.md) |
 | Understand what the resulting evidence means | [Architecture](../architecture.md) and [vocabulary](../vocabulary.md) |
