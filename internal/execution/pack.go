@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -178,6 +179,67 @@ func untarGz(body []byte, dir string, limit int64) error {
 		if err := errors.Join(err, out.Close()); err != nil {
 			return err
 		}
+	}
+}
+
+// asGranted reports whether the pack under root holds in dirs what bundle, the pack a grant bound, held
+// there: no file changed, added or removed since, less what a run leaves.
+func asGranted(root string, bundle []byte, dirs []string) (bool, error) {
+	granted, err := bundled(bundle, dirs)
+	if err != nil {
+		return false, err
+	}
+	pack, err := os.OpenRoot(root)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = pack.Close() }()
+	now := map[string]string{}
+	for _, dir := range dirs {
+		_, files, err := packFiles(pack, dir, false)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return false, err
+		}
+		for _, f := range files {
+			body, err := regular.ReadIn(pack, f, packLimit)
+			if err != nil {
+				return false, err
+			}
+			now[f] = digest(body)
+		}
+	}
+	return maps.Equal(granted, now), nil
+}
+
+// bundled is the digest of each file bundle holds in dirs, by slash path.
+func bundled(bundle []byte, dirs []string) (map[string]string, error) {
+	gz, err := gzip.NewReader(bytes.NewReader(bundle))
+	if err != nil {
+		return nil, err
+	}
+	tr := tar.NewReader(gz)
+	out := map[string]string{}
+	for {
+		h, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			return out, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		in := slices.ContainsFunc(dirs, func(d string) bool { return d == "." || strings.HasPrefix(h.Name, d+"/") })
+		if h.Typeflag != tar.TypeReg || !in {
+			continue
+		}
+		// Bounded when it was bundled, by packLimit.
+		body, err := io.ReadAll(tr)
+		if err != nil {
+			return nil, err
+		}
+		out[h.Name] = digest(body)
 	}
 }
 

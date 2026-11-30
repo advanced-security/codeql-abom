@@ -124,6 +124,51 @@ func TestAQueryTestRunsInAWorkerOnThePackItsGrantBinds(t *testing.T) {
 	}
 }
 
+// A database a run builds describes the fixtures the grant bound, and lands newer than any of them,
+// so one landed beside fixtures edited while the run was away would be printed as theirs. What the run
+// left lands only while the tests are as the grant had them; otherwise what was there stays.
+func TestATestRunLandsNothingBesideTestsEditedWhileItRan(t *testing.T) {
+	for name, edit := range map[string]func(root string) error{
+		"a fixture changed": func(root string) error {
+			return os.WriteFile(filepath.Join(root, "test", "A", ".github", "workflows", "ci.yml"), []byte("on: pull_request\n"), 0o644)
+		},
+		"a fixture added": func(root string) error {
+			return os.WriteFile(filepath.Join(root, "test", "A", "action.yml"), []byte("runs: {using: node20}\n"), 0o644)
+		},
+		"a fixture removed": func(root string) error {
+			return os.Remove(filepath.Join(root, "test", "A", ".github", "workflows", "ci.yml"))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := pack(t)
+			run := passing(new([]string))
+			f := testFixture(t, func(ctx context.Context, pack string, tests []string) (runner.TestResult, error) {
+				if err := edit(root); err != nil {
+					return runner.TestResult{}, err
+				}
+				return run(ctx, pack, tests)
+			})
+
+			got, err := f.runner.RunTests(context.Background(), root, []string{filepath.Join(root, "test", "A", "A.qlref")})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !got.Passed {
+				t.Errorf("result = %+v; want what the run said of the tests it was granted", got)
+			}
+			if body, _ := os.ReadFile(filepath.Join(root, "test", "A", "A.actual")); string(body) != "stale\n" {
+				t.Errorf("A.actual = %q; want what was there before the run", body)
+			}
+			if _, err := os.Stat(filepath.Join(root, "test", "A", "A.testproj", "db-actions", "fresh")); err == nil {
+				t.Error("a database built from fixtures since edited landed beside them")
+			}
+			if _, err := os.Stat(filepath.Join(root, "test", "A", "A.testproj", "db-actions", "old")); err != nil {
+				t.Errorf("the database that was there did not stay: %v", err)
+			}
+		})
+	}
+}
+
 // grantOf reads the grant an entry of the log holds.
 func grantOf(t *testing.T, e authz.Entry) Grant {
 	t.Helper()

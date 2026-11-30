@@ -143,7 +143,8 @@ func (r *Runner) clear(ctx context.Context, attempt string, landed Result, input
 }
 
 // RunTests runs tests of the pack under root in a worker of this pool, and writes back what the
-// run left beside them. It is runner.Runner.RunTests across the boundary: dirs are inside root.
+// run left beside them while they are still as the grant bound them. It is runner.Runner.RunTests
+// across the boundary: dirs are inside root.
 func (r *Runner) RunTests(ctx context.Context, root string, dirs []string) (runner.TestResult, error) {
 	began := time.Now()
 	var tests []string
@@ -158,7 +159,7 @@ func (r *Runner) RunTests(ctx context.Context, root string, dirs []string) (runn
 	if err != nil {
 		return runner.TestResult{}, err
 	}
-	pack, err := r.handOver(ctx, root)
+	pack, bundle, err := r.handOverBundle(ctx, root)
 	if err != nil {
 		return runner.TestResult{}, err
 	}
@@ -171,7 +172,7 @@ func (r *Runner) RunTests(ctx context.Context, root string, dirs []string) (runn
 	var result runner.TestResult
 	landed, err := r.settle(ctx, Receipt{Attempt: g.Attempt, Grant: grantDigest, Tests: what}, what,
 		func(a accepted) (err error) {
-			result, err = r.landTests(ctx, g.Attempt, a.Result, root, tests)
+			result, err = r.landTests(ctx, g.Attempt, a.Result, root, tests, bundle)
 			return err
 		})
 	if err != nil {
@@ -277,9 +278,15 @@ func (r *Runner) withPack(ctx context.Context, t expand.RemoteTask) (expand.Remo
 // handOver puts the pack under root where this pool's workers read it, by its digest, answering the
 // digest the grant binds it by. A pack handed over within packRewrite is not written again.
 func (r *Runner) handOver(ctx context.Context, root string) (string, error) {
+	sum, _, err := r.handOverBundle(ctx, root)
+	return sum, err
+}
+
+// handOverBundle is handOver, answering the bundle handed over too.
+func (r *Runner) handOverBundle(ctx context.Context, root string) (string, []byte, error) {
 	body, err := packBundle(root)
 	if err != nil {
-		return "", fmt.Errorf("bundling the pack: %w", err)
+		return "", nil, fmt.Errorf("bundling the pack: %w", err)
 	}
 	sum := digest(body)
 	now := time.Now()
@@ -289,16 +296,16 @@ func (r *Runner) handOver(ctx context.Context, root string) (string, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if put, ok := r.handed[sum]; ok && now.Sub(put) < packRewrite {
-		return sum, nil
+		return sum, body, nil
 	}
 	if err := r.objects().Put(ctx, packKey(r.prefix(), sum), body); err != nil {
-		return "", fmt.Errorf("handing over the pack: %w", err)
+		return "", nil, fmt.Errorf("handing over the pack: %w", err)
 	}
 	if r.handed == nil {
 		r.handed = map[string]time.Time{}
 	}
 	r.handed[sum] = now
-	return sum, nil
+	return sum, body, nil
 }
 
 // grant signs g and keeps it beside its attempt, answering it and its digest.
@@ -655,7 +662,8 @@ func (r *Runner) materialize(ctx context.Context, attempt string, result Result,
 
 // landTests checks every output against what a run of the granted tests leaves before reading any, and
 // writes them only once all have verified, so a refused result changes nothing.
-func (r *Runner) landTests(ctx context.Context, attempt string, result Result, root string, tests []string) (runner.TestResult, error) {
+func (r *Runner) landTests(ctx context.Context, attempt string, result Result, root string, tests []string,
+	bundle []byte) (runner.TestResult, error) {
 	dirs := leftIn(root, tests)
 	var out runner.TestResult
 	read := false
@@ -675,6 +683,12 @@ func (r *Runner) landTests(ctx context.Context, attempt string, result Result, r
 	}
 	if !read {
 		return out, errors.New("the result names no test outcome")
+	}
+	// A database lands newer than every fixture, so one built from fixtures edited while the run was
+	// away would read as theirs. The result still describes the tests as granted; whoever asked reads
+	// them again before keeping it.
+	if same, err := asGranted(root, bundle, dirs); err != nil || !same {
+		return out, err
 	}
 	return out, landBeside(root, left[KindActual], left[KindTestDatabase])
 }
