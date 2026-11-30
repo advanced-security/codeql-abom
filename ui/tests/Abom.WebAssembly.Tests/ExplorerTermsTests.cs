@@ -115,6 +115,41 @@ public sealed class ExplorerTermsTests : AbomTestContext
         Assert.Empty(module.Invocations["loadFull"]);
     }
 
+    /// <summary>
+    /// A catalog that could not be read says nothing about which terms the graph applies, so nothing
+    /// is drawn until it is read: drawn around an unread refusal, the picture would answer a wider
+    /// question than the address asks.
+    /// </summary>
+    [Theory]
+    [InlineData("scope=owned&source=custom", true)]
+    [InlineData("scope=owned", false)]
+    public void AnUnreadCatalogDrawsNothingUntilItIsReadAgain(string query, bool refused)
+    {
+        var module = StubGraphModule();
+        Fail("api/filters", System.Net.HttpStatusCode.InternalServerError);
+        Arrive(query);
+
+        var page = Render<Explorer>();
+
+        page.WaitForElement("[data-abom-graph-unread]");
+        Assert.Empty(module.Invocations["loadFull"]);
+        Assert.Empty(page.FindAll("[data-abom-graph-refused]"));
+
+        Recover("api/filters");
+        page.Find("[data-abom-graph-unread-retry]").Click();
+
+        page.WaitForAssertion(() => Assert.Empty(page.FindAll("[data-abom-graph-unread]")));
+        if (refused)
+        {
+            Assert.Contains("Source", page.Find("[data-abom-graph-refused]").TextContent);
+            Assert.Empty(module.Invocations["loadFull"]);
+        }
+        else
+        {
+            page.WaitForAssertion(() => Assert.NotEmpty(module.Invocations["loadFull"]));
+        }
+    }
+
     /// <summary>An absent <c>flags</c> asks nothing, as on every consumer, so one predicate draws one picture.</summary>
     [Fact]
     public void AnAbsentFlagsTermAsksNothing()
