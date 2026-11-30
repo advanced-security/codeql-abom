@@ -1,6 +1,7 @@
 package execution
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io/fs"
@@ -14,7 +15,8 @@ import (
 	"github.com/advanced-security/codeql-abom/internal/store"
 )
 
-const sarif = `{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"CodeQL"}},"results":[]}]}`
+// cliFindings is SARIF the CodeQL CLI wrote running the findings suites.
+const cliFindings = "../../testdata/closure/findings.sarif"
 
 // analysisWithFindings is an analysis that also ran the findings suites.
 func analysisWithFindings(ctx context.Context, t expand.RemoteTask, dir string) (expand.RemoteOutput, error) {
@@ -22,8 +24,12 @@ func analysisWithFindings(ctx context.Context, t expand.RemoteTask, dir string) 
 	if err != nil {
 		return out, err
 	}
+	sarif, err := os.ReadFile(cliFindings)
+	if err != nil {
+		return out, err
+	}
 	out.SarifPath = filepath.Join(dir, "findings.sarif")
-	return out, os.WriteFile(out.SarifPath, []byte(sarif), 0o644)
+	return out, os.WriteFile(out.SarifPath, sarif, 0o644)
 }
 
 // objectsUnder lists every object the store holds under prefix.
@@ -106,8 +112,12 @@ func TestALandedAttemptKeepsItsSarifAndClearsTheRest(t *testing.T) {
 					t.Errorf("%s kept is not what its record names", k.Name)
 				}
 			}
-			if body, _ := f.objects.Get(context.Background(), byName["findings.sarif"].Key, 1<<20); string(body) != sarif {
-				t.Errorf("the SARIF kept is %q, want what the worker signed", body)
+			want, err := os.ReadFile(cliFindings)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if body, _ := f.objects.Get(context.Background(), byName["findings.sarif"].Key, 1<<20); !bytes.Equal(body, want) {
+				t.Errorf("the SARIF kept is %d bytes, want the %d the worker signed, as the CLI wrote them", len(body), len(want))
 			}
 			receipt := receiptOf(t, f.ledger.entries[len(f.ledger.entries)-1])
 			if receipt.Verdict != ReceiptAccepted || byName["attestation.json"].SHA256 != receipt.Attestation {
