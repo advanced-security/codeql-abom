@@ -177,7 +177,9 @@ class ConfigurationTests(unittest.TestCase):
             dockerfile,
         )
         self.assertIsNotNone(stage, "Go must come from a digest-pinned official image")
-        toolchain = re.search(r"(?m)^toolchain go(\S+)$", (ROOT / "go.mod").read_text())
+        # Go omits the toolchain line when it equals the go line, so the go line is then the toolchain.
+        gomod = (ROOT / "go.mod").read_text()
+        toolchain = re.search(r"(?m)^toolchain go(\S+)$", gomod) or re.search(r"(?m)^go (\S+)$", gomod)
         self.assertIsNotNone(toolchain)
         self.assertEqual(stage.group(1), toolchain.group(1))
         self.assertIn(f"COPY --from={stage.group(2)} /usr/local/go /usr/local/go", commands(DEVCONTAINER / "Dockerfile"))
