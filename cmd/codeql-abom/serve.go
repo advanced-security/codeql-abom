@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -27,6 +28,7 @@ import (
 	"github.com/advanced-security/codeql-abom/internal/ghapp"
 	"github.com/advanced-security/codeql-abom/internal/layout"
 	"github.com/advanced-security/codeql-abom/internal/lockfile"
+	"github.com/advanced-security/codeql-abom/internal/loopback"
 	"github.com/advanced-security/codeql-abom/internal/runner"
 	"github.com/advanced-security/codeql-abom/internal/serve"
 	"github.com/advanced-security/codeql-abom/internal/setup"
@@ -331,6 +333,8 @@ type serveConfig struct {
 	webhookSecret  []byte
 	appDir         string
 	authzDir       string
+	access         accessFlags
+	allowHosts     []string
 	appPublicReads string
 	eventsRelay    string
 	// tokens is the App's token source once loaded, nil while reading as the operator.
@@ -480,6 +484,10 @@ func parseServeArgs(args []string, stderr io.Writer) (serveConfig, error) {
 	uiDir := fs.String("ui-dir", "", "directory containing the published interface (optional)")
 	allowRemote := fs.Bool("allow-remote-control", false,
 		"allow non-loopback request hosts for reads and controls; this does not authenticate callers")
+	allowHosts := fs.String("allow-host", "",
+		"comma-separated request hosts admitted beside loopback, exactly as written, such as the name a Codespace "+
+			"forwards the interface under")
+	signIn := addAccessFlags(fs)
 	diagnostics := fs.Bool("diagnostics", false,
 		"expose /api/metrics and /debug/pprof/ for local performance analysis")
 	apiURL := fs.String("api-url", defaultAPIURL(), "GitHub API base URL")
@@ -574,6 +582,9 @@ func parseServeArgs(args []string, stderr io.Writer) (serveConfig, error) {
 	if *readReplica != "" && (!store.IsPostgresTarget(*dbPath) || !store.IsPostgresTarget(*readReplica)) {
 		return serveConfig{}, errors.New("read replicas require PostgreSQL primary and standby URLs")
 	}
+	if err := refuseFlagsThatCannotApply(*addr, *allowRemote, *diagnostics, *readerOnly, signIn.mode); err != nil {
+		return serveConfig{}, err
+	}
 	secret, err := webhookSecret(*webhookSecretFile)
 	if err != nil {
 		return serveConfig{}, err
@@ -595,6 +606,8 @@ func parseServeArgs(args []string, stderr io.Writer) (serveConfig, error) {
 		addr:           *addr,
 		uiDir:          *uiDir,
 		allowRemote:    *allowRemote,
+		allowHosts:     splitList(*allowHosts),
+		access:         *signIn,
 		diagnostics:    *diagnostics,
 		apiURL:         *apiURL,
 		enumerateEvery: *enumerateEvery,
@@ -612,6 +625,30 @@ func parseServeArgs(args []string, stderr io.Writer) (serveConfig, error) {
 		discovery:      d,
 		authoring:      authoring,
 	}, nil
+}
+
+// refuseFlagsThatCannotApply refuses a combination serve could only honor by doing something else.
+func refuseFlagsThatCannotApply(addr string, allowRemote, diagnostics, readerOnly bool, signIn string) error {
+	signedIn := signIn != "" && signIn != "none"
+	if diagnostics && signedIn {
+		return errors.New("--diagnostics serves the heap, which holds sessions and the provider's " +
+			"secret; it is for this machine only and cannot be combined with --auth")
+	}
+	if readerOnly && signedIn {
+		return errors.New("--reader-only serves this machine alone and signs nobody in; it cannot be combined with --auth")
+	}
+	// Without sign-in nobody is asked who they are, so the interface listens on loopback alone.
+	if !signedIn {
+		if host, _, err := net.SplitHostPort(addr); err != nil || !loopback.Is(host) {
+			return fmt.Errorf("--addr %s is reachable beyond this machine, and without sign-in "+
+				"anyone who reaches it may change anything; listen on loopback, or have people sign in with --auth", addr)
+		}
+		if allowRemote {
+			return errors.New("--allow-remote-control admits requests from beyond this machine, and " +
+				"without sign-in anyone who reaches it may change anything; have people sign in with --auth")
+		}
+	}
+	return nil
 }
 
 func openServeStore(cfg serveConfig, stdout, stderr io.Writer) (store.Backend, error) {
@@ -660,11 +697,19 @@ func newConfiguredServer(
 ) (*serve.Server, error) {
 	srv := &serve.Server{
 		Store: s, Discovery: loop, AllowRemoteControl: cfg.allowRemote, Log: stderr,
+		AllowedHosts: cfg.allowHosts,
 		Graphviz:     cfg.graphviz,
 		Diagnostics:  cfg.diagnostics,
 		WorkDir:      loop.Options.WorkDir,
 		Pools:        processPools,
 		RecheckFloor: cmp.Or(loop.RecheckTTL, supervisor.DefaultRecheckTTL),
+	}
+	through, err := wireAccess(ctx, cfg.access, cfg.credentials.app, srv)
+	if err != nil {
+		return nil, fmt.Errorf("serve: %w", err)
+	}
+	if srv.Access != nil {
+		fmt.Fprintf(stderr, "serve: people sign in through %s; every API request needs a session\n", through)
 	}
 	srv.Executor = newRunExecutor(s, loop.Expander, loop.Options.WorkDir, stderr)
 	if tester, ok := loop.Expander.Resolver.(serve.QueryTester); ok {

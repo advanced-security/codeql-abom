@@ -2,6 +2,7 @@ package serve
 
 import (
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 
@@ -12,10 +13,12 @@ import (
 type admission uint8
 
 const (
-	// session is host-checked; a write is a decided control.
+	// session is host-checked and, with sign-in on, needs a session; a write is a decided control.
 	session admission = iota
-	// previewing is a POST that carries a body and writes nothing, so nothing decides it.
+	// previewing is a session's POST that carries a body and writes nothing, so nothing decides it.
 	previewing
+	// signIn is the sign-in exchange, which no session can exist before.
+	signIn
 	// webhook authenticates the raw body by its own signature, from wherever GitHub sends it.
 	webhook
 )
@@ -55,7 +58,7 @@ func (rt route) mutation() bool {
 
 // table is every route the server answers, with what each asks of a request.
 func (s *Server) table() []route {
-	return []route{
+	routes := []route{
 		{pattern: "GET /api/summary", h: s.summary},
 		{pattern: "GET /api/instance", h: s.instance},
 		{pattern: "GET /api/remediation", h: s.remediation, params: []string{"top", "offset", "sort", "desc", "view",
@@ -198,7 +201,16 @@ func (s *Server) table() []route {
 		{pattern: "POST /api/submissions/renew", h: s.renew, op: authz.OpSubmitSnapshot},
 		{pattern: "POST /api/events/github", h: s.receiveGitHubEvent, access: webhook},
 		{pattern: "GET /api/events/github", h: s.gitHubEventStatus},
+		{pattern: "GET /api/me", h: s.me, params: none},
 	}
+	if s.Access != nil {
+		routes = append(routes,
+			route{pattern: "GET /auth/{$}", h: s.Access.Page, access: signIn},
+			route{pattern: "GET /auth/login", h: s.Access.Login, access: signIn},
+			route{pattern: "GET /auth/callback", h: s.Access.Callback, access: signIn},
+			route{pattern: "POST /auth/logout", h: s.Access.Logout, access: signIn})
+	}
+	return routes
 }
 
 // routing is the tree a request is matched in, and the table entry behind each pattern.
@@ -288,6 +300,12 @@ func (s *Server) guardRequests(t routing, next http.Handler) http.Handler {
 			writeProblem(w, problemCrossSite, "cross-site requests cannot control ABOM")
 			return
 		}
+		if s.Access != nil && (!known || rt.access != signIn) {
+			var ok bool
+			if r, ok = s.signedIn(w, r, pattern); !ok {
+				return
+			}
+		}
 		if known && controlled(r, rt) {
 			var ok bool
 			if r, ok = s.decidedControl(w, r, rt); !ok {
@@ -296,6 +314,26 @@ func (s *Server) guardRequests(t routing, next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// signedIn answers who is asking, or refuses the request and answers false.
+func (s *Server) signedIn(w http.ResponseWriter, r *http.Request, pattern string) (*http.Request, bool) {
+	u, ok := s.Access.User(r)
+	if !ok {
+		if pattern == "/" && safe(r.Method) && s.entry(r.URL.Path) {
+			w.Header().Set("Cache-Control", "no-store")
+			http.Redirect(w, r, "/auth/login?return="+url.QueryEscape(r.URL.RequestURI()), http.StatusFound)
+			return r, false
+		}
+		writeProblem(w, problemSignInRequired, "sign in to use ABOM", withLogin("/auth/login"))
+		return r, false
+	}
+	// Who you are is answered without a role, so the interface can say why nothing else is.
+	if u.Role == "" && pattern != "GET /api/me" {
+		writeProblem(w, problemNoRole, u.Called()+" holds no ABOM app role; ask an administrator to assign one")
+		return r, false
+	}
+	return r.WithContext(withUser(r.Context(), u)), true
 }
 
 // decidedControl signs the decision a control is, or refuses the request and answers false.

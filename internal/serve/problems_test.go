@@ -49,6 +49,17 @@ func TestEveryRefusalIsAProblemWithACode(t *testing.T) {
 	}
 }
 
+// Without a session, the refusal says where to sign in.
+func TestASignInRefusalSaysWhereToSignIn(t *testing.T) {
+	srv, _, _ := controlServer(t, "")
+	srv.Access = signedIn
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, localRequest(http.MethodGet, "/api/frontier", nil))
+	if p := problemOf(t, rec); p.Code != "sign-in-required" || p.Login != "/auth/login" {
+		t.Errorf("problem = %+v, want sign-in-required naming /auth/login", p)
+	}
+}
+
 // A failure inside the server is said in its own words, not under the Go package that raised it.
 func TestAServerFailureNamesNoGoPackage(t *testing.T) {
 	rec := httptest.NewRecorder()

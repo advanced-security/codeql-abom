@@ -1,116 +1,171 @@
-using System.Net;
 using Bunit;
 using Xunit;
 
 namespace Abom.WebAssembly.Tests;
 
 /// <summary>
-/// A declaration drives discovery only under a signed decision that still matches it. The pages that
-/// count what is yours say when the one on record does not, and Settings lets you decide it as it stands.
+/// A declaration drives discovery only under a signed decision that still matches it. The page says
+/// when the one on record does not, and lets the operator decide it as it stands.
 /// </summary>
 public class ScopeDecisionTests : AbomTestContext
 {
     private const string Identity = """
-        {"authenticated":true,"login":"octocat","host":"github.com","verifiedAt":"2026-09-04T02:12:00Z",
-         "problem":null,"canReadMemberships":true,
+        {"authenticated":true,"login":"data-douser","host":"github.com",
+         "verifiedAt":"2026-09-04T02:12:00Z","problem":null,"canReadMemberships":true,
          "accounts":[{"owner":"acme","kind":"organization","role":"admin","canDeclare":true}]}
         """;
 
     private const string DeclaresAcme = """
-        [{"owner":"acme","kind":"organization","enabled":true,"includesOnly":false,"includes":[],
-          "declaredAt":"2026-09-07T00:00:00Z","declaredBy":"interface","state":"unknown"}]
+        [{"owner":"acme","kind":"organization","enabled":true,
+          "includesOnly":false,"includes":[],"declaredAt":"2026-09-07T00:00:00Z",
+          "declaredBy":"cli","state":"confirmed"}]
         """;
 
-    private const string Unsigned = """
-        {"state":"unsigned","reason":"no recorded decision shows that saving it was allowed"}
-        """;
-
-    private const string Signed = """
-        {"state":"signed","decidedBy":"local operator","decidedAt":"2026-09-07T00:00:00Z"}
-        """;
-
-    private void Serve(string decision)
+    // Registered before the declaration, which the decision's path also contains.
+    private void Serve(string? decision)
     {
-        // Registered before the declaration, whose path the decision's path also contains.
-        Answer("api/owned-scope/decision", decision);
+        if (decision is not null)
+        {
+            Answer("api/owned-scope/decision", decision);
+        }
         Answer("api/owned-scope", DeclaresAcme);
         Answer("api/owner-candidates", "[]");
         Answer("api/accounts", Identity);
-        Answer("api/summary", "{}");
-    }
-
-    // An unconfirmed declaration otherwise reads as an empty one, so the Dashboard says so, and where.
-    [Fact]
-    public void TheDashboardSaysTheDeclarationIsNotConfirmed()
-    {
-        Serve(Unsigned);
-
-        var cut = Render<Pages.Home>();
-
-        cut.WaitForAssertion(() => Assert.NotEmpty(cut.FindAll("[data-abom-declaration-state='unsigned']")));
-        Assert.Equal("No recorded decision shows that saving it was allowed.",
-            cut.Find("[data-abom-declaration-reason]").TextContent.Trim());
-        Assert.Equal("/settings#declared-accounts", cut.Find("[data-abom-declaration-state] a").GetAttribute("href"));
     }
 
     [Fact]
     public void ASignedDeclarationNeedsNothingSaid()
     {
-        Serve(Signed);
+        Serve("""{"state":"signed","reason":"","digest":"ab","decidedAt":"2026-11-25T00:00:00Z","decidedBy":"data-douser"}""");
 
-        var cut = Render<Pages.Settings>();
+        var cut = Render<Shared.SettingsAccounts>();
 
-        cut.WaitForAssertion(() => Assert.Contains("acme", cut.Markup));
+        cut.WaitForAssertion(() =>
+        {
+            Assert.Contains(Sent, r => r.Url.EndsWith("api/owned-scope/decision", StringComparison.Ordinal));
+            Assert.NotEmpty(cut.FindAll("[data-abom-declared='acme']"));
+        });
         Assert.Empty(cut.FindAll("[data-abom-declaration-state]"));
-        Assert.Empty(cut.FindAll("[data-abom-confirm-scope]"));
+    }
+
+    // A declaration with no decision on record names none, and discovery does not act on it.
+    [Fact]
+    public void AnUnsignedDeclarationSaysDiscoveryIgnoresItAndOffersToConfirmIt()
+    {
+        Serve("""{"state":"unsigned","reason":"no recorded decision shows that saving it was allowed","digest":"","decidedAt":"","decidedBy":""}""");
+        AnswerWrite("api/owned-scope", DeclaresAcme);
+
+        var cut = Render<Shared.SettingsAccounts>();
+
+        cut.WaitForAssertion(() => Assert.NotEmpty(cut.FindAll("[data-abom-declaration-state='unsigned']")));
+        var banner = cut.Find("[data-abom-declaration-state='unsigned']").TextContent;
+        Assert.Contains("discovery does not act on it", banner, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("no recorded decision shows that saving it was allowed", banner, StringComparison.OrdinalIgnoreCase);
+
+        cut.Find("[data-abom-confirm-scope]").Click();
+
+        cut.WaitForAssertion(() => Assert.Contains(Sent, r => r.Method == "PUT" && r.Url.EndsWith("api/owned-scope")));
+        var put = Sent.Last(r => r.Method == "PUT");
+        Assert.Contains("\"owner\":\"acme\"", put.Body);
+    }
+
+    // A refused confirmation says why where it was pressed, not beside Save at the foot of the page.
+    [Fact]
+    public void ARefusedConfirmationSaysWhyInTheBanner()
+    {
+        Serve("""{"state":"unsigned","reason":"no recorded decision shows that saving it was allowed","digest":"","decidedAt":"","decidedBy":""}""");
+        RefuseWrite("api/owned-scope", System.Net.HttpStatusCode.Forbidden,
+            "declaring acme that way is refused: octocat is a member of acme");
+
+        var cut = Render<Shared.SettingsAccounts>();
+        cut.WaitForAssertion(() => Assert.NotEmpty(cut.FindAll("[data-abom-confirm-scope]")));
+        cut.Find("[data-abom-confirm-scope]").Click();
+
+        cut.WaitForAssertion(() => Assert.Contains("octocat is a member of acme",
+            cut.Find("[data-abom-declaration-state='unsigned']").TextContent));
+    }
+
+    // A signed declaration says who decided it and whose GitHub roles it was judged against: on a
+    // hosted instance those are two different accounts, and the second is ABOM's own.
+    [Fact]
+    public void ASignedDeclarationNamesWhoDecidedItAndTheLoginItWasJudgedAs()
+    {
+        Serve("""{"state":"signed","reason":"","digest":"ab","decidedAt":"2026-11-25T10:00:00Z","decidedBy":"ada@example.com","judgedAs":"abom-reader[bot]"}""");
+
+        var cut = Render<Shared.SettingsAccounts>();
+
+        cut.WaitForAssertion(() => Assert.NotEmpty(cut.FindAll("[data-abom-scope-decided]")));
+        var said = cut.Find("[data-abom-scope-decided]").TextContent;
+        Assert.Contains("ada@example.com", said);
+        Assert.Contains("abom-reader[bot]", said);
+    }
+
+    // Discovery standing still is the first thing the page says, not something found under the table.
+    [Fact]
+    public void AnUnsignedDeclarationIsSaidBeforeTheAccountsItDeclares()
+    {
+        Serve("""{"state":"unsigned","reason":"no recorded decision shows that saving it was allowed","digest":"","decidedAt":"","decidedBy":""}""");
+
+        var cut = Render<Shared.SettingsAccounts>();
+
+        cut.WaitForAssertion(() => Assert.NotEmpty(cut.FindAll("[data-abom-declaration-state='unsigned']")));
+        var inOrder = cut.FindAll("[data-abom-declaration-state], #declared-accounts");
+        Assert.Equal(2, inOrder.Count);
+        Assert.True(inOrder[0].HasAttribute("data-abom-declaration-state"), "the banner comes after the accounts table");
+    }
+
+    // A declaration changed after it was decided is not confirmed by the page on its own say-so: you
+    // review what it now says before deciding it. The link names the page, because against the
+    // document's base a bare fragment is the Dashboard's.
+    [Fact]
+    public void ADeclarationThatNoLongerMatchesItsDecisionIsNamedAsChanged()
+    {
+        Serve("""{"state":"unverified","reason":"the declaration does not match its decision; it was changed after it was decided","digest":"ab","decidedAt":"","decidedBy":""}""");
+
+        var cut = Render<Shared.SettingsAccounts>();
+
+        cut.WaitForAssertion(() => Assert.NotEmpty(cut.FindAll("[data-abom-declaration-state='unverified']")));
+        var banner = cut.Find("[data-abom-declaration-state='unverified']").TextContent;
+        Assert.Contains("changed after it was decided", banner);
+        Assert.NotNull(cut.Find("[data-abom-declaration-state='unverified'] a[href='/settings?tab=accounts#declared-accounts']"));
     }
 
     // Not being able to read the decision is not evidence against the declaration.
     [Fact]
     public void ADecisionThatCannotBeReadClaimsNothing()
     {
-        Fail("api/owned-scope/decision", HttpStatusCode.InternalServerError);
-        Serve(Unsigned);
+        Serve(null);
 
-        var cut = Render<Pages.Settings>();
+        var cut = Render<Shared.SettingsAccounts>();
 
-        cut.WaitForAssertion(() => Assert.Contains("acme", cut.Markup));
+        cut.WaitForAssertion(() =>
+        {
+            Assert.Contains(Sent, r => r.Url.EndsWith("api/owned-scope/decision", StringComparison.Ordinal));
+            Assert.NotEmpty(cut.FindAll("[data-abom-declared='acme']"));
+        });
         Assert.Empty(cut.FindAll("[data-abom-declaration-state]"));
     }
 
-    // Confirming signs the declaration on record as it stands, so it sends exactly what is stored,
-    // and reads the decision again rather than assuming the server agreed.
+    // Confirming signs the declaration as it stands, so the banner says what that is before it is
+    // pressed, including what the App cannot see: confirmed, it all counts as yours.
     [Fact]
-    public void ConfirmSendsTheDeclarationAsItStandsAndReadsTheDecisionAgain()
+    public void ConfirmSaysWhatItWillSign()
     {
-        Serve(Unsigned);
-        AnswerWrite("api/owned-scope", DeclaresAcme);
+        Answer("api/owned-scope/decision", """{"state":"unsigned","reason":"no recorded decision shows that saving it was allowed","digest":"","decidedAt":"","decidedBy":""}""");
+        Answer("api/owned-scope", """
+            [{"owner":"acme","kind":"organization","enabled":true,"includesOnly":false,"includes":[],"state":"confirmed","declaredBy":"cli"},
+             {"owner":"elsewhere","kind":"organization","enabled":true,"includesOnly":true,"includes":["a","b","c"],
+              "notInstalled":["a","b","c"],"state":"unknown","declaredBy":"cli"},
+             {"owner":"paused","kind":"organization","enabled":false,"includesOnly":false,"includes":[],"state":"confirmed","declaredBy":"cli"}]
+            """);
+        Answer("api/owner-candidates", "[]");
+        Answer("api/accounts", Identity);
 
-        var cut = Render<Pages.Settings>();
-        cut.WaitForAssertion(() => Assert.NotEmpty(cut.FindAll("[data-abom-confirm-scope]")));
-        var readsBefore = Sent.Count(r => r.Method == "GET" && r.Url.EndsWith("api/owned-scope/decision", StringComparison.Ordinal));
+        var cut = Render<Shared.SettingsAccounts>();
 
-        cut.Find("[data-abom-confirm-scope]").Click();
-
-        cut.WaitForAssertion(() => Assert.True(
-            Sent.Count(r => r.Method == "GET" && r.Url.EndsWith("api/owned-scope/decision", StringComparison.Ordinal)) > readsBefore));
-        var put = Assert.Single(Sent, r => r.Method == "PUT");
-        Assert.EndsWith("api/owned-scope", put.Url, StringComparison.Ordinal);
-        Assert.Contains("\"acme\"", put.Body, StringComparison.Ordinal);
-    }
-
-    // A refused confirmation says why where it was pressed.
-    [Fact]
-    public void ARefusedConfirmationSaysWhy()
-    {
-        Serve(Unsigned);
-        RefuseWrite("api/owned-scope", HttpStatusCode.Forbidden, "your role on acme cannot declare it");
-
-        var cut = Render<Pages.Settings>();
-        cut.WaitForAssertion(() => Assert.NotEmpty(cut.FindAll("[data-abom-confirm-scope]")));
-        cut.Find("[data-abom-confirm-scope]").Click();
-
-        cut.WaitForAssertion(() => Assert.Contains("your role on acme cannot declare it",
-            cut.Find("[data-abom-confirm-error]").TextContent, StringComparison.Ordinal));
+        var covers = cut.WaitForElement("[data-abom-confirm-covers]").TextContent;
+        Assert.Contains("acme: every repository", covers);
+        Assert.Contains("elsewhere: 3 named repositories, none of them in the App's installation", covers);
+        Assert.Contains("paused: turned off", covers);
     }
 }

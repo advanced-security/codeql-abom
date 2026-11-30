@@ -1,0 +1,75 @@
+@using Abom.WebAssembly.Models
+@using Abom.WebAssembly.Services
+@inject AbomApi Api
+@inject RoleService Roles
+@inject NavigationManager Navigation
+
+@* Shown only when people sign in; at this machine without sign-in there is nobody to be. The bar
+   names the account and its role without opening anything; the menu says what the role lets you
+   do, and signs you out, saying so if it could not. *@
+@if (_me is { Mode: "signed-in", User: { } user })
+{
+    <MudMenu AnchorOrigin="Origin.BottomRight" TransformOrigin="Origin.TopRight" data-abom-signed-in
+             AriaLabel="@($"Your account: {Display(user)}")">
+        <ActivatorContent>
+            <span class="abom-account-bar" title="@($"Signed in as {Login(user)}, {RoleWords(user)}. Open your account.")">
+                <MudAvatar Size="Size.Small" Color="Color.Secondary" data-abom-account-avatar>@Initials(user)</MudAvatar>
+                <span class="abom-account-login" data-abom-account-login>@Login(user)</span>
+                <span class="abom-account-bar-role" data-abom-account-bar-role>@(string.IsNullOrEmpty(user.Role) ? "no role" : user.Role)</span>
+            </span>
+        </ActivatorContent>
+        <ChildContent>
+            <div class="abom-account" data-abom-account>
+                <MudText Typo="Typo.subtitle2">@Display(user)</MudText>
+                @if (!string.IsNullOrEmpty(user.Username) && user.Username != user.Name)
+                {
+                    <MudText Typo="Typo.caption" Class="mud-text-secondary d-block">@user.Username</MudText>
+                }
+                <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Class="mt-1"
+                         Color="@(string.IsNullOrEmpty(user.Role) ? Color.Warning : Color.Default)" data-abom-account-role>
+                    @(string.IsNullOrEmpty(user.Role) ? "No ABOM role" : $"Role: {user.Role}")
+                </MudChip>
+                <MudText Typo="Typo.caption" Class="mud-text-secondary d-block mt-2">Your role lets you</MudText>
+                <RoleAllows Role="@user.Role" Me="@_me" ListClass="abom-account-may" data-abom-account-may />
+                @if (_signOutFailed)
+                {
+                    <MudAlert Severity="Severity.Error" Dense="true" Class="mt-2" data-abom-sign-out-failed>
+                        You are still signed in: ABOM could not end the session. Try again.
+                    </MudAlert>
+                }
+            </div>
+            <MudDivider />
+            <MudMenuItem Icon="@Icons.Material.Outlined.Badge" Href="/settings?tab=you" title="Open Settings at what ABOM knows about you." data-abom-account-settings>Who you are to ABOM</MudMenuItem>
+            <MudMenuItem Icon="@Icons.Material.Outlined.Logout" OnClick="SignOut" title="End this session with ABOM." data-abom-sign-out>Sign out</MudMenuItem>
+        </ChildContent>
+    </MudMenu>
+}
+
+@code {
+    private Me? _me;
+    private bool _signOutFailed;
+
+    protected override async Task OnInitializedAsync() => _me = await Roles.MeAsync();
+
+    private async Task SignOut()
+    {
+        _signOutFailed = (await Api.SignOutAsync()).Problem is not null;
+        if (!_signOutFailed)
+        {
+            Navigation.NavigateTo("auth/?signin=signed-out", forceLoad: true);
+        }
+    }
+
+    private static string Display(SignedInUser u) => string.IsNullOrEmpty(u.Name) ? u.Username : u.Name;
+
+    private static string Login(SignedInUser u) => string.IsNullOrEmpty(u.Username) ? u.Name : u.Username;
+
+    private static string RoleWords(SignedInUser u) =>
+        string.IsNullOrEmpty(u.Role) ? "with no ABOM role" : $"with the {u.Role} role";
+
+    private static string Initials(SignedInUser u)
+    {
+        var words = Display(u).Split([' ', '.', '@'], StringSplitOptions.RemoveEmptyEntries);
+        return string.Concat(words.Take(2).Select(w => char.ToUpperInvariant(w[0])));
+    }
+}

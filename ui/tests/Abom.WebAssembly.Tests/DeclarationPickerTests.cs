@@ -76,7 +76,7 @@ public class DeclarationPickerTests : AbomTestContext
         Serve(NeverVerified);
         AnswerWrite("api/accounts/refresh", Identity);
 
-        var cut = Render<Pages.Settings>();
+        var cut = Render<Shared.SettingsAccounts>();
 
         cut.WaitForAssertion(() => Assert.Contains("2 accounts",
             cut.Find("[data-abom-declarable-toggle]").TextContent));
@@ -90,7 +90,7 @@ public class DeclarationPickerTests : AbomTestContext
     {
         Serve(Identity);
 
-        var cut = Render<Pages.Settings>();
+        var cut = Render<Shared.SettingsAccounts>();
 
         cut.WaitForAssertion(() => Assert.NotNull(cut.Find("[data-abom-declarable-toggle]")));
         Assert.Empty(Checks);
@@ -102,10 +102,12 @@ public class DeclarationPickerTests : AbomTestContext
     public void ACheckInFlightSaysSo()
     {
         Serve(NeverVerified);
+        Answer("api/me", """{"mode":"local","user":null,"may":["abom/verify-identity"]}""");
+        Answer("api/owned-scope/decision", """{"state":"signed","reason":""}""");
         AnswerWrite("api/accounts/refresh", Identity);
         var release = Withhold("api/accounts/refresh");
 
-        var cut = Render<Pages.Settings>();
+        var cut = Render<Shared.SettingsAccounts>();
 
         cut.WaitForAssertion(() => Assert.NotNull(cut.Find("[data-abom-checking]")));
         Assert.DoesNotContain("No accounts verified yet", cut.Markup);
@@ -119,7 +121,7 @@ public class DeclarationPickerTests : AbomTestContext
         Serve(NeverVerified);
         AnswerWrite("api/accounts/refresh", NotAuthenticated);
 
-        var cut = Render<Pages.Settings>();
+        var cut = Render<Shared.SettingsAccounts>();
 
         cut.WaitForAssertion(() => Assert.Contains("Run: gh auth login", cut.Markup));
     }
@@ -131,7 +133,7 @@ public class DeclarationPickerTests : AbomTestContext
         Serve(NeverVerified);
         Refuse("api/accounts/refresh", HttpStatusCode.InternalServerError, "the store is locked");
 
-        var cut = Render<Pages.Settings>();
+        var cut = Render<Shared.SettingsAccounts>();
 
         cut.WaitForAssertion(() => Assert.NotNull(cut.Find("[data-abom-check-failed]")));
     }
@@ -144,9 +146,9 @@ public class DeclarationPickerTests : AbomTestContext
         Serve(NeverVerified);
         AnswerWrite("api/accounts/refresh", NotAuthenticated);
 
-        var first = Render<Pages.Settings>();
+        var first = Render<Shared.SettingsAccounts>();
         first.WaitForAssertion(() => Assert.Contains("Run: gh auth login", first.Markup));
-        var second = Render<Pages.Settings>();
+        var second = Render<Shared.SettingsAccounts>();
         second.WaitForAssertion(() => Assert.NotNull(second.Find("[data-abom-save]")));
 
         Assert.Single(Checks);
@@ -158,7 +160,7 @@ public class DeclarationPickerTests : AbomTestContext
     public void DeclarableAccountsAreFoldedUntilAskedFor()
     {
         Serve(Identity);
-        var cut = Render<Pages.Settings>();
+        var cut = Render<Shared.SettingsAccounts>();
         cut.WaitForAssertion(() => Assert.NotNull(cut.Find("[data-abom-declarable-toggle]")));
 
         Assert.Empty(cut.FindAll("[data-abom-declare]"));
@@ -181,7 +183,7 @@ public class DeclarationPickerTests : AbomTestContext
                          {"owner":"zed","kind":"user","role":"owner","canDeclare":true}]}
             """);
 
-        var cut = Render<Pages.Settings>();
+        var cut = Render<Shared.SettingsAccounts>();
         OpenDeclarable(cut);
 
         var offered = cut.FindAll("[data-abom-declare]").Select(e => e.GetAttribute("data-abom-declare")).ToList();
@@ -195,7 +197,7 @@ public class DeclarationPickerTests : AbomTestContext
     public void AnUnsavedDeclarationIsNotWarnedAboutBeforeItExists()
     {
         Serve(Identity);
-        var cut = Render<Pages.Settings>();
+        var cut = Render<Shared.SettingsAccounts>();
         OpenDeclarable(cut);
 
         cut.Find("[data-abom-declare='ops-team']").Click();
@@ -213,7 +215,7 @@ public class DeclarationPickerTests : AbomTestContext
     {
         Serve(Identity);
 
-        var cut = Render<Pages.Settings>();
+        var cut = Render<Shared.SettingsAccounts>();
         OpenDeclarable(cut);
 
         Assert.Empty(cut.FindAll("[data-abom-declared]"));
@@ -228,7 +230,7 @@ public class DeclarationPickerTests : AbomTestContext
     public void MembershipsThatCannotBeDeclaredAreFoldedAndCarryNoButton()
     {
         Serve(Identity);
-        var cut = Render<Pages.Settings>();
+        var cut = Render<Shared.SettingsAccounts>();
         cut.WaitForAssertion(() => Assert.NotNull(cut.Find("[data-abom-members-toggle]")));
 
         Assert.Empty(cut.FindAll("[data-abom-membership='docs']"));
@@ -242,7 +244,7 @@ public class DeclarationPickerTests : AbomTestContext
     }
 
     // Both folds start closed and open on their own toggles; the declarable list is opened here.
-    private static void OpenDeclarable(IRenderedComponent<Pages.Settings> cut)
+    private static void OpenDeclarable(IRenderedComponent<Shared.SettingsAccounts> cut)
     {
         cut.WaitForAssertion(() => Assert.NotNull(cut.Find("[data-abom-declarable-toggle]")));
         cut.Find("[data-abom-declarable-toggle]").Click();
@@ -254,7 +256,7 @@ public class DeclarationPickerTests : AbomTestContext
     public void DeclaringByNameComesAfterWhatGhOffers()
     {
         Serve(Identity);
-        var cut = Render<Pages.Settings>();
+        var cut = Render<Shared.SettingsAccounts>();
         OpenDeclarable(cut);
 
         var markup = cut.Markup;
@@ -271,7 +273,7 @@ public class DeclarationPickerTests : AbomTestContext
         Serve(Identity, DeclaresRestricted);
         AnswerWrite("api/accounts/ops-team/repositories", OpsTeamRepositories);
 
-        var cut = Render<Pages.Settings>();
+        var cut = Render<Shared.SettingsAccounts>();
         cut.WaitForAssertion(() => Assert.NotNull(cut.Find("[data-abom-choose-repos='ops-team']")));
 
         Assert.Empty(Listings);
@@ -285,7 +287,7 @@ public class DeclarationPickerTests : AbomTestContext
     {
         Serve(Identity, DeclaresRestricted);
         AnswerWrite("api/accounts/ops-team/repositories", OpsTeamRepositories);
-        var cut = Render<Pages.Settings>();
+        var cut = Render<Shared.SettingsAccounts>();
         cut.WaitForAssertion(() => Assert.NotNull(cut.Find("[data-abom-choose-repos='ops-team']")));
 
         cut.Find("[data-abom-choose-repos='ops-team']").Click();
@@ -309,7 +311,7 @@ public class DeclarationPickerTests : AbomTestContext
     {
         Serve(Identity, DeclaresRestricted);
         AnswerWrite("api/accounts/ops-team/repositories", OpsTeamRepositories);
-        var cut = Render<Pages.Settings>();
+        var cut = Render<Shared.SettingsAccounts>();
         cut.WaitForAssertion(() => Assert.NotNull(cut.Find("[data-abom-choose-repos='ops-team']")));
 
         Assert.Empty(cut.FindAll("[data-abom-include-unlisted='retired']"));
@@ -325,7 +327,7 @@ public class DeclarationPickerTests : AbomTestContext
     {
         Serve(Identity, DeclaresRestricted);
         AnswerWrite("api/accounts/ops-team/repositories", OpsTeamRepositories);
-        var cut = Render<Pages.Settings>();
+        var cut = Render<Shared.SettingsAccounts>();
         cut.WaitForAssertion(() => Assert.NotNull(cut.Find("[data-abom-choose-repos='ops-team']")));
         cut.Find("[data-abom-choose-repos='ops-team']").Click();
         cut.WaitForAssertion(() => Assert.NotEmpty(cut.FindAll("[data-abom-repo-option='old-site']")));
@@ -346,7 +348,7 @@ public class DeclarationPickerTests : AbomTestContext
         Serve(Identity, DeclaresRestricted);
         AnswerWrite("api/accounts/ops-team/repositories",
             $$"""{"owner":"ops-team","problem":null,"repositories":[{{many}}]}""");
-        var cut = Render<Pages.Settings>();
+        var cut = Render<Shared.SettingsAccounts>();
         cut.WaitForAssertion(() => Assert.NotNull(cut.Find("[data-abom-choose-repos='ops-team']")));
 
         cut.Find("[data-abom-choose-repos='ops-team']").Click();
@@ -367,7 +369,7 @@ public class DeclarationPickerTests : AbomTestContext
              "problem":{"reason":"ops-team requires single sign-on, and the gh token is not authorized for it.",
                         "remedy":"Open https://github.com/orgs/ops-team/sso to start a session."}}
             """);
-        var cut = Render<Pages.Settings>();
+        var cut = Render<Shared.SettingsAccounts>();
         cut.WaitForAssertion(() => Assert.NotNull(cut.Find("[data-abom-choose-repos='ops-team']")));
 
         cut.Find("[data-abom-choose-repos='ops-team']").Click();

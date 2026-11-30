@@ -16,6 +16,7 @@ import (
 // sourceOf locates the packages a Use may name.
 var sourceOf = map[string]string{
 	"catalog": "../catalog", "expand": "../expand", "events": "../events", "harness": "../harness",
+	"ghapp": ".",
 }
 
 // writes reports whether a call, as the table names it, changes something on GitHub.
@@ -298,7 +299,8 @@ func TestEveryMintedPermissionSetIsWithinTheManifestAndUsesAllOfIt(t *testing.T)
 	for _, g := range Permissions {
 		manifest[g.Permission] = g.Access
 	}
-	sets := map[string]PermissionSet{"crawl": CrawlPermissions, "copilot": CopilotPermissions}
+	sets := map[string]PermissionSet{"crawl": CrawlPermissions, "copilot": CopilotPermissions,
+		"sign-in": MembersPermissions}
 	minted := map[string]string{}
 	for name, set := range sets {
 		if missing := set.missingFrom(manifest); len(missing) > 0 {

@@ -1,0 +1,69 @@
+@using Abom.WebAssembly.Models
+@using Abom.WebAssembly.Services
+@inject NavigationManager Nav
+
+@* A refusal, said one way everywhere: its kind, the server's sentence, the next step where there is one, and the provider's own words behind Details. *@
+@if (Problem is { } problem)
+{
+    <MudAlert Severity="@SeverityOf(problem)" Dense="true" Class="@Class" data-abom-alert="@problem.Code"
+              ShowCloseIcon="@OnClose.HasDelegate" CloseIconClicked="@(() => OnClose.InvokeAsync())" @attributes="Attributes">
+        <div class="abom-alert">
+            <MudText Typo="Typo.subtitle2">@TitleOf(problem)</MudText>
+            <MudText Typo="Typo.body2" data-abom-alert-detail>@problem.Detail</MudText>
+            @if (NextStep(problem) is { } next)
+            {
+                <MudLink Href="@next.Href" Typo="Typo.body2" title="Go where this is put right." data-abom-alert-next>@next.Label</MudLink>
+            }
+            @if (OnRetry.HasDelegate && Retryable(problem))
+            {
+                <div>
+                    <MudButton Size="Size.Small" Variant="Variant.Text" OnClick="OnRetry"
+                               title="Ask ABOM again, reading what is there now." data-abom-alert-retry>Read again</MudButton>
+                </div>
+            }
+            @if (!string.IsNullOrEmpty(problem.Upstream))
+            {
+                <details class="abom-alert-details" data-abom-alert-details>
+                    <summary>Details</summary>
+                    <pre class="abom-code">@problem.Upstream</pre>
+                </details>
+            }
+        </div>
+    </MudAlert>
+}
+
+@code {
+    [Parameter] public ApiProblem? Problem { get; set; }
+
+    /// <summary>Reads again whatever changed underneath, for the codes that mean exactly that.</summary>
+    [Parameter] public EventCallback OnRetry { get; set; }
+
+    /// <summary>Puts the refusal away, where it would otherwise stand until the next act.</summary>
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    [Parameter] public string? Class { get; set; }
+
+    [Parameter(CaptureUnmatchedValues = true)] public Dictionary<string, object?>? Attributes { get; set; }
+
+    // A refusal you can act on is a warning; the server failing, or not being reached, is an error.
+    private static Severity SeverityOf(ApiProblem p) =>
+        p.Status >= 500 || p.Code is ApiProblem.UnreachableCode or "internal" ? Severity.Error : Severity.Warning;
+
+    private static string TitleOf(ApiProblem p) =>
+        p.Title.Length > 0 ? p.Title : p.Status >= 500 ? "ABOM could not answer" : "Refused";
+
+    // What may answer differently when asked again; a refusal of who you are, or of how ABOM is installed, will not.
+    private static bool Retryable(ApiProblem p) => p.Code is "review-stale"
+        or ApiProblem.UnreachableCode or "unavailable" or "too-many-requests" or "bad-gateway";
+
+    // The sign-in address is the server's, so it is followed only over http(s).
+    private (string Label, string Href)? NextStep(ApiProblem p) => p.Code switch
+    {
+        "scope-undecided" => ("Confirm the declaration in Settings", "/settings?tab=accounts#declared-accounts"),
+        "declaration-refused" or "declaration-refused-by-role" =>
+            ("Review the declaration in Settings", "/settings?tab=accounts#declared-accounts"),
+        ApiProblem.IdentityRequiredCode => ("Check the GitHub account ABOM verified, in Settings", "/settings?tab=accounts"),
+        "sign-in-required" => ("Sign in", QueryHelpHtml.SafeUrl(p.Login, Nav.BaseUri) ?? "/auth/login"),
+        _ => null,
+    };
+}

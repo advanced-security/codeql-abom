@@ -208,7 +208,7 @@ func TestADeclarationNamesWhoAskedAndTheLoginItWasJudgedAs(t *testing.T) {
 		Scopes: []string{"read:org"}, Accounts: []Account{{Owner: "acme", Kind: AccountOrganization, Role: RoleAdmin}}}); err != nil {
 		t.Fatal(err)
 	}
-	asker := authz.Remote("abom.example")
+	asker := authz.SignedIn("https://issuer.example#0001", "Ada Lovelace")
 	ctx := authz.WithRequester(context.Background(), authz.Requester{Principal: asker, Route: "route-digest"})
 
 	if err := s.DeclareOwnedScope(ctx, []DeclaredAccount{{Owner: "acme", Kind: AccountOrganization, Enabled: true}},
@@ -229,8 +229,8 @@ func TestADeclarationNamesWhoAskedAndTheLoginItWasJudgedAs(t *testing.T) {
 			t.Errorf("the evidence %s does not carry %s", d.Evidence(), want)
 		}
 	}
-	if verdict, err := s.ScopeVerdict(); err != nil || verdict.DecidedBy != asker.Called() || verdict.JudgedAs != "octocat" {
-		t.Errorf("ScopeVerdict = %+v, %v; want it decided by %s, judged as octocat", verdict, err, asker.Called())
+	if verdict, err := s.ScopeVerdict(); err != nil || verdict.DecidedBy != "Ada Lovelace" || verdict.JudgedAs != "octocat" {
+		t.Errorf("ScopeVerdict = %+v, %v; want it decided by Ada Lovelace, judged as octocat", verdict, err)
 	}
 }
 

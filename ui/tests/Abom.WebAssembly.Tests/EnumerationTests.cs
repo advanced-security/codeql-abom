@@ -1,3 +1,4 @@
+using Microsoft.Extensions.DependencyInjection;
 using Bunit;
 using Xunit;
 
@@ -55,7 +56,7 @@ public class EnumerationTests : AbomTestContext
                 "highPushed":"2026-09-11T07:45:00Z","listedPages":3}}]
             """);
 
-        var cut = Render<Pages.Settings>();
+        var cut = Render<Shared.SettingsAccounts>();
 
         cut.WaitForAssertion(() => Assert.Contains(label,
             cut.Find("[data-abom-listing='data-douser']").TextContent));
@@ -77,7 +78,7 @@ public class EnumerationTests : AbomTestContext
             [{"owner":"data-douser","kind":"user","enabled":true,"includes":[]{{{metadata}}}}]
             """);
 
-        var cut = Render<Pages.Settings>();
+        var cut = Render<Shared.SettingsAccounts>();
 
         cut.WaitForAssertion(() => Assert.Contains("No full listing recorded",
             cut.Find("[data-abom-listing='data-douser']").TextContent));
@@ -102,7 +103,7 @@ public class EnumerationTests : AbomTestContext
                 "missing":[{"repository":"data-douser/gone","missingAt":"2026-09-10T12:30:00Z"}]}}]
             """);
 
-        var cut = Render<Pages.Settings>();
+        var cut = Render<Shared.SettingsAccounts>();
 
         cut.WaitForAssertion(() => cut.Find("[data-abom-listing-missing='data-douser']"));
         var missing = cut.Find("[data-abom-listing-missing='data-douser']");
@@ -125,7 +126,7 @@ public class EnumerationTests : AbomTestContext
               "enumeration":{"route":"rest","sweptAt":"2026-09-11T08:00:00Z","missing":[]}}]
             """);
 
-        var cut = Render<Pages.Settings>();
+        var cut = Render<Shared.SettingsAccounts>();
 
         cut.WaitForAssertion(() => cut.Find("[data-abom-listing='advanced-security']"));
         Assert.Contains("Nothing declared is missing from it",
@@ -142,7 +143,7 @@ public class EnumerationTests : AbomTestContext
               "enumeration":{"route":"rest","sweptAt":"2026-09-11T08:00:00Z"}}]
             """);
 
-        var cut = Render<Pages.Settings>();
+        var cut = Render<Shared.SettingsAccounts>();
 
         cut.WaitForAssertion(() => Assert.Contains("No full listing recorded",
             cut.Find("[data-abom-listing='data-douser']").TextContent));
@@ -154,7 +155,7 @@ public class EnumerationTests : AbomTestContext
     public void EnumeratingReloadsTheRecordedReadTimesAfterTheReadFinishes()
     {
         Serve();
-        var cut = Render<Pages.Settings>();
+        var cut = Render<Shared.SettingsAccounts>();
         cut.WaitForAssertion(() => Assert.Contains("data-abom-save", cut.Markup));
 
         Declare(cut);
@@ -171,18 +172,21 @@ public class EnumerationTests : AbomTestContext
     }
 
     [Fact]
-    public async Task AnOpenSettingsPageRefreshesListingEvidenceWithoutDiscardingEdits()
+    public async Task ListingEvidenceReadAgainKeepsAnEditNotYetSaved()
     {
         Serve();
-        var cut = Render<Pages.Settings>();
+        var cut = Render<Shared.SettingsAccounts>();
         cut.WaitForAssertion(() => Assert.Contains("data-abom-save", cut.Markup));
         cut.Find("[data-abom-new-owner] input").Change("unsaved-account");
+        cut.Find("[data-abom-declare-typed]").Click();
+        cut.WaitForElement("[data-abom-declared='unsaved-account']");
         var previousReads = Sent.Count(request => request.Method == "GET" && request.Url.EndsWith("api/owned-scope"));
 
-        await cut.InvokeAsync(() => cut.FindComponent<Shared.DiscoveryControls>().Instance.Changed.InvokeAsync());
+        // What Discovery does when it has changed the queue, read here as the next visit to Accounts sees it.
+        await Services.GetRequiredService<Services.AccountService>().ReloadScopeAsync();
 
         Assert.True(Sent.Count(request => request.Method == "GET" && request.Url.EndsWith("api/owned-scope")) > previousReads);
-        Assert.Equal("unsaved-account", cut.Find("[data-abom-new-owner] input").GetAttribute("value"));
+        cut.WaitForElement("[data-abom-declared='unsaved-account']");
     }
 
     // Saving a declaration must enumerate it. A separate button would let an operator do the part
@@ -192,7 +196,7 @@ public class EnumerationTests : AbomTestContext
     public void SavingADeclarationEnumeratesIt()
     {
         Serve();
-        var cut = Render<Pages.Settings>();
+        var cut = Render<Shared.SettingsAccounts>();
         cut.WaitForAssertion(() => Assert.Contains("data-abom-save", cut.Markup));
 
         Declare(cut);
@@ -208,7 +212,7 @@ public class EnumerationTests : AbomTestContext
     public void EnumerationFollowsTheWrite()
     {
         Serve();
-        var cut = Render<Pages.Settings>();
+        var cut = Render<Shared.SettingsAccounts>();
         cut.WaitForAssertion(() => Assert.Contains("data-abom-save", cut.Markup));
 
         Declare(cut);
@@ -228,7 +232,7 @@ public class EnumerationTests : AbomTestContext
     public void TheOperatorIsToldWhatTheDeclarationHeld()
     {
         Serve();
-        var cut = Render<Pages.Settings>();
+        var cut = Render<Shared.SettingsAccounts>();
         cut.WaitForAssertion(() => Assert.Contains("data-abom-save", cut.Markup));
 
         Declare(cut);
@@ -246,7 +250,7 @@ public class EnumerationTests : AbomTestContext
             {"added":0,"promoted":0,"unchanged":0,"accounts":[],
              "failed":[{"owner":"data-douser","error":"rate limited"}]}
             """);
-        var cut = Render<Pages.Settings>();
+        var cut = Render<Shared.SettingsAccounts>();
         cut.WaitForAssertion(() => Assert.Contains("data-abom-save", cut.Markup));
 
         Declare(cut);
@@ -266,7 +270,7 @@ public class EnumerationTests : AbomTestContext
              "accounts":[{"owner":"data-douser","found":0,"added":0,"promoted":0}],"failed":[],
              "queued":0}
             """);
-        var cut = Render<Pages.Settings>();
+        var cut = Render<Shared.SettingsAccounts>();
         cut.WaitForAssertion(() => Assert.Contains("data-abom-save", cut.Markup));
 
         Declare(cut);
@@ -282,7 +286,7 @@ public class EnumerationTests : AbomTestContext
     public void TheOperatorIsToldWhatWasQueuedForAnalysis()
     {
         Serve();
-        var cut = Render<Pages.Settings>();
+        var cut = Render<Shared.SettingsAccounts>();
         cut.WaitForAssertion(() => Assert.Contains("data-abom-save", cut.Markup));
 
         Declare(cut);
@@ -301,7 +305,7 @@ public class EnumerationTests : AbomTestContext
              "accounts":[{"owner":"data-douser","found":27,"added":26,"promoted":1}],"failed":[],
              "queued":0,"queueError":"queue is locked"}
             """);
-        var cut = Render<Pages.Settings>();
+        var cut = Render<Shared.SettingsAccounts>();
         cut.WaitForAssertion(() => Assert.Contains("data-abom-save", cut.Markup));
 
         Declare(cut);
@@ -311,12 +315,12 @@ public class EnumerationTests : AbomTestContext
         Assert.Contains("27", Outcome(cut));
     }
 
-    private static string Outcome(IRenderedComponent<Pages.Settings> cut) =>
+    private static string Outcome(IRenderedComponent<Shared.SettingsAccounts> cut) =>
         cut.Find("[data-abom-enumeration]").TextContent;
 
     // A save is only offered on a dirty draft, so a test that wants to save has to declare
     // something first. The membership list is collapsed until asked for, so this opens it.
-    private static void Declare(IRenderedComponent<Pages.Settings> cut)
+    private static void Declare(IRenderedComponent<Shared.SettingsAccounts> cut)
     {
         cut.WaitForAssertion(() => Assert.NotNull(cut.Find("[data-abom-declarable-toggle]")));
         cut.Find("[data-abom-declarable-toggle]").Click();

@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/advanced-security/codeql-abom/internal/authz"
 	"github.com/advanced-security/codeql-abom/internal/ghauth"
@@ -159,6 +160,18 @@ func TestAControlWhoseDecisionCannotBeRecordedIsNotActedOn(t *testing.T) {
 	}
 }
 
+// A role too low for an operation is refused before anything of the request is read, so a viewer
+// cannot make the server hold a large body to refuse it.
+func TestARoleTooLowIsRefusedBeforeTheBodyIsRead(t *testing.T) {
+	s, _, _ := controlServer(t, "")
+	s.Access = signedIn
+	r := localRequest(http.MethodPut, "/api/owned-scope", io.LimitReader(neverEnding('x'), maxControlBody+1))
+	r.Header.Set(controlHeader, "1")
+	if w := serveAs(s, "viewer", r); w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), string(problemRoleTooLow)) {
+		t.Errorf("a viewer's oversized declaration answered %d: %.200s", w.Code, w.Body.String())
+	}
+}
+
 // No control sends more than a declaration naming each repository it includes, so a larger body is
 // refused before anything is decided.
 func TestAControlLargerThanAnyControlIsRefusedUndecided(t *testing.T) {
@@ -190,6 +203,36 @@ func TestAnOperationNobodyRegisteredIsRefused(t *testing.T) {
 	}
 	if _, logged, _ := st.Head(); logged {
 		t.Error("an unregistered operation was logged")
+	}
+}
+
+// A refusal is signed and kept for good, so one person refused over and over is answered without
+// another signature once they have been refused enough to know.
+func TestRefusalsOnePersonKeepsAskingForAreNotAllSigned(t *testing.T) {
+	s, st, _ := controlServer(t, "")
+	s.Access = signedIn
+	at := time.Unix(1_000_000, 0)
+	s.refusals.Now = func() time.Time { return at }
+	limited := 0
+	for range refusalBurst + 20 {
+		r := localRequest(http.MethodPost, "/api/discovery/start", nil)
+		r.Header.Set(controlHeader, "1")
+		if serveAs(s, "viewer", r).Code == http.StatusTooManyRequests {
+			limited++
+		}
+	}
+	head, _, err := st.Head()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if limited != 20 || head.Seq != refusalBurst {
+		t.Errorf("%d refusals were answered without signing, and %d were logged; want 20 and %d",
+			limited, head.Seq, refusalBurst)
+	}
+	r := localRequest(http.MethodPut, "/api/views/mine", strings.NewReader(`{"terms":"scope=owned"}`))
+	r.Header.Set(controlHeader, "1")
+	if w := serveAs(s, "operator", r); w.Code != http.StatusOK {
+		t.Errorf("another person's control answered %d once the viewer was limited: %s", w.Code, w.Body.String())
 	}
 }
 

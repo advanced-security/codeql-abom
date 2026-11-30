@@ -8,7 +8,7 @@ set -uo pipefail
 
 cd "$(dirname "$0")/.." || exit 1
 
-packages=(./internal/serve ./internal/customql ./internal/store ./cmd/codeql-abom ./internal/authz ./internal/loopback)
+packages=(./internal/serve ./internal/customql ./internal/store ./cmd/codeql-abom ./internal/authz ./internal/access ./internal/loopback)
 prefixes=(
 	TestHTTPBoundary
 	TestQueryLifecycle
@@ -26,6 +26,7 @@ prefixes=(
 	TestAVerifierFindsTheFirstAlteredReorderedOrMissingEntry
 	TestEveryRegisteredOperationNeedsARankedRole
 	TestAnOperationPermitsItsRoleAndThoseAboveIt
+	TestEachPrincipalIsHeldToAnAllowanceOfDecisions
 	TestARetiredKey
 	TestARowRewrittenWhereARetiredKeyWasTrusted
 	TestOnlyACheckpointByAKeyStillDecidingVouches
@@ -33,6 +34,15 @@ prefixes=(
 	TestEachKMSKeyRetiresTheOthers
 	TestNoKeyIsMadeBesideALogAnotherKeySigned
 	TestNoLocalKeyIsMadeWhileAKMSKeyDecides
+	TestACallbackThatIsNotThisLoginsAnswerSignsNobodyIn
+	TestAProvidersRefusalIsLoggedWithoutWritingLinesOfItsOwn
+	TestASignInCompletesHoweverManyAreStartedAfterIt
+	TestTheReturnAfterSigningInStaysOnThisSite
+	TestASessionEndsAndCannotBeInvented
+	TestARoleIsReadAgainForTheAccountNotTheLogin
+	TestARemovedMemberLosesTheRole
+	TestAMembershipThatCannotBeReadRefusesTheChange
+	TestARoleMapThatCannotBeReadIsRefused
 	TestOnlyThisMachineIsLoopback
 )
 

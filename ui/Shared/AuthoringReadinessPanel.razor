@@ -124,7 +124,7 @@ else if (_readiness is { Known: true, Ready: false } blocked)
             @if (blocked.Checks.Any(c => c.Settable))
             {
                 <Tip Text="Open Settings, where the CodeQL and Copilot CLI paths are set and every check is listed.">
-                    <MudLink Href="/settings#agent-tools" Typo="Typo.body2" data-abom-readiness-settings>Set CLI paths in Settings</MudLink>
+                    <MudLink Href="/settings?tab=agent-sessions" Typo="Typo.body2" data-abom-readiness-settings>Set CLI paths in Settings</MudLink>
                 </Tip>
             }
             <Tip Text="Ask the server to run each CLI again now, rather than repeating what it last read.">

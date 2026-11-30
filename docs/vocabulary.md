@@ -159,10 +159,12 @@ analyzes `actions`, not that what it found was safe.
 A lock is evidence about what a workflow runs, never a verdict that it is safe. The declared
 reference stays on every count as written; what a lock selects is a second answer beside it.
 
-## Deciding
+## Signing in and deciding
 
 | Word | Means |
 | --- | --- |
+| **Signed in** | You reached ABOM through its identity provider, or through GitHub, and every request carries your session |
+| **Viewer**, **Analyst**, **Operator**, **Admin** | The four roles, each allowing what the one before it does and more. A control your role does not allow names the role it needs, disabled before you press it or refused when you do |
 | **Confirm** (a declaration) | Decide the declaration as it stands, under the same rules as saving it, and sign that decision |
 | **Not confirmed** | No recorded decision shows that saving the declaration was allowed, so discovery does not act on it |
 

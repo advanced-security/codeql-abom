@@ -13,6 +13,9 @@ type problemCode string
 // Codes for refusals that need telling apart from others with the same status.
 const (
 	problemUnknownParameter     problemCode = "unknown-parameter"
+	problemSignInRequired       problemCode = "sign-in-required"
+	problemNoRole               problemCode = "no-role"
+	problemRoleTooLow           problemCode = "role-too-low"
 	problemHostNotAllowed       problemCode = "host-not-allowed"
 	problemCrossSite            problemCode = "cross-site"
 	problemControlHeaderMissing problemCode = "control-header-missing"
@@ -50,6 +53,9 @@ type problemSpec struct {
 
 var problems = map[problemCode]problemSpec{
 	problemUnknownParameter:     {status: http.StatusBadRequest, title: "Not a parameter this answers"},
+	problemSignInRequired:       {status: http.StatusUnauthorized, title: "Sign in to use ABOM"},
+	problemNoRole:               {status: http.StatusForbidden, title: "No ABOM role"},
+	problemRoleTooLow:           {status: http.StatusForbidden, title: "Your role does not allow this"},
 	problemHostNotAllowed:       {status: http.StatusForbidden, title: "Not reachable at this address"},
 	problemCrossSite:            {status: http.StatusForbidden, title: "Refused from another site"},
 	problemControlHeaderMissing: {status: http.StatusForbidden, title: "Not sent as a control"},
@@ -75,24 +81,34 @@ var problems = map[problemCode]problemSpec{
 	problemUnavailable:     {status: http.StatusServiceUnavailable, title: "Unavailable", generic: true},
 }
 
-// problem is an RFC 9457 problem detail.
+// problem is an RFC 9457 problem detail. Login is where to sign in.
 type problem struct {
 	Type   string      `json:"type"`
 	Title  string      `json:"title"`
 	Status int         `json:"status"`
 	Detail string      `json:"detail"`
 	Code   problemCode `json:"code"`
+	Login  string      `json:"login,omitempty"`
 }
 
+// problemExtra adds what one kind of problem carries beside its detail.
+type problemExtra func(*problem)
+
+func withLogin(path string) problemExtra { return func(p *problem) { p.Login = path } }
+
 // writeProblem answers a refusal of the kind code names, which a constant above names.
-func writeProblem(w http.ResponseWriter, code problemCode, detail string) {
-	send(w, newProblem(code, detail))
+func writeProblem(w http.ResponseWriter, code problemCode, detail string, extra ...problemExtra) {
+	send(w, newProblem(code, detail, extra...))
 }
 
 // newProblem is a refusal of the kind code names, for an answer that carries more beside it.
-func newProblem(code problemCode, detail string) problem {
-	return problem{Type: "urn:abom:problem:" + string(code), Title: problems[code].title, Status: problems[code].status,
+func newProblem(code problemCode, detail string, extra ...problemExtra) problem {
+	p := problem{Type: "urn:abom:problem:" + string(code), Title: problems[code].title, Status: problems[code].status,
 		Detail: detail, Code: code}
+	for _, e := range extra {
+		e(&p)
+	}
+	return p
 }
 
 // send writes body, a problem or one carrying extension members beside it, with status.

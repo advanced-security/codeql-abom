@@ -547,7 +547,7 @@ public class QueryRequestsTests : AbomTestContext
             Assert.Contains("copilot is not on PATH", problem.TextContent);
             Assert.Contains("--copilot-cli", problem.TextContent);
         });
-        Assert.Equal("/settings#agent-tools", cut.Find("[data-abom-readiness-settings]").GetAttribute("href"));
+        Assert.Equal("/settings?tab=agent-sessions", cut.Find("[data-abom-readiness-settings]").GetAttribute("href"));
     }
 
     /// <summary>

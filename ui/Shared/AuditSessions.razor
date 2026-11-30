@@ -51,18 +51,13 @@
         _load = new();
         var token = _load.Token;
         _error = null;
-        try
-        {
-            var spec = new AuditSpec();
-            if (RequestId > 0) spec = spec.With("request", RequestId.ToString());
-            if (RunId > 0) spec = spec.With("run", RunId.ToString());
-            var sessions = await Api.GetAuditSessionsAsync(spec.Query, token);
-            if (!token.IsCancellationRequested) _sessions = sessions;
-        }
-        catch (Exception ex) when (ex is HttpRequestException or System.Text.Json.JsonException or OperationCanceledException)
-        {
-            if (!token.IsCancellationRequested) _error = "Cannot load related sessions. This is not evidence that no agent worked here.";
-        }
+        var spec = new AuditSpec();
+        if (RequestId > 0) spec = spec.With("request", RequestId.ToString());
+        if (RunId > 0) spec = spec.With("run", RunId.ToString());
+        var sessions = await Api.GetAuditSessionsAsync(spec.Query, token);
+        if (token.IsCancellationRequested) return;
+        _sessions = sessions;
+        if (sessions is null) _error = "Cannot load related sessions. This is not evidence that no agent worked here.";
     }
     private string Why(AuditSession session) => string.Join("; ", session.Relations
         .Where(r => RunId > 0 ? r.RunId == RunId : r.RequestId == RequestId)

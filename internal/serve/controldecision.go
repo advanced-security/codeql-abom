@@ -7,6 +7,8 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strconv"
+	"time"
 
 	"github.com/advanced-security/codeql-abom/internal/authz"
 	"github.com/advanced-security/codeql-abom/internal/loopback"
@@ -18,7 +20,8 @@ const maxControlBody = 4 << 20
 
 // recordControl signs and logs the decision about a control before its handler runs, which a control unrecorded never does.
 func (s *Server) recordControl(w http.ResponseWriter, r *http.Request, rt route) (authz.Decision, bool) {
-	if _, known := authz.Lookup(rt.op); !known {
+	need, known := authz.Lookup(rt.op)
+	if !known {
 		writeProblem(w, problemUnregistered, rt.pattern+" is not a registered operation, so nothing can decide it")
 		return authz.Decision{}, false
 	}
@@ -28,6 +31,19 @@ func (s *Server) recordControl(w http.ResponseWriter, r *http.Request, rt route)
 	}
 	evidence := authz.RouteEvidence{Route: rt.pattern, Path: r.URL.Path, Query: r.URL.RawQuery, Host: r.Host}
 	request := authz.Request{Operation: rt.op, Principal: principalOf(r), Subject: authz.RouteSubject(rt.pattern)}
+	// A signed-in person's role is weighed before the body is read; the local operator holds every role.
+	if u, ok := userOf(r.Context()); ok && !need.Permits(u.Role) {
+		refused := u.Called() + " holds the " + u.Role + " role, and " + rt.op + " needs " + need.Role
+		if !s.mayRefuse(request.Principal) {
+			w.Header().Set("Retry-After", strconv.Itoa(int(refusalEvery.Seconds())))
+			writeError(w, http.StatusTooManyRequests, refused+"; you were refused often enough that this is not recorded")
+			return authz.Decision{}, false
+		}
+		request.Reason, request.Evidence = refused, evidence
+		d, _ := s.Store.Decide(r.Context(), request)
+		writeProblem(w, problemRoleTooLow, refused)
+		return d, false
+	}
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxControlBody))
 	if err != nil {
 		writeError(w, http.StatusRequestEntityTooLarge, "the request could not be read: "+err.Error())
@@ -45,23 +61,28 @@ func (s *Server) recordControl(w http.ResponseWriter, r *http.Request, rt route)
 	return d, true
 }
 
-// principalOf is who asked: whoever is at this machine, or one reaching it remotely by the name they used.
+// Each signed refusal is kept for good, so one person's are bounded to a burst and then one per refusalEvery.
+const (
+	refusalBurst = 30
+	refusalEvery = 2 * time.Second
+)
+
+// mayRefuse reports whether one more of p's refusals may be signed.
+func (s *Server) mayRefuse(p authz.Principal) bool {
+	s.refusalsOnce.Do(func() { s.refusals.Every, s.refusals.Burst = refusalEvery, refusalBurst })
+	return s.refusals.Allow(p)
+}
+
+// principalOf is who asked: the person signed in, or without sign-in whoever is at this machine,
+// or one reaching it remotely by the name they used.
 func principalOf(r *http.Request) authz.Principal {
+	if u, ok := userOf(r.Context()); ok {
+		return u.Principal()
+	}
 	if loopback.Is(r.Host) {
 		return authz.Local("")
 	}
 	return authz.Remote(r.Host)
-}
-
-// actor is who did what a request asks: the GitHub identity this server verified itself, empty when
-// it has verified none. A name the request carries is never taken, since anything able to send one
-// could claim to be anybody.
-func (s *Server) actor(*http.Request) string {
-	verified, err := s.Store.Accounts()
-	if err != nil {
-		return ""
-	}
-	return verified.Login
 }
 
 // undecided answers a decision that could not be recorded: for want of a key, or of the log.

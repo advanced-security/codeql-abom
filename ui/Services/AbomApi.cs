@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Abom.WebAssembly.Models;
@@ -21,38 +22,21 @@ public sealed class AbomApi(HttpClient http, TutorialService? tutorial = null)
     public async Task<Summary> GetSummaryAsync(CancellationToken ct = default) =>
         await GetAsync<Summary>("api/summary", ct) ?? new Summary();
 
-    public async Task<AccountIdentity> GetAccountsAsync(CancellationToken ct = default) =>
-        await GetAsync<AccountIdentity>("api/accounts", ct) ?? new AccountIdentity();
+    public Task<AccountIdentity?> GetAccountsAsync(CancellationToken ct = default) =>
+        GetAsync<AccountIdentity>("api/accounts", ct);
 
-    /// <summary>Re-asks gh who the operator is. A POST because it runs a subprocess.</summary>
-    public async Task<AccountIdentity> RefreshAccountsAsync(CancellationToken ct = default)
-    {
-        using var response = await SendControlRequestAsync(HttpMethod.Post, "api/accounts/refresh", null, ct);
-        response.EnsureSuccessStatusCode();
-        return await response.Content.ReadFromJsonAsync<AccountIdentity>(Json, ct)
-               ?? new AccountIdentity();
-    }
+    /// <summary>Re-asks gh who you are; a POST because it runs a subprocess.</summary>
+    public Task<ApiResult<AccountIdentity>> RefreshAccountsAsync(CancellationToken ct = default) =>
+        SendAsync<AccountIdentity>(HttpMethod.Post, "api/accounts/refresh", null, ct);
 
-    /// <summary>
-    /// Asks GitHub, through the operator's own gh token, which repositories an account holds.
-    /// A guarded POST because it runs a subprocess on that token and names private repositories.
-    /// </summary>
-    public async Task<AccountRepositories> ListAccountRepositoriesAsync(
-        string owner, CancellationToken ct = default) =>
-        await SendControlAsync<AccountRepositories>(HttpMethod.Post,
-            $"api/accounts/{Uri.EscapeDataString(owner)}/repositories", null, ct)
-        ?? new AccountRepositories { Owner = owner };
+    /// <summary>Which repositories an account holds, asked of GitHub with your gh token; guarded, because it names private repositories.</summary>
+    public Task<ApiResult<AccountRepositories>> ListAccountRepositoriesAsync(string owner, CancellationToken ct = default) =>
+        SendAsync<AccountRepositories>(HttpMethod.Post, $"api/accounts/{Uri.EscapeDataString(owner)}/repositories", null, ct);
 
-    /// <summary>
-    /// Reads an organization's custom properties for a property scope through the operator's gh
-    /// token, with how many repositories carry each of <paramref name="clauses"/> now. Guarded like
-    /// the repository listing, for the same reasons.
-    /// </summary>
-    public async Task<AccountProperties> ReadAccountPropertiesAsync(
+    /// <summary>An organization's custom properties, with how many repositories carry each of <paramref name="clauses"/> now.</summary>
+    public Task<ApiResult<AccountProperties>> ReadAccountPropertiesAsync(
         string owner, IReadOnlyList<IReadOnlyList<PropertyTerm>> clauses, CancellationToken ct = default) =>
-        await SendControlAsync<AccountProperties>(HttpMethod.Post,
-            $"api/accounts/{Uri.EscapeDataString(owner)}/properties", new { clauses }, ct)
-        ?? new AccountProperties { Owner = owner };
+        SendAsync<AccountProperties>(HttpMethod.Post, $"api/accounts/{Uri.EscapeDataString(owner)}/properties", new { clauses }, ct);
 
     public async Task<IReadOnlyList<OwnerCandidate>> GetOwnerCandidatesAsync(
         CancellationToken ct = default) =>
@@ -250,7 +234,7 @@ public sealed class AbomApi(HttpClient http, TutorialService? tutorial = null)
         string? reason = null;
         try
         {
-            reason = (await response.Content.ReadFromJsonAsync<ApiError>(Json, ct))?.Detail;
+            reason = (await response.Content.ReadFromJsonAsync<ApiProblem>(Json, ct))?.Detail is { Length: > 0 } detail ? detail : null;
         }
         catch (Exception ex) when (ex is JsonException or NotSupportedException)
         {
@@ -406,28 +390,15 @@ public sealed class AbomApi(HttpClient http, TutorialService? tutorial = null)
         long request, CancellationToken ct = default) =>
         ControlAsync<AuthoringSessionList>($"api/query-requests/{request}/sessions/stop", null, ct);
 
-    public async Task<AuthoringEventPage> GetAuditEventsAsync(string query, CancellationToken ct = default)
-    {
-        using var response = await http.GetAsync("api/authoring-events" + (query.Length > 0 ? "?" + query : ""), ct);
-        // Both answer the filters themselves: a malformed term, or a session, request or run that is
-        // not recorded. Neither is the server being unavailable, nor an empty log.
-        if (response.StatusCode is System.Net.HttpStatusCode.BadRequest or System.Net.HttpStatusCode.NotFound)
-        {
-            var problem = await response.Content.ReadFromJsonAsync<ApiError>(Json, ct);
-            throw new AuditFilterException(problem?.Detail is { Length: > 0 } reason ? reason : "The audit filters were rejected.");
-        }
-        response.EnsureSuccessStatusCode();
-        return await response.Content.ReadFromJsonAsync<AuthoringEventPage>(Json, ct)
-            ?? throw new HttpRequestException("The audit response was empty.");
-    }
+    /// <summary>One page of the audit log; a 400 or 404 refuses the filters, which is not an empty log.</summary>
+    public Task<ApiResult<AuthoringEventPage>> GetAuditEventsAsync(string query, CancellationToken ct = default) =>
+        SendAsync<AuthoringEventPage>(HttpMethod.Get, "api/authoring-events" + (query.Length > 0 ? "?" + query : ""), null, ct);
 
-    public async Task<AuditSession> GetAuditSessionAsync(long session, CancellationToken ct = default) =>
-        await http.GetFromJsonAsync<AuditSession>($"api/authoring-sessions/{session}", Json, ct)
-        ?? throw new HttpRequestException("The session response was empty.");
+    public Task<ApiResult<AuditSession>> GetAuditSessionAsync(long session, CancellationToken ct = default) =>
+        SendAsync<AuditSession>(HttpMethod.Get, $"api/authoring-sessions/{session}", null, ct);
 
-    public async Task<AuditSessionList> GetAuditSessionsAsync(string query, CancellationToken ct = default) =>
-        await http.GetFromJsonAsync<AuditSessionList>($"api/authoring-sessions?{query}", Json, ct)
-        ?? throw new HttpRequestException("The session response was empty.");
+    public Task<AuditSessionList?> GetAuditSessionsAsync(string query, CancellationToken ct = default) =>
+        GetAsync<AuditSessionList>($"api/authoring-sessions?{query}", ct);
 
     /// <summary>The trees a request's sessions printed, without their bodies.</summary>
     public async Task<IReadOnlyList<AuthoringAst>> GetAuthoringAstsAsync(long request, CancellationToken ct = default) =>
@@ -491,8 +462,8 @@ public sealed class AbomApi(HttpClient http, TutorialService? tutorial = null)
                 LastError = null;
                 return (await response.Content.ReadFromJsonAsync<T>(Json, ct), null);
             }
-            var refusal = await response.Content.ReadFromJsonAsync<ApiError>(Json, ct);
-            return (default, refusal?.Detail ?? $"the server refused {refused} ({(int)response.StatusCode})");
+            var refusal = await response.Content.ReadFromJsonAsync<ApiProblem>(Json, ct);
+            return (default, refusal?.Detail is { Length: > 0 } detail ? detail : $"the server refused {refused} ({(int)response.StatusCode})");
         }
         catch (Exception ex) when (ex is HttpRequestException or JsonException or TaskCanceledException)
         {
@@ -635,8 +606,8 @@ public sealed class AbomApi(HttpClient http, TutorialService? tutorial = null)
             using var response = await http.SendAsync(request, ct);
             if (!response.IsSuccessStatusCode)
             {
-                var refusal = await response.Content.ReadFromJsonAsync<ApiError>(Json, ct);
-                LastError = refusal?.Detail ?? $"the server refused it ({(int)response.StatusCode})";
+                var refusal = await response.Content.ReadFromJsonAsync<ApiProblem>(Json, ct);
+                LastError = refusal?.Detail is { Length: > 0 } detail ? detail : $"the server refused it ({(int)response.StatusCode})";
                 return null;
             }
             LastError = null;
@@ -710,8 +681,8 @@ public sealed class AbomApi(HttpClient http, TutorialService? tutorial = null)
                 LastError = null;
                 return (await response.Content.ReadFromJsonAsync<T>(Json, ct), null);
             }
-            var refusal = await response.Content.ReadFromJsonAsync<ApiError>(Json, ct);
-            return (default, refusal?.Detail ?? $"the server refused {refused} ({(int)response.StatusCode})");
+            var refusal = await response.Content.ReadFromJsonAsync<ApiProblem>(Json, ct);
+            return (default, refusal?.Detail is { Length: > 0 } detail ? detail : $"the server refused {refused} ({(int)response.StatusCode})");
         }
         catch (Exception ex) when (ex is HttpRequestException or JsonException or TaskCanceledException)
         {
@@ -747,9 +718,9 @@ public sealed class AbomApi(HttpClient http, TutorialService? tutorial = null)
                 LastError = null;
                 return (await response.Content.ReadFromJsonAsync<NodeFigure>(Json, ct), null, false);
             }
-            var error = await response.Content.ReadFromJsonAsync<ApiError>(Json, ct);
+            var error = await response.Content.ReadFromJsonAsync<ApiProblem>(Json, ct);
             var fault = (int)response.StatusCode >= 500;
-            return (null, error?.Detail ?? $"the figure could not be drawn ({(int)response.StatusCode})", fault);
+            return (null, error?.Detail is { Length: > 0 } detail ? detail : $"the figure could not be drawn ({(int)response.StatusCode})", fault);
         }
         catch (Exception ex) when (ex is HttpRequestException or JsonException or TaskCanceledException)
         {
@@ -779,59 +750,27 @@ public sealed class AbomApi(HttpClient http, TutorialService? tutorial = null)
         CancellationToken ct = default) =>
         await GetAsync<List<DeclaredAccount>>("api/owned-scope", ct);
 
-    /// <summary>
-    /// Replaces the declaration wholesale with the intended final scope. A refusal throws with the
-    /// server's reason, which names what to change; a status code alone would not.
-    /// </summary>
-    public async Task<IReadOnlyList<DeclaredAccount>> SetOwnedScopeAsync(
-        IReadOnlyList<DeclaredAccount> accounts, CancellationToken ct = default)
-    {
-        using var request = new HttpRequestMessage(HttpMethod.Put, "api/owned-scope")
-        {
-            Content = JsonContent.Create(accounts),
-        };
-        request.Headers.Add("X-Abom-Control", "1");
-        using var response = await http.SendAsync(request, ct);
-        // Every refusal says why: a declaration your role cannot make, or one nothing could decide.
-        if (!response.IsSuccessStatusCode)
-        {
-            throw new HttpRequestException(await RefusalReasonAsync(response, ct), null, response.StatusCode);
-        }
-        return await response.Content.ReadFromJsonAsync<IReadOnlyList<DeclaredAccount>>(Json, ct)
-               ?? [];
-    }
+    public Task<Me?> ReadMeAsync(CancellationToken ct = default) => GetAsync<Me>("api/me", ct);
+
+    /// <summary>Ends this browser's session; the identity provider's own session is its to end.</summary>
+    public Task<ApiResult<object>> SignOutAsync(CancellationToken ct = default) =>
+        SendAsync<object>(HttpMethod.Post, "auth/logout", null, ct);
+
+    /// <summary>Replaces the declaration wholesale with the intended final scope.</summary>
+    public Task<ApiResult<List<DeclaredAccount>>> SetOwnedScopeAsync(IReadOnlyList<DeclaredAccount> accounts, CancellationToken ct = default) =>
+        SendAsync<List<DeclaredAccount>>(HttpMethod.Put, "api/owned-scope", accounts, ct);
 
     /// <summary>Whether the declaration on record is one a signed decision allowed; null when it could not be read, which says nothing either way.</summary>
     public Task<ScopeDecision?> ReadScopeDecisionAsync(CancellationToken ct = default) =>
         GetAsync<ScopeDecision>("api/owned-scope/decision", ct);
 
-    // The server's sentence for a refusal, or the status where the body carries none.
-    private static async Task<string> RefusalReasonAsync(HttpResponseMessage response, CancellationToken ct)
-    {
-        var fallback = $"the server refused it ({(int)response.StatusCode})";
-        var body = await response.Content.ReadAsStringAsync(ct);
-        try
-        {
-            return JsonSerializer.Deserialize<ApiError>(body, Json)?.Detail is { Length: > 0 } reason ? reason : fallback;
-        }
-        catch (JsonException)
-        {
-            return fallback;
-        }
-    }
+    /// <summary>Turns the declared accounts into repositories.</summary>
+    public Task<ApiResult<EnumerationReport>> EnumerateOwnedScopeAsync(CancellationToken ct = default) =>
+        SendAsync<EnumerationReport>(HttpMethod.Post, "api/owned-scope/enumerate", null, ct);
 
-    /// <summary>Turns the declared account scope into repositories.</summary>
-    public Task<EnumerationReport?> EnumerateOwnedScopeAsync(CancellationToken ct = default) =>
-        SendControlAsync<EnumerationReport>(HttpMethod.Post, "api/owned-scope/enumerate", null, ct);
-
-    /// <summary>Asks what a candidate declaration would admit and drop, without writing.</summary>
-    public async Task<ScopePreview?> PreviewOwnedScopeAsync(
-        IReadOnlyList<DeclaredAccount> accounts, CancellationToken ct = default)
-    {
-        using var response = await http.PostAsJsonAsync("api/owned-scope/preview", accounts, ct);
-        response.EnsureSuccessStatusCode();
-        return await response.Content.ReadFromJsonAsync<ScopePreview>(Json, ct);
-    }
+    /// <summary>What a candidate declaration would admit and drop, without writing.</summary>
+    public Task<ApiResult<ScopePreview>> PreviewOwnedScopeAsync(IReadOnlyList<DeclaredAccount> accounts, CancellationToken ct = default) =>
+        SendAsync<ScopePreview>(HttpMethod.Post, "api/owned-scope/preview", accounts, ct);
 
     /// <summary>Reads how one property key divides repositories under review.</summary>
     public async Task<PropertiesView?> GetPropertiesAsync(
@@ -885,6 +824,58 @@ public sealed class AbomApi(HttpClient http, TutorialService? tutorial = null)
             Record(url, started, ok: false);
             return default;
         }
+    }
+
+    /// <summary>A request whose refusal is an answer: timed, <see cref="LastError"/> set, a refusal parsed, a transport failure made <see cref="ApiProblem.Unreachable"/>.</summary>
+    private async Task<ApiResult<T>> SendAsync<T>(HttpMethod method, string url, object? body, CancellationToken ct)
+    {
+        var started = Stopwatch.GetTimestamp();
+        var ok = false;
+        using var request = new HttpRequestMessage(method, url);
+        if (body is not null) request.Content = JsonContent.Create(body);
+        try
+        {
+            using var response = await http.SendAsync(request, ct);
+            if (!response.IsSuccessStatusCode)
+            {
+                var problem = await ProblemOfAsync(response, ct);
+                LastError = $"{url}: {problem.Detail}";
+                return new(default, problem);
+            }
+            var answer = response.StatusCode == HttpStatusCode.NoContent
+                ? default
+                : await response.Content.ReadFromJsonAsync<T>(Json, ct);
+            ok = true;
+            LastError = null;
+            return new(answer, null);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or JsonException or OperationCanceledException)
+        {
+            LastError = $"{url}: {ex.Message}";
+            return new(default, ApiProblem.Unreachable(ex.Message));
+        }
+        finally
+        {
+            Record(url, started, ok);
+        }
+    }
+
+    /// <summary>The server's problem detail, or where the body is not one, the status alone, said as such.</summary>
+    private static async Task<ApiProblem> ProblemOfAsync(HttpResponseMessage response, CancellationToken ct)
+    {
+        var status = (int)response.StatusCode;
+        try
+        {
+            if (JsonSerializer.Deserialize<ApiProblem>(await response.Content.ReadAsStringAsync(ct), Json) is { Detail.Length: > 0 } problem)
+            {
+                return problem.Status > 0 ? problem : problem with { Status = status };
+            }
+        }
+        catch (JsonException)
+        {
+            // A proxy's page, or no body at all, which still has its status.
+        }
+        return new ApiProblem { Status = status, Detail = $"The server answered {status} without saying why." };
     }
 
     private void Record(string url, long started, bool ok)

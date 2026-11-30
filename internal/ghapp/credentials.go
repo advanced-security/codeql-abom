@@ -42,6 +42,9 @@ type Credentials struct {
 	WebhookURL string          `json:"webhookUrl"`
 	CreatedAt  string          `json:"createdAt"`
 	Key        *rsa.PrivateKey `json:"-"`
+	// ClientSecret signs people in with GitHub. Never stored with the App, since nothing else reads
+	// it: whoever turns sign-in on generates one in the App's settings and gives it to serve.
+	ClientSecret string `json:"-"`
 }
 
 // Conversion is GitHub's answer to exchanging a manifest code: the App, and its secrets.

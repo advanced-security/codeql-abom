@@ -1,0 +1,54 @@
+@* One strip, one part in view: Settings, CodeQL and Inventory choose what is shown the same way. *@
+<div class="abom-units d-flex flex-wrap align-center gap-1 mb-3" role="tablist" @attributes="Attributes">
+    @foreach (var tab in Tabs)
+    {
+        var selected = tab.Key == Selected;
+        <Tip Text="@tab.Tip" Placement="Placement.Bottom">
+            <MudButton Size="Size.Small" DropShadow="false"
+                       Variant="@(selected ? Variant.Filled : Variant.Text)"
+                       Color="@(selected ? Color.Primary : Color.Default)"
+                       Class="@(selected ? "abom-unit-selected" : null)"
+                       OnClick="@(() => Chosen.InvokeAsync(tab.Key))" @attributes="TabAttributes(tab, selected)">
+                @tab.Label
+                @if (Badge?.Invoke(tab.Key) is { } badge)
+                {
+                    <span class="abom-tab-badge" data-abom-tab-badge>@badge</span>
+                }
+            </MudButton>
+        </Tip>
+    }
+</div>
+
+@code {
+    public sealed record Tab(string Key, string Label, string Tip);
+
+    [Parameter, EditorRequired] public IReadOnlyList<Tab> Tabs { get; set; } = [];
+
+    [Parameter, EditorRequired] public string Selected { get; set; } = string.Empty;
+
+    [Parameter] public EventCallback<string> Chosen { get; set; }
+
+    /// <summary>A word on a tab that needs you, so it is found without opening each; never a colour alone.</summary>
+    [Parameter] public Func<string, string?>? Badge { get; set; }
+
+    /// <summary>The attribute each tab carries its key in, by which links, tutorials and tests find it.</summary>
+    [Parameter] public string KeyAttribute { get; set; } = "data-abom-tab";
+
+    /// <summary>The prefix of the id of the panel the selected tab shows, when there is one.</summary>
+    [Parameter] public string? Panel { get; set; }
+
+    [Parameter(CaptureUnmatchedValues = true)] public Dictionary<string, object?>? Attributes { get; set; }
+
+    private Dictionary<string, object?> TabAttributes(Tab tab, bool selected)
+    {
+        var attributes = new Dictionary<string, object?>
+        {
+            ["role"] = "tab",
+            ["aria-selected"] = selected ? "true" : "false",
+            [KeyAttribute] = tab.Key,
+        };
+        // Only the selected tab's panel is on the page, so only it is named.
+        if (selected && Panel is not null) attributes["aria-controls"] = $"{Panel}-{tab.Key}";
+        return attributes;
+    }
+}

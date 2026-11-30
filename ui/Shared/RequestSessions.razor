@@ -183,18 +183,8 @@
 
     // Limits and relations for every session of this request, in one read. A card whose limits
     // could not be read says so itself rather than reading as a session without any.
-    private async Task LoadLimits()
-    {
-        try
-        {
-            var list = await Api.GetAuditSessionsAsync($"request={Request.RowId}");
-            _meta = list.Items.ToDictionary(s => s.RowId);
-        }
-        catch (Exception ex) when (ex is HttpRequestException or System.Text.Json.JsonException or OperationCanceledException)
-        {
-            _meta = [];
-        }
-    }
+    private async Task LoadLimits() =>
+        _meta = (await Api.GetAuditSessionsAsync($"request={Request.RowId}"))?.Items.ToDictionary(s => s.RowId) ?? [];
 
     private async Task Start()
     {

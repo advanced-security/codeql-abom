@@ -1,6 +1,6 @@
 ---
 name: add-a-guarded-operation
-description: 'Add something in codeql-abom that changes state — an API route that mutates, a command that writes, a content decision a handler makes — so it is a signed decision. Use when adding a POST/PUT/DELETE route, a mutating CLI command or a new authz operation, or when a test such as TestEveryAPIMutationIsARegisteredOperation or the decide guard fails. Covers the registry in internal/authz, the route table in serve, commandDecisions in cmd, route and command decisions, content decisions citing the requester, problem codes, and the tests that fail when a step is missed.'
+description: 'Add something in codeql-abom that changes state — an API route that mutates, a command that writes, a content decision a handler makes — so it is a signed decision checked against the caller''s role. Use when adding a POST/PUT/DELETE route, a mutating CLI command, a new authz operation, or a role, or when a test such as TestEveryAPIMutationIsARegisteredOperation or the decide guard fails. Covers the registry in internal/authz, the route table in serve, commandDecisions in cmd, route and command decisions, content decisions citing the requester, the interface''s role-disabled controls, and the tests that fail when a step is missed.'
 ---
 
 # Add a guarded operation
@@ -17,6 +17,7 @@ defect again, so the build refuses it.
 | Operation | `internal/authz/decision.go`, `registry` | Name `abom/<verb>`, the least role, and what it lets you do in the interface's words |
 | Route | `internal/serve/routes.go`, the route table | `"METHOD /path"`, its handler, its `op`, and `attributed` where it records who did it |
 | Command | `cmd/codeql-abom/decide.go`, `commandDecisions` | Command name to operation; open the store with `openDecided` |
+| Interface | the control's component, and `RoleRefusalTests` | The control inside `<Guarded Operation="…">`, which offers it disabled with the role it needs on a `Tip` outside it |
 
 ## Procedure
 
@@ -24,16 +25,18 @@ defect again, so the build refuses it.
    `TestEveryRegisteredOperationNeedsARankedRole` fails on a role nobody ranks, a duplicate name does
    not compile, and an operation missing from the map permits nobody.
 2. **Route.** Add an entry to the route table with its `op`, and `attributed: true` if it records who
-   did it. The mux and the guard derive from that entry: the middleware signs the route decision
-   before the handler runs, refuses an attributed control with `identity-required` while nobody is
-   known, and passes the decision to the handler as `authz.RequesterOf(ctx)`. A handler checks
-   nothing again.
+   did it. The mux, sign-in and the guard all derive from that entry: the middleware
+   signs the route decision before the handler runs, refuses a role below the operation's with
+   `role-too-low`, refuses an attributed control with `identity-required` while nobody is known, and
+   passes the decision to the handler as `authz.RequesterOf(ctx)`. A handler checks nothing again.
 3. **Command.** Add it to `commandDecisions` and open the store with `openDecided`, which decides
    before returning the store.
 4. **A handler that decides about content** — a declaration — decides again over what it read, as
-   the same principal, and cites the route or command decision's digest in its evidence (`Route`).
-   Two unlinked decisions for one request read as two acts in the log.
-5. **Problems.** A refusal the handler adds is a code in `internal/serve/problems.go`; the closed list
+   the same principal, and cites the route or command decision's digest in its evidence (`Route`). Two unlinked decisions for one request read as two acts in the log.
+5. **The interface** wraps the control in `<Guarded Operation="…">`, which offers it disabled where
+   the role does not allow it, naming the role, as soon as the role is known. Add a case to
+   `RoleRefusalTests` that signs in below the operation's role and finds the control disabled.
+6. **Problems.** A refusal the handler adds is a code in `internal/serve/problems.go`; the closed list
    test fails on a code used and not declared, or declared and not used.
 
 ## What fails when a step is missed
@@ -52,4 +55,4 @@ defect again, so the build refuses it.
 - **A signed string is contract data.** Principal IDs, operation names and refusal reasons are signed
   into the log; change one only on purpose, never as a wording pass.
 - **Never sign on someone's behalf.** No migration or repair makes a decision nobody made.
-- **Unknown is not permission.** An eligibility or licence that could not be read refuses.
+- **Unknown is not permission.** A role, eligibility or licence that could not be read refuses.

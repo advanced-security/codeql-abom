@@ -2,95 +2,68 @@ using Abom.WebAssembly.Models;
 
 namespace Abom.WebAssembly.Services;
 
-/// <summary>
-/// Declared ownership and verified account access, kept separate for rendering.
-/// </summary>
-public sealed class AccountService(AbomApi api)
+/// <summary>Who gh or the App says you are, and what you declared, each read once for every surface.</summary>
+public sealed class AccountService
 {
-    private HashSet<string> _owned = new(StringComparer.OrdinalIgnoreCase);
-    private bool _loaded;
+    private readonly SharedRead<AccountIdentity> _identity;
+    private readonly SharedRead<IReadOnlyList<DeclaredAccount>> _declared;
+
+    public AccountService(AbomApi api)
+    {
+        _identity = new(() => api.GetAccountsAsync());
+        _declared = new(() => api.ReadOwnedScopeAsync());
+        _identity.Changed += () => Changed?.Invoke();
+        _declared.Changed += () => Changed?.Invoke();
+    }
 
     public event Action? Changed;
 
-    public AccountIdentity Identity { get; private set; } = new();
+    private static readonly AccountIdentity Unverified = new();
 
-    /// <summary>Null until declarations load, so loading and none declared stay distinct.</summary>
-    public IReadOnlyList<DeclaredAccount>? Declared { get; private set; }
+    /// <summary>The identity on record; unverified until it has been read.</summary>
+    public AccountIdentity Identity => _identity.Value ?? Unverified;
+
+    /// <summary>Whether the identity on record has been read, as opposed to one nobody verified.</summary>
+    public bool IdentityRead => _identity.Value is not null;
+
+    /// <summary>Null until the declaration has been read, so not read and none declared stay distinct.</summary>
+    public IReadOnlyList<DeclaredAccount>? Declared => _declared.Value;
 
     /// <summary>False when nothing is declared and enabled, which is what stops discovery.</summary>
-    public bool ScopeDeclared => _owned.Count > 0;
+    public bool ScopeDeclared => Declared?.Any(a => a.Enabled) == true;
 
-    public async Task EnsureLoadedAsync(CancellationToken ct = default)
-    {
-        if (_loaded) return;
-        _loaded = true;
-        Adopt(await api.GetAccountsAsync(ct));
-        AdoptScope(await api.GetOwnedScopeAsync(ct));
-    }
+    public Task EnsureLoadedAsync() => Task.WhenAll(_identity.ReadAsync(), _declared.ReadAsync());
 
-    public async Task RefreshAsync(CancellationToken ct = default)
+    public Task ReloadScopeAsync() => _declared.RefreshAsync();
+
+    /// <summary>Keeps the identity a check with gh or the App answered.</summary>
+    public void Adopt(AccountIdentity identity)
     {
-        _loaded = true;
         CheckAttempted = true;
-        Adopt(await api.RefreshAccountsAsync(ct));
+        _identity.Adopt(identity);
     }
 
-    /// <summary>
-    /// Whether gh has been asked during this visit to the application. The Settings page asks on
-    /// its own only when nothing is on record and this is false, so a broken gh is asked once
-    /// rather than on every arrival.
-    /// </summary>
-    public bool CheckAttempted { get; private set; }
+    /// <summary>Whether gh was asked this visit, so a broken gh is asked once rather than on every arrival.</summary>
+    public bool CheckAttempted { get; set; }
+
+    /// <summary>Who a listing reads as, said the way you can check it: the App's installation or your gh token.</summary>
+    public string Through => Identity.ByApp ? "through the App's installation" : "with your gh token";
+
+    public string SeenThrough => Identity.ByApp ? "as the App's installation sees them" : "as your gh token sees them";
 
     /// <summary>True when no verification has ever been recorded, as opposed to one that failed.</summary>
-    public bool NothingOnRecord => Identity.VerifiedAt is null && !Identity.Authenticated;
+    public bool NothingOnRecord => IdentityRead && Identity.VerifiedAt is null && !Identity.Authenticated;
 
-    private readonly Dictionary<string, AccountRepositories> _repositories =
-        new(StringComparer.OrdinalIgnoreCase);
-
-    /// <summary>
-    /// An account's repositories, read once per visit and only when asked for. A listing that
-    /// failed is not kept, so asking again after fixing gh asks GitHub again.
-    /// </summary>
-    public async Task<AccountRepositories> RepositoriesAsync(string owner, CancellationToken ct = default)
-    {
-        if (_repositories.TryGetValue(owner, out var known)) return known;
-        var listed = await api.ListAccountRepositoriesAsync(owner, ct);
-        if (listed.Problem is null) _repositories[owner] = listed;
-        return listed;
-    }
-
-    public async Task ReloadScopeAsync(CancellationToken ct = default) =>
-        AdoptScope(await api.GetOwnedScopeAsync(ct));
-
-    private void Adopt(AccountIdentity identity)
-    {
-        Identity = identity;
-        Changed?.Invoke();
-    }
-
-    private void AdoptScope(IReadOnlyList<DeclaredAccount> declared)
-    {
-        Declared = declared;
-        _owned = new HashSet<string>(
-            declared.Where(a => a.Enabled).Select(a => a.Owner), StringComparer.OrdinalIgnoreCase);
-        Changed?.Invoke();
-    }
-
-    /// <summary>
-    /// Whether an enabled declaration names the account, whole or in part. An account-level
-    /// question: a repository is yours only where the declaration covers it, which only the server
-    /// decides. Scope keys start with the account owner.
-    /// </summary>
+    /// <summary>Whether an enabled declaration names the account, whole or in part; which repositories are yours, the server decides.</summary>
     public bool IsDeclared(string? scopeKey)
     {
         if (string.IsNullOrEmpty(scopeKey)) return false;
         var slash = scopeKey.IndexOf('/');
-        return _owned.Contains(slash < 0 ? scopeKey : scopeKey[..slash]);
+        var owner = slash < 0 ? scopeKey : scopeKey[..slash];
+        return Declared?.Any(a => a.Enabled && string.Equals(a.Owner, owner, StringComparison.OrdinalIgnoreCase)) == true;
     }
 
-    /// <summary>Whether the account is declared only in part: named repositories or property
-    /// scopes rather than everything it holds.</summary>
+    /// <summary>Whether the account is declared only in part: named repositories or property scopes.</summary>
     public bool IsDeclaredInPart(string owner) =>
         Declared?.FirstOrDefault(a => string.Equals(a.Owner, owner, StringComparison.OrdinalIgnoreCase))
             is { IncludesOnly: true };

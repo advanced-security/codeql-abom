@@ -128,6 +128,13 @@ var Permissions = []Grant{
 			{"catalog.Client.ActionsPermissions", "GET /repos/{owner}/{repo}/actions/permissions",
 				"/actions/permissions"},
 		}},
+	// Signing people in with GitHub reads which organization and team each belongs to.
+	{Permission: "members", Access: "read",
+		Doc: docPermissions + "#organization-permissions-for-members",
+		Uses: []Use{
+			{"ghapp.App.Role", "GET /orgs/{org}/memberships/{username}", "/memberships/"},
+			{"ghapp.App.Role", "GET /orgs/{org}/teams/{team_slug}/memberships/{username}", "/teams/"},
+		}},
 	// Copilot requests from an installation token are billed to the installing organization.
 	{Permission: "organization_copilot_requests", Access: "read",
 		Doc: "https://docs.github.com/en/copilot/how-tos/copilot-sdk/auth/server-to-server-tokens",

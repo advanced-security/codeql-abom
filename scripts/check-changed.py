@@ -33,6 +33,8 @@ CHECKS = verify_groups()["checks"]
 # A change to any of these reaches every check.
 EVERYTHING = {"Makefile", "go.mod", "go.sum", ".codeql-version", "scripts/verify.groups"}
 EVERYTHING_UNDER = ("testdata/",)
+# What signing in in a browser depends on: the access package, the test identity provider and the suite.
+SIGN_IN = ("internal/access/", "infra/tests/oidc-issuer/", "ui/tests/e2e/signin/", "ui/tests/e2e/playwright.signin.config.mjs")
 
 # Read by people, and by no check.
 UNCHECKED = {"LICENSE", "NOTICE", "CODEOWNERS", ".gitattributes", ".gitignore"}
@@ -100,6 +102,11 @@ def plan(changed, packages, dirs):
                 return None
             touched.add(pkg)
             p.add("checks", "check-corrupt", "fmt", "vet", "lint")
+            if path.startswith(SIGN_IN):
+                p.add("interface", "e2e-signin")
+        elif path.startswith(SIGN_IN):
+            p.add("interface", "e2e-signin")
+            p.add("checks", "js")
         elif path.startswith("ui/tests/e2e/"):
             p.add("checks", "js")
         elif path.startswith(("ui/wwwroot/js/", "ui/tools/")):

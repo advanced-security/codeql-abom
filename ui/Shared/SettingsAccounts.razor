@@ -1,0 +1,232 @@
+@using Abom.WebAssembly.Models
+@using Abom.WebAssembly.Services
+@inject AbomApi Api
+@inject AccountService Accounts
+@inject TutorialService Tutorial
+@inject RoleService Roles
+@inject DeclarationService Declaration
+@inject DeclarationDraft Draft
+@implements IDisposable
+
+@* The declaration: which accounts and repositories are yours, edited whole and saved whole. *@
+<MudText Typo="Typo.body2" Class="mb-3 mud-text-secondary" data-abom-accounts-lead>
+    Which GitHub accounts are yours is something you state, not something ABOM infers. Discovery
+    crawls only what they reach, and every page splits its figures into what you can change and what
+    you cannot.
+    @if (Accounts.Identity.ByApp)
+    {
+        <text>The App's installations show where ABOM may read; they never decide what is yours.</text>
+    }
+    else
+    {
+        <text><code>gh</code> is asked whether you still have the access you claim; it never decides what is yours.</text>
+    }
+</MudText>
+@if (Accounts.Declared is null && _read)
+{
+    <MudAlert Dense="true" Severity="Severity.Warning" Class="my-4" data-abom-declaration-unread>
+        Your declaration could not be read, which says nothing about whether anything is declared. It is asked again when you return.
+    </MudAlert>
+}
+else if (Accounts.Declared is null)
+{
+    <MudProgressLinear Indeterminate="true" Class="my-8" />
+}
+else
+{
+    <MudText Typo="Typo.subtitle2" Class="mb-1">Accounts you own</MudText>
+    @* Said first: until it is confirmed, discovery does not act on anything below. *@
+    @if (!Draft.Dirty)
+    {
+        <DeclarationState>
+            @if (Accounts.Declared is { Count: > 0 } stands)
+            {
+                <MudText Typo="Typo.body2" Class="mt-1" data-abom-confirm-covers>
+                    Confirming signs it as it stands:
+                    @string.Join("; ", stands.OrderBy(a => a.Owner, StringComparer.OrdinalIgnoreCase).Select(Covers)).
+                </MudText>
+            }
+            <div class="d-flex gap-2 mt-1">
+                <Guarded Operation="abom/declare-scope" Context="denied"
+                         Tip="Decide the declaration as it stands, under the same rules as saving it, and sign that decision.">
+                    <MudButton Size="Size.Small" Variant="Variant.Outlined" Disabled="@(_confirming || denied is not null)"
+                               OnClick="Confirm" data-abom-confirm-scope>Confirm</MudButton>
+                </Guarded>
+            </div>
+            <AbomAlert Problem="@_confirmError" Class="mt-1" data-abom-confirm-error />
+        </DeclarationState>
+    }
+    @if (_decision is { State: "signed", DecidedBy.Length: > 0 } signed)
+    {
+        <MudText Typo="Typo.caption" Class="mud-text-secondary d-block mb-2" data-abom-scope-decided>
+            Decided by @signed.DecidedBy, @TimeText.DayAndTime(signed.DecidedAt)@(signed.JudgedAs.Length > 0
+                ? $", against the roles GitHub reports for {signed.JudgedAs}" : "").
+        </MudText>
+    }
+    @* gh is asked before you are: the first screen lists what could be declared rather than asking for a name it could look up. *@
+    <div class="d-flex flex-wrap align-center gap-3 mb-3" data-abom-identity>
+        @if (_checking)
+        {
+            <MudProgressCircular Size="Size.Small" Indeterminate="true" />
+            <MudText Typo="Typo.body2" data-abom-checking>@(Accounts.Identity.ByApp ? "Reading the App's installations\u2026" : "Asking gh which accounts you belong to\u2026")</MudText>
+        }
+        else if (_checkError is not null)
+        {
+            <div data-abom-check-failed>
+                <AbomAlert Problem="@(_checkError with { Title = Accounts.Identity.ByApp ? "ABOM could not read the App's installations" : "ABOM could not ask gh" })" />
+            </div>
+        }
+        else if (Accounts.Identity.Problem is { } problem)
+        {
+            <MudAlert Dense="true" Severity="Severity.Warning" Variant="Variant.Outlined">
+                <MudText Typo="Typo.body2">@problem.Reason</MudText>
+                <MudText Typo="Typo.body2" Class="mt-2">@problem.Remedy</MudText>
+                <MudText Typo="Typo.caption" Class="mt-2 mud-text-secondary">
+                    Until this is fixed nothing counts as yours and every figure is reported undivided.
+                    That is not a claim that you own nothing. Declaring by name still works.
+                </MudText>
+            </MudAlert>
+        }
+        else if (Accounts.Identity.Authenticated)
+        {
+            <MudText Typo="Typo.body2">
+                @(Accounts.Identity.ReadByApp ? "Read as the App" : "Verified as") <b>@Accounts.Identity.Login</b> on @Accounts.Identity.Host@(Accounts.Identity.VerifiedAt is { } at
+                    ? $", checked {at.ToLocalTime():yyyy-MM-dd HH:mm}" : string.Empty).
+            </MudText>
+        }
+        else if (!Accounts.IdentityRead)
+        {
+            <MudText Typo="Typo.body2" data-abom-identity-unread>Who you are on GitHub could not be read.</MudText>
+        }
+        else
+        {
+            <MudText Typo="Typo.body2">
+                No accounts verified yet, so every figure is reported undivided.
+            </MudText>
+        }
+        <Guarded Operation="abom/verify-identity" Context="denied" Tip="@(Accounts.Identity.ByApp
+                             ? "Read which accounts the App is installed on. It never decides what is yours; an installation only makes an account eligible to declare."
+                             : "Ask gh which accounts you belong to. It never decides what is yours; it only confirms the access you claim.")">
+            <MudButton Size="Size.Small" Variant="Variant.Outlined" Disabled="@(_checking || denied is not null)"
+                       StartIcon="@Icons.Material.Filled.Refresh" OnClick="Refresh" data-abom-check>
+                @(Accounts.Identity.ByApp ? "Check the App's installations"
+                  : Accounts.Identity.Authenticated ? "Check with gh again" : "Check with gh")
+            </MudButton>
+        </Guarded>
+    </div>
+    @if (Draft.Accounts.Count == 0)
+    {
+        <MudAlert Dense="true" Severity="Severity.Warning" Variant="Variant.Outlined" Class="mb-4">
+            <MudText Typo="Typo.body2">
+                Nothing is declared, so discovery will not start.
+            </MudText>
+            <MudText Typo="Typo.caption" Class="mud-text-secondary">
+                Declare an account below, or run
+                <code>codeql-abom own --db &lt;db&gt; --org &lt;name&gt;</code>.
+            </MudText>
+        </MudAlert>
+    }
+    else
+    {
+        @if (Held.Any())
+        {
+            <MudAlert Dense="true" Severity="Severity.Error" Variant="Variant.Outlined" Class="mb-2">
+                <MudText Typo="Typo.body2" data-abom-held="@string.Join(",", Held)">
+                    Not counted as yours: @string.Join(", ", Held).
+                </MudText>
+                <MudText Typo="Typo.caption" Class="mud-text-secondary">
+                    gh listed the accounts you belong to and did not name these, so nothing they
+                    hold roots a crawl, a bill of materials or any figure on any page. Undeclare
+                    them, or regain access and check with gh again.
+                </MudText>
+            </MudAlert>
+        }
+        <DeclaredAccounts />
+    }
+
+    <DeclarableAccounts />
+
+    <DeclarationSave @ref="_save" />
+}
+
+<StartingAccounts />
+
+@code {
+    private bool _read;
+    private bool _checking;
+    private ApiProblem? _checkError;
+    private bool _confirming;
+    private ApiProblem? _confirmError;
+    private ScopeDecision? _decision;
+    private DeclarationSave? _save;
+
+    // What one account's declaration covers, as Confirm would sign it, including what the App cannot see.
+    private static string Covers(DeclaredAccount a)
+    {
+        if (!a.Enabled) return $"{a.Owner}: turned off";
+        if (!a.IncludesOnly) return $"{a.Owner}: every repository";
+        var parts = new List<string>();
+        if (a.Includes.Count > 0)
+        {
+            var unseen = a.NotInstalled?.Count ?? 0;
+            parts.Add(CountText.Of(a.Includes.Count, "named repository", "named repositories")
+                + (unseen == 0 ? "" : unseen == a.Includes.Count
+                    ? ", none of them in the App's installation"
+                    : $", {unseen:N0} of them not in the App's installation"));
+        }
+        if (a.Properties.Count > 0) parts.Add(CountText.Of(a.Properties.Count, "property scope", "property scopes"));
+        return $"{a.Owner}: " + (parts.Count == 0 ? "nothing named yet" : string.Join(", ", parts));
+    }
+
+    // Named rather than counted, so you recognize a declaration you never meant to make.
+    private IEnumerable<string> Held => Draft.Accounts.Where(a => a.Contradicted).Select(a => a.Owner);
+
+    protected override async Task OnInitializedAsync()
+    {
+        Draft.Changed += Redraw;
+        Accounts.Changed += Redraw;
+        await Accounts.EnsureLoadedAsync();
+        _read = true;
+        Draft.EnsureSeeded();
+        // Asked once per visit, and only when nothing is on record, so a broken gh is not run on every arrival.
+        if (!Tutorial.IsReadOnly && Accounts.NothingOnRecord && !Accounts.CheckAttempted
+            && await Roles.RefusalAsync("abom/verify-identity") is null)
+        {
+            _ = CheckOnArrival();
+        }
+        _decision = await Declaration.ReadAsync();
+    }
+
+    private void Redraw() => _ = InvokeAsync(StateHasChanged);
+
+    public void Dispose()
+    {
+        Draft.Changed -= Redraw;
+        Accounts.Changed -= Redraw;
+    }
+
+    // Said in the banner where Confirm was pressed, rather than beside Save at the foot of the page.
+    private async Task Confirm()
+    {
+        _confirming = true;
+        _confirmError = _save is null ? null : await _save.SaveAsync();
+        _decision = await Declaration.ReadAsync();
+        _confirming = false;
+    }
+
+    private async Task CheckOnArrival()
+    {
+        await Refresh();
+        await InvokeAsync(StateHasChanged);
+    }
+
+    // Not gh answering no: a problem here is the server not being asked, which the page says as such.
+    private async Task Refresh()
+    {
+        _checking = true;
+        Accounts.CheckAttempted = true;
+        (var identity, _checkError) = await Api.RefreshAccountsAsync();
+        if (identity is not null) Accounts.Adopt(identity);
+        _checking = false;
+    }
+}

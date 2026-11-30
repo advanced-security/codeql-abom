@@ -1,0 +1,79 @@
+package serve
+
+import (
+	"context"
+	"net/http"
+
+	"github.com/advanced-security/codeql-abom/internal/access"
+	"github.com/advanced-security/codeql-abom/internal/authz"
+)
+
+// Access is how people sign in: *access.Authenticator in production.
+type Access interface {
+	User(*http.Request) (access.User, bool)
+	// Page says where signing in stands for a browser with no session, and offers to sign in.
+	Page(http.ResponseWriter, *http.Request)
+	Login(http.ResponseWriter, *http.Request)
+	Callback(http.ResponseWriter, *http.Request)
+	Logout(http.ResponseWriter, *http.Request)
+}
+
+type userKey struct{}
+
+func withUser(ctx context.Context, u access.User) context.Context {
+	return context.WithValue(ctx, userKey{}, u)
+}
+
+// actor is who did what a request asks: the person signed in, or without sign-in the GitHub identity
+// this server verified itself; empty when neither is known. A name the request carries is never
+// taken, since anything able to send one could claim to be anybody.
+func (s *Server) actor(r *http.Request) string {
+	if u, ok := userOf(r.Context()); ok {
+		return u.Called()
+	}
+	verified, err := s.Store.Accounts()
+	if err != nil {
+		return ""
+	}
+	return verified.Login
+}
+
+func userOf(ctx context.Context) (access.User, bool) {
+	u, ok := ctx.Value(userKey{}).(access.User)
+	return u, ok
+}
+
+type meView struct {
+	// Mode is "local", the single operator at this machine, or "signed-in".
+	Mode string       `json:"mode"`
+	User *access.User `json:"user"`
+	// May names the operations the person's role allows, which the interface offers, and Needs the
+	// role each operation needs, so a control not offered can say which one it waits for.
+	May   []string          `json:"may"`
+	Needs map[string]string `json:"needs"`
+	// Words says what each operation lets someone do, and Ranks orders the roles, so the interface
+	// keeps no copy of the registry.
+	Words map[string]string `json:"words"`
+	Ranks map[string]int    `json:"ranks"`
+}
+
+// me says who is asking and what they may do, so a control the role does not allow is explained
+// rather than offered and refused.
+func (s *Server) me(w http.ResponseWriter, r *http.Request) {
+	out := meView{Mode: "local", May: []string{}, Needs: map[string]string{}, Words: map[string]string{},
+		Ranks: map[string]int{}}
+	for _, role := range []string{authz.RoleViewer, authz.RoleAnalyst, authz.RoleOperator, authz.RoleAdmin} {
+		out.Ranks[role] = authz.Rank(role)
+	}
+	u, signed := userOf(r.Context())
+	if signed {
+		out.Mode, out.User = "signed-in", &u
+	}
+	for _, op := range authz.Operations() {
+		out.Needs[op.Name], out.Words[op.Name] = op.Role, op.Words
+		if !signed || op.Permits(u.Role) {
+			out.May = append(out.May, op.Name)
+		}
+	}
+	writeJSON(w, out, nil)
+}
