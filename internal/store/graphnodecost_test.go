@@ -1,6 +1,7 @@
 package store
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -29,6 +30,45 @@ func TestSQLiteGraphNodeQueryDoesNotRereadTheFrontierPerNode(t *testing.T) {
 		t.Run(shape.name, func(t *testing.T) {
 			assertNoPerNodeCorrelation(t, shape.opts)
 		})
+	}
+}
+
+// PostgreSQL cannot estimate the groups of a rollup grouped over a UNION ALL, and joins it to every node
+// in a nested loop. Which join it picks depends on the organization's statistics; the estimate that made
+// it pick that one is what a test can hold.
+func TestPostgresKnowsHowManyRowsTheFrontierRollupHas(t *testing.T) {
+	s := newTestStore(t)
+	if !s.db.postgres {
+		t.Skip("TestSQLiteGraphNodeQueryDoesNotRereadTheFrontierPerNode guards SQLite")
+	}
+	if _, err := s.db.raw.Exec(`
+		INSERT INTO abom_node (node_key, node_kind, owner, repo, is_external)
+		SELECT 'octo/action-' || i, 'action', 'octo', 'action-' || i, 1 FROM generate_series(1, 3000) i;
+		INSERT INTO abom_frontier (node_key, ref, owner, repo, depth, status, score, enqueued_at)
+		SELECT 'octo/action-' || i, 'v1', 'octo', 'action-' || i, 1, 'pending', 0, '2026-11-28T00:00:00Z'
+		  FROM generate_series(1, 3000) i;
+		INSERT INTO abom_frontier (node_key, ref, owner, repo, depth, status, score, enqueued_at)
+		SELECT 'octo/repository-' || i, '', 'octo', 'repository-' || i, 0, 'done', 0, '2026-11-28T00:00:00Z'
+		  FROM generate_series(1, 3000) i;
+		ANALYZE`); err != nil {
+		t.Fatal(err)
+	}
+	query, args := graphNodesQuery(collapsedDisplay, 0, FullGraphOptions{})
+	translated, err := postgresSQL(query)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var document string
+	if err := s.db.raw.QueryRow("EXPLAIN (FORMAT JSON) "+translated, dbArgs(true, args)...).Scan(&document); err != nil {
+		t.Fatal(err)
+	}
+	var plans []struct{ Plan planNode }
+	if err := json.Unmarshal([]byte(document), &plans); err != nil {
+		t.Fatal(err)
+	}
+	// A group for each of 6,000 queue keys, and again for each of the 3,000 repositories among them.
+	if groups := plans[0].Plan.groupsOf("abom_frontier"); groups < 9000 {
+		t.Errorf("PostgreSQL expects %.0f groups of the frontier where there are 9,000:\n%s", groups, document)
 	}
 }
 

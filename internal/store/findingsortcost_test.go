@@ -25,7 +25,7 @@ func TestSQLiteOrderingByFindingsLooksUpEachRowRatherThanScanningFindings(t *tes
 			return `SELECT n.node_key FROM abom_node_live n WHERE n.node_kind = 'action'` + ordering
 		}(),
 	} {
-		plan := strings.Join(explainPlan(t, s, query), "\n")
+		plan := strings.Join(sqlitePlan(t, s, query), "\n")
 		if strings.Contains(plan, "SCAN fn") || strings.Contains(plan, "SCAN abom_finding_node") {
 			t.Errorf("%s: ordering by findings scans the finding-node table:\n%s", name, plan)
 		}
