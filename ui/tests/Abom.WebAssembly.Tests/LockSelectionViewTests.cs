@@ -144,9 +144,7 @@ public class LockSelectionViewTests : AbomTestContext
 
     private IRenderedComponent<Pages.Inventory> Coverage()
     {
-        var page = Render<Pages.Inventory>();
-        page.WaitForAssertion(() => Assert.NotNull(page.Find("[data-abom-unit='coverage']")));
-        page.Find("[data-abom-unit='coverage']").Click();
+        var page = RenderInventory("coverage");
         return page;
     }
 

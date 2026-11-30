@@ -6,6 +6,7 @@
 @inject InstanceService Instance
 @inject ThemeService Theme
 @inject AccountService Accounts
+@inject DeclarationService Declaration
 @inject RunDraft Draft
 @inject IJSRuntime Js
 
@@ -92,6 +93,7 @@
             Run queries
         </MudButton>
     </span>
+
 </div>
 
 @* Refused whole and said by name: rows under a term dropped in silence answer a wider question
@@ -149,18 +151,7 @@
 @* One scope, reprojected. A unit is a node kind and its columns are its own: listing workflows
    through the actions grid drew reach, total refs and distinct refs as zero for 1,107 of 1,585
    rows, because a workflow is a consumer and nothing depends on it. *@
-<div class="abom-units d-flex flex-wrap align-center gap-1 mb-3" role="tablist" data-abom-inventory-units>
-    @foreach (var (key, label) in Units)
-    {
-        <MudButton Size="Size.Small" DropShadow="false"
-                   Variant="@(_unit == key ? Variant.Filled : Variant.Text)"
-                   Color="@(_unit == key ? Color.Primary : Color.Default)"
-                   Class="@(_unit == key ? "abom-unit-selected" : null)"
-                   title="@($"Switch to the {label} view while keeping the current filters.")"
-                   OnClick="@(() => ChooseUnit(key))"
-                   data-abom-unit="@key">@label</MudButton>
-    }
-</div>
+<TabStrip Tabs="Units" Selected="@_unit" Chosen="ChooseUnit" KeyAttribute="data-abom-unit" data-abom-inventory-units />
 
 @if (_unit == UnitFindings)
 {
@@ -814,158 +805,20 @@
     </MudText>
 }
 
-@* What the crawl has reached and what it has not. Its columns are the queue's own — a state, the
-   tier it was claimed under, how far out it sits and what looked at it — none of which any other
-   unit carries. *@
+
+@* Stated rather than implied by a pager, so a sorted column answers about the estate and not one page. *@
 @if (_unit == UnitCoverage)
 {
-    <div class="d-flex align-center flex-wrap gap-1 mb-3" role="tablist">
-        @foreach (var (value, label) in CoverageStates)
-        {
-            <MudButton Size="Size.Small" DropShadow="false"
-                       Variant="@(_coverageState == value ? Variant.Filled : Variant.Text)"
-                       Color="@(_coverageState == value ? Color.Primary : Color.Default)"
-                       title="@(value.Length == 0 ? "Show coverage rows for every queue state." : $"Show coverage rows whose state is {label.ToLowerInvariant()}.")"
-                       OnClick="@(() => ChooseCoverageState(value))"
-                       data-abom-coverage-state="@value">@label</MudButton>
-        }
-    </div>
-
-    @if (_coverageLoading)
-    {
-        <MudProgressLinear Indeterminate="true" Class="my-4" />
-    }
-    else
-    {
-        <MudDataGrid T="FrontierItem" Items="_coverage" Dense="true" Hover="true" Bordered="false"
-                     SortMode="SortMode.Single" Filterable="false" RowsPerPage="30"
-                     ShowColumnOptions="false" FixedHeader="true" Class="abom-grid abom-grid-windowed abom-grid-captioned">
-            <Columns>
-                <PropertyColumn Property="x => x.NodeKey" Title="Dependency">
-                    <HeaderTemplate><HeaderTip Tip="The dependency and version the crawl is trying to analyze.">Dependency</HeaderTip></HeaderTemplate>
-                    <CellTemplate>
-                        @* A dependency queued at a declared ref and at the commit a lock selects is
-                           two rows: without its version each reads as a duplicate of the other, and
-                           without whose lock chose it the second reads as used by nobody. One block,
-                           so the stacked layout of a narrow screen keeps it to the cell. *@
-                        <div class="abom-coverage-dependency">
-                            <IdentityCell Reference="@context.Item.NodeKey"
-                                          Href="@($"/node/{Uri.EscapeDataString(context.Item.NodeKey)}")" />
-                            <span class="abom-coverage-version" data-abom-coverage-version="@context.Item.Ref">
-                                <span title="@context.Item.Ref">@CoverageVersion(context.Item)</span>
-                                @if (context.Item.LockedByCount > 0)
-                                {
-                                    <span class="abom-coverage-locked mud-text-secondary"
-                                          title="@string.Join(", ", context.Item.LockedBy)">@LockedByText(context.Item)</span>
-                                }
-                            </span>
-                        </div>
-                    </CellTemplate>
-                </PropertyColumn>
-                <PropertyColumn Property="x => x.State" Title="State">
-                    <HeaderTemplate><HeaderTip Tip="Where this dependency stands in the analysis queue.">State</HeaderTip></HeaderTemplate>
-                    <CellTemplate>
-                        <span class="abom-status-cell">
-                            <span class="abom-state-dot mr-1"
-                                  style="--abom-state-color:@CoverageColor(context.Item.State)"></span>
-                            @CoverageStateLabel(context.Item.State)
-                        </span>
-                    </CellTemplate>
-                </PropertyColumn>
-                <PropertyColumn Property="x => x.Tier" Title="Tier">
-                    <HeaderTemplate><HeaderTip Tip="The analysis tier that determines which CodeQL suites ran or will run.">Tier</HeaderTip></HeaderTemplate>
-                    <CellTemplate>
-                        <MudText Typo="Typo.caption">
-                            @(string.IsNullOrEmpty(context.Item.Tier) ? "—" : context.Item.Tier)
-                        </MudText>
-                    </CellTemplate>
-                </PropertyColumn>
-                <PropertyColumn Property="x => x.Attempts" Title="Attempts">
-                    <HeaderTemplate><HeaderTip Tip="How many times ABOM has tried to analyze this dependency.">Attempts</HeaderTip></HeaderTemplate>
-                    <CellTemplate>
-                        @if (context.Item.Attempts > 0)
-                        {
-                            <span class="abom-num">@context.Item.Attempts</span>
-                        }
-                        else
-                        {
-                            <span class="abom-faint">0</span>
-                        }
-                    </CellTemplate>
-                </PropertyColumn>
-                @* A missing credential and a reference that names no repository are both
-                   unavailable, and only the reason says which one fixing access would heal. *@
-                <PropertyColumn Property="x => x.Reason" Title="Reason" Sortable="false"
-                                Hidden="@(_coverageState is not ("unavailable" or "retrying"))">
-                    <HeaderTemplate><HeaderTip Tip="Why this dependency is unavailable or waiting to be retried, when ABOM recorded one.">Reason</HeaderTip></HeaderTemplate>
-                    <CellTemplate>
-                        @if (context.Item.Reason is { Length: > 0 } reason)
-                        {
-                            <MudText Typo="Typo.caption" data-abom-coverage-reason>@reason</MudText>
-                        }
-                        else
-                        {
-                            <span class="abom-faint">—</span>
-                        }
-                    </CellTemplate>
-                </PropertyColumn>
-                <PropertyColumn Property="x => x.AnalyzedAt" Title="Last analyzed">
-                    <HeaderTemplate><HeaderTip Tip="When ABOM last analyzed this dependency version, if it has.">Last analyzed</HeaderTip></HeaderTemplate>
-                    <CellTemplate>
-                        @if (context.Item.AnalyzedAt is { Length: > 0 } at)
-                        {
-                            <MudText Typo="Typo.caption">@TimeText.DayAndTime(at)</MudText>
-                        }
-                        else
-                        {
-                            @* Nothing has analyzed it, so it has no date. A stand-in would be a
-                               measurement nobody took. *@
-                            <span class="abom-faint">—</span>
-                        }
-                    </CellTemplate>
-                </PropertyColumn>
-                <PropertyColumn Property="x => x.Suites" Title="Analyzed with" Sortable="false">
-                    <HeaderTemplate><HeaderTip Tip="The CodeQL suites recorded for this analysis, where ABOM knows them.">Analyzed with</HeaderTip></HeaderTemplate>
-                    <CellTemplate>
-                        @if (context.Item.SuitesKnown)
-                        {
-                            <MudTooltip Text="@string.Join("\n", context.Item.Suites)">
-                                @* Wraps between packs, never inside one. *@
-                                <span data-abom-coverage-suites>@foreach (var (pack, i) in CoverageSuites(context.Item).Select((p, i) => (p, i)))
-                                {@(i > 0 ? ", " : "")<span class="abom-rule">@pack</span>}</span>
-                            </MudTooltip>
-                        }
-                        else
-                        {
-                            @* Analyzed before the suites that ran were recorded: unknown, not none. *@
-                            <MudTooltip Text="This row was analyzed before the suites that ran were recorded, so what looked at it is unknown. Re-analyzing it records them.">
-                                <span class="abom-coverage-unknown">not recorded</span>
-                            </MudTooltip>
-                        }
-                    </CellTemplate>
-                </PropertyColumn>
-            </Columns>
-            <PagerContent>
-                <MudDataGridPager T="FrontierItem" />
-            </PagerContent>
-        </MudDataGrid>
-    }
+    <CoverageUnit @ref="_coverageUnit" />
 }
-
-@* Stated rather than implied by a pager: the grid used to hold 500 of 1,585 with nothing saying
-   so, and a column sorted inside that page answered about the page rather than about the estate. *@
-@if (_unit == UnitCoverage && _countedUnit == _unit && !_coverageLoading)
+else if (_unit != UnitFindings && _unitLoading)
 {
-    <MudText Typo="Typo.caption" Class="mud-text-secondary d-block mt-2">
-        Showing @_shown.ToString("N0")@(_shown >= CoverageCap
-            ? $" — the first {CoverageCap:N0} the crawl will analyze, not the whole queue"
-            : ", which is all of them"), ordered by what the crawl will analyze next.
-    </MudText>
+    <MudText Typo="Typo.caption" Class="mud-text-secondary d-block mt-2" data-abom-unit-count>Loading…</MudText>
 }
 else if (_unit == UnitRelationships && _countedUnit == _unit)
 {
     @* A row is a declaration rather than a line, so the count names both. *@
-    <MudText Typo="Typo.caption" Class="mud-text-secondary d-block mt-2" data-abom-relationship-lines>
+    <MudText Typo="Typo.caption" Class="mud-text-secondary d-block mt-2" data-abom-relationship-lines data-abom-unit-count>
         Showing @_shown.ToString("N0") of @CountText.Of(_total, "declaration", "declarations") on
         @CountText.Of(_lines, "line", "lines"), ordered by
         @(_sort is { Length: > 0 } s ? ColumnLabel(s) : DefaultOrder(_unit)) across everything that
@@ -983,11 +836,15 @@ else if (_unit == UnitRelationships && _countedUnit == _unit)
 }
 else if (_unit != UnitFindings && _countedUnit == _unit)
 {
-    <MudText Typo="Typo.caption" Class="mud-text-secondary d-block mt-2">
+    <MudText Typo="Typo.caption" Class="mud-text-secondary d-block mt-2" data-abom-unit-count>
         Showing @_shown.ToString("N0") of @_total.ToString("N0") matching, ordered by
         @(_sort is { Length: > 0 } s ? ColumnLabel(s) : DefaultOrder(_unit)) across everything that
         matched.
     </MudText>
+}
+else if (_unit is not (UnitFindings or UnitCoverage) && _refusal is { } unread)
+{
+    <AbomAlert Problem="@unread" Class="mt-2" data-abom-unit-refusal />
 }
 
 @* A zero that means "measured somewhere you are not looking" is indistinguishable from "nothing is
@@ -1040,16 +897,14 @@ else if (_unit != UnitFindings && _countedUnit == _unit)
     private const string UnitRelationships = "relationships";
     private const string UnitCoverage = "coverage";
 
-    private static readonly (string Key, string Label)[] Units =
+    private static readonly TabStrip.Tab[] Units =
     [
-        (UnitDependencies, "Actions"),
-        (UnitFindings, "Findings"),
-        (UnitAdvisories, "Advisories"),
-        (UnitWorkflows, "Workflows"),
-        (UnitJobs, "Jobs"),
-        (UnitRepositories, "Repositories"),
-        (UnitRelationships, "Relationships"),
-        (UnitCoverage, "Coverage"),
+        .. new[]
+        {
+            (UnitDependencies, "Actions"), (UnitFindings, "Findings"), (UnitAdvisories, "Advisories"),
+            (UnitWorkflows, "Workflows"), (UnitJobs, "Jobs"), (UnitRepositories, "Repositories"),
+            (UnitRelationships, "Relationships"), (UnitCoverage, "Coverage"),
+        }.Select(u => new TabStrip.Tab(u.Item1, u.Item2, $"Switch to the {u.Item2} view while keeping the current filters.")),
     ];
 
     /// Which side of the server's term declaration this unit is, so the picker offers only what
@@ -1135,11 +990,13 @@ else if (_unit != UnitFindings && _countedUnit == _unit)
     private string _unit = UnitDependencies;
     private string _search = string.Empty;
     private string? _sort;
-    private string? _refusal;
+    private ApiProblem? _refusal;
     private int _total;
     private int _shown;
     // Which unit _total and _shown answer for; until its first answer they count nothing.
+    // Null until a page of the unit has been read: a page that could not be read has no size.
     private string? _countedUnit;
+    private bool _unitLoading;
     private int _unreached;
     private IReadOnlyList<KindCount> _elsewhere = [];
     private int _unsourced;
@@ -1267,7 +1124,7 @@ else if (_unit != UnitFindings && _countedUnit == _unit)
     };
 
     private static string UnitLabel(string unit) =>
-        Units.FirstOrDefault(u => u.Key == unit).Label ?? "Actions";
+        Units.FirstOrDefault(u => u.Key == unit)?.Label ?? "Actions";
 
     // A workflow's key is its full path, which is unreadable at grid width; the repository is its
     // own column, and every workflow in the corpus lives under the same directory, so neither is
@@ -1323,9 +1180,12 @@ else if (_unit != UnitFindings && _countedUnit == _unit)
 
     public void Dispose()
     {
+        _disposed = true;
         Nav.LocationChanged -= OnLocationChanged;
         _ = _rows?.DisposeAsync();
     }
+
+    private bool _disposed;
 
     // The repositories a run drafted here is over; the versions are the shared draft's.
     private bool _choosing;
@@ -1346,7 +1206,7 @@ else if (_unit != UnitFindings && _countedUnit == _unit)
     // everything, so with nothing narrowed there is no scope to send.
     private string ChooseAllReason =>
         !HasPredicate ? "Narrow the scope first: with nothing narrowed there is no scope to send."
-        : _refusal is { Length: > 0 } ? "This scope does not list repositories here, so there is nothing to choose."
+        : _refusal is { Code: not ApiProblem.UnreachableCode } ? "This scope does not list repositories here, so there is nothing to choose."
         : _total == 0 ? "This scope lists no repository."
         : string.Empty;
 
@@ -1448,21 +1308,22 @@ else if (_unit != UnitFindings && _countedUnit == _unit)
         {
             return;
         }
-        StateHasChanged();
-        await Reload();
+        try
+        {
+            StateHasChanged();
+            await Reload();
+        }
+        catch (ObjectDisposedException) when (_disposed)
+        {
+            // Left before the reload answered: there is no page to say anything on.
+        }
     }
 
     protected override async Task OnInitializedAsync()
     {
         // Read here as well as inside the picker: the export's refusal is a claim this page makes
         // about the scope, and it needs the same declaration the picker offers terms from.
-        _filterTerms = await Api.GetFilterTermsAsync();
-        // Every other unit is pulled by its grid's ServerData; this one has no server pager, so
-        // arriving straight at its address has to fetch it.
-        if (_unit == UnitCoverage)
-        {
-            await LoadCoverage();
-        }
+        _filterTerms = await Api.GetFilterTermsAsync() ?? [];
     }
 
     /// <summary>Reprojects the same scope as a different shape.</summary>
@@ -1493,7 +1354,7 @@ else if (_unit != UnitFindings && _countedUnit == _unit)
 
     private async Task Reload()
     {
-        if (_unit == UnitCoverage) await LoadCoverage();
+        if (_unit == UnitCoverage && _coverageUnit is not null) await _coverageUnit.LoadAsync();
         else if (_unit == UnitFindings) return;
         else if (_unit == UnitRepositories && _repoGrid is not null) await _repoGrid.ReloadServerData();
         else if (_unit == UnitAdvisories && _advisoryGrid is not null) await _advisoryGrid.ReloadServerData();
@@ -1503,54 +1364,13 @@ else if (_unit != UnitFindings && _countedUnit == _unit)
         else if (_grid is not null) await _grid.ReloadServerData();
     }
 
-    // The frontier answers with a capped list and no total, so this unit states the cap rather
-    // than a figure it was never given. Every other unit is paged by the server.
-    private const int CoverageCap = 500;
 
-    private IReadOnlyList<FrontierItem> _coverage = [];
-    private string _coverageState = "";
-    private bool _coverageLoading;
 
-    private static readonly (string Value, string Label)[] CoverageStates =
-    [
-        ("", "All"),
-        ("done", "Analyzed"),
-        ("queued", "Queued"),
-        ("running", "Discovering"),
-        ("retrying", "Retrying"),
-        ("waiting", "Waiting for code scanning"),
-        ("unavailable", "Unavailable"),
-        ("nothing", "Nothing to analyze"),
-    ];
 
-    private async Task LoadCoverage()
-    {
-        _coverageLoading = true;
-        _coverage = [];
-        StateHasChanged();
-        _coverage = await Api.GetFrontierAsync(_coverageState, top: CoverageCap);
-        _shown = _coverage.Count;
-        _total = _coverage.Count;
-        _countedUnit = UnitCoverage;
-        _coverageLoading = false;
-    }
 
-    private async Task ChooseCoverageState(string state)
-    {
-        _coverageState = state;
-        await LoadCoverage();
-    }
 
-    private static string CoverageStateLabel(string state) => state switch
-    {
-        "done" => "analyzed",
-        "running" => "discovering",
-        "waiting" => "waiting for code scanning",
-        _ => state,
-    };
 
-    private string CoverageColor(string state) =>
-        Theme.Palette.Discovery.TryGetValue(state, out var c) ? c : Theme.Palette.Muted;
+    private CoverageUnit? _coverageUnit;
 
     // What the scanning reading is called, and the discovery color it borrows: done for default
     // setup, running for advanced, unavailable for both at once, retrying for a gap, queued for not
@@ -1593,7 +1413,7 @@ else if (_unit != UnitFindings && _countedUnit == _unit)
         builder.AddAttribute(5, "data-abom-setup", $"{r.FullName}:actionsScanning");
         builder.OpenElement(6, "span");
         builder.AddAttribute(7, "class", "abom-state-dot mr-1");
-        builder.AddAttribute(8, "style", $"--abom-state-color:{(state.Length == 0 ? Theme.Palette.Muted : CoverageColor(state))}");
+        builder.AddAttribute(8, "style", $"--abom-state-color:{(state.Length == 0 ? Theme.Palette.Muted : Theme.DiscoveryColor(state))}");
         builder.CloseElement();
         builder.AddContent(9, label);
         builder.CloseElement();
@@ -1700,30 +1520,6 @@ else if (_unit != UnitFindings && _countedUnit == _unit)
         return workflow.Length > 0 ? $"locked to {commit} by {workflow}" : $"locked to {commit}";
     }
 
-    // The version as the queue checks it out: a ref as written, a commit shortened, or the
-    // default branch when nothing names one.
-    private static string CoverageVersion(FrontierItem item) =>
-        item.Ref.Length == 0 ? "default branch"
-        : item.Ref.Length == 40 && item.Ref.All(Uri.IsHexDigit) ? "@" + item.Ref[..12]
-        : "@" + item.Ref;
-
-    private static string LockedByText(FrontierItem item)
-    {
-        var first = item.LockedBy.Count > 0 ? item.LockedBy[0] : "";
-        var more = item.LockedByCount - (first.Length > 0 ? 1 : 0);
-        return more > 0 ? $"locked by {first} and {more:N0} more" : $"locked by {first}";
-    }
-
-    // Each pack once: its versions are in the tooltip, and one pack at three versions read as three.
-    private static IEnumerable<string> CoverageSuites(FrontierItem item) =>
-        item.Suites
-            .SelectMany(s => s.Split(' ', StringSplitOptions.RemoveEmptyEntries))
-            .Select(s =>
-            {
-                var name = s.Split('@')[0].Split('/').LastOrDefault() ?? s;
-                return name.EndsWith(".qls", StringComparison.Ordinal) ? name[..^4] : name;
-            })
-            .Distinct();
 
     /// <summary>
     /// Loads a named view's predicate into the scope.
@@ -1898,6 +1694,8 @@ else if (_unit != UnitFindings && _countedUnit == _unit)
         where TPage : class, IPage<TRow>
     {
         var unit = _unit;
+        _unitLoading = true;
+        StateHasChanged();
         var sort = state.SortDefinitions.FirstOrDefault();
         _sort = sort is not null && sorts is not null && sorts.TryGetValue(sort.SortBy, out var term)
             ? term : null;
@@ -1907,7 +1705,8 @@ else if (_unit != UnitFindings && _countedUnit == _unit)
         _refusal = refusal;
         _total = page?.Total ?? 0;
         _shown = page?.Items.Count ?? 0;
-        _countedUnit = unit;
+        _unitLoading = false;
+        _countedUnit = page is null ? null : unit;
         _elsewhere = [];
         _unsourced = _unprovided = _unlisted = _unreached = _lines = _withoutDeclaration = 0;
         also?.Invoke(page);
