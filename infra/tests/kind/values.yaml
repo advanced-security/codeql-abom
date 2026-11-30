@@ -1,0 +1,30 @@
+# The chart on a kind cluster: the store and object store deps.yaml runs, ABOM's control pods on the
+# system node and its Jobs on the analysis nodes up.sh sets aside. up.sh layers what you give it on these.
+objectStore:
+  endpoint: http://s3.abom-deps:9000
+  pathStyle: true
+  secretName: abom-s3
+  workerSecrets: {discovery: abom-s3-discovery, qlaasTest: abom-s3-qlaas-test, qlaasRun: abom-s3-qlaas-run}
+
+networkPolicy:
+  workerEgress:
+    - to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: abom-deps}}, podSelector: {matchLabels: {app: s3}}}]
+      ports: [{port: 9000}]
+
+placement:
+  control:
+    nodeSelector: {abom.github.com/nodes: system}
+  workers:
+    nodeSelector: {abom.github.com/nodes: analysis}
+    tolerations: [{key: abom.github.com/analysis, operator: Exists, effect: NoSchedule}]
+
+coordinator:
+  concurrency: 3
+  resources:
+    requests: {cpu: "2", memory: 4Gi}
+    limits: {memory: 16Gi}
+
+workers:
+  discovery: {cpu: "1", memory: 2Gi, timeout: 1h}
+  qlaasTest: {cpu: "1", memory: 2Gi, timeout: 30m}
+  qlaasRun: {cpu: "1", memory: 2Gi, timeout: 1h}

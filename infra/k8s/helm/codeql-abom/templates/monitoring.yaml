@@ -1,0 +1,93 @@
+{{- if and .Values.metrics.enabled (.Capabilities.APIVersions.Has "monitoring.coreos.com/v1") }}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ include "abom.name" . }}
+  labels: {{- include "abom.labels" . | nindent 4 }}
+spec:
+  selector:
+    matchLabels: {app.kubernetes.io/instance: {{ .Release.Name }}}
+  endpoints:
+    - {port: probes, path: /metrics, interval: {{ .Values.metrics.interval }}}
+    {{- range $pool := fromYamlArray (include "abom.pools" .) }}
+    {{- if include "abom.egressAllow" (dict "pool" $pool "root" $) }}
+    - {port: {{ $pool.name }}-m, path: /metrics, interval: {{ $.Values.metrics.interval }}}
+    {{- end }}
+    {{- end }}
+---
+# Coverage health: what ABOM cannot read, and what it has stopped trying, said before anyone asks.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ include "abom.name" . }}-coverage
+  labels: {{- include "abom.labels" . | nindent 4 }}
+spec:
+  groups:
+    - name: abom-coverage
+      rules:
+        - alert: ABOMCoverageNeedsAccess
+          expr: sum(abom_frontier_unavailable_rows{cause="access"}) > 0
+          for: 1h
+          labels: {severity: warning}
+          annotations:
+            summary: "{{`{{ $value }}`}} references are unavailable because the App cannot read them."
+            description: "Grant the App access to those repositories, then press Re-analyze unavailable in Settings, under How discovery runs."
+        - alert: ABOMCoverageStuck
+          expr: sum(abom_frontier_rows{state="stuck"}) > 0
+          for: 30m
+          labels: {severity: warning}
+          annotations:
+            summary: "{{`{{ $value }}`}} queue rows have failed past the attempt ceiling."
+            description: "Inventory > Coverage shows each one's cause."
+        - alert: ABOMDeclaredAccountUnread
+          expr: max by (account) (abom_account_unread) == 1
+          for: 2h
+          labels: {severity: warning}
+          annotations:
+            summary: "Declared account {{`{{ $labels.account }}`}} was not read, or its last read failed."
+            description: "Discovery adds nothing from an account it cannot list; check the App is installed on it and can read it."
+        - alert: ABOMUnavailableForAnUnclassifiedCause
+          expr: time() - min(abom_frontier_unavailable_oldest_timestamp_seconds{cause="other"}) > 86400
+          labels: {severity: info}
+          annotations:
+            summary: "A reference has been unavailable for a day for a cause ABOM does not classify."
+            description: "Its reason is in Inventory > Coverage; a cause a retry could change is a defect to report."
+        # Every rule above reads nothing while the scrape fails, which would look like good health.
+        - alert: ABOMMetricsAbsent
+          expr: absent(abom_frontier_rows)
+          for: 15m
+          labels: {severity: warning}
+          annotations:
+            summary: "Prometheus reads no ABOM metrics, so no coverage alert can fire."
+            description: "Admit the scraper to the coordinator's probe port with networkPolicy.scrapeFrom, and check the ServiceMonitor is selected."
+    # Whether analysis keeps up with changes to the repositories ABOM watches: a webhook, the poller or the
+    # recheck sweep noticing a commit. A first crawl and ABOM's own requeues are left out: a crawl
+    # outpaces analysis by design, and the queue claims it before any change.
+    - name: abom-changes
+      rules:
+        - record: abom:changes_arriving:rate5m
+          expr: sum(rate(abom_changes_arrived_total{via=~"event|poll|sweep"}[5m]))
+        - record: abom:changes_settling:rate5m
+          expr: sum(rate(abom_changes_settled_total{via=~"event|poll|sweep"}[5m]))
+        # Positive while the backlog grows: changes arrive faster than they settle.
+        - record: abom:changes_backlog_slope:rate30m
+          expr: sum(rate(abom_changes_arrived_total{via=~"event|poll|sweep"}[30m])) - sum(rate(abom_changes_settled_total{via=~"event|poll|sweep"}[30m]))
+        - record: abom:change_lag_seconds:p95_30m
+          expr: histogram_quantile(0.95, sum by (le) (rate(abom_change_lag_seconds_bucket{via=~"event|poll|sweep"}[30m])))
+        - record: abom:changes_oldest_pending_seconds
+          expr: time() - min(abom_changes_oldest_pending_timestamp_seconds{via=~"event|poll|sweep"})
+        - alert: ABOMChangesOutpaceAnalysis
+          expr: abom:changes_oldest_pending_seconds > {{ .Values.metrics.lagObjectiveSeconds }} and on () abom:changes_backlog_slope:rate30m > 0
+          for: 1h
+          labels: {severity: warning}
+          annotations:
+            summary: "Changes arrive faster than ABOM analyzes them, and the oldest has waited {{`{{ $value | humanizeDuration }}`}}."
+            description: "abom_pool_busy against abom_pool_slots shows which pool is full, and abom_stage_seconds which stage holds the time."
+        - alert: ABOMChangeLagAboveObjective
+          expr: abom:change_lag_seconds:p95_30m > {{ .Values.metrics.lagObjectiveSeconds }}
+          for: 30m
+          labels: {severity: warning}
+          annotations:
+            summary: "One change in twenty waits {{`{{ $value | humanizeDuration }}`}} or more to be analyzed."
+            description: "abom_stage_seconds shows which stage holds the time; a slow change's trace is the exemplar on abom_change_lag_seconds."
+{{- end }}
