@@ -116,9 +116,8 @@ func parseDemoServeArgs(args []string, stderr io.Writer) (demoServeConfig, error
 		"proxy every child process reaches the network through, such as `codeql-abom demo egress` (default: none)")
 	fs.StringVar(&cfg.egressCA, "egress-ca", "",
 		"certificate the egress proxy presents for the hosts it reads, which children trust (from demo egress --ca-out)")
-	fs.StringVar(&cfg.authoring.copilotCLI, "copilot-cli", "",
+	fs.StringVar(&cfg.authoring.copilotCLI, "copilot-cli", os.Getenv("COPILOT_CLI_PATH"),
 		"Copilot CLI that runs authoring sessions (default: $COPILOT_CLI_PATH; off when empty)")
-	cfg.authoring.copilotCLI = os.Getenv("COPILOT_CLI_PATH")
 	fs.StringVar(&cfg.authoring.qlmcp, "ql-mcp", "",
 		"installed ql-mcp command line for authoring sessions; Demo never downloads one")
 	fs.StringVar(&cfg.authoring.model, "authoring-model", harness.DefaultModel, "model authoring sessions run")
