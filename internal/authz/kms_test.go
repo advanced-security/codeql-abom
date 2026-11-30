@@ -86,8 +86,8 @@ func TestAKMSKeyThatIsNotAP256SigningKeyIsRefused(t *testing.T) {
 	}
 }
 
-// Moving decisions into KMS retires the local key as a rotation does: what it signed before the move
-// verifies for the overlap a rotation leaves, and not after.
+// Moving decisions into KMS retires the local key as a rotation does: a grant it signed before the
+// move, which a worker may still hold, verifies for the overlap a rotation leaves, and not after.
 func TestMovingToKMSKeepsWhatTheLocalKeySignedTrustedForTheOverlap(t *testing.T) {
 	local, dir := signer(t)
 	grant, err := SealBy(context.Background(), statement(t), local)

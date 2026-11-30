@@ -413,6 +413,11 @@ func (p *Point) deciding() error {
 	return nil
 }
 
+// Sign signs any statement with the decision key and logs it, as a grant is.
+func (p *Point) Sign(ctx context.Context, st Statement) (Envelope, string, error) {
+	return p.assert(ctx, st, p.now())
+}
+
 // Checkpoint signs the log's head now, as a server does when it stops.
 func (p *Point) Checkpoint(ctx context.Context) error {
 	head, ok, err := p.Ledger.Head()

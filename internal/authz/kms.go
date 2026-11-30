@@ -51,9 +51,8 @@ func (s *KMSSigner) Sign(ctx context.Context, message []byte) ([]byte, error) {
 	return out.Signature, nil
 }
 
-// RotationOverlap is how long a retired key stays trusted for what is presented now, such as an
-// envelope it signed before it retired; what the log holds is trusted by position however long ago
-// it retired.
+// RotationOverlap is how long a retired key stays trusted for what is presented now, such as a grant
+// a worker already holds; what the log holds is trusted by position however long ago it retired.
 const RotationOverlap = 7 * 24 * time.Hour
 
 // OpenKMS opens a KMS key for signing decisions and names it in the bundle in dir. Every other key
