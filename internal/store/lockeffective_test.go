@@ -135,7 +135,7 @@ func lockedCorpus(t *testing.T) *Store {
 
 func frontierRow(t *testing.T, s *Store, node, ref string) FrontierItem {
 	t.Helper()
-	items, err := s.FrontierSnapshot("", 0)
+	items, err := s.FrontierSnapshot("", 0, DefaultStuckAfter, uncaused)
 	if err != nil {
 		t.Fatalf("FrontierSnapshot: %v", err)
 	}

@@ -1,6 +1,7 @@
 package store
 
 import (
+	"database/sql"
 	"fmt"
 	"sort"
 )
@@ -29,19 +30,41 @@ type Containment struct {
 //
 // Idempotent: only the difference is written, so a second pass reports zero.
 func (s *Store) DeriveContainment() (int, error) {
+	nodes, err := s.containmentNodes()
+	if err != nil {
+		return 0, err
+	}
+	return s.storeContainment(containmentOf(nodes))
+}
+
+// containmentNodesQuery is the unfiltered projection's nodes with only what containmentOf reads,
+// selected as graphNodesQuery selects them: the projection's rollups cost the whole graph's queue,
+// findings and exposure, every cycle, for fields the rule never looks at.
+var containmentNodesQuery = `SELECT n.node_key, n.node_kind, COALESCE(r.repository_full_name, ''),
+		       COALESCE(c.node_key, ''), COALESCE(n.owner, ''), n.is_external
+		  FROM abom_node_live n
+		  LEFT JOIN repository r ON r.row_id = n.repository_row_id
+		  LEFT JOIN abom_node_live c ON c.row_id = n.container_node_row_id
+		 WHERE 1 = 1` + visibleWorkflowNode + nodeModeFilter("")
+
+// containmentNodes reads what containment is derived from.
+func (s *Store) containmentNodes() ([]GraphNode, error) {
 	// Every node rather than the collapsed display: what a repository holds is a fact about the
 	// corpus, not about how a reader chose to look at it.
-	nodes, _, err := s.graphNodes(identityDisplay, 0, FullGraphOptions{})
+	nodes, err := queryAll(s, "reading nodes to derive containment", func(r *sql.Rows) (GraphNode, error) {
+		var n GraphNode
+		return n, r.Scan(&n.Key, &n.Kind, &n.Repository, &n.Container, &n.Owner, &n.IsExternal)
+	}, containmentNodesQuery)
 	if err != nil {
-		return 0, fmt.Errorf("reading nodes to derive containment: %w", err)
+		return nil, err
 	}
 	// A repository the operator declared and nothing has analyzed is still held by its account.
 	// Leaving it out would make an account's holdings depend on how far the crawl has got.
 	nodes, err = s.attachOwnedRepositories(nodes, FullGraphOptions{})
 	if err != nil {
-		return 0, fmt.Errorf("reading declared repositories to derive containment: %w", err)
+		return nil, fmt.Errorf("reading declared repositories to derive containment: %w", err)
 	}
-	return s.storeContainment(containmentOf(nodes))
+	return nodes, nil
 }
 
 // containmentOf is the rule, written once and read by both the derivation and the drawing.
@@ -145,30 +168,28 @@ func (s *Store) storeContainment(want []Containment) (int, error) {
 	defer func() { _ = tx.Rollback() }()
 
 	changed, removed := 0, 0
+	var added [][]any
 	for _, c := range want {
 		if stored[c] {
 			continue
 		}
-		if _, err := tx.Exec(
-			`INSERT OR IGNORE INTO abom_containment (owner_key, held_key, edge_kind)
-			 VALUES (?, ?, ?)`, c.OwnerKey, c.HeldKey, c.Kind); err != nil {
-			return 0, fmt.Errorf("storing a holding: %w", err)
-		}
+		added = append(added, []any{c.OwnerKey, c.HeldKey, c.Kind})
 		changed++
 	}
+	if err := insertRows(tx, `INSERT OR IGNORE INTO abom_containment (owner_key, held_key, edge_kind)`,
+		added, ""); err != nil {
+		return 0, fmt.Errorf("storing %d holdings: %w", len(added), err)
+	}
+	var gone [][]any
 	for _, c := range have {
-		if wanted[c] {
-			continue
+		if !wanted[c] {
+			gone = append(gone, []any{c.OwnerKey, c.HeldKey, c.Kind})
 		}
-		if _, err := tx.Exec(
-			`DELETE FROM abom_containment
-			  WHERE owner_key = ? AND held_key = ? AND edge_kind = ?`,
-			c.OwnerKey, c.HeldKey, c.Kind); err != nil {
-			return 0, fmt.Errorf("removing a holding: %w", err)
-		}
-		changed++
-		removed++
 	}
+	if _, err := execIn(tx, `DELETE FROM abom_containment WHERE (owner_key, held_key, edge_kind) IN `, nil, gone); err != nil {
+		return 0, fmt.Errorf("removing %d holdings: %w", len(gone), err)
+	}
+	changed, removed = changed+len(gone), len(gone)
 	if err := tx.Commit(); err != nil {
 		return 0, fmt.Errorf("storing containment: %w", err)
 	}

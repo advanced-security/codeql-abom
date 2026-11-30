@@ -675,17 +675,25 @@ func (s *Store) FullGraph(opts FullGraphOptions) (Graph, error) {
 // frontierRollup is every frontier column a node needs, aggregated once for the whole query
 // instead of re-read per node.
 //
-// The inner UNION ALL is what makes a single equality join enough. frontierMatch has two arms —
-// an exact key, and a repository node keyed `repo:owner/name` against a queue keyed `owner/name`
-// — and the second applies LOWER() to the indexed column, so no index can serve it and SQLite
-// scans the whole frontier for every node. Emitting the repository form as its own row moves that
-// arm to the build side, where it is paid once. `repo:` is five characters, which is the 6 the
-// original SUBSTR skipped past.
+// Two arms make a single equality join enough. frontierMatch has two arms — an exact key, and a
+// repository node keyed `repo:owner/name` against a queue keyed `owner/name` — and the second
+// applies LOWER() to the indexed column, so no index can serve it and SQLite scans the whole
+// frontier for every node. Emitting the repository form as its own rows moves that arm to the build
+// side, where it is paid once. `repo:` is five characters, which is the 6 the original SUBSTR
+// skipped past. A row cannot match both arms: one is the frontier key and the other is that key with
+// a prefix.
 //
-// A row cannot match both arms: one is the frontier key and the other is that key with a prefix,
-// so the UNION ALL cannot double count.
+// Each arm is grouped on its own: over their union PostgreSQL cannot estimate the groups and joins the
+// rollup to every node in a nested loop, where a key and LOWER(node_key), which an index covers, it can.
 const frontierRollup = `, fstate AS (
-	SELECT mk,
+	SELECT node_key AS mk,` + frontierAggregates + `
+	  FROM abom_frontier GROUP BY node_key
+	UNION ALL
+	SELECT 'repo:' || LOWER(node_key),` + frontierAggregates + `
+	  FROM abom_frontier WHERE depth = 0 GROUP BY LOWER(node_key))`
+
+// frontierAggregates are the columns frontierRollup reads from each group of queue rows.
+const frontierAggregates = `
 	       SUM(status = 'running') AS running,
 	       SUM(status = 'pending' AND attempts > 0 AND awaiting_code_scanning IS NULL) AS retrying,
 	       SUM(status = 'pending' AND awaiting_code_scanning IS NOT NULL) AS waiting,
@@ -695,13 +703,7 @@ const frontierRollup = `, fstate AS (
 	       MIN(status) AS min_status,
 	       MIN(depth) AS min_depth,
 	       MAX(score) AS max_score,
-	       COUNT(*) AS refs
-	  FROM (SELECT node_key AS mk, status, attempts, depth, score, awaiting_code_scanning
-	          FROM abom_frontier
-	        UNION ALL
-	        SELECT 'repo:' || LOWER(node_key), status, attempts, depth, score, awaiting_code_scanning
-	          FROM abom_frontier WHERE depth = 0)
-	 GROUP BY mk)`
+	       COUNT(*) AS refs`
 
 // advisoryRollup counts advisories per package once rather than per node.
 const advisoryRollup = `, adv AS (

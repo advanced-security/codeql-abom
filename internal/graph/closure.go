@@ -1,6 +1,7 @@
 package graph
 
 import (
+	"slices"
 	"sort"
 	"strings"
 
@@ -71,18 +72,6 @@ func (b *Builder) OwnedClosure() (*Closure, error) {
 	return b.ClosureFrom(roots)
 }
 
-// OwnedClosureNames is the owned closure as the discovery queue reads it, walked afresh on every
-// call so a declaration or an analysis moves the bound at once.
-func OwnedClosureNames(s store.Backend) func() ([]string, error) {
-	return func() ([]string, error) {
-		c, err := (&Builder{Store: s}).OwnedClosure()
-		if err != nil {
-			return nil, err
-		}
-		return c.Repositories(), nil
-	}
-}
-
 // KeepList names corpus repositories the declared scope reaches, and the closure behind them.
 func (b *Builder) KeepList() ([]string, *Closure, error) {
 	closure, err := b.OwnedClosure()
@@ -105,8 +94,6 @@ func (b *Builder) KeepList() ([]string, *Closure, error) {
 // ClosureFrom walks outward from an explicit root set, so a declaration that has not been stored
 // can be measured before anyone commits to it.
 func (b *Builder) ClosureFrom(roots []string) (*Closure, error) {
-	out := &Closure{byRepository: map[string]string{}, roots: len(roots)}
-
 	// Edges by containing repository to the repository each target belongs to. The target's
 	// owner and repo come from the node rather than its repository_row_id, which a node first
 	// seen as somebody else's dependency does not have.
@@ -114,30 +101,43 @@ func (b *Builder) ClosureFrom(roots []string) (*Closure, error) {
 	if err != nil {
 		return nil, err
 	}
+	dependsOn := dependencies{}
+	dependsOn.add(rows)
+	out := &Closure{byRepository: map[string]string{}, roots: len(roots)}
+	out.admit(dependsOn, roots...)
+	return out, nil
+}
 
-	dependsOn := map[string][]string{}
-	for _, d := range rows {
-		from := strings.ToLower(d.From)
-		dependsOn[from] = append(dependsOn[from], d.To)
+// dependencies are the repositories each depends on, keyed in lower case.
+type dependencies map[string][]string
+
+func (d dependencies) add(rows []store.RepositoryDependency) {
+	for _, r := range rows {
+		from := strings.ToLower(r.From)
+		if !slices.Contains(d[from], r.To) {
+			d[from] = append(d[from], r.To)
+		}
 	}
+}
 
-	queue := make([]string, 0, len(roots))
-	admit := func(name string) {
+// admit takes names into the closure and whatever they reach through dependsOn.
+func (c *Closure) admit(dependsOn dependencies, names ...string) {
+	queue := make([]string, 0, len(names))
+	take := func(name string) {
 		key := strings.ToLower(name)
-		if _, seen := out.byRepository[key]; !seen {
-			out.byRepository[key] = name
+		if _, seen := c.byRepository[key]; !seen {
+			c.byRepository[key] = name
 			queue = append(queue, key)
 		}
 	}
-	for _, r := range roots {
-		admit(r)
+	for _, n := range names {
+		take(n)
 	}
 	for len(queue) > 0 {
 		from := queue[0]
 		queue = queue[1:]
 		for _, to := range dependsOn[from] {
-			admit(to)
+			take(to)
 		}
 	}
-	return out, nil
 }

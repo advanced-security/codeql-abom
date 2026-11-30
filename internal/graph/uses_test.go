@@ -50,7 +50,7 @@ func TestTheUsesTableIsTheStoredReach(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			s := build(t)
 			b := &Builder{Store: s}
-			if err := b.BuildBlastRadius(); err != nil {
+			if _, err := b.Rebuild(); err != nil {
 				t.Fatal(err)
 			}
 			m, err := b.load()

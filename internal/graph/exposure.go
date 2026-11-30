@@ -4,70 +4,10 @@ import (
 	"github.com/advanced-security/codeql-abom/internal/store"
 )
 
-// Exposure is one repository's shortest path to an advisory-affected action.
-type Exposure struct {
-	RepositoryID int64
-	NodeID       int64
-	GHSAID       string
-	// Hops of 1 means the repository's own workflow uses the affected action.
-	Hops int
-	// Path runs from the repository's own workflow to the affected action.
-	Path []string
-}
-
 // affected is one action an advisory covers.
 type affected struct {
 	ghsaID string
 	nodeID int64
-}
-
-// BuildExposure records how each repository under review reaches an advisory-affected action.
-//
-// Blast radius answers how many repositories are touched; exposure answers by what route, which
-// is what decides whether a fix is available to the organization at all. A direct use can be
-// bumped where it is; a transitive one waits on an intermediary that may belong to someone else.
-func (b *Builder) BuildExposure() error {
-	m, err := b.load()
-	if err != nil {
-		return err
-	}
-	targets, err := b.affectedNodes()
-	if err != nil {
-		return err
-	}
-	_, err = b.writeExposure(m, targets)
-	return err
-}
-
-// writeExposure rewrites all exposure from m, unmarked for the reason writeBlastRadius is.
-func (b *Builder) writeExposure(m *model, targets []affected) (Derivation, error) {
-	var d Derivation
-	tx, err := b.Store.BeginDerivation()
-	if err != nil {
-		return d, err
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	if err := tx.ClearReachMark(); err != nil {
-		return d, err
-	}
-	n, err := tx.ClearExposure()
-	if err != nil {
-		return d, err
-	}
-	d.Rows += n
-	if err := tx.PrepareExposure(); err != nil {
-		return d, err
-	}
-
-	for _, t := range targets {
-		n, err := tx.WriteExposure(t.nodeID, t.ghsaID, storedExposure(m.exposureOf(t.nodeID, b.MaxDepth)))
-		if err != nil {
-			return d, err
-		}
-		d.Walked, d.Rows = d.Walked+1, d.Rows+n
-	}
-	return d, tx.Commit()
 }
 
 func storedExposure(exposed map[int64]reachPath) []store.ExposureRoute {

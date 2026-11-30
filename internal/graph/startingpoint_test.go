@@ -3,12 +3,12 @@ package graph
 import (
 	"fmt"
 	"maps"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/advanced-security/codeql-abom/internal/store"
+	"github.com/advanced-security/codeql-abom/internal/store/storetest"
 )
 
 // startingPoint records repositories as the crawl does: one edges run per commit, each sighting
@@ -21,14 +21,7 @@ type startingPoint struct {
 
 func newStartingPoint(t *testing.T) *startingPoint {
 	t.Helper()
-	s, err := store.Open(filepath.Join(t.TempDir(), "abom.db"), store.Options{BulkLoad: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { s.Close() })
-	if err := s.Migrate(); err != nil {
-		t.Fatal(err)
-	}
+	s := storetest.Open(t)
 	return &startingPoint{s: s, w: store.NewWriter(s, 0), runs: map[string]int64{}}
 }
 
@@ -42,7 +35,7 @@ func startingPointOf(s *store.Store) *startingPoint {
 func (f *startingPoint) queued(t *testing.T, repository, ref string, depth int, commit string) {
 	t.Helper()
 	owner, repo, _ := strings.Cut(repository, "/")
-	exec(t, f.s, `INSERT INTO abom_frontier (node_key, ref, owner, repo, depth, status, enqueued_at,
+	storetest.Exec(t, f.s, `INSERT INTO abom_frontier (node_key, ref, owner, repo, depth, status, enqueued_at,
 	                                         resolved_sha)
 		VALUES (?, ?, ?, ?, ?, 'done', '2026-10-01T00:00:00Z', ?)`,
 		repository, ref, owner, repo, depth, commit)
@@ -230,7 +223,7 @@ func TestAProtectedBranchsCommitCountsAsTheStartingPoints(t *testing.T) {
 // unknown declarations would otherwise refuse a snapshot that never reads them.
 func TestTheSubmissionClosureAndItsRefusalReadTheCommitsTheWalkStandsAt(t *testing.T) {
 	f := toolFixture(t, true)
-	exec(t, f.s, `UPDATE abom_query_run SET sighted_content = 0 WHERE row_id = ?`,
+	storetest.Exec(t, f.s, `UPDATE abom_query_run SET sighted_content = 0 WHERE row_id = ?`,
 		f.runs["acme/tool@r1"])
 	rebuilt(t, f.s)
 

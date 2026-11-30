@@ -1,10 +1,10 @@
 package graph
 
 import (
-	"path/filepath"
 	"testing"
 
 	"github.com/advanced-security/codeql-abom/internal/store"
+	"github.com/advanced-security/codeql-abom/internal/store/storetest"
 )
 
 // closureFixture separates "reachable from something declared" from "present in the graph".
@@ -17,14 +17,7 @@ import (
 //	octo-org/tool    ci.yml =needs=> ordered/after (ordering, never a dependency)
 func closureFixture(t *testing.T) *store.Store {
 	t.Helper()
-	s, err := store.Open(filepath.Join(t.TempDir(), "abom.db"), store.Options{BulkLoad: true})
-	if err != nil {
-		t.Fatalf("store.Open: %v", err)
-	}
-	t.Cleanup(func() { s.Close() })
-	if err := s.Migrate(); err != nil {
-		t.Fatalf("Migrate: %v", err)
-	}
+	s := storetest.Open(t)
 
 	repos := map[string]int64{}
 	for _, name := range []string{

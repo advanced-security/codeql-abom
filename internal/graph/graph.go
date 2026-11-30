@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/advanced-security/codeql-abom/internal/store"
+	"github.com/advanced-security/codeql-abom/internal/telemetry"
 )
 
 // Builder computes graph aggregates over a store.
@@ -20,6 +21,8 @@ type Builder struct {
 	// Models lets the uses and versions walks share one loaded graph across builders. Nil loads
 	// it on every call.
 	Models *Models
+	// Laps times each step of a derivation, where somebody keeps them.
+	Laps *telemetry.Laps
 }
 
 // inEdge is one reference into a node: what a declaring location said at the commits it said it
@@ -341,47 +344,6 @@ func (m *model) reachOf(target int64, maxDepth int) Reach {
 	return r
 }
 
-// BuildBlastRadius recomputes aggregate reach for every referenceable node.
-func (b *Builder) BuildBlastRadius() error {
-	m, err := b.load()
-	if err != nil {
-		return err
-	}
-	_, err = b.writeBlastRadius(m)
-	return err
-}
-
-// writeBlastRadius rewrites all reach from m, unmarked until exposure and its edge fact agree.
-func (b *Builder) writeBlastRadius(m *model) (Derivation, error) {
-	var d Derivation
-	tx, err := b.Store.BeginDerivation()
-	if err != nil {
-		return d, err
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	if err := tx.ClearReachMark(); err != nil {
-		return d, err
-	}
-	n, err := tx.ClearReach()
-	if err != nil {
-		return d, err
-	}
-	d.Rows += n
-	if err := tx.PrepareReach(); err != nil {
-		return d, err
-	}
-
-	for _, target := range m.referenceable {
-		n, err := tx.WriteReach(target, storedReach(m.reachOf(target, b.MaxDepth)))
-		if err != nil {
-			return d, err
-		}
-		d.Walked, d.Rows = d.Walked+1, d.Rows+n
-	}
-	return d, tx.Commit()
-}
-
 func storedReach(r Reach) store.ReachWrite {
 	out := store.ReachWrite{Repositories: map[int64]store.ReachCounts{},
 		Versions: r.Versions, MaxDepth: r.MaxDepth, RefsInUse: len(r.References)}
@@ -393,46 +355,6 @@ func storedReach(r Reach) store.ReachWrite {
 	return out
 }
 
-// Dependents returns the repositories that would be affected by a change to a node.
-//
-// This is the on-demand counterpart to the stored counts, used to answer "which repositories
-// does a version bump touch" from the graph in memory, without reading the stored breakdown.
-func (b *Builder) Dependents(nodeKey string) ([]string, error) {
-	target, err := b.Store.NodeID(nodeKey)
-	if err != nil {
-		return nil, err
-	}
-
-	m, err := b.load()
-	if err != nil {
-		return nil, err
-	}
-	reach := m.reachOf(target, b.MaxDepth)
-	if len(reach.Repositories) == 0 {
-		return nil, nil
-	}
-
-	rows, err := b.Store.OrderedRepositories()
-	if err != nil {
-		return nil, err
-	}
-
-	var out []string
-	for _, r := range rows {
-		if _, reaches := reach.Repositories[r.ID]; reaches {
-			out = append(out, r.Name)
-		}
-	}
-	return out, nil
-}
-
-// RebuildAggregates recomputes the passes that clear their table and derive it again. Their
-// cost tracks corpus size rather than how much changed, so callers schedule them deliberately.
-func (b *Builder) RebuildAggregates() error {
-	_, err := b.Rebuild()
-	return err
-}
-
 // BuildAll finishes a run: findings become properties of nodes, then every aggregate is derived
 // again. A finding that is never attributed, or an aggregate never rebuilt, is data the graph
 // holds and no view can reach.
@@ -440,5 +362,6 @@ func (b *Builder) BuildAll() error {
 	if _, err := b.Store.LinkFindingsToNodes(); err != nil {
 		return err
 	}
-	return b.RebuildAggregates()
+	_, err := b.Rebuild()
+	return err
 }

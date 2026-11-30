@@ -1,11 +1,12 @@
 package graph
 
 import (
-	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/advanced-security/codeql-abom/internal/store"
+	"github.com/advanced-security/codeql-abom/internal/store/storetest"
 )
 
 // fixture builds a small organization by hand so expected reach can be reasoned about exactly:
@@ -17,14 +18,7 @@ import (
 //	app      workflow -> lib greet
 func fixture(t *testing.T) *store.Store {
 	t.Helper()
-	s, err := store.Open(filepath.Join(t.TempDir(), "abom.db"), store.Options{BulkLoad: true})
-	if err != nil {
-		t.Fatalf("store.Open: %v", err)
-	}
-	t.Cleanup(func() { s.Close() })
-	if err := s.Migrate(); err != nil {
-		t.Fatalf("Migrate: %v", err)
-	}
+	s := storetest.Open(t)
 
 	w := store.NewWriter(s, 0)
 	repoIDs := map[string]int64{}
@@ -152,8 +146,8 @@ func upstreamUser(t *testing.T, s *store.Store, name, target string) {
 func TestBlastRadiusExcludesUpstreamRepositories(t *testing.T) {
 	s := fixture(t)
 	measure := func() (repos, workflows int) {
-		if err := (&Builder{Store: s}).BuildBlastRadius(); err != nil {
-			t.Fatalf("BuildBlastRadius: %v", err)
+		if _, err := (&Builder{Store: s}).Rebuild(); err != nil {
+			t.Fatalf("Rebuild: %v", err)
 		}
 		repos, workflows, _ = blastRadius(t, s, "actions/checkout")
 		return repos, workflows
@@ -177,8 +171,8 @@ func TestBlastRadiusExcludesSelfReferenceFromUpstreamCI(t *testing.T) {
 	s := fixture(t)
 	upstreamUser(t, s, "actions/checkout-repo", "actions/checkout")
 
-	if err := (&Builder{Store: s}).BuildBlastRadius(); err != nil {
-		t.Fatalf("BuildBlastRadius: %v", err)
+	if _, err := (&Builder{Store: s}).Rebuild(); err != nil {
+		t.Fatalf("Rebuild: %v", err)
 	}
 
 	repos, _, _ := blastRadius(t, s, "actions/checkout")
@@ -229,8 +223,8 @@ func TestUpstreamRepositoriesStillContributeTransitiveEdges(t *testing.T) {
 		t.Fatalf("Flush: %v", err)
 	}
 
-	if err := (&Builder{Store: s}).BuildBlastRadius(); err != nil {
-		t.Fatalf("BuildBlastRadius: %v", err)
+	if _, err := (&Builder{Store: s}).Rebuild(); err != nil {
+		t.Fatalf("Rebuild: %v", err)
 	}
 
 	// lib reaches cache directly; app now reaches it through the upstream composite action.
@@ -275,8 +269,8 @@ func TestSeedRepositoryIsNotDemotedToUpstream(t *testing.T) {
 func TestBlastRadiusIncludesTransitiveDependents(t *testing.T) {
 	s := fixture(t)
 	b := &Builder{Store: s}
-	if err := b.BuildBlastRadius(); err != nil {
-		t.Fatalf("BuildBlastRadius: %v", err)
+	if _, err := b.Rebuild(); err != nil {
+		t.Fatalf("Rebuild: %v", err)
 	}
 
 	repos, _, steps := blastRadius(t, s, "actions/checkout")
@@ -291,8 +285,8 @@ func TestBlastRadiusIncludesTransitiveDependents(t *testing.T) {
 
 func TestBlastRadiusOfSharedWorkflow(t *testing.T) {
 	s := fixture(t)
-	if err := (&Builder{Store: s}).BuildBlastRadius(); err != nil {
-		t.Fatalf("BuildBlastRadius: %v", err)
+	if _, err := (&Builder{Store: s}).Rebuild(); err != nil {
+		t.Fatalf("Rebuild: %v", err)
 	}
 
 	repos, _, steps := blastRadius(t, s, "octo-org/shared/.github/workflows/build.yml")
@@ -307,8 +301,8 @@ func TestBlastRadiusOfSharedWorkflow(t *testing.T) {
 // A composite action's own dependencies must inherit its callers.
 func TestBlastRadiusTraversesCompositeAction(t *testing.T) {
 	s := fixture(t)
-	if err := (&Builder{Store: s}).BuildBlastRadius(); err != nil {
-		t.Fatalf("BuildBlastRadius: %v", err)
+	if _, err := (&Builder{Store: s}).Rebuild(); err != nil {
+		t.Fatalf("Rebuild: %v", err)
 	}
 
 	repos, _, _ := blastRadius(t, s, "actions/cache")
@@ -341,16 +335,16 @@ func TestTraversalTerminatesOnCycles(t *testing.T) {
 	}
 
 	done := make(chan error, 1)
-	go func() { done <- (&Builder{Store: s}).BuildBlastRadius() }()
+	go func() { _, err := (&Builder{Store: s}).Rebuild(); done <- err }()
 	if err := <-done; err != nil {
-		t.Fatalf("BuildBlastRadius: %v", err)
+		t.Fatalf("Rebuild: %v", err)
 	}
 }
 
 func TestMaxDepthBoundsTraversal(t *testing.T) {
 	s := fixture(t)
-	if err := (&Builder{Store: s, MaxDepth: 1}).BuildBlastRadius(); err != nil {
-		t.Fatalf("BuildBlastRadius: %v", err)
+	if _, err := (&Builder{Store: s, MaxDepth: 1}).Rebuild(); err != nil {
+		t.Fatalf("Rebuild: %v", err)
 	}
 
 	repos, _, _ := blastRadius(t, s, "actions/checkout")
@@ -363,7 +357,7 @@ func TestRebuildIsIdempotent(t *testing.T) {
 	s := fixture(t)
 	b := &Builder{Store: s}
 	for i := 0; i < 2; i++ {
-		if err := b.BuildBlastRadius(); err != nil {
+		if _, err := b.Rebuild(); err != nil {
 			t.Fatalf("run %d: %v", i, err)
 		}
 	}
@@ -375,30 +369,14 @@ func TestRebuildIsIdempotent(t *testing.T) {
 }
 
 // "Which repositories would a version bump affect?"
-func TestDependentsListsAffectedRepositories(t *testing.T) {
+func TestEveryRepositoryAVersionBumpAffectsIsRecordedAsReaching(t *testing.T) {
 	s := fixture(t)
-	repos, err := (&Builder{Store: s}).Dependents("actions/checkout")
-	if err != nil {
-		t.Fatalf("Dependents: %v", err)
+	if _, err := (&Builder{Store: s}).Rebuild(); err != nil {
+		t.Fatalf("Rebuild: %v", err)
 	}
-	want := map[string]bool{
-		"octo-org/tool": true, "octo-org/shared": true,
-		"octo-org/app": true, "octo-org/service": true,
-	}
-	if len(repos) != len(want) {
-		t.Fatalf("got %v, want %d repositories", repos, len(want))
-	}
-	for _, r := range repos {
-		if !want[r] {
-			t.Errorf("unexpected repository %q", r)
-		}
-	}
-}
-
-func TestDependentsOfUnknownNode(t *testing.T) {
-	s := fixture(t)
-	if _, err := (&Builder{Store: s}).Dependents("nope/nothing"); err == nil {
-		t.Error("expected an error for an unknown node")
+	want := []string{"octo-org/app", "octo-org/service", "octo-org/shared", "octo-org/tool"}
+	if got := reachedBy(t, s, "actions/checkout"); !slices.Equal(got, want) {
+		t.Errorf("actions/checkout is reached by %v, want %v", got, want)
 	}
 }
 
