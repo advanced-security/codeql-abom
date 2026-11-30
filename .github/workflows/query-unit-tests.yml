@@ -2,26 +2,20 @@
 
 name: Query Unit Tests
 
+# No `paths:` filter for pull requests, and none should be added. Query Unit Tests is a required
+# status check, and a workflow a path filter skips reports nothing rather than success, so every pull
+# request that missed the filter would wait forever for it. The `changes` job applies the push
+# filter's list to a pull request instead, and a job its `if:` skips reports success.
 on:
   pull_request:
-    paths:
-      - '.codeql-version'
-      - '.github/actions/setup-codeql/action.yml'
-      - '.github/workflows/query-unit-tests.yml'
-      - 'ql/**'
-      # What check-versions reads besides the packs, and the scripts that write versions.
-      - 'internal/customql/customql.go'
-      - 'internal/harness/copilot.go'
-      - 'internal/runner/printast.go'
-      - 'scripts/*version*.sh'
-      - 'scripts/upgrade-packs.sh'
   push:
     branches: ['main']
     paths:
       - '.codeql-version'
-      - '.github/actions/setup-codeql/action.yml'
+      - '.github/actions/setup-codeql/**'
       - '.github/workflows/query-unit-tests.yml'
       - 'ql/**'
+      # What check-versions reads besides the packs, and the scripts that write versions.
       - 'internal/customql/customql.go'
       - 'internal/harness/copilot.go'
       - 'internal/runner/printast.go'
@@ -32,10 +26,52 @@ permissions:
   contents: read
 
 jobs:
+  # Whether a pull request changes anything the push filter names. A push has passed that filter.
+  changes:
+    name: Query Unit Tests - Changes
+    runs-on: ubuntu-26.04
+    outputs:
+      queries: ${{ steps.match.outputs.queries }}
+
+    steps:
+      # A pull request is checked out as its merge commit, whose first parent is the base it merges
+      # into, so two commits name every file it changes.
+      - name: Changes - Checkout repository
+        uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      # Keep this list and the push filter's the same.
+      - name: Changes - Match the query paths
+        id: match
+        run: |
+          if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
+            echo "queries=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          changed=$(git diff --name-only HEAD^1 HEAD)
+          queries=false
+          while IFS= read -r path; do
+            case "$path" in
+              .codeql-version | .github/actions/setup-codeql/* | .github/workflows/query-unit-tests.yml | \
+                ql/* | internal/customql/customql.go | internal/harness/copilot.go | internal/runner/printast.go | \
+                scripts/*version*.sh | scripts/upgrade-packs.sh)
+                queries=true ;;
+            esac
+          done <<< "$changed"
+          echo "queries=$queries" >> "$GITHUB_OUTPUT"
+          if [ "$queries" = false ]; then
+            echo "## Query Unit Tests - skipped: this pull request changes nothing they check" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
   # No CodeQL needed: pins are text, and a release candidate's suffix leaking into one is caught
   # here rather than at release time.
   versions:
     name: Query Unit Tests - Versions
+    needs: changes
+    # Skipped only on a clear "nothing changed": a `changes` job that failed answered nothing.
+    if: ${{ !cancelled() && needs.changes.outputs.queries != 'false' }}
     runs-on: ubuntu-26.04
 
     steps:
@@ -49,6 +85,8 @@ jobs:
 
   query-unit-tests:
     name: Query Unit Tests
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.queries != 'false' }}
     runs-on: ubuntu-26.04
 
     steps:

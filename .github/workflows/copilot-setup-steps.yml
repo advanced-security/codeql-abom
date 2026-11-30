@@ -16,7 +16,7 @@ on:
   push:
     paths:
       - '.codeql-version'
-      - '.github/actions/setup-codeql/action.yml'
+      - '.github/actions/setup-codeql/**'
       - '.github/actions/install-gh-actions-lock/action.yml'
       - '.github/workflows/copilot-setup-steps.yml'
       - '.golangci.yml'
@@ -37,7 +37,7 @@ on:
   pull_request:
     paths:
       - '.codeql-version'
-      - '.github/actions/setup-codeql/action.yml'
+      - '.github/actions/setup-codeql/**'
       - '.github/actions/install-gh-actions-lock/action.yml'
       - '.github/workflows/copilot-setup-steps.yml'
       - '.golangci.yml'
@@ -54,6 +54,12 @@ on:
       - 'ui/tests/e2e/.npmrc'
       - 'ui/tests/e2e/package.json'
       - 'ui/tests/e2e/package-lock.json'
+
+# Copilot runs these steps inside a workflow of its own, which cannot resolve a `$/` action: every
+# session failed at "Prepare all required actions" before a step ran. So this repository's own
+# actions are named `./` here, which resolves once the checkout below has run, and only those that
+# use no other action: the lockfile cannot cover an action a `./` action uses, and the runner
+# refuses what it does not cover. Setup CodeQL uses actions/cache, so its steps are taken apart below.
 
 jobs:
   # The job MUST be called `copilot-setup-steps` or Copilot will not pick it up.
@@ -87,25 +93,45 @@ jobs:
         with:
           dotnet-version: '10.0.x'
 
-      # Version pinned in .codeql-version so the agent, CI and a developer all resolve the same
-      # CLI. Shared with every other workflow that needs it.
-      #
-      # Its default `install-packs: true` installs every pack under ql/ into ~/.codeql/packages,
-      # which is the cache `make ql` would otherwise fetch on first use. Every one of those packs
-      # has a committed lock file, so this resolves to the same versions CI and a developer get
-      # rather than to whatever is newest. One installation path, not two.
+      # Setup CodeQL's steps, with its caches' keys, so the two share both caches. Version pinned in
+      # .codeql-version so the agent, CI and a developer all resolve the same CLI.
+      - name: Copilot Setup - Read the pinned CodeQL version
+        id: codeql
+        run: echo "version=$(cat .codeql-version)" >> "$GITHUB_OUTPUT"
+
+      - name: Copilot Setup - Restore the CodeQL CLI cache
+        uses: actions/cache@v6.1.0
+        with:
+          path: ~/.local/share/gh/extensions
+          key: gh-codeql-${{ runner.os }}-${{ steps.codeql.outputs.version }}
+
+      - name: Copilot Setup - Restore the query pack cache
+        uses: actions/cache@v6.1.0
+        with:
+          path: ~/.codeql/packages
+          key: >-
+            codeql-packs-${{ runner.os }}-${{ steps.codeql.outputs.version }}-${{
+            hashFiles('ql/**/codeql-pack.lock.yml') }}
+          restore-keys: codeql-packs-${{ runner.os }}-${{ steps.codeql.outputs.version }}-
+
+      # The script Setup CodeQL runs. `--packs` installs every pack under ql/ into
+      # ~/.codeql/packages, which is the cache `make ql` would otherwise fetch on first use. Every one
+      # of those packs has a committed lock file, so this resolves to the same versions CI and a
+      # developer get rather than to whatever is newest. One installation path, not two.
       - name: Copilot Setup - Setup CodeQL
-        uses: $/.github/actions/setup-codeql
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .github/actions/setup-codeql/install.sh --packs
 
       # `make lint`, `make workflows` and `make shellcheck` are part of `make verify`, and report a
       # missing linter as a failure rather than skipping it, so the agent needs each present.
       - name: Copilot Setup - Install the linters
-        uses: $/.github/actions/setup-verify-tools
+        uses: ./.github/actions/setup-verify-tools
 
       # `make pins` reports what `.github/workflows/actions.lock` accounts for, and `make verify`
       # runs it, so an agent needs the tool before it can verify anything.
       - name: Copilot Setup - Install gh actions-lock
-        uses: $/.github/actions/install-gh-actions-lock
+        uses: ./.github/actions/install-gh-actions-lock
 
       - name: Copilot Setup - Warm the Go build and module cache
         run: |
