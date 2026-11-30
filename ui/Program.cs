@@ -9,7 +9,9 @@ builder.RootComponents.Add<App>("#app");
 builder.RootComponents.Add<HeadOutlet>("head::after");
 
 builder.Services.AddScoped<TutorialService>();
-builder.Services.AddScoped(sp => new HttpClient(new ControlRequestHandler(sp.GetRequiredService<TutorialService>())
+builder.Services.AddScoped<ControlAnswers>();
+builder.Services.AddScoped(sp => new HttpClient(new ControlRequestHandler(sp.GetRequiredService<TutorialService>(),
+    sp.GetRequiredService<ControlAnswers>())
 {
     InnerHandler = new SignInRequestHandler(sp.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>())
     {

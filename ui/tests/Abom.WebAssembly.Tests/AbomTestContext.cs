@@ -32,7 +32,9 @@ public abstract class AbomTestContext : BunitContext
         // telling MudBlazor not to look for it is the supported way to render without a layout.
         Services.AddMudServices(options => options.PopoverOptions.CheckForPopoverProvider = false);
         Services.AddSingleton<TutorialService>();
-        Services.AddSingleton(sp => new HttpClient(new ControlRequestHandler(sp.GetRequiredService<TutorialService>())
+        Services.AddSingleton<ControlAnswers>();
+        Services.AddSingleton(sp => new HttpClient(new ControlRequestHandler(sp.GetRequiredService<TutorialService>(),
+            sp.GetRequiredService<ControlAnswers>())
         {
             InnerHandler = _handler,
         }) { BaseAddress = new Uri("http://localhost/") });

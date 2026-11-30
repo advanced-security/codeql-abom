@@ -151,6 +151,46 @@ public class SignInTests : AbomTestContext
         Assert.Empty(cut.FindAll("[data-abom-access-unread]"));
     }
 
+    // The server reads a GitHub role again before a change, so a control can change what you may do:
+    // what the controls and the bar say next is the role that control was decided under.
+    [Fact]
+    public async Task ARoleAControlChangedIsWhatTheControlsAndTheBarSayNext()
+    {
+        SignedInAs("operator", "abom/declare-scope");
+        var guarded = Render<Shared.Guarded>(p => p
+            .Add(g => g.Operation, "abom/declare-scope").Add(g => g.Tip, "Declare it.")
+            .Add(g => g.ChildContent, (string? refusal) => b => b.AddMarkupContent(0, $"<button data-refused=\"{refusal is not null}\">Declare</button>")));
+        var bar = Render<Shared.SignedIn>();
+        guarded.WaitForAssertion(() => Assert.Equal("False", guarded.Find("button").GetAttribute("data-refused")));
+        bar.WaitForAssertion(() => Assert.Equal("operator", bar.Find("[data-abom-account-bar-role]").TextContent.Trim()));
+
+        SignedInAs("viewer");
+        RespondWrite("api/owned-scope/enumerate", HttpStatusCode.Forbidden,
+            """{"status":403,"code":"role-too-low","detail":"vera holds the viewer role"}""");
+        await Services.GetRequiredService<AbomApi>().EnumerateOwnedScopeAsync(Xunit.TestContext.Current.CancellationToken);
+
+        guarded.WaitForAssertion(() =>
+        {
+            Assert.Equal("True", guarded.Find("button").GetAttribute("data-refused"));
+            Assert.Contains("operator role", guarded.Find("[data-abom-tip]").GetAttribute("data-abom-tip"));
+        });
+        bar.WaitForAssertion(() => Assert.Equal("viewer", bar.Find("[data-abom-account-bar-role]").TextContent.Trim()));
+    }
+
+    // Asked who you are after signing out, ABOM would answer that you must sign in, and the
+    // interface would go straight back to the provider.
+    [Fact]
+    public async Task SigningOutDoesNotAskWhoYouAreAgain()
+    {
+        SignedInAs("operator");
+        await Services.GetRequiredService<RoleService>().MeAsync();
+        var asked = Sent.Count(r => r.Url.EndsWith("api/me", StringComparison.Ordinal));
+
+        await Services.GetRequiredService<AbomApi>().SignOutAsync(Xunit.TestContext.Current.CancellationToken);
+
+        Assert.Equal(asked, Sent.Count(r => r.Url.EndsWith("api/me", StringComparison.Ordinal)));
+    }
+
     private static string GitHubAdmin => """
         {"mode":"signed-in","user":{"id":"https://github.com#583231","name":"The Octocat","username":"octocat","role":"admin",
           "claimed":["acme","acme:owners"],"grants":[{"by":"acme","role":"viewer"},{"by":"acme:owners","role":"admin"}],

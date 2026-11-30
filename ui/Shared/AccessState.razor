@@ -1,5 +1,6 @@
 @using Abom.WebAssembly.Models
 @using Abom.WebAssembly.Services
+@implements IDisposable
 @inject RoleService Roles
 
 @* No page is drawn until ABOM has said who is asking: drawn first, a page fetches figures the server
@@ -43,7 +44,20 @@ else
     private bool _unread;
     private bool _noRole;
 
-    protected override Task OnInitializedAsync() => Load();
+    protected override Task OnInitializedAsync()
+    {
+        Roles.Changed += Reconsider;
+        return Load();
+    }
+
+    // A role taken away since the page was drawn is the whole page's state, as one never held is.
+    private void Reconsider() => _ = InvokeAsync(async () =>
+    {
+        _noRole = await Roles.MeAsync() is { Mode: "signed-in", User.Role.Length: 0 };
+        StateHasChanged();
+    });
+
+    public void Dispose() => Roles.Changed -= Reconsider;
 
     // A failed read is not kept, so asking again reads again.
     private async Task Load()

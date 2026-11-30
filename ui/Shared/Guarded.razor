@@ -1,4 +1,5 @@
 @using Abom.WebAssembly.Services
+@implements IDisposable
 @inject RoleService Roles
 
 @* A control the signed-in role may not use, offered disabled with the role it needs rather than
@@ -21,5 +22,15 @@
 
     private string? _refusal;
 
+    protected override void OnInitialized() => Roles.Changed += Reconsider;
+
     protected override async Task OnParametersSetAsync() => _refusal = await Roles.RefusalAsync(Operation);
+
+    private void Reconsider() => _ = InvokeAsync(async () =>
+    {
+        _refusal = await Roles.RefusalAsync(Operation);
+        StateHasChanged();
+    });
+
+    public void Dispose() => Roles.Changed -= Reconsider;
 }

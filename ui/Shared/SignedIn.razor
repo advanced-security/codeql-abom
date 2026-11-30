@@ -1,5 +1,6 @@
 @using Abom.WebAssembly.Models
 @using Abom.WebAssembly.Services
+@implements IDisposable
 @inject AbomApi Api
 @inject RoleService Roles
 @inject NavigationManager Navigation
@@ -49,7 +50,19 @@
     private Me? _me;
     private bool _signOutFailed;
 
-    protected override async Task OnInitializedAsync() => _me = await Roles.MeAsync();
+    protected override async Task OnInitializedAsync()
+    {
+        Roles.Changed += Reread;
+        _me = await Roles.MeAsync();
+    }
+
+    private void Reread() => _ = InvokeAsync(async () =>
+    {
+        _me = await Roles.MeAsync();
+        StateHasChanged();
+    });
+
+    public void Dispose() => Roles.Changed -= Reread;
 
     private async Task SignOut()
     {

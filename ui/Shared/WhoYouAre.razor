@@ -1,5 +1,6 @@
 @using Abom.WebAssembly.Models
 @using Abom.WebAssembly.Services
+@implements IDisposable
 @inject RoleService Roles
 
 @* Who you are to ABOM, your role and what it allows, and the identity ABOM reads GitHub with, which is not yours. *@
@@ -107,9 +108,18 @@
 
     protected override async Task OnInitializedAsync()
     {
+        Roles.Changed += Reread;
         _me = await Roles.MeAsync();
         _read = true;
     }
+
+    private void Reread() => _ = InvokeAsync(async () =>
+    {
+        _me = await Roles.MeAsync();
+        StateHasChanged();
+    });
+
+    public void Dispose() => Roles.Changed -= Reread;
 
     private string ReaderSentence => Reader switch
     {
