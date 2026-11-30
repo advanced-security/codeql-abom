@@ -8,9 +8,9 @@ import (
 	"io"
 	"time"
 
+	"github.com/advanced-security/codeql-abom/internal/declare"
 	"github.com/advanced-security/codeql-abom/internal/ghapp"
 	"github.com/advanced-security/codeql-abom/internal/ghauth"
-	"github.com/advanced-security/codeql-abom/internal/serve"
 	"github.com/advanced-security/codeql-abom/internal/store"
 )
 
@@ -43,21 +43,25 @@ func runAccounts(ctx context.Context, args []string, stdout, stderr io.Writer) e
 		return fmt.Errorf("migrating %s: %w", store.DatabaseLabel(*dbPath), err)
 	}
 
+	if *forget || *refresh {
+		if _, err := decideCommand(ctx, s, "accounts", args); err != nil {
+			return err
+		}
+	}
 	if *forget {
 		if err := s.ForgetAccounts(); err != nil {
 			return fmt.Errorf("accounts: %w", err)
 		}
 	}
 	if *refresh {
-		app, err := readerApp(ghapp.DefaultDir(*dbPath), "", defaultAPIURL())
+		verify, read, err := declarer(*dbPath)
 		if err != nil {
 			return fmt.Errorf("accounts: %w", err)
 		}
-		creds := newCredentials(app, "")
-		if err := verifyIdentity(ctx, s, creds.verify()); err != nil {
+		if err := verifyIdentity(ctx, s, verify); err != nil {
 			return fmt.Errorf("accounts: %w", err)
 		}
-		if err := serve.ReadDeclaredRoles(ctx, s, creds.roleReader()); err != nil {
+		if err := declare.ReadDeclaredRoles(ctx, s, read); err != nil {
 			return fmt.Errorf("accounts: %w", err)
 		}
 	}
@@ -79,23 +83,26 @@ func runAccounts(ctx context.Context, args []string, stdout, stderr io.Writer) e
 	return nil
 }
 
+// declarer is how accounts and own ask GitHub about whoever is declaring: who they are, and their role
+// on a repository. The App beside the database answers where there is one, and gh otherwise. A
+// variable so a test can answer for GitHub.
+var declarer = func(dbPath string) (func(context.Context) (ghauth.Identity, error),
+	func(ctx context.Context, owner, repo, login string) (string, error), error) {
+	app, err := readerApp(ghapp.DefaultDir(dbPath), "", defaultAPIURL())
+	if err != nil {
+		return nil, nil, err
+	}
+	creds := newCredentials(app, "")
+	return creds.verify(), creds.roleReader(), nil
+}
+
 // verifyIdentity asks who may declare and records what it establishes.
 func verifyIdentity(ctx context.Context, s store.Backend, verify func(context.Context) (ghauth.Identity, error)) error {
 	id, err := verify(ctx)
 	if err != nil {
 		return err
 	}
-	accounts := make([]store.Account, 0, len(id.Accounts))
-	for _, a := range id.Accounts {
-		accounts = append(accounts, serve.StoreAccount(a))
-	}
-	return s.ReplaceAccounts(store.Verification{
-		Login:      id.Login,
-		Host:       id.Host,
-		VerifiedAt: id.VerifiedAt,
-		Accounts:   accounts,
-		Scopes:     id.Scopes,
-	})
+	return s.ReplaceAccounts(declare.Verification(id))
 }
 
 func writeAccounts(w io.Writer, v store.Verification) {

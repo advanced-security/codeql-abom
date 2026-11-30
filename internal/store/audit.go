@@ -143,12 +143,28 @@ func (f AuditFilter) fingerprint() string {
 	return audit.Digest(b)
 }
 
-func (s *Store) auditCutoff(f AuditFilter) (AuditFilter, auditCursor, error) {
+// requireRecorded refuses an owner id that names no row; zero asks about nobody.
+func (s *Store) requireRecorded(table, kind string, id int64) error {
+	if id <= 0 {
+		return nil
+	}
+	var exists int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM `+table+` WHERE row_id=?`, id).Scan(&exists); err != nil {
+		return err
+	}
+	if exists == 0 {
+		return notRecorded{kind, id}
+	}
+	return nil
+}
+
+// checkAuditFilter fills the page size and order a filter leaves unsaid and refuses what no page can answer.
+func (s *Store) checkAuditFilter(f *AuditFilter) error {
 	if f.Limit == 0 {
 		f.Limit = 100
 	}
 	if f.Limit < 1 || f.Limit > 500 {
-		return f, auditCursor{}, refusedFilter("limit must be between 1 and 500")
+		return refusedFilter("limit must be between 1 and 500")
 	}
 	if f.Order == "" {
 		f.Order = "desc"
@@ -156,55 +172,56 @@ func (s *Store) auditCutoff(f AuditFilter) (AuditFilter, auditCursor, error) {
 			f.Order = "asc"
 		}
 	}
-	for _, owner := range []struct {
-		id    int64
-		table string
-		name  string
-	}{{f.Request, "abom_query_request", "request"}, {f.Run, "abom_analysis_run", "run"}} {
-		if owner.id <= 0 {
-			continue
-		}
-		var exists int
-		if err := s.db.QueryRow(`SELECT COUNT(*) FROM `+owner.table+` WHERE row_id=?`, owner.id).Scan(&exists); err != nil {
-			return f, auditCursor{}, err
-		}
-		if exists == 0 {
-			return f, auditCursor{}, notRecorded{owner.name, owner.id}
-		}
+	if err := s.requireRecorded("abom_query_request", "request", f.Request); err != nil {
+		return err
+	}
+	if err := s.requireRecorded("abom_analysis_run", "run", f.Run); err != nil {
+		return err
 	}
 	if f.Order != "asc" && f.Order != "desc" {
-		return f, auditCursor{}, refusedFilter("order must be asc or desc")
+		return refusedFilter("order must be asc or desc")
 	}
-	if f.Session > 0 {
-		var exists int
-		if err := s.db.QueryRow(`SELECT COUNT(*) FROM abom_authoring_session WHERE row_id=?`, f.Session).Scan(&exists); err != nil {
-			return f, auditCursor{}, err
-		}
-		if exists == 0 {
-			return f, auditCursor{}, notRecorded{"session", f.Session}
-		}
+	return s.requireRecorded("abom_authoring_session", "session", f.Session)
+}
+
+// resume restores where a cursor stopped into c, refusing one made for other filters, order or cutoff.
+func (f AuditFilter) resume(c *auditCursor) error {
+	refused := refusedFilter("cursor does not match these filters, order and cutoff")
+	raw, err := base64.RawURLEncoding.DecodeString(f.Cursor)
+	if err != nil || json.Unmarshal(raw, c) != nil || c.Filter != f.fingerprint() || c.Through < 0 || c.After <= 0 {
+		return refused
+	}
+	switch {
+	case !f.FixedCutoff && f.Through == 0, f.Through == c.Through:
+	// Oldest first, a later cutoff only extends the walk past where the page stopped: the next
+	// events a reader following the log reads. Newest first it would put rows ahead of pages
+	// already read, and an earlier cutoff would drop rows already shown.
+	case f.Order == "asc" && f.Through > c.Through:
+		c.Through = f.Through
+	default:
+		return refused
+	}
+	return nil
+}
+
+// next is the cursor for the page that follows the one ending at row id.
+func (c auditCursor) next(id int64) string {
+	c.After = id
+	b, _ := json.Marshal(c)
+	return base64.RawURLEncoding.EncodeToString(b)
+}
+
+func (s *Store) auditCutoff(f AuditFilter) (AuditFilter, auditCursor, error) {
+	if err := s.checkAuditFilter(&f); err != nil {
+		return f, auditCursor{}, err
 	}
 	c := auditCursor{Filter: f.fingerprint(), Through: f.Through}
-	if f.Cursor != "" {
-		refused := refusedFilter("cursor does not match these filters, order and cutoff")
-		raw, err := base64.RawURLEncoding.DecodeString(f.Cursor)
-		if err != nil || json.Unmarshal(raw, &c) != nil || c.Filter != f.fingerprint() || c.Through < 0 || c.After <= 0 {
-			return f, c, refused
-		}
-		switch {
-		case !f.FixedCutoff && f.Through == 0, f.Through == c.Through:
-		// Oldest first, a later cutoff only extends the walk past where the page stopped: the next
-		// events a reader following the log reads. Newest first it would put rows ahead of pages
-		// already read, and an earlier cutoff would drop rows already shown.
-		case f.Order == "asc" && f.Through > c.Through:
-			c.Through = f.Through
-		default:
-			return f, c, refused
-		}
-	} else if c.Through == 0 && !f.FixedCutoff {
-		if err := s.db.QueryRow(`SELECT COALESCE(MAX(row_id),0) FROM abom_authoring_event`).Scan(&c.Through); err != nil {
-			return f, c, err
-		}
+	switch {
+	case f.Cursor != "":
+		return f, c, f.resume(&c)
+	case c.Through == 0 && !f.FixedCutoff:
+		err := s.db.QueryRow(`SELECT COALESCE(MAX(row_id),0) FROM abom_authoring_event`).Scan(&c.Through)
+		return f, c, err
 	}
 	return f, c, nil
 }
@@ -212,6 +229,8 @@ func (s *Store) auditCutoff(f AuditFilter) (AuditFilter, auditCursor, error) {
 const auditColumns = `e.row_id,e.session_id,e.at,e.hook,e.tool,e.subject,e.decision,e.step,e.reason,e.detail,e.took_ms,
 	e.source,e.source_id,e.received_at,e.query_id,e.query_version,e.policy_id,e.capture,
 	COALESCE(s.request_id,0),COALESCE(s.run_id,0),s.started_by`
+
+const auditFrom = `abom_authoring_event e JOIN abom_authoring_session s ON s.row_id=e.session_id`
 
 func scanAudit(rows *sql.Rows) (AuthoringEvent, error) {
 	var e AuthoringEvent
@@ -288,7 +307,7 @@ func (s *Store) AuditEvents(filter AuditFilter) (AuditPage, error) {
 	if f.Text == "" && f.Tool == "" && f.Actor == "" && f.From == "" && f.To == "" {
 		return s.auditKeysetPage(f, c, where, args)
 	}
-	rows, err := s.db.Query(`SELECT `+auditColumns+` FROM abom_authoring_event e JOIN abom_authoring_session s ON s.row_id=e.session_id WHERE `+where+` ORDER BY e.row_id `+f.Order, args...)
+	rows, err := s.db.Query(`SELECT `+auditColumns+` FROM `+auditFrom+` WHERE `+where+` ORDER BY e.row_id `+f.Order, args...)
 	if err != nil {
 		return page, fmt.Errorf("reading audit events: %w", err)
 	}
@@ -315,9 +334,7 @@ func (s *Store) AuditEvents(filter AuditFilter) (AuditPage, error) {
 		return page, err
 	}
 	if page.HasMore {
-		c.After = page.Items[len(page.Items)-1].RowID
-		b, _ := json.Marshal(c)
-		page.NextCursor = base64.RawURLEncoding.EncodeToString(b)
+		page.NextCursor = c.next(page.Items[len(page.Items)-1].RowID)
 	}
 	return page, nil
 }
@@ -358,8 +375,7 @@ func auditTimeMatches(f AuditFilter, raw string) bool {
 
 func (s *Store) auditKeysetPage(f AuditFilter, c auditCursor, where string, args []any) (AuditPage, error) {
 	page := AuditPage{Items: []AuthoringEvent{}, Through: c.Through, Coverage: auditCoverage}
-	if err := s.db.QueryRow(`SELECT COUNT(*) FROM abom_authoring_event e JOIN abom_authoring_session s
-		ON s.row_id=e.session_id WHERE `+where, args...).Scan(&page.Total); err != nil {
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM `+auditFrom+` WHERE `+where, args...).Scan(&page.Total); err != nil {
 		return page, err
 	}
 	if c.After > 0 {
@@ -371,8 +387,7 @@ func (s *Store) auditKeysetPage(f AuditFilter, c auditCursor, where string, args
 		args = append(args, c.After)
 	}
 	args = append(args, f.Limit+1)
-	rows, err := s.db.Query(`SELECT `+auditColumns+` FROM abom_authoring_event e JOIN abom_authoring_session s
-		ON s.row_id=e.session_id WHERE `+where+` ORDER BY e.row_id `+f.Order+` LIMIT ?`, args...)
+	rows, err := s.db.Query(`SELECT `+auditColumns+` FROM `+auditFrom+` WHERE `+where+` ORDER BY e.row_id `+f.Order+` LIMIT ?`, args...)
 	if err != nil {
 		return page, err
 	}
@@ -389,9 +404,7 @@ func (s *Store) auditKeysetPage(f AuditFilter, c auditCursor, where string, args
 		page.Items = append(page.Items, e)
 	}
 	if page.HasMore {
-		c.After = page.Items[len(page.Items)-1].RowID
-		body, _ := json.Marshal(c)
-		page.NextCursor = base64.RawURLEncoding.EncodeToString(body)
+		page.NextCursor = c.next(page.Items[len(page.Items)-1].RowID)
 	}
 	return page, rows.Err()
 }
@@ -403,7 +416,7 @@ func (s *Store) WalkAudit(f AuditFilter, visit func(AuthoringEvent) error) error
 		return err
 	}
 	where, args := auditWhere(f, c.Through)
-	rows, err := s.db.Query(`SELECT `+auditColumns+` FROM abom_authoring_event e JOIN abom_authoring_session s ON s.row_id=e.session_id WHERE `+where+` ORDER BY e.row_id `+f.Order, args...)
+	rows, err := s.db.Query(`SELECT `+auditColumns+` FROM `+auditFrom+` WHERE `+where+` ORDER BY e.row_id `+f.Order, args...)
 	if err != nil {
 		return err
 	}
@@ -481,8 +494,6 @@ func (s *Store) AuditSession(id int64, through ...int64) (AuditSession, error) {
 	a.Purpose = "authoring"
 	if a.RequestID > 0 {
 		a.Relations = append(a.Relations, AuditRelation{Kind: "worked request", RequestID: a.RequestID})
-	}
-	if a.RequestID > 0 {
 		var run, draft int64
 		if err := s.db.QueryRow(`SELECT COALESCE(source_run_id,0),COALESCE(source_draft_id,0) FROM abom_query_request WHERE row_id=?`, a.RequestID).Scan(&run, &draft); err != nil {
 			return a, err
@@ -494,8 +505,6 @@ func (s *Store) AuditSession(id int64, through ...int64) (AuditSession, error) {
 	if a.RunID > 0 {
 		a.Purpose = "sealed drafting"
 		a.Relations = append(a.Relations, AuditRelation{Kind: "drafted from run", RunID: a.RunID})
-	}
-	if a.RunID > 0 {
 		rows, err := s.db.Query(`SELECT r.row_id,r.source_draft_id FROM abom_query_request r
 			JOIN abom_request_draft d ON d.row_id=r.source_draft_id WHERE d.session_id=? ORDER BY r.row_id`, id)
 		if err != nil {
@@ -511,10 +520,34 @@ func (s *Store) AuditSession(id int64, through ...int64) (AuditSession, error) {
 		}
 		a.Relations = append(a.Relations, relations...)
 	}
+	if err := s.tallyAuditEvents(&a, f); err != nil {
+		return a, err
+	}
+	rows, err := s.db.Query(`SELECT DISTINCT e.query_id,e.query_version,q.run_id FROM abom_authoring_event e
+		LEFT JOIN abom_analysis_query q ON q.query_id=e.query_id AND q.query_version=e.query_version
+		WHERE e.session_id=? AND e.query_version<>'' AND e.row_id<=? ORDER BY e.query_id,e.query_version,q.run_id`, id, a.Through)
+	if err != nil {
+		return a, err
+	}
+	versions, err := collectRows(rows, func(rows *sql.Rows) (AuditRelation, error) {
+		r := AuditRelation{Kind: "observed version"}
+		var run sql.NullInt64
+		err := rows.Scan(&r.QueryID, &r.Version, &run)
+		if run.Valid {
+			r.RunID, r.Kind = run.Int64, "version evaluated by run"
+		}
+		return r, err
+	})
+	a.Relations = append(a.Relations, versions...)
+	return a, err
+}
+
+// tallyAuditEvents walks every page of a session's events up to its cutoff, counting what it observed.
+func (s *Store) tallyAuditEvents(a *AuditSession, f AuditFilter) error {
 	for {
 		p, err := s.AuditEvents(f)
 		if err != nil {
-			return a, err
+			return err
 		}
 		a.Events = p.Total
 		for _, e := range p.Items {
@@ -527,27 +560,8 @@ func (s *Store) AuditSession(id int64, through ...int64) (AuditSession, error) {
 			}
 		}
 		if !p.HasMore {
-			break
+			return nil
 		}
 		f.Cursor = p.NextCursor
 	}
-	rows, err := s.db.Query(`SELECT DISTINCT e.query_id,e.query_version,q.run_id FROM abom_authoring_event e
-		LEFT JOIN abom_analysis_query q ON q.query_id=e.query_id AND q.query_version=e.query_version
-		WHERE e.session_id=? AND e.query_version<>'' AND e.row_id<=? ORDER BY e.query_id,e.query_version,q.run_id`, id, a.Through)
-	if err != nil {
-		return a, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		r := AuditRelation{Kind: "observed version"}
-		var run sql.NullInt64
-		if err := rows.Scan(&r.QueryID, &r.Version, &run); err != nil {
-			return a, err
-		}
-		if run.Valid {
-			r.RunID, r.Kind = run.Int64, "version evaluated by run"
-		}
-		a.Relations = append(a.Relations, r)
-	}
-	return a, rows.Err()
 }

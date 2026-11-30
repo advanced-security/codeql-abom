@@ -1,13 +1,12 @@
 // Package declare reads an untracked local file stating which accounts the operator owns.
 //
-// Rebuilding a database from nothing is routine during development, and retyping the declaration
-// every time is what makes people skip declaring at all. This is a declaration *channel*, never an
-// authority: a row it writes is verified at runtime exactly like one typed at the command line, and
-// is held back when `gh` contradicts it.
+// It is a declaration channel, never an authority: a row it writes is verified at runtime exactly
+// like one typed at the command line, and is held back when `gh` contradicts it.
 package declare
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,10 +21,8 @@ import (
 // machine's statement of responsibility rather than a property of the repository.
 const DefaultFileName = "abom.local.json"
 
-// File is the on-disk shape.
-//
-// JSON rather than YAML: this module has three direct dependencies and analyzes its own supply
-// chain, so a parser pulled in to read three lists would be its own argument against itself.
+// File is the on-disk shape: JSON rather than YAML, because a parser for three lists would be an
+// extra dependency in a module that audits its own supply chain.
 type File struct {
 	Own Own `json:"own"`
 }
@@ -57,11 +54,9 @@ func ParsePropertyScope(body string) (PropertyScope, error) {
 	return p, nil
 }
 
-// Load reads the declaration at path.
-//
-// An absent file declares nothing and is not an error. A file that cannot be parsed is one, because
-// "nobody wrote a declaration" and "the declaration is broken" are opposite states and only the
-// second is something an operator can act on.
+// Load reads the declaration at path. An absent file declares nothing; one that cannot be parsed
+// is an error, because "nobody wrote a declaration" and "the declaration is broken" are opposite
+// states and only the second is something an operator can act on.
 func Load(path string) ([]store.DeclaredAccount, error) {
 	body, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -87,10 +82,8 @@ func Load(path string) ([]store.DeclaredAccount, error) {
 }
 
 // Accounts folds the lists into declarations, refusing an include or a property scope that belongs
-// to none of them.
-//
-// Shared with `codeql-abom own` so that the file and the command line cannot drift into two
-// different rules about what an include means.
+// to none of them. Shared with `codeql-abom own` so the file and the command line cannot drift
+// into two rules about what an include means.
 func Accounts(orgs, users, includes []string, properties []PropertyScope) ([]store.DeclaredAccount, error) {
 	byOwner := map[string]*store.DeclaredAccount{}
 	order := []string{}
@@ -109,7 +102,6 @@ func Accounts(orgs, users, includes []string, properties []PropertyScope) ([]sto
 	for _, u := range users {
 		add(u, store.AccountUser)
 	}
-
 	for _, in := range includes {
 		owner, repo, found := strings.Cut(in, "/")
 		if !found || owner == "" || repo == "" {
@@ -142,13 +134,11 @@ func Accounts(orgs, users, includes []string, properties []PropertyScope) ([]sto
 // of writing a declaration.
 type Scope interface {
 	OwnedScope() ([]store.DeclaredAccount, error)
-	SetOwnedScope([]store.DeclaredAccount, string) error
+	DeclareOwnedScope(context.Context, []store.DeclaredAccount, string) error
 }
 
-// Seed declares accounts only when nothing is declared, and reports whether it did.
-//
-// Seeding an empty declaration keeps a fresh database pointed at the organization under
-// development.
+// Seed declares accounts only when nothing is declared, and reports whether it did, so a fresh
+// database points at the organization under development.
 func Seed(s Scope, accounts []store.DeclaredAccount) (bool, error) {
 	if len(accounts) == 0 {
 		return false, nil
@@ -160,7 +150,7 @@ func Seed(s Scope, accounts []store.DeclaredAccount) (bool, error) {
 	if len(existing) > 0 {
 		return false, nil
 	}
-	if err := s.SetOwnedScope(accounts, store.DeclaredByConfig); err != nil {
+	if err := s.DeclareOwnedScope(context.Background(), accounts, store.DeclaredByConfig); err != nil {
 		return false, fmt.Errorf("declare: %w", err)
 	}
 	return true, nil

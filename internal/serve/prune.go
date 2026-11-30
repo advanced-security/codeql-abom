@@ -53,8 +53,8 @@ type PruneView struct {
 // PruneConflict is a removal that did not happen because its preview no longer holds, with the
 // removal as it now stands, under a proof of its own, to review in its place.
 type PruneConflict struct {
-	Error string    `json:"error"`
-	View  PruneView `json:"view"`
+	problem
+	View PruneView `json:"view"`
 }
 
 // pruneReview is what one preview kept, held until it is applied or expires.
@@ -76,6 +76,11 @@ func (s *Server) prune(w http.ResponseWriter, r *http.Request) {
 	// than a fault. Returned as a 500 it reached the Discovery page as "could not reach the
 	// server", on the one visit — the first — where nothing has gone wrong.
 	if unavailable := pruneUnavailable(err); unavailable != "" {
+		// An empty closure under a declaration nobody confirmed is empty because nothing counts as
+		// yours yet, not because nothing was found.
+		if verdict, verr := s.Store.ScopeVerdict(); errors.Is(err, store.ErrEmptyClosure) && verr == nil && verdict.Undecided() {
+			unavailable = "Your declaration is not confirmed, so nothing counts as yours yet, and nothing can be found outside it."
+		}
 		out.Unavailable = unavailable
 		writeJSON(w, out, nil)
 		return
@@ -89,7 +94,7 @@ func (s *Server) prune(w http.ResponseWriter, r *http.Request) {
 func pruneUnavailable(err error) string {
 	switch {
 	case errors.Is(err, store.ErrEmptyClosure):
-		return "Nothing has been enumerated yet, so there is no closure to be outside of."
+		return "Nothing has been enumerated yet, so nothing can be found outside what you own."
 	case errors.Is(err, store.ErrUnanalyzedClosure):
 		return "Nothing you declared has been analyzed yet, so what it reaches is not " +
 			"known. Removing now would take out everything it is going to reach."
@@ -129,9 +134,6 @@ func (s *Server) prunePreview() ([]string, PruneView, error) {
 // organization a later `gh` check could not see stops counting as owned — so everything the
 // preview kept has to be kept still.
 func (s *Server) pruneApply(w http.ResponseWriter, r *http.Request) {
-	if !s.allowControl(w, r) {
-		return
-	}
 	var asked struct {
 		Proof    string `json:"proof"`
 		Majority bool   `json:"majority"`
@@ -216,14 +218,8 @@ func (s *Server) staleCheckoutPathsFor(keep []string) ([]string, error) {
 // proof of its own, so the next decision is made about what is true now.
 func (s *Server) refusePrune(w http.ResponseWriter, keep []string, now PruneView, reason string) {
 	now.Proof = s.rememberPrune(keep)
-	body, err := json.Marshal(PruneConflict{Error: reason, View: now})
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, fmt.Sprintf("encoding response: %v", err))
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusConflict)
-	_, _ = w.Write(body)
+	p := newProblem(problemReviewStale, reason)
+	send(w, p, PruneConflict{problem: p, View: now})
 }
 
 // rememberPrune holds what a preview kept under a proof nobody can name without reading it.
@@ -286,13 +282,10 @@ func sample(names []string, n int) string {
 // pruneCompact deletes what has already been tombstoned and bumps the epoch, which makes every
 // open page reload. Not reversible at all.
 func (s *Server) pruneCompact(w http.ResponseWriter, r *http.Request) {
-	if !s.allowControl(w, r) {
-		return
-	}
 	report, err := s.Store.Compact()
 	if err != nil {
 		// Never a refusal: the epoch bump follows the deletion, so this can come after one happened.
-		writeError(w, http.StatusInternalServerError, err.Error())
+		writeJSON(w, nil, err)
 		return
 	}
 	writeJSON(w, PruneView{Removed: report, Applied: true, Checkouts: []string{}}, nil)

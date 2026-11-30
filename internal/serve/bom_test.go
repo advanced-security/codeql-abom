@@ -1,6 +1,7 @@
 package serve
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -134,10 +135,10 @@ func getBOM(t *testing.T, target string) (string, *httptest.ResponseRecorder) {
 	t.Helper()
 	srv, s := newServer(t)
 	seedGraph(t, s)
-	if err := s.SetOwnedScope([]store.DeclaredAccount{
+	if err := s.DeclareOwnedScope(context.Background(), []store.DeclaredAccount{
 		{Owner: "octo-org", Kind: store.AccountOrganization, Enabled: true},
 	}, store.DeclaredByCLI); err != nil {
-		t.Fatalf("SetOwnedScope: %v", err)
+		t.Fatalf("DeclareOwnedScope: %v", err)
 	}
 	if _, err := s.ClassifyEdgeBoundaries(); err != nil {
 		t.Fatalf("ClassifyEdgeBoundaries: %v", err)

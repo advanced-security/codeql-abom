@@ -11,7 +11,7 @@ import (
 func unitServer(t *testing.T) (*Server, *store.Store) {
 	t.Helper()
 	srv, st := newServer(t)
-	declare(t, st, "octo-org")
+	declareOwners(t, st, "octo-org")
 	return srv, st
 }
 

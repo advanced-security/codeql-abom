@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"testing"
 
 	"github.com/advanced-security/codeql-abom/internal/normalize"
@@ -247,10 +248,10 @@ func TestTheDependencyNodeStillReportsItsQueuedReferences(t *testing.T) {
 func seedOwnedRepo(t *testing.T, s *Store, fullName string) int64 {
 	t.Helper()
 	owner, _, _ := splitRepository(fullName)
-	if err := s.SetOwnedScope([]DeclaredAccount{
+	if err := s.DeclareOwnedScope(context.Background(), []DeclaredAccount{
 		{Owner: owner, Kind: AccountOrganization, Enabled: true},
 	}, DeclaredByCLI); err != nil {
-		t.Fatalf("SetOwnedScope: %v", err)
+		t.Fatalf("DeclareOwnedScope: %v", err)
 	}
 	id, err := s.InsertOwnedRepository(fullName)
 	if err != nil {

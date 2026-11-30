@@ -351,10 +351,10 @@ func TestAnAnalysisThatIsNotTheOneABOMWouldRunLeavesTheWholeLane(t *testing.T) {
 // Analyses need code scanning read, held only where the App is installed, so only owned repositories are asked.
 func TestOnlyAnOwnedRepositorysAnalysisIsAskedFor(t *testing.T) {
 	h, cs, a := splitHarness(t, lanePacks(t, t.TempDir(), "0.6.36"))
-	if err := h.store.SetOwnedScope([]store.DeclaredAccount{{
+	if err := h.store.DeclareOwnedScope(context.Background(), []store.DeclaredAccount{{
 		Owner: "octo-org", Kind: store.AccountOrganization, Enabled: true,
 	}}, store.DeclaredByCLI); err != nil {
-		t.Fatalf("SetOwnedScope: %v", err)
+		t.Fatalf("DeclareOwnedScope: %v", err)
 	}
 
 	runBound(t, h)

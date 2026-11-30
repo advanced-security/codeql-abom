@@ -118,10 +118,10 @@ func prunableDB(t *testing.T) string {
 // seedPrunable gives the corpus one declared repository and one nothing owned reaches.
 func seedPrunable(t *testing.T, s *store.Store) {
 	t.Helper()
-	if err := s.SetOwnedScope([]store.DeclaredAccount{
+	if err := s.DeclareOwnedScope(context.Background(), []store.DeclaredAccount{
 		{Owner: "octo-org", Kind: store.AccountOrganization, Enabled: true},
 	}, store.DeclaredByCLI); err != nil {
-		t.Fatalf("SetOwnedScope: %v", err)
+		t.Fatalf("DeclareOwnedScope: %v", err)
 	}
 	mine, err := s.UpsertRepository("octo-org/app", "")
 	if err != nil {
@@ -197,8 +197,8 @@ func clearScope(t *testing.T, db string) {
 		t.Fatalf("store.Open: %v", err)
 	}
 	defer s.Close()
-	if err := s.SetOwnedScope(nil, store.DeclaredByCLI); err != nil {
-		t.Fatalf("SetOwnedScope: %v", err)
+	if err := s.DeclareOwnedScope(context.Background(), nil, store.DeclaredByCLI); err != nil {
+		t.Fatalf("DeclareOwnedScope: %v", err)
 	}
 }
 

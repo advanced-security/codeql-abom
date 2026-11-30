@@ -1,6 +1,9 @@
 package store
 
-import "testing"
+import (
+	"context"
+	"testing"
+)
 
 // runOrHeldFixture is one starting point and one upstream project, measured by a rebuild before
 // one more reference arrives.
@@ -163,7 +166,7 @@ func TestALevelARowNeverCountedIsNotZero(t *testing.T) {
 // starting point nobody declared reaching the same action is not part of the answer.
 func TestSupplyChainActionsCountOnlyTheDeclaredRepositories(t *testing.T) {
 	s := runOrHeldFixture(t)
-	if err := s.SetOwnedScope([]DeclaredAccount{
+	if err := s.DeclareOwnedScope(context.Background(), []DeclaredAccount{
 		{Owner: "octo", Kind: AccountOrganization, Enabled: true},
 	}, DeclaredByCLI); err != nil {
 		t.Fatal(err)
@@ -211,7 +214,7 @@ func TestSupplyChainActionsCountOnlyTheDeclaredRepositories(t *testing.T) {
 // also runs is used by one of your repositories, not two.
 func TestOwnedActionsCountOnlyTheDeclaredRepositories(t *testing.T) {
 	s := runOrHeldFixture(t)
-	if err := s.SetOwnedScope([]DeclaredAccount{
+	if err := s.DeclareOwnedScope(context.Background(), []DeclaredAccount{
 		{Owner: "octo", Kind: AccountOrganization, Enabled: true},
 	}, DeclaredByCLI); err != nil {
 		t.Fatal(err)

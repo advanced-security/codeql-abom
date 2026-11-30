@@ -77,9 +77,6 @@ func (s *Server) snapshotPreview(w http.ResponseWriter, r *http.Request) {
 // the target guard lives below it in the submission client rather than here, so that every path
 // to a write passes the same check.
 func (s *Server) snapshotSubmit(w http.ResponseWriter, r *http.Request) {
-	if !s.allowControl(w, r) {
-		return
-	}
 	if s.SnapshotSubmit == nil {
 		writeError(w, http.StatusServiceUnavailable,
 			"this build cannot submit snapshots")

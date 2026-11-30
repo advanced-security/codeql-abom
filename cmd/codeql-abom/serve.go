@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/advanced-security/codeql-abom/internal/authz"
 	"github.com/advanced-security/codeql-abom/internal/catalog"
 	"github.com/advanced-security/codeql-abom/internal/compare"
 	"github.com/advanced-security/codeql-abom/internal/coordination"
@@ -194,12 +195,27 @@ func shouldResume(s store.Backend, autostart bool, stdout, stderr io.Writer) boo
 }
 
 // seedDeclaration applies an untracked local declaration only when the database holds none.
-func seedDeclaration(s store.Backend, path string, stderr io.Writer) error {
+func seedDeclaration(ctx context.Context, s store.Backend, path string,
+	read func(ctx context.Context, owner, repo, login string) (string, error), stderr io.Writer) error {
 	accounts, err := declare.Load(path)
 	if err != nil {
 		return fmt.Errorf("serve: %w", err)
 	}
+	// Judged as Settings and `own` judge it: on the declarer's role on each repository it names.
+	if existing, err := s.OwnedScope(); err != nil {
+		return fmt.Errorf("serve: %w", err)
+	} else if len(existing) == 0 {
+		if err := declare.ReadClaimedRoles(ctx, s, accounts, read); err != nil {
+			return fmt.Errorf("serve: %w", err)
+		}
+	}
 	seeded, err := declare.Seed(s, accounts)
+	// Stopping here would take down the interface, which is where a declaration the role supports
+	// is made; nothing is declared, so the page already says what to do next.
+	if refused := (*store.DeclarationRefused)(nil); errors.As(err, &refused) && refused.ByRole {
+		fmt.Fprintf(stderr, "serve: %s was not applied, and nothing is declared: %s\n", path, refused.Reason)
+		return nil
+	}
 	if err != nil {
 		return fmt.Errorf("serve: %w", err)
 	}
@@ -314,6 +330,7 @@ type serveConfig struct {
 	enableAccounts string
 	webhookSecret  []byte
 	appDir         string
+	authzDir       string
 	appPublicReads string
 	eventsRelay    string
 	// tokens is the App's token source once loaded, nil while reading as the operator.
@@ -359,6 +376,15 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) (res
 	}
 	defer func() { result = errors.Join(result, release()) }()
 
+	// After ownership: only the coordinator signs, and the checkpoint covers what it decided,
+	// including a seeded declaration.
+	decisions, err := openDecisionPoint(ctx, cfg.authzDir, s, stdout)
+	if err != nil {
+		return err
+	}
+	if decisions != nil {
+		defer func() { result = errors.Join(result, decisions.Checkpoint(context.WithoutCancel(ctx))) }()
+	}
 	app, err := readerApp(cfg.appDir, cfg.appPublicReads, cfg.apiURL)
 	if err != nil {
 		return fmt.Errorf("serve: %w", err)
@@ -367,6 +393,9 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) (res
 	cfg.tokens = tokens
 	cfg.credentials = newCredentials(app, cfg.authoring.org)
 	if err := cfg.credentials.refuseWrites(cfg); err != nil {
+		return err
+	}
+	if err := seedDeclaration(ctx, s, cfg.declareFile, cfg.credentials.roleReader(), stderr); err != nil {
 		return err
 	}
 	cfg.credentials.copilot(&cfg.authoring)
@@ -473,6 +502,8 @@ func parseServeArgs(args []string, stderr io.Writer) (serveConfig, error) {
 			"(default: $"+webhookSecretEnv+"; neither refuses every delivery; an App's own is used when one is configured)")
 	appDir := fs.String("app-dir", "",
 		"directory holding the GitHub App ABOM reads as (default: github-app beside --db; none there reads as you)")
+	authzDir := fs.String("authz-dir", "",
+		"directory holding the key decisions are signed with and the bundle that verifies them (default: authz beside --db)")
 	eventsRelay := fs.String("events-relay", "",
 		"relay channel to read deliveries from, such as https://smee.io/<channel> (default: $"+eventsRelayEnv+")")
 	appPublicReads := fs.String("app-public-reads", "",
@@ -575,6 +606,7 @@ func parseServeArgs(args []string, stderr io.Writer) (serveConfig, error) {
 		enableAccounts: *enableAccounts,
 		webhookSecret:  secret,
 		appDir:         cmp.Or(*appDir, ghapp.DefaultDir(*dbPath)),
+		authzDir:       cmp.Or(*authzDir, store.DefaultAuthzDir(*dbPath)),
 		appPublicReads: *appPublicReads,
 		eventsRelay:    cmp.Or(*eventsRelay, os.Getenv(eventsRelayEnv)),
 		discovery:      d,
@@ -583,7 +615,7 @@ func parseServeArgs(args []string, stderr io.Writer) (serveConfig, error) {
 }
 
 func openServeStore(cfg serveConfig, stdout, stderr io.Writer) (store.Backend, error) {
-	s, err := store.OpenBackend(cfg.dbPath, store.Options{})
+	s, err := store.OpenBackend(cfg.dbPath, store.Options{AuthzDir: cfg.authzDir})
 	if err != nil {
 		return nil, fmt.Errorf("opening %s: %w", store.DatabaseLabel(cfg.dbPath), err)
 	}
@@ -592,11 +624,23 @@ func openServeStore(cfg serveConfig, stdout, stderr io.Writer) (store.Backend, e
 		return nil, fmt.Errorf("migrating %s: %w", store.DatabaseLabel(cfg.dbPath), err)
 	}
 	migratePolicyScopes(s, cfg.groupProperty, stdout, stderr)
-	if err := seedDeclaration(s, cfg.declareFile, stderr); err != nil {
-		_ = s.Close()
-		return nil, err
-	}
 	return s, nil
+}
+
+// openDecisionPoint opens the key decisions are signed with, making it on first start, and names it.
+// No directory means none can be named here, as for a PostgreSQL database started without
+// --authz-dir; nothing this server decides can then be signed, and what needs a signature refuses.
+func openDecisionPoint(ctx context.Context, dir string, s store.Backend, stdout io.Writer) (*authz.Point, error) {
+	if dir == "" {
+		return nil, nil
+	}
+	point, err := s.DecisionPoint(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("serve: opening the decision key: %w", err)
+	}
+	fmt.Fprintf(stdout, "serve: decisions are signed with %s, trusted through %s\n", point.Signer.KeyID(),
+		filepath.Join(dir, authz.BundleFile))
+	return point, nil
 }
 
 func primeServedStore(s store.Backend, queue *frontier.Queue, stdout, stderr io.Writer) error {

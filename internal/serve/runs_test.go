@@ -187,23 +187,6 @@ func TestARunThisServerIsNotCarryingOutCannotBeStopped(t *testing.T) {
 	}
 }
 
-// Stopping a run undoes work somebody paid for, so it is guarded like the control that starts one.
-func TestStoppingARunIsGuarded(t *testing.T) {
-	s, st := newServer(t)
-	seedOneFinding(t, st)
-	s.Executor = &fakeExecutor{}
-
-	run, code := start(t, s, "rules=actions%2F*", oneQuery)
-	if code != 200 {
-		t.Fatalf("recording a run answered %d", code)
-	}
-
-	got := cancelExecution(t, s, strconv.FormatInt(run.RowID, 10), false)
-	if got != http.StatusForbidden {
-		t.Errorf("an unguarded cancel answered %d, want 403", got)
-	}
-}
-
 func cancelExecution(t *testing.T, s *Server, id string, guarded bool) int {
 	t.Helper()
 	w := httptest.NewRecorder()

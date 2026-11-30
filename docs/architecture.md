@@ -697,6 +697,45 @@ from its own crawl, not an import of a SQLite database.
 | `abom_repository_role` | The verified login's role on each repository a member declared, or why it could not be read |
 | `abom_app_installation`, `abom_app_installer` | The App's installations as last read, and who created each, from its delivery |
 | `repository` | Every repository seen, with `origin` recording how it entered |
+| `abom_authz_log` | Every signed authorization assertion in the order it was made, each chained to the one before; triggers refuse an update or a delete |
+
+**A decision is signed and logged.** The decision point signs each verdict, a refusal as much as a
+grant, as a DSSE envelope holding an in-toto Statement, with an ECDSA P-256 key kept in `authz/`
+beside the database (or named with `--authz-dir`) and trusted through the bundle there; a rotation
+retires the old key at the log's head, which the new key checkpoints, and keeps it trusted for a
+window for what is presented now, whether the new key is local or in KMS; a process whose key was
+retired signs nothing more. Every assertion is appended to `abom_authz_log`, with a signed
+checkpoint over the head every hundred entries and when the server stops, and `codeql-abom audit
+verify` re-checks every signature and the chain offline, a page at a time, stopping at the first
+entry that fails and trusting nothing after it. A logged decision a retired key signed is honored only once the
+chain from it reaches a checkpoint by a key still deciding, since a copy of that key could otherwise
+rewrite the row unseen; each is walked once per process.
+
+**A declaration drives work only under its signed decision.** Writing a declaration is the decision:
+the store judges it by the rule Settings offers, signs the verdict with the judgments as evidence,
+and writes the rows carrying the decision's digest. Every ownership read requires a logged decision,
+and the reads that drive work — enumeration, the event processor, each discovery round — also verify
+its signature and that it still matches the rows. A declaration that names none, or one changed
+since it was decided, is shown on the Dashboard and in Settings to be confirmed, and drives nothing
+until it is. The decision names who asked and cites the route or command decision that admitted
+them, and its evidence names the GitHub login the claims were judged against; SQL honors a
+declaration only under an allow of `abom/declare-scope`.
+
+**Every change is a signed decision, and nothing new can skip it.** Each API mutation is decided
+as a registered operation before its handler runs, the decision binding the route, the principal and
+the digest of the request body; a control whose decision cannot be logged is not acted on. Each
+command that writes is decided the same way before it acts, and every command names its operation
+or why it needs none. One route table in `internal/serve/routes.go` says what each route is: the
+mux, the Demo policy and the decision all derive from it, and an operation nobody registered permits
+nobody. Tests fail a route or command added without one, a second writer of the declaration or the
+log, and any entry point reaching a different decision about the same declaration. Requests the
+boundary refuses are not logged, so no web page can grow the log. Each operation names the least
+role it needs, which nothing checks until people sign in: whoever reaches ABOM holds every role.
+
+**Who did something is the identity the server verified.** Every record of who acted, such as who
+started a run, filed a request, adopted a policy or advanced a query, is the GitHub identity the
+server verified itself, whatever name the request carries; a test refuses a handler that reads a
+claimed name before replacing it. A control that records who acted is refused while there is none.
 
 ### The queue
 

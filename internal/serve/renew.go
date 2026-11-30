@@ -39,9 +39,6 @@ type RenewalFailure struct {
 // not do is decide *when* to run: that is a human action, because a process that writes to other
 // people's repositories on a timer is a different decision from one that does it when asked.
 func (s *Server) renew(w http.ResponseWriter, r *http.Request) {
-	if !s.allowControl(w, r) {
-		return
-	}
 	if s.ApprovedTargets == nil || s.SnapshotPreview == nil || s.SnapshotSubmit == nil {
 		writeError(w, http.StatusServiceUnavailable,
 			"this build cannot submit snapshots, so an empty report here would mean untried "+

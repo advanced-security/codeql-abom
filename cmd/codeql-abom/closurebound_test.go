@@ -18,7 +18,7 @@ import (
 // only inside the owned closure, and the rows outside stay on record.
 func TestTheServedCrawlClaimsOnlyInsideTheOwnedClosure(t *testing.T) {
 	s := servedStore(t)
-	if err := s.SetOwnedScope([]store.DeclaredAccount{
+	if err := s.DeclareOwnedScope(context.Background(), []store.DeclaredAccount{
 		{Owner: "octo", Kind: store.AccountOrganization, Enabled: true},
 	}, store.DeclaredByCLI); err != nil {
 		t.Fatal(err)
@@ -51,7 +51,7 @@ func TestTheServedCrawlClaimsOnlyInsideTheOwnedClosure(t *testing.T) {
 func TestTheServerMeasuresInsideTheClosureTheCrawlClaimsIn(t *testing.T) {
 	t.Setenv("GITHUB_TOKEN", "test-token")
 	s := servedStore(t)
-	if err := s.SetOwnedScope([]store.DeclaredAccount{
+	if err := s.DeclareOwnedScope(context.Background(), []store.DeclaredAccount{
 		{Owner: "octo", Kind: store.AccountOrganization, Enabled: true},
 	}, store.DeclaredByCLI); err != nil {
 		t.Fatal(err)

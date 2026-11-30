@@ -21,7 +21,7 @@ func scopedStore(t *testing.T) *store.Store {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetOwnedScope([]store.DeclaredAccount{{Owner: "has-ghas",
+	if err := s.DeclareOwnedScope(context.Background(), []store.DeclaredAccount{{Owner: "has-ghas",
 		Kind: store.AccountOrganization, Enabled: true, IncludesOnly: true,
 		Properties: []store.PropertyClause{{Terms: []store.PropertyTerm{{Name: "team", Value: "a"}}}},
 	}}, store.DeclaredByCLI); err != nil {
@@ -154,7 +154,7 @@ func TestAPropertyScopeNewerThanTheLastFullListingIsReadWhole(t *testing.T) {
 		t.Fatalf("asked %+v, want a sweep while the scope is older than the listing", r.asked)
 	}
 
-	if err := s.SetOwnedScope([]store.DeclaredAccount{{Owner: "has-ghas",
+	if err := s.DeclareOwnedScope(context.Background(), []store.DeclaredAccount{{Owner: "has-ghas",
 		Kind: store.AccountOrganization, Enabled: true, IncludesOnly: true,
 		Properties: []store.PropertyClause{{Terms: []store.PropertyTerm{{Name: "team", Value: "b"}}}},
 	}}, store.DeclaredByCLI); err != nil {
@@ -195,7 +195,7 @@ func TestARepositoryAnEventNamesIsReadWhenItsAccountHoldsAPropertyScope(t *testi
 // the property, and that read is this one: the operator who just pressed Save sees it take effect.
 func TestAScopeSavedBeforeTheSchemaWasReadTakesRepositoriesOnTheFirstRead(t *testing.T) {
 	s := newStore(t)
-	if err := s.SetOwnedScope([]store.DeclaredAccount{{Owner: "has-ghas",
+	if err := s.DeclareOwnedScope(context.Background(), []store.DeclaredAccount{{Owner: "has-ghas",
 		Kind: store.AccountOrganization, Enabled: true, IncludesOnly: true,
 		Properties: []store.PropertyClause{{Terms: []store.PropertyTerm{{Name: "team", Value: "a"}}}},
 	}}, store.DeclaredByCLI); err != nil {
@@ -220,7 +220,7 @@ func TestAScopeSavedBeforeTheSchemaWasReadTakesRepositoriesOnTheFirstRead(t *tes
 // every repository nobody set.
 func TestAMultiSelectDefaultIsRecordedWithTheSchema(t *testing.T) {
 	s := newStore(t)
-	if err := s.SetOwnedScope([]store.DeclaredAccount{{Owner: "has-ghas",
+	if err := s.DeclareOwnedScope(context.Background(), []store.DeclaredAccount{{Owner: "has-ghas",
 		Kind: store.AccountOrganization, Enabled: true, IncludesOnly: true,
 		Properties: []store.PropertyClause{{Terms: []store.PropertyTerm{{Name: "tags", Value: "a"}}}},
 	}}, store.DeclaredByCLI); err != nil {

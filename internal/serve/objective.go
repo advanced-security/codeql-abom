@@ -3,14 +3,13 @@ package serve
 import (
 	"net/http"
 
-	"github.com/advanced-security/codeql-abom/internal/frontier"
 	"github.com/advanced-security/codeql-abom/internal/store"
 )
 
 // Objective is what the crawl is trying to achieve and what it has been spending to get there.
 type Objective struct {
 	// Progress is completeness at every depth, shallowest first.
-	Progress []frontier.DepthProgress `json:"progress"`
+	Progress []store.DepthProgress `json:"progress"`
 	// Working names the depth being worked. HasOutstanding tells a complete closure from work
 	// at depth 0.
 	Working        int  `json:"working"`
@@ -27,16 +26,25 @@ type Objective struct {
 	Unobserved int `json:"unobserved"`
 	// Stages is the pending work by the stage that claims it, and what the owned closure does
 	// not reach.
-	Stages frontier.Stages `json:"stages"`
+	Stages store.QueueStages `json:"stages"`
+}
+
+// queue reads the frontier with the attempt ceiling the running loop judges by, so everything that
+// counts or marks a stuck row agrees with it.
+func (s *Server) queue() store.Frontier {
+	opts := store.FrontierOptions{Closure: s.QueueClosure}
+	if s.Discovery != nil {
+		opts.StuckAfter = s.Discovery.Status().StuckAfter
+	}
+	return s.Store.Frontier(opts)
 }
 
 func (s *Server) objective(w http.ResponseWriter, r *http.Request) {
-	out := Objective{Progress: []frontier.DepthProgress{}, Recent: []store.CycleSpend{}}
+	out := Objective{Progress: []store.DepthProgress{}, Recent: []store.CycleSpend{}}
 
-	q := &frontier.Queue{Store: s.Store, Closure: s.QueueClosure}
+	q := s.queue()
 	if s.Discovery != nil {
-		st := s.Discovery.Status()
-		out.MaxDepth, q.StuckAfter = st.MaxDepth, st.StuckAfter
+		out.MaxDepth = s.Discovery.Status().MaxDepth
 	}
 	out.StuckAfter = q.StuckAfterAttempts()
 	progress, err := q.Completeness()
@@ -45,7 +53,7 @@ func (s *Server) objective(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out.Progress = progress
-	out.Working, out.HasOutstanding = frontier.ShallowestIncomplete(progress)
+	out.Working, out.HasOutstanding = store.ShallowestIncomplete(progress)
 	if out.Stages, err = q.Stages(); err != nil {
 		writeJSON(w, nil, err)
 		return

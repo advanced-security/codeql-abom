@@ -1,7 +1,6 @@
 package serve
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -26,13 +25,7 @@ func applyPrune(t *testing.T, srv *Server, proof string, majority bool) *httptes
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := localRequest(http.MethodPost, "/api/prune/apply", bytes.NewReader(body))
-	r.Host = "127.0.0.1:8080"
-	r.Header.Set(controlHeader, "1")
-	r.Header.Set("Content-Type", "application/json")
-	rec := httptest.NewRecorder()
-	srv.Handler().ServeHTTP(rec, r)
-	return rec
+	return control(t, srv, http.MethodPost, "/api/prune/apply", string(body))
 }
 
 // applyReviewed reads the preview and applies exactly it, acknowledging whatever it says.
@@ -64,7 +57,7 @@ func TestARemovalNamingNoReviewedPreviewRemovesNothing(t *testing.T) {
 			t.Errorf("proof %q: a removal nobody reviewed was applied: %s", proof, rec.Body.String())
 		}
 	}
-	if rec := postControl(t, srv, "/api/prune/apply"); rec.Code == http.StatusOK {
+	if rec := control(t, srv, http.MethodPost, "/api/prune/apply", ""); rec.Code == http.StatusOK {
 		t.Errorf("a removal with no body was applied: %s", rec.Body.String())
 	}
 	if n := tombstoned(t, s); n != 0 {
@@ -77,7 +70,7 @@ func TestARemovalReviewedAgainstAWiderScopeRemovesNothingAndSaysWhatChanged(t *t
 	seedGraph(t, s)
 	outside(t, s, "stranger/thing")
 	// Both accounts declared: the stranger's repository is kept, and the preview says so.
-	declare(t, s, "octo-org", "stranger")
+	declareOwners(t, s, "octo-org", "stranger")
 	reviewed := decode[PruneView](t, get(t, srv, "/api/prune"))
 	if reviewed.Proof == "" || reviewed.Removed.Nodes != 0 {
 		t.Fatalf("the reviewed preview should keep both accounts and name itself: %+v", reviewed)
@@ -94,8 +87,8 @@ func TestARemovalReviewedAgainstAWiderScopeRemovesNothingAndSaysWhatChanged(t *t
 		t.Fatalf("%d nodes were tombstoned that the reviewed preview kept", n)
 	}
 	changed := refused(t, rec)
-	if !strings.Contains(changed.Error, "stranger/thing") {
-		t.Errorf("the refusal does not name what it would have removed that was kept: %q", changed.Error)
+	if !strings.Contains(changed.Detail, "stranger/thing") {
+		t.Errorf("the refusal does not name what it would have removed that was kept: %q", changed.Detail)
 	}
 	if changed.View.Removed.Nodes == 0 || changed.View.Proof == "" || changed.View.Proof == reviewed.Proof {
 		t.Errorf("the refusal does not carry the removal as it now stands, to review afresh: %+v", changed.View)
@@ -315,7 +308,7 @@ func TestADeletionThatFailsIsTheServersFailureNotARefusal(t *testing.T) {
 	seedGraph(t, s)
 	srv.Store = compactFails{s}
 
-	rec := postControl(t, srv, "/api/prune/compact")
+	rec := control(t, srv, http.MethodPost, "/api/prune/compact", "")
 	if rec.Code != http.StatusInternalServerError || !strings.Contains(rec.Body.String(), "disk I/O error") {
 		t.Fatalf("a deletion that failed answered %d: %s", rec.Code, rec.Body.String())
 	}

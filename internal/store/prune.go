@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
+	"slices"
 )
 
 // LiveNode and LiveEdge are the predicates the views apply. Reads never spell them: they name
@@ -147,7 +147,7 @@ func (s *Store) RepositoriesOutsideClosure(inClosure []string) ([]string, error)
 		    SELECT r.repository_full_name AS name FROM abom_edge
 		      JOIN repository r ON r.row_id = abom_edge.repository_row_id
 		     WHERE `+LiveEdge+` AND `+deadEdges+`)
-		 ORDER BY name`, repeated(args, 4)...)
+		 ORDER BY name`, slices.Repeat(args, 4)...)
 	if err != nil {
 		return nil, fmt.Errorf("naming what is outside the closure: %w", err)
 	}
@@ -204,7 +204,7 @@ func (s *Store) pruneOutsideClosure(inClosure []string, act bool) (PruneReport, 
 		{&out.Queued, `SELECT COUNT(*) FROM abom_frontier WHERE ` + deadQueueRows, 1},
 	}
 	for _, c := range counts {
-		if err := s.db.QueryRow(c.query, repeated(args, c.lists)...).Scan(c.into); err != nil {
+		if err := s.db.QueryRow(c.query, slices.Repeat(args, c.lists)...).Scan(c.into); err != nil {
 			return PruneReport{}, fmt.Errorf("counting what is outside the closure: %w", err)
 		}
 	}
@@ -232,7 +232,7 @@ func (s *Store) pruneOutsideClosure(inClosure []string, act bool) (PruneReport, 
 		   WHERE ` + LiveNode + ` AND ` + deadNodes, 3},
 	}
 	for _, u := range updates {
-		argv := append([]any{at, gen}, repeated(args, u.lists)...)
+		argv := append([]any{at, gen}, slices.Repeat(args, u.lists)...)
 		if _, err := s.db.Exec(u.stmt, argv...); err != nil {
 			return PruneReport{}, fmt.Errorf("marking what is outside the closure: %w", err)
 		}
@@ -411,28 +411,4 @@ func (s *Store) Compact() (PruneReport, error) {
 		return PruneReport{}, err
 	}
 	return out, nil
-}
-
-// repeated copies the argument list once per occurrence of the IN list in a statement.
-func repeated(args []any, times int) []any {
-	out := make([]any, 0, len(args)*times)
-	for range times {
-		out = append(out, args...)
-	}
-	return out
-}
-
-// inList renders a lower-cased SQL IN list, because GitHub treats account names
-// case-insensitively and so must this.
-func inList(names []string) (string, []any) {
-	if len(names) == 0 {
-		return "(SELECT CAST(NULL AS TEXT) WHERE false)", []any{}
-	}
-	args := make([]any, 0, len(names))
-	marks := make([]string, 0, len(names))
-	for _, n := range names {
-		args = append(args, strings.ToLower(n))
-		marks = append(marks, "?")
-	}
-	return "(" + strings.Join(marks, ", ") + ")", args
 }

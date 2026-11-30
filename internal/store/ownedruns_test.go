@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"slices"
 	"testing"
 
@@ -13,7 +14,7 @@ import (
 func ownedRunsFixture(t *testing.T) *Store {
 	t.Helper()
 	s := newTestStore(t)
-	if err := s.SetOwnedScope([]DeclaredAccount{
+	if err := s.DeclareOwnedScope(context.Background(), []DeclaredAccount{
 		{Owner: "octo", Kind: AccountOrganization, Enabled: true},
 	}, DeclaredByCLI); err != nil {
 		t.Fatal(err)

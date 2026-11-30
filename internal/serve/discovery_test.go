@@ -54,13 +54,6 @@ func (f *fakeDiscovery) RequeueRepository(name string) (expand.Selection, error)
 	return f.selection, f.selectErr
 }
 
-func controlRequest(target string) *http.Request {
-	r := localRequest(http.MethodPost, target, nil)
-	r.Host = "127.0.0.1:8080"
-	r.Header.Set(controlHeader, "1")
-	return r
-}
-
 func TestRetryUnavailableRefreshesSourceEvidenceOnlyAfterControlAuthorization(t *testing.T) {
 	s, _ := newServer(t)
 	refreshes := 0
@@ -69,8 +62,7 @@ func TestRetryUnavailableRefreshesSourceEvidenceOnlyAfterControlAuthorization(t 
 	if refreshes != 0 {
 		t.Fatal("an unauthorized request changed source evidence")
 	}
-	w := httptest.NewRecorder()
-	s.Handler().ServeHTTP(w, controlRequest("/api/discovery/retry-unavailable"))
+	w := control(t, s, http.MethodPost, "/api/discovery/retry-unavailable", "")
 	if w.Code != http.StatusOK || refreshes != 1 {
 		t.Fatalf("status=%d refreshes=%d body=%s", w.Code, refreshes, w.Body)
 	}
@@ -113,8 +105,7 @@ func TestDiscoveryStartsWhenAskedLocally(t *testing.T) {
 	loop := &fakeDiscovery{}
 	s.Discovery = loop
 
-	w := httptest.NewRecorder()
-	s.Handler().ServeHTTP(w, controlRequest("/api/discovery/start"))
+	w := control(t, s, http.MethodPost, "/api/discovery/start", "")
 
 	if w.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200: %s", w.Code, w.Body.String())
@@ -144,50 +135,13 @@ func TestDiscoveryControlRejectsCrossSiteRequests(t *testing.T) {
 	}
 }
 
-// A cross-site form post cannot set a custom header without a preflight, so requiring one keeps
-// the simplest version of this attack from ever reaching the handler.
-func TestDiscoveryControlRequiresItsHeader(t *testing.T) {
-	s, _ := newServer(t)
-	loop := &fakeDiscovery{}
-	s.Discovery = loop
-
-	r := localRequest(http.MethodPost, "/api/discovery/start", nil)
-	r.Host = "127.0.0.1:8080"
-	w := httptest.NewRecorder()
-	s.Handler().ServeHTTP(w, r)
-
-	if w.Code != http.StatusForbidden {
-		t.Errorf("status = %d, want 403", w.Code)
-	}
-	if loop.started {
-		t.Error("a request without the control header started discovery")
-	}
-}
-
-// Re-processing a tier spends the machine's time on clones and database builds, exactly like
-// starting discovery, so it is guarded exactly like starting discovery.
-func TestRequeueingATierIsGuardedLikeStarting(t *testing.T) {
-	s, _ := newServer(t)
-	s.Discovery = &fakeDiscovery{}
-
-	r := localRequest(http.MethodPost, "/api/discovery/requeue/direct", nil)
-	r.Host = "127.0.0.1:8080"
-	w := httptest.NewRecorder()
-	s.Handler().ServeHTTP(w, r)
-
-	if w.Code != http.StatusForbidden {
-		t.Errorf("status = %d, want 403 without the control header", w.Code)
-	}
-}
-
 // A tier nobody defined must be refused. Silently matching nothing would report success for a
 // re-run that never happened.
 func TestRequeueingAnUnknownTierIsRefused(t *testing.T) {
 	s, _ := newServer(t)
 	s.Discovery = &fakeDiscovery{}
 
-	w := httptest.NewRecorder()
-	s.Handler().ServeHTTP(w, controlRequest("/api/discovery/requeue/everything"))
+	w := control(t, s, http.MethodPost, "/api/discovery/requeue/everything", "")
 
 	if w.Code != http.StatusBadRequest {
 		t.Errorf("status = %d, want 400", w.Code)
@@ -206,8 +160,7 @@ func TestRequeueingWakesTheLoopWhenThereIsWork(t *testing.T) {
 		t.Fatalf("seeding: %v", err)
 	}
 
-	w := httptest.NewRecorder()
-	s.Handler().ServeHTTP(w, controlRequest("/api/discovery/requeue/direct"))
+	w := control(t, s, http.MethodPost, "/api/discovery/requeue/direct", "")
 
 	if w.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", w.Code)
@@ -224,8 +177,7 @@ func TestRequeueingNothingLeavesTheLoopAlone(t *testing.T) {
 	loop := &fakeDiscovery{}
 	s.Discovery = loop
 
-	w := httptest.NewRecorder()
-	s.Handler().ServeHTTP(w, controlRequest("/api/discovery/requeue/transitive"))
+	w := control(t, s, http.MethodPost, "/api/discovery/requeue/transitive", "")
 
 	if w.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", w.Code)
@@ -283,26 +235,6 @@ func requeueResult(t *testing.T, w *httptest.ResponseRecorder) RequeueResult {
 	return got
 }
 
-// Selecting what is out of date spends the same clones and database builds a tier requeue does,
-// so it is guarded the same way.
-func TestRequeueingStaleWorkIsGuardedLikeStarting(t *testing.T) {
-	s, _ := newServer(t)
-	loop := &fakeDiscovery{}
-	s.Discovery = loop
-
-	r := localRequest(http.MethodPost, "/api/discovery/requeue-stale", nil)
-	r.Host = "127.0.0.1:8080"
-	w := httptest.NewRecorder()
-	s.Handler().ServeHTTP(w, r)
-
-	if w.Code != http.StatusForbidden {
-		t.Errorf("status = %d, want 403 without the control header", w.Code)
-	}
-	if loop.staleAsked {
-		t.Error("an unguarded request reached the selection")
-	}
-}
-
 // The count alone cannot be checked by anyone. What it was judged against is the difference
 // between a number and a claim, and only the loop that resolved the packs can say.
 func TestRequeueingStaleWorkReportsWhatItJudgedAgainst(t *testing.T) {
@@ -311,8 +243,7 @@ func TestRequeueingStaleWorkReportsWhatItJudgedAgainst(t *testing.T) {
 		selection: expand.Selection{Requeued: 1742, CLIVersion: "2.26.4", Packs: 4},
 	}
 
-	w := httptest.NewRecorder()
-	s.Handler().ServeHTTP(w, controlRequest("/api/discovery/requeue-stale"))
+	w := control(t, s, http.MethodPost, "/api/discovery/requeue-stale", "")
 
 	if w.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200: %s", w.Code, w.Body.String())
@@ -329,8 +260,7 @@ func TestASelectiveRequeueAnswersWithTheStateItLeftBehind(t *testing.T) {
 	s, _ := newServer(t)
 	s.Discovery = &fakeDiscovery{selection: expand.Selection{Requeued: 1}}
 
-	w := httptest.NewRecorder()
-	s.Handler().ServeHTTP(w, controlRequest("/api/discovery/requeue-stale"))
+	w := control(t, s, http.MethodPost, "/api/discovery/requeue-stale", "")
 
 	if got := requeueResult(t, w); !got.State.Available {
 		t.Error("the answer carried no discovery state, so the page cannot refresh from it")
@@ -344,8 +274,7 @@ func TestRequeueingStaleWorkWakesTheLoop(t *testing.T) {
 	loop := &fakeDiscovery{selection: expand.Selection{Requeued: 3}}
 	s.Discovery = loop
 
-	w := httptest.NewRecorder()
-	s.Handler().ServeHTTP(w, controlRequest("/api/discovery/requeue-stale"))
+	w := control(t, s, http.MethodPost, "/api/discovery/requeue-stale", "")
 
 	if w.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200: %s", w.Code, w.Body.String())
@@ -362,9 +291,9 @@ func TestRequeueingNothingStaleLeavesTheLoopAlone(t *testing.T) {
 	loop := &fakeDiscovery{}
 	s.Discovery = loop
 
-	w := httptest.NewRecorder()
-	s.Handler().ServeHTTP(w, controlRequest("/api/discovery/requeue-stale"))
-
+	if w := control(t, s, http.MethodPost, "/api/discovery/requeue-stale", ""); w.Code != http.StatusOK {
+		t.Fatalf("status = %d: %s", w.Code, w.Body.String())
+	}
 	if loop.woken {
 		t.Error("the loop was woken with nothing requeued")
 	}
@@ -419,35 +348,10 @@ func TestSelectiveRequeueNeedsADiscoveryLoop(t *testing.T) {
 	s, _ := newServer(t)
 	s.Discovery = nil
 
-	w := httptest.NewRecorder()
-	s.Handler().ServeHTTP(w, controlRequest("/api/discovery/requeue-stale"))
+	w := control(t, s, http.MethodPost, "/api/discovery/requeue-stale", "")
 
 	if w.Code != http.StatusServiceUnavailable {
 		t.Errorf("status = %d, want 503", w.Code)
-	}
-}
-
-// Retrying unavailable work spends clones like any requeue, so it is guarded the same way.
-func TestRetryingUnavailableWorkIsGuardedLikeStarting(t *testing.T) {
-	s, store := newServer(t)
-	s.Discovery = &fakeDiscovery{}
-	seedUnavailable(t, store, "octo", "private")
-
-	r := localRequest(http.MethodPost, "/api/discovery/retry-unavailable", nil)
-	r.Host = "127.0.0.1:8080"
-	w := httptest.NewRecorder()
-	s.Handler().ServeHTTP(w, r)
-
-	if w.Code != http.StatusForbidden {
-		t.Errorf("status = %d, want 403 without the control header", w.Code)
-	}
-	var status string
-	if err := store.DB().QueryRow(
-		`SELECT status FROM abom_frontier WHERE node_key = 'octo/private'`).Scan(&status); err != nil {
-		t.Fatalf("reading row: %v", err)
-	}
-	if status != "unavailable" {
-		t.Errorf("a refused request changed the row to %q", status)
 	}
 }
 
@@ -460,8 +364,7 @@ func TestRetryingUnavailableWorkReportsWhatItCouldNotPutBack(t *testing.T) {
 	seedUnavailable(t, store, "octo", "private")
 	seedUnavailable(t, store, "${{ github.repository }}", "setup")
 
-	w := httptest.NewRecorder()
-	s.Handler().ServeHTTP(w, controlRequest("/api/discovery/retry-unavailable"))
+	w := control(t, s, http.MethodPost, "/api/discovery/retry-unavailable", "")
 
 	if w.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200: %s", w.Code, w.Body.String())
@@ -481,8 +384,7 @@ func TestRetryingWhenNothingIsUnavailableLeavesTheLoopAlone(t *testing.T) {
 	loop := &fakeDiscovery{}
 	s.Discovery = loop
 
-	w := httptest.NewRecorder()
-	s.Handler().ServeHTTP(w, controlRequest("/api/discovery/retry-unavailable"))
+	w := control(t, s, http.MethodPost, "/api/discovery/retry-unavailable", "")
 
 	if w.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200: %s", w.Code, w.Body.String())

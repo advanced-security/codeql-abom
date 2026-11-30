@@ -82,10 +82,10 @@ func newFixture(t *testing.T) *fixture {
 	}
 	f.open()
 	t.Cleanup(func() { f.store.Close() })
-	if err := f.store.SetOwnedScope([]store.DeclaredAccount{
+	if err := f.store.DeclareOwnedScope(context.Background(), []store.DeclaredAccount{
 		{Owner: "acme", Kind: store.AccountOrganization, Enabled: true},
 	}, store.DeclaredByCLI); err != nil {
-		t.Fatalf("SetOwnedScope: %v", err)
+		t.Fatalf("DeclareOwnedScope: %v", err)
 	}
 	f.owned("acme/service", "main", shaA)
 	return f

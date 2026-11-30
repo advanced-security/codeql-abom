@@ -1,6 +1,9 @@
 package store
 
-import "testing"
+import (
+	"context"
+	"testing"
+)
 
 // ownedRow queues a dependency belonging to a named account, which is what decides its tier
 // regardless of how far from a seed it was reached.
@@ -24,8 +27,8 @@ func declares(t *testing.T, st *Store, owners ...string) {
 			Owner: o, Kind: AccountOrganization, Enabled: true,
 		})
 	}
-	if err := st.SetOwnedScope(accounts, DeclaredByCLI); err != nil {
-		t.Fatalf("SetOwnedScope: %v", err)
+	if err := st.DeclareOwnedScope(context.Background(), accounts, DeclaredByCLI); err != nil {
+		t.Fatalf("DeclareOwnedScope: %v", err)
 	}
 }
 

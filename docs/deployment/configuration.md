@@ -155,10 +155,30 @@ mkdir -p .abom/db
 discovery cycle, which goes straight on to analyze them, so there is no review step. Use a
 restricted declaration if you declare this way.
 
-Verification and declaration answer different questions. The interface offers accounts whose
-reported role permits a declaration; a CLI declaration remains an operator claim, not proof of
-permissions or license eligibility. A complete membership response can contradict a declaration;
-incomplete evidence remains unknown. Confirm what the interface reports before starting work.
+`own` is held to the rule Settings offers by. Before it writes, it asks who is declaring — through
+the App beside the database, or `gh` — and records the answer, as `accounts --refresh` does. An
+account reported with a role that cannot declare it is refused: a member who is not its owner,
+admin or security manager may declare, with `--include`, only the repositories they administer or
+maintain, and `own` reads that role before writing. A role that could not be read makes nothing
+eligible, and the refusal says so; a member who is a security manager needs a `gh` token with
+`admin:org` for that role to be read (`gh auth refresh -s admin:org`). An account GitHub does not
+report stays declarable, because ownership is stated rather than inferred; one a complete
+membership list contradicts roots nothing. If GitHub cannot be reached, `own` says so and judges the
+declaration against the accounts last verified. Saving a declaration again, or narrowing it, judges
+only what it newly claims; Settings reports whether the role behind what is already declared still
+supports it. A declaration is a claim of responsibility, not proof of license eligibility.
+
+Every declaration, from `own`, Settings or a local file, is a decision signed with the key in
+`authz/` beside the database and logged. A PostgreSQL database, or a key kept anywhere else, names
+that directory with `ABOM_AUTHZ_DIR`, which every command reads; `serve`, `own` and `audit` also
+take `--authz-dir`. A command refuses rather than make a new key beside a log another key signed. A
+declaration no decision holds for drives nothing until it is confirmed: press **Confirm** in
+Settings, under **Accounts you own**, or run the same `own` command again.
+
+On standard error `own` names each enabled declaration discovery cannot act on: one a complete membership list
+leaves out, which roots nothing, and, when the App beside the database verified the identity, one
+the App is not installed on, which discovery cannot list. A refused declaration exits non-zero and
+writes nothing.
 
 To restrict the organization to explicitly named base repositories, repeat `--include`:
 
@@ -219,6 +239,8 @@ environment variables that the executable automatically interprets:
 | --- | --- | --- |
 | `ABOM_TMP` | `.abom/` | Parent of the default runtime paths; not all of its contents are disposable. |
 | `ABOM_DB` | `.abom/db/abom.db` | Durable SQLite path or PostgreSQL URL; supply URL credentials through the environment. |
+| `ABOM_AUTHZ_DIR` | `authz/` beside a SQLite `ABOM_DB` | Decision key and trust bundle; required for a PostgreSQL `ABOM_DB` to declare or act on a declaration. |
+| `ABOM_AUTHZ_KMS_KEY` | unset | An AWS KMS key (`ECC_NIST_P256`, `SIGN_VERIFY`) decisions are signed with instead of the key in `ABOM_AUTHZ_DIR`, whose bundle still verifies them. Naming a new key retires every key trusted before it at the log's head; they stay trusted for 7 days for what is presented now. |
 | `ABOM_WORK` | `.abom/work/` | Checkout and analysis work area; may also contain run/authoring artifacts. |
 | `ABOM_UI` | `.abom/ui/` | Generated published UI; `make start` rebuilds it. |
 | `ABOM_LOG` | `.abom/logs/serve.log` | Background-server output. |
@@ -273,7 +295,14 @@ not remove the control-header or cross-site checks, or let a `--reader-only` ins
 API mutations and linked-source reads require `X-Abom-Control: 1`. The ownership and dependency
 snapshot previews are read-only POSTs and need no control header, but still enforce the Host
 boundary. Only `POST /api/events/github` uses its webhook HMAC in place of these request checks;
-the webhook status and other event routes are not exempt.
+the webhook status and other event routes are not exempt. Every other write a browser marks
+cross-site (`Sec-Fetch-Site`) is refused, and a control's body is at most 4 MiB.
+
+Every control is decided, signed and logged before it is acted on, and a refusal is an
+`application/problem+json` document, its reason in `detail` and its kind in `code`. A record of who
+acted names the GitHub identity this server verified; a name a request carries in `by`,
+`requestedBy` or `grantedBy` is ignored. A control that records who did it, such as starting a run
+or filing a request, is refused with `identity-required` until one is verified.
 
 `make security-test` exercises these boundaries and deployed-suite input validation without
 external services. It also runs in the Go Self Audit job and before `make selfcheck`.

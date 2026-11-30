@@ -57,6 +57,7 @@ func verifies(accounts ...ghauth.Account) func(context.Context) (ghauth.Identity
 // a guess behind every "yours" figure on every page.
 func TestAFreshDatabaseOwnsNothing(t *testing.T) {
 	srv, s := newServer(t)
+	unverified(t, s)
 	seedGraph(t, s)
 
 	got := decode[identityView](t, get(t, srv, "/api/accounts"))
@@ -76,7 +77,7 @@ func TestVerifyingRecordsTheAccountsItEstablished(t *testing.T) {
 		ghauth.Account{Owner: "octo-org", Kind: "organization", Role: "admin"},
 	)
 
-	refreshed := decode[identityView](t, postControl(t, srv, "/api/accounts/refresh"))
+	refreshed := decode[identityView](t, control(t, srv, http.MethodPost, "/api/accounts/refresh", ""))
 	if !refreshed.Authenticated || refreshed.Login != "octocat" {
 		t.Fatalf("refresh reported %+v", refreshed)
 	}
@@ -127,7 +128,7 @@ func TestAFailedRefreshSaysHowToFixItRatherThanReportingNoAccounts(t *testing.T)
 	srv, s := newServer(t)
 	seedGraph(t, s)
 	srv.Verify = verifies(ghauth.Account{Owner: "octo-org", Kind: "organization", Role: "member"})
-	if rec := postControl(t, srv, "/api/accounts/refresh"); rec.Code != http.StatusOK {
+	if rec := control(t, srv, http.MethodPost, "/api/accounts/refresh", ""); rec.Code != http.StatusOK {
 		t.Fatalf("seeding a verification: status %d", rec.Code)
 	}
 
@@ -136,7 +137,7 @@ func TestAFailedRefreshSaysHowToFixItRatherThanReportingNoAccounts(t *testing.T)
 			Reason: "gh is not authenticated.", Remedy: "Run: gh auth login",
 		}
 	}
-	got := decode[identityView](t, postControl(t, srv, "/api/accounts/refresh"))
+	got := decode[identityView](t, control(t, srv, http.MethodPost, "/api/accounts/refresh", ""))
 
 	if got.Problem == nil {
 		t.Fatal("a failed refresh reported no problem, so nothing tells the operator what to do")
@@ -297,12 +298,12 @@ func TestRefreshingChecksTheRoleBehindEachDeclaration(t *testing.T) {
 		{Owner: "member-org", Kind: store.AccountOrganization, Enabled: true, IncludesOnly: true,
 			Includes: []string{"maintained", "written", "hidden"}},
 	}
-	if err := s.SetOwnedScope(declared, store.DeclaredByInterface); err != nil {
+	if err := s.DeclareOwnedScope(context.Background(), declared, store.DeclaredByInterface); err != nil {
 		t.Fatal(err)
 	}
 	before, _ := s.OwnedScope()
 
-	if rec := postControl(t, srv, "/api/accounts/refresh"); rec.Code != http.StatusOK {
+	if rec := control(t, srv, http.MethodPost, "/api/accounts/refresh", ""); rec.Code != http.StatusOK {
 		t.Fatalf("refresh: %d %s", rec.Code, rec.Body)
 	}
 	want := []string{"member-org/hidden as octocat", "member-org/maintained as octocat", "member-org/written as octocat"}
@@ -347,7 +348,7 @@ func TestAnIncludeTheInstallationDoesNotCoverIsMarked(t *testing.T) {
 		{Owner: "uninstalled", Kind: store.AccountOrganization, Enabled: true, IncludesOnly: true, Includes: []string{"service"}},
 		{Owner: "has-ghas", Kind: store.AccountOrganization, Enabled: true, IncludesOnly: true, Includes: []string{"anything"}},
 	}
-	if err := s.SetOwnedScope(declared, store.DeclaredByInterface); err != nil {
+	if err := s.DeclareOwnedScope(context.Background(), declared, store.DeclaredByInterface); err != nil {
 		t.Fatal(err)
 	}
 	type marked struct {

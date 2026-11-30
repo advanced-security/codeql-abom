@@ -188,7 +188,7 @@ func TestARepositoryTheListingDidNotNameIsNotAsked(t *testing.T) {
 // that would make it the operator's own work.
 func TestOnlyRepositoriesTheDeclarationOwnsAreAsked(t *testing.T) {
 	s := newStore(t)
-	if err := s.SetOwnedScope([]store.DeclaredAccount{
+	if err := s.DeclareOwnedScope(context.Background(), []store.DeclaredAccount{
 		{Owner: "has-ghas", Kind: store.AccountOrganization, Enabled: true},
 		{Owner: "stranger", Kind: store.AccountOrganization, Enabled: true},
 	}, store.DeclaredByCLI); err != nil {

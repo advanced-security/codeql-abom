@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"reflect"
 	"slices"
 	"testing"
@@ -13,8 +14,8 @@ func declareOrgs(t *testing.T, s *Store, owners ...string) {
 	for _, o := range owners {
 		accounts = append(accounts, DeclaredAccount{Owner: o, Kind: "organization", Enabled: true})
 	}
-	if err := s.SetOwnedScope(accounts, DeclaredByCLI); err != nil {
-		t.Fatalf("SetOwnedScope: %v", err)
+	if err := s.DeclareOwnedScope(context.Background(), accounts, DeclaredByCLI); err != nil {
+		t.Fatalf("DeclareOwnedScope: %v", err)
 	}
 }
 

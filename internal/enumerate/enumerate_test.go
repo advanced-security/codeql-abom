@@ -23,7 +23,7 @@ func newStore(t *testing.T) *store.Store {
 	if err := s.Migrate(); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetOwnedScope([]store.DeclaredAccount{
+	if err := s.DeclareOwnedScope(context.Background(), []store.DeclaredAccount{
 		{Owner: "has-ghas", Kind: store.AccountOrganization, Enabled: true},
 	}, store.DeclaredByCLI); err != nil {
 		t.Fatal(err)
@@ -347,7 +347,7 @@ func TestTheRouteThatAnsweredIsCarriedToTheReport(t *testing.T) {
 // behalf would spend their budgets and move their marks for nothing.
 func TestARunNamingAnAccountReadsOnlyThatAccount(t *testing.T) {
 	s := newStore(t)
-	if err := s.SetOwnedScope([]store.DeclaredAccount{
+	if err := s.DeclareOwnedScope(context.Background(), []store.DeclaredAccount{
 		{Owner: "has-ghas", Kind: store.AccountOrganization, Enabled: true},
 		{Owner: "advanced-security", Kind: store.AccountOrganization, Enabled: true},
 	}, store.DeclaredByCLI); err != nil {

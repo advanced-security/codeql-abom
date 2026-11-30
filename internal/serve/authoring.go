@@ -1,7 +1,6 @@
 package serve
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -25,10 +24,7 @@ type Authoring interface {
 
 // startSession begins an agent session on a request, answering once it is under way.
 func (s *Server) startSession(w http.ResponseWriter, r *http.Request) {
-	if !s.allowControl(w, r) {
-		return
-	}
-	id, ok := requestID(w, r)
+	id, ok := pathID(w, r, "a request")
 	if !ok {
 		return
 	}
@@ -46,10 +42,10 @@ func (s *Server) startSession(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		By string `json:"by"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeError(w, http.StatusBadRequest, "the request body is not the expected JSON")
+	if !decodeBody(w, r, &body, "the request body is not the expected JSON") {
 		return
 	}
+	body.By = s.actor(r)
 	session, err := s.Authoring.Start(id, body.By)
 	switch {
 	case errors.Is(err, store.ErrNoQueryRequest):
@@ -67,10 +63,7 @@ func (s *Server) startSession(w http.ResponseWriter, r *http.Request) {
 
 // stopSession ends the session working a request.
 func (s *Server) stopSession(w http.ResponseWriter, r *http.Request) {
-	if !s.allowControl(w, r) {
-		return
-	}
-	id, ok := requestID(w, r)
+	id, ok := pathID(w, r, "a request")
 	if !ok {
 		return
 	}
@@ -84,7 +77,7 @@ func (s *Server) stopSession(w http.ResponseWriter, r *http.Request) {
 
 // requestSessions lists a request's sessions, and the CodeQL its live one has under way.
 func (s *Server) requestSessions(w http.ResponseWriter, r *http.Request) {
-	id, ok := requestID(w, r)
+	id, ok := pathID(w, r, "a request")
 	if !ok {
 		return
 	}
@@ -102,7 +95,7 @@ func (s *Server) requestSessions(w http.ResponseWriter, r *http.Request) {
 
 // requestASTs lists the trees a request's sessions printed, without the trees.
 func (s *Server) requestASTs(w http.ResponseWriter, r *http.Request) {
-	id, ok := requestID(w, r)
+	id, ok := pathID(w, r, "a request")
 	if !ok {
 		return
 	}
@@ -131,13 +124,4 @@ func (s *Server) authoringAST(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, ast, nil)
-}
-
-func requestID(w http.ResponseWriter, r *http.Request) (int64, bool) {
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err != nil || id <= 0 {
-		writeError(w, http.StatusBadRequest, "a request is named by a number")
-		return 0, false
-	}
-	return id, true
 }

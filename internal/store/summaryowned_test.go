@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"testing"
 )
 
@@ -57,14 +58,14 @@ func TestSummaryHonorsAnIncludeListWhenCountingOwnedRepositories(t *testing.T) {
 			t.Fatalf("UpsertRepository(%q): %v", name, err)
 		}
 	}
-	if err := s.SetOwnedScope([]DeclaredAccount{{
+	if err := s.DeclareOwnedScope(context.Background(), []DeclaredAccount{{
 		Owner:        "octo-org",
 		Kind:         AccountOrganization,
 		Enabled:      true,
 		IncludesOnly: true,
 		Includes:     []string{"app"},
 	}}, DeclaredByCLI); err != nil {
-		t.Fatalf("SetOwnedScope: %v", err)
+		t.Fatalf("DeclareOwnedScope: %v", err)
 	}
 
 	got, err := s.Summary()

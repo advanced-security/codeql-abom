@@ -74,7 +74,7 @@ func (s *Store) Summary() (Summary, error) {
 		{`SELECT COUNT(*) FROM abom_finding_regular`, &out.Findings, nil},
 		{`SELECT COUNT(*) FROM abom_finding_regular f
 		  JOIN repository r ON r.row_id = f.repository_row_id
-		  WHERE ` + OwnedRepositoryFilter, &out.OwnedFindings, nil},
+		  WHERE ` + ownedRepositoryFilter, &out.OwnedFindings, nil},
 		{`SELECT COUNT(DISTINCT rule_id) FROM abom_finding_regular`, &out.Rules, nil},
 		{`SELECT COUNT(DISTINCT fn.finding_row_id) FROM abom_finding_node fn
 		  JOIN abom_finding_regular f ON f.row_id = fn.finding_row_id`, &out.LinkedFindings, nil},
@@ -83,10 +83,10 @@ func (s *Store) Summary() (Summary, error) {
 		{`SELECT COUNT(*) FROM abom_exposure WHERE hops = 1`, &out.DirectExposures, nil},
 		{`SELECT COUNT(*) FROM abom_exposure x
 		  JOIN repository r ON r.row_id = x.repository_row_id
-		  WHERE ` + OwnedRepositoryFilter, &out.OwnedExposures, nil},
+		  WHERE ` + ownedRepositoryFilter, &out.OwnedExposures, nil},
 		{`SELECT COUNT(*) FROM abom_exposure x
 		  JOIN repository r ON r.row_id = x.repository_row_id
-		  WHERE x.hops = 1 AND ` + OwnedRepositoryFilter, &out.OwnedDirectExposures, nil},
+		  WHERE x.hops = 1 AND ` + ownedRepositoryFilter, &out.OwnedDirectExposures, nil},
 		{`SELECT COUNT(*) FROM abom_frontier WHERE status = 'done'`, &out.AnalyzedUpstreams, nil},
 		{`SELECT COUNT(DISTINCT n.row_id)
 		  FROM abom_advisory a
@@ -103,7 +103,7 @@ func (s *Store) Summary() (Summary, error) {
 	if err := s.db.QueryRow(`SELECT ` + bandSums("f.security_severity") + `
 		FROM abom_finding_regular f
 		JOIN repository r ON r.row_id = f.repository_row_id
-		WHERE ` + OwnedRepositoryFilter).Scan(out.OwnedSeverity.targets()...); err != nil {
+		WHERE ` + ownedRepositoryFilter).Scan(out.OwnedSeverity.targets()...); err != nil {
 		return out, fmt.Errorf("summarizing owned findings by severity: %w", err)
 	}
 
