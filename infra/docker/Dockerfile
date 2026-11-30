@@ -54,6 +54,11 @@ ENV PATH=/opt/codeql:$PATH HOME=/home/abom
 WORKDIR /opt/abom
 RUN set -eu; for manifest in $(find ql/actions -name codeql-pack.yml -not -path '*/test/*'); do \
       codeql pack install "$(dirname "$manifest")" >/dev/null; done
+# Print AST runs ql-mcp's tool pack, released with the CLI, and a pod's home is read-only: fetched on
+# first use, as the Demo does, it could never be written.
+COPY .codeql-version /tmp/.codeql-version
+RUN codeql pack download "advanced-security/ql-mcp-actions-tools-src@$(sed 's/^v//' /tmp/.codeql-version)" >/dev/null \
+      && rm /tmp/.codeql-version
 # Every worker is a fresh pod with no compilation cache, so without these each analysis spends
 # minutes compiling the same queries. The image is immutable, so a .qlx cannot go stale.
 RUN codeql query compile --precompile --threads=0 ql/actions/graph-extraction/src ql/actions/findings/src >/dev/null \

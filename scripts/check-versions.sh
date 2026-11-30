@@ -105,6 +105,12 @@ if [ -z "$toolchain" ]; then
 elif [ "$image_go" != "$toolchain" ]; then
 	note "infra/docker/Dockerfile builds with Go ${image_go:-unpinned}, but go.mod names go$toolchain"
 fi
+# A pod's home is read-only, so the tool pack PrintAST runs is downloaded into the image rather than on
+# first use: the pack printast.go names, at the CLI's version, as its pin above is.
+tools_pack=$(sed -n 's/^const toolsPackName = "\([^"]*\)".*/\1/p' internal/runner/printast.go)
+if ! grep -F 'pack download' infra/docker/Dockerfile 2>/dev/null | grep -F "${tools_pack:-?}@" | grep -qF .codeql-version; then
+	note "infra/docker/Dockerfile does not download ${tools_pack:-the tool pack} at .codeql-version's release, which PrintAST runs"
+fi
 # A stage built from an earlier stage of the file is pinned by that stage's base.
 while read -r base; do
 	case "$base" in
