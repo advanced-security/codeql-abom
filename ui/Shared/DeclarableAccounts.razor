@@ -1,0 +1,231 @@
+@using Abom.WebAssembly.Models
+@using Abom.WebAssembly.Services
+@inject AccountService Accounts
+@inject DeclarationDraft Draft
+@implements IDisposable
+
+@* What can be declared: the accounts gh or the App reports, and any account by name, since ownership is stated rather than inferred. *@
+@if (Accounts.Identity.Accounts.Count > 0)
+{
+    @* Both folds start closed: a list of every declarable account buries the one row you came for. *@
+    <div data-abom-memberships class="mb-4">
+        <MudText Typo="Typo.subtitle2" Class="mt-4">@(Accounts.Identity.ByApp ? "Accounts the App is installed on" : "Accounts gh says you can declare")</MudText>
+        <MudText Typo="Typo.caption" Class="mud-text-secondary d-block mb-1">
+            @(Accounts.Identity.ByApp
+                ? "An owner of each installed the App there. Nothing is declared until you choose one and save."
+                : "You are an owner, admin or security manager of these. Nothing is declared until you choose one and save.")
+        </MudText>
+        @if (Declarable.Any())
+        {
+            <div>
+                <MudButton Size="Size.Small" Variant="Variant.Text" OnClick="@(() => _declarableOpen = !_declarableOpen)"
+                           EndIcon="@(_declarableOpen ? Icons.Material.Filled.ExpandLess : Icons.Material.Filled.ExpandMore)"
+                           aria-expanded="@(_declarableOpen ? "true" : "false")"
+                           title="@(Accounts.Identity.ByApp ? "Show or hide the accounts the App is installed on." : "Show or hide the accounts gh reports where you are an owner or admin.")"
+                           data-abom-declarable-toggle>
+                    @(_declarableOpen ? "Hide" : "Show") the @CountText.Of(Declarable.Count(), "account", "accounts") you can declare
+                </MudButton>
+            </div>
+        }
+        @* Rendered only once open, so folded means absent rather than present but invisible. *@
+        @if (_declarableOpen && Declarable.Any())
+        {
+            <MudSimpleTable Dense="true" Hover="true" Striped="false"
+                            Class="abom-grid abom-table abom-membership-grid mt-1 mb-2">
+                <thead>
+                    <tr>
+                        <th><HeaderTip Tip="@(Accounts.Identity.ByApp ? "An account the App is installed on." : "The user or organization gh reports you belong to.")">Account</HeaderTip></th>
+                        <th><HeaderTip Tip="@(Accounts.Identity.ByApp ? "Whether the App is installed on a user account or an organization." : "Whether gh reports this as your user account or an organization.")">Kind</HeaderTip></th>
+                        <th><HeaderTip Tip="@(Accounts.Identity.ByApp ? "How the App holds the account: one of its owners installed it there." : "The role gh reports for you in that account.")">Role</HeaderTip></th>
+                        <th></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var m in Declarable)
+                    {
+                        <tr>
+                            <td>@m.Owner</td>
+                            <td>@(m.Kind == "user" ? "Your account" : "Organization")</td>
+                            <td>@(m.Role == "installation" ? "App installed" : m.RoleText)</td>
+                            <td>
+                                <span data-abom-membership="@m.Owner">
+                                    @if (Draft.Has(m.Owner))
+                                    {
+                                        <MudText Typo="Typo.caption" Class="mud-text-secondary">declared</MudText>
+                                    }
+                                    else
+                                    {
+                                        <MudTooltip Text="@($"State that {m.Owner} is yours. Nothing is written until you save.")">
+                                            <MudButton Size="Size.Small" Variant="Variant.Outlined"
+                                                       OnClick="@(() => Declare(m.Owner, m.Kind))"
+                                                       data-abom-declare="@m.Owner">
+                                                Declare
+                                            </MudButton>
+                                        </MudTooltip>
+                                    }
+                                </span>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </MudSimpleTable>
+        }
+        else if (!Declarable.Any())
+        {
+            <MudText Typo="Typo.body2" Class="mb-2">
+                @(Accounts.Identity.ByApp ? "The App is installed on no account." : "gh reports no account where you are an owner, admin or security manager.")
+            </MudText>
+        }
+        @if (Members.Any())
+        {
+            <div>
+                <MudButton Size="Size.Small" Variant="Variant.Text" OnClick="@(() => _membersOpen = !_membersOpen)"
+                           EndIcon="@(_membersOpen ? Icons.Material.Filled.ExpandLess : Icons.Material.Filled.ExpandMore)"
+                           aria-expanded="@(_membersOpen ? "true" : "false")"
+                           title="Show or hide the accounts gh reports where your role cannot declare them whole."
+                           data-abom-members-toggle>
+                    @(_membersOpen ? "Hide" : "Show") @Members.Count() more you belong to without a role that can declare them whole
+                </MudButton>
+            </div>
+            @if (_membersOpen)
+            {
+                <MudSimpleTable Dense="true" Hover="true" Striped="false"
+                                Class="abom-grid abom-table abom-membership-grid mt-1">
+                    <tbody>
+                        @foreach (var m in Members)
+                        {
+                            <tr>
+                                <td>@m.Owner</td>
+                                <td>@(m.Kind == "user" ? "Your account" : "Organization")</td>
+                                <td>
+                                    @m.Role
+                                    @if (m.SecurityManager == "unknown")
+                                    {
+                                        <MudTooltip Text="@m.SecurityManagerReason">
+                                            <span class="abom-unconfirmed mud-typography-caption d-block" data-abom-security-manager="@m.Owner"
+                                                  title="@m.SecurityManagerReason">security manager: cannot say</span>
+                                        </MudTooltip>
+                                    }
+                                </td>
+                                <td>
+                                    @if (m.CanInclude && Draft.Has(m.Owner))
+                                    {
+                                        <MudText Typo="Typo.caption" Class="mud-text-secondary" data-abom-membership="@m.Owner">declared</MudText>
+                                    }
+                                    else if (m.CanInclude)
+                                    {
+                                        <MudTooltip Text="@($"A {m.Role} may declare the repositories in {m.Owner} they administer or maintain, by name. Nothing is written until you save.")">
+                                            <MudButton Size="Size.Small" Variant="Variant.Outlined"
+                                                       OnClick="@(() => DeclareIncludes(m))"
+                                                       data-abom-membership="@m.Owner"
+                                                       data-abom-declare-includes="@m.Owner">
+                                                Choose repositories you maintain
+                                            </MudButton>
+                                        </MudTooltip>
+                                    }
+                                    else
+                                    {
+                                        <MudTooltip Text="@($"You are a {m.Role} here, which cannot change anything in this account.")"><span data-abom-membership="@m.Owner" class="mud-text-secondary mud-typography-caption">not yours to declare</span></MudTooltip>
+                                    }
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </MudSimpleTable>
+            }
+        }
+    </div>
+}
+
+<div class="d-flex flex-wrap align-center gap-3 mb-2">
+    <div data-abom-new-owner class="abom-owner-field">
+        <MudTextField T="string" Value="_typedOwner" ValueChanged="OnTypedOwnerChanged"
+                      Variant="Variant.Outlined" Margin="Margin.Dense"
+                      Placeholder="account name" Label="Declare an account by name" />
+    </div>
+    <MudTooltip Text="@(Accounts.Identity.ByApp
+                        ? "For an account the App is not installed on. Ownership is stated, not inferred, so this is allowed — it stays flagged as unconfirmed."
+                        : "For an account gh cannot see. Ownership is stated, not inferred, so this is allowed — it stays flagged as unconfirmed.")">
+        <MudButton Size="Size.Small" Variant="Variant.Outlined"
+                   Disabled="@(string.IsNullOrWhiteSpace(_typedOwner))"
+                   OnClick="DeclareTyped" data-abom-declare-typed>
+            Declare
+        </MudButton>
+    </MudTooltip>
+</div>
+@if (_declareError is not null)
+{
+    <MudText Typo="Typo.body2" Class="abom-unconfirmed mb-2" data-abom-declare-error>@_declareError</MudText>
+}
+
+@code {
+    private string _typedOwner = string.Empty;
+    private string? _declareError;
+    private bool _declarableOpen;
+    private bool _membersOpen;
+
+    // Your own account first, then by name. Eligibility is the server's answer, never the role read here.
+    private IEnumerable<OwnedAccount> Declarable =>
+        Accounts.Identity.Accounts.Where(a => a.CanDeclare)
+            .OrderByDescending(a => a.Kind == "user")
+            .ThenBy(a => a.Owner, StringComparer.OrdinalIgnoreCase);
+
+    private IEnumerable<OwnedAccount> Members =>
+        Accounts.Identity.Accounts.Where(a => !a.CanDeclare)
+            .OrderBy(a => a.Owner, StringComparer.OrdinalIgnoreCase);
+
+    private async Task Declare(string owner, string kind)
+    {
+        if (string.IsNullOrWhiteSpace(owner) || Draft.Has(owner)) return;
+        Draft.Add(owner, kind);
+        await Draft.EditedAsync();
+    }
+
+    // A member's route: an include list, opened on what GitHub says they hold, nothing chosen for them.
+    private async Task DeclareIncludes(OwnedAccount member)
+    {
+        if (Draft.Has(member.Owner)) return;
+        Draft.Add(member.Owner, member.Kind, includesOnly: true);
+        await Draft.EditedAsync();
+        Draft.Choose(member.Owner, true);
+    }
+
+    private async Task DeclareTyped()
+    {
+        _declareError = null;
+        var owner = _typedOwner.Trim();
+        if (owner.Length == 0) return;
+        var known = Accounts.Identity.Accounts.FirstOrDefault(
+            a => string.Equals(a.Owner, owner, StringComparison.OrdinalIgnoreCase));
+        // An account gh does not report stays declarable; one it reports with a role that can change nothing is gh saying no.
+        if (known is { CanDeclare: false, CanInclude: true })
+        {
+            _typedOwner = string.Empty;
+            await DeclareIncludes(known);
+            return;
+        }
+        if (known is { CanDeclare: false })
+        {
+            _declareError = $"gh reports you as a {known.Role} of {known.Owner}, which cannot change anything there.";
+            return;
+        }
+        _typedOwner = string.Empty;
+        await Declare(owner, known?.Kind ?? "organization");
+    }
+
+    private void OnTypedOwnerChanged(string value) => _typedOwner = value ?? string.Empty;
+
+    protected override void OnInitialized()
+    {
+        Draft.Changed += Redraw;
+        Accounts.Changed += Redraw;
+    }
+
+    private void Redraw() => _ = InvokeAsync(StateHasChanged);
+
+    public void Dispose()
+    {
+        Draft.Changed -= Redraw;
+        Accounts.Changed -= Redraw;
+    }
+}

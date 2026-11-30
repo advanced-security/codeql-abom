@@ -675,12 +675,35 @@ public sealed record RepositoriesPage : IPage<RepositorySummary>
     public int Total { get; init; }
 }
 
-/// <summary>A refusal the server states deliberately: an RFC 9457 problem, whose detail is its reason in a sentence.</summary>
-public sealed record ApiError
+/// <summary>
+/// A refusal, as RFC 9457 problem details: <see cref="Code"/> says which kind, for the interface to
+/// act on, and <see cref="Detail"/> says why in a sentence. <see cref="Upstream"/> is GitHub's or the
+/// provider's own words where they refused, and <see cref="Login"/> where to sign in.
+/// </summary>
+public sealed record ApiProblem
 {
-    /// <summary>Null where the refusal gives no reason, so its status is said instead.</summary>
-    public string? Detail { get; init; }
+    public string Title { get; init; } = string.Empty;
+    public int Status { get; init; }
+    public string Detail { get; init; } = string.Empty;
+    public string Code { get; init; } = string.Empty;
+    public string? Upstream { get; init; }
+    public string? Login { get; init; }
+
+    /// <summary>The removal as it now stands, when the preview a removal named no longer holds.</summary>
+    public PruneView? View { get; init; }
+
+    /// <summary>The server could not be asked at all, which no code the server sends describes.</summary>
+    public const string UnreachableCode = "unreachable";
+
+    /// <summary>With sign-in off, an action that is recorded as somebody's needs ABOM to know who you are.</summary>
+    public const string IdentityRequiredCode = "identity-required";
+
+    public static ApiProblem Unreachable(string why) =>
+        new() { Code = UnreachableCode, Title = "ABOM could not be reached", Detail = why };
 }
+
+/// <summary>An answer, or the problem that stopped one: a failure is never an empty answer.</summary>
+public sealed record ApiResult<T>(T? Answer, ApiProblem? Problem);
 
 public sealed record ActionSummary
 {
@@ -1138,6 +1161,67 @@ public sealed record NodeVersionsPage
     /// <summary>References only repositories left out of the count use, which are not listed.</summary>
     public int Unlisted { get; init; }
     public IReadOnlyList<AdvisoryReach> Advisories { get; init; } = [];
+}
+
+/// <summary>
+/// Who is asking: <c>local</c>, the operator at the machine ABOM runs on, or <c>signed-in</c>, a
+/// person the identity provider vouched for, with the ABOM role their app roles grant.
+/// </summary>
+public sealed record Me
+{
+    public string Mode { get; init; } = string.Empty;
+    public SignedInUser? User { get; init; }
+    public IReadOnlyList<string> May { get; init; } = [];
+
+    /// <summary>The role each operation needs, so a control can say which one it is waiting for.</summary>
+    public IReadOnlyDictionary<string, string> Needs { get; init; } = new Dictionary<string, string>();
+
+    /// <summary>What each operation lets someone do, in the server's words.</summary>
+    public IReadOnlyDictionary<string, string> Words { get; init; } = new Dictionary<string, string>();
+
+    /// <summary>How the server orders the roles; a role it does not rank is below them all.</summary>
+    public IReadOnlyDictionary<string, int> Ranks { get; init; } = new Dictionary<string, int>();
+
+    public string WordsFor(string operation) => Words.TryGetValue(operation, out var words) ? words : operation;
+
+    public int RankOf(string role) => Ranks.TryGetValue(role, out var rank) ? rank : 0;
+}
+
+public sealed record GrantedRole
+{
+    public string By { get; init; } = string.Empty;
+    public string Role { get; init; } = string.Empty;
+}
+
+public sealed record SignedInUser
+{
+    /// <summary>The provider's issuer and its subject for the person: what decisions name them by.</summary>
+    public string Id { get; init; } = string.Empty;
+    public string Name { get; init; } = string.Empty;
+    /// <summary>What the provider calls them: a user principal name, an email address or a GitHub login.</summary>
+    public string Username { get; init; } = string.Empty;
+    public string Role { get; init; } = string.Empty;
+    /// <summary>The claims that granted a role, each with the role it granted; the highest applies.</summary>
+    public IReadOnlyList<GrantedRole> Grants { get; init; } = [];
+    /// <summary>Who vouched for them, as a sentence names it: GitHub, or the issuer's host.</summary>
+    public string Provider { get; init; } = string.Empty;
+    /// <summary>When the session ends; null when the server did not say.</summary>
+    public DateTimeOffset? Expires { get; init; }
+}
+
+/// <summary>
+/// Whether the declaration on record is one a signed decision allowed, as it now reads. Only a
+/// <c>signed</c> one drives discovery; <c>unsigned</c> names no decision, and <c>unverified</c>
+/// names one that does not hold, the reason saying which.
+/// </summary>
+public sealed record ScopeDecision
+{
+    public string State { get; init; } = string.Empty;
+    public string Reason { get; init; } = string.Empty;
+    public string DecidedAt { get; init; } = string.Empty;
+    public string DecidedBy { get; init; } = string.Empty;
+    /// <summary>The GitHub login whose roles the declaration was judged against.</summary>
+    public string JudgedAs { get; init; } = string.Empty;
 }
 
 /// <summary>
@@ -2976,19 +3060,4 @@ public sealed record InstanceInfo
     public string Repositories { get; init; } = "";
 
     public bool IsDemo => Mode == "demo";
-}
-
-/// <summary>
-/// Whether the declaration on record is one a signed decision allowed, as it now reads. Only a
-/// <c>signed</c> one drives discovery; <c>unsigned</c> names no decision, and <c>unverified</c>
-/// names one that does not hold, the reason saying which.
-/// </summary>
-public sealed record ScopeDecision
-{
-    public string State { get; init; } = string.Empty;
-    public string Reason { get; init; } = string.Empty;
-    public string DecidedAt { get; init; } = string.Empty;
-    public string DecidedBy { get; init; } = string.Empty;
-    /// <summary>The GitHub login whose roles the declaration was judged against.</summary>
-    public string JudgedAs { get; init; } = string.Empty;
 }

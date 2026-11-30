@@ -71,8 +71,7 @@ public class DiscoveryFirstRunTests : AbomTestContext
             cut.Markup));
     }
 
-    // Removing what is no longer owned opened by itself on every visit to Settings, with numbers
-    // from startup, one press from removing whatever the scope said by then. It is asked for.
+    // A removal is asked for, never opened by itself one press from removing whatever the scope says by then.
     [Fact]
     public void SettingsNeverOpensARemovalByItself()
     {
@@ -83,7 +82,7 @@ public class DiscoveryFirstRunTests : AbomTestContext
             """);
 
         var dialogs = Render<MudBlazor.MudDialogProvider>();
-        var cut = Render<Pages.Settings>();
+        var cut = RenderSettings("data");
 
         cut.WaitForElement("[data-abom-prune-summary]");
         Assert.Empty(dialogs.FindAll("[data-abom-stale-summary]"));
@@ -91,8 +90,7 @@ public class DiscoveryFirstRunTests : AbomTestContext
         Assert.Empty(dialogs.FindAll(".mud-dialog"));
     }
 
-    // Measured on the live corpus: the check found only 4 queued dependencies outside the closure,
-    // and the summary said "0 nodes and 0 edges across 0 repositories" — what it would remove, unsaid.
+    // A summary names what it removes, not the zeros beside it.
     [Fact]
     public void TheRemovalSummaryNamesWhatItRemovesAndNothingElse()
     {
@@ -102,14 +100,13 @@ public class DiscoveryFirstRunTests : AbomTestContext
              "majority":false,"proof":"P1","checkouts":[]}
             """);
 
-        var cut = Render<Pages.Settings>();
+        var cut = RenderSettings("data");
 
         var summary = cut.WaitForElement("[data-abom-prune-summary]").TextContent;
         Assert.Contains("4 queued dependencies", summary);
         Assert.DoesNotContain(" 0 ", " " + string.Join(" ", summary.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)) + " ");
     }
 
-    // Measured on the live corpus: "63 nodes and 34 edges across 1 repositories".
     [Fact]
     public void ThePruneSummaryCountsOneOfAnythingInTheSingular()
     {
@@ -118,7 +115,7 @@ public class DiscoveryFirstRunTests : AbomTestContext
              "tombstoned":0,"applied":false,"unavailable":""}
             """);
 
-        var cut = Render<Pages.Settings>();
+        var cut = RenderSettings("data");
 
         var summary = cut.WaitForElement("[data-abom-prune-summary]").TextContent;
         var text = string.Join(" ", summary.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
@@ -137,9 +134,9 @@ public class DiscoveryFirstRunTests : AbomTestContext
         Serve(NothingEnumerated, "[]");
         Fail("api/prune", System.Net.HttpStatusCode.InternalServerError);
 
-        var cut = Render<Pages.Settings>();
+        var cut = RenderSettings("data");
 
-        cut.WaitForAssertion(() => Assert.Contains("What the crawl is working on", cut.Markup));
+        cut.WaitForAssertion(() => Assert.Contains("Removing what you no longer own", cut.Markup));
         Assert.DoesNotContain("could not reach the server", cut.Markup);
     }
 
@@ -152,9 +149,9 @@ public class DiscoveryFirstRunTests : AbomTestContext
         Serve(NothingEnumerated, "[]");
         Fail("api/prune", System.Net.HttpStatusCode.InternalServerError);
 
-        var cut = Render<Pages.Settings>();
+        var cut = RenderSettings("data");
 
-        cut.WaitForAssertion(() => Assert.Contains("What the crawl is working on", cut.Markup));
+        cut.WaitForAssertion(() => Assert.Contains("Removing what you no longer own", cut.Markup));
         Assert.DoesNotContain("Reading what is outside your scope", cut.Markup);
     }
 
@@ -188,12 +185,12 @@ public class DiscoveryFirstRunTests : AbomTestContext
             {"declared":0,"reachable":0,
              "removed":{"repositories":0,"nodes":0,"edges":0,"queued":0},
              "tombstoned":0,"applied":false,
-             "unavailable":"Nothing has been enumerated yet, so there is no closure to be outside of."}
+             "unavailable":"Nothing has been enumerated yet, so nothing can be found outside what you own."}
             """);
 
-        var cut = Render<Pages.Settings>();
+        var cut = RenderSettings("data");
 
-        cut.WaitForAssertion(() => Assert.Contains("What the crawl is working on", cut.Markup));
+        cut.WaitForAssertion(() => Assert.Contains("Removing what you no longer own", cut.Markup));
         Assert.DoesNotContain("could not reach the server", cut.Markup);
         Assert.Contains("Nothing has been enumerated yet", cut.Markup);
         // The trap a zero report sets: it renders as "nothing to remove", which on a corpus
@@ -211,7 +208,7 @@ public class DiscoveryFirstRunTests : AbomTestContext
         Serve(NothingEnumerated, """[{"owner":"octo-org"}]""");
         Fail("api/prune", System.Net.HttpStatusCode.InternalServerError);
 
-        var cut = Render<Pages.Settings>();
+        var cut = RenderSettings("data");
 
         cut.WaitForAssertion(() => Assert.Contains("could not reach the server", cut.Markup));
     }

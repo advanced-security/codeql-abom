@@ -1,0 +1,217 @@
+@using Abom.WebAssembly.Models
+@using Abom.WebAssembly.Services
+@inject AbomApi Api
+@inject AccountService Accounts
+@inject DeclarationDraft Draft
+
+@* An organization's custom properties, offered to compose a scope from: a repository must carry every value chosen. *@
+@if (Read is null || Read.Answer is null && Read.Problem is null)
+{
+    <MudText Typo="Typo.body2">Asking GitHub which custom properties @Account.Owner defines&hellip;</MudText>
+}
+else if (Read.Problem is not null || Read.Answer?.Problem is not null)
+{
+    <div class="d-flex flex-wrap align-center gap-3">
+        @if (Read.Answer?.Problem is { } p)
+        {
+            <div>
+                <MudText Typo="Typo.body2" Class="abom-unconfirmed">@p.Reason</MudText>
+                <MudText Typo="Typo.body2">@p.Remedy</MudText>
+            </div>
+        }
+        else
+        {
+            <AbomAlert Problem="@(Read.Problem! with { Title = "GitHub could not be asked" })" />
+        }
+        <MudButton Size="Size.Small" Variant="Variant.Text" OnClick="@(() => Draft.Edit(Account.Owner, false))"
+                   title="Close this panel. Nothing in the draft changes."
+                   data-abom-scope-editor-done="@Account.Owner">Close</MudButton>
+    </div>
+}
+else if (Read.Answer is { } answer)
+{
+    <div class="d-flex flex-wrap align-center gap-3 mb-1">
+        <MudText Typo="Typo.caption" Class="mud-text-secondary">
+            Custom properties @Account.Owner defines, @Accounts.SeenThrough, counted over
+            @CountText.Of(answer.Repositories, "repository", "repositories"). Archived repositories are left
+            out, because no listing records them. A repository must carry every value you choose.
+        </MudText>
+        <div data-abom-value-filter="@Account.Owner">
+            <SearchField Value="@_filter" ValueChanged="@(v => _filter = v ?? string.Empty)" Placeholder="Filter values" />
+        </div>
+        <MudButton Size="Size.Small" Variant="Variant.Text" OnClick="@(() => Draft.Edit(Account.Owner, false))"
+                   title="Close this panel. Scopes already added stay in the draft until you save or discard it."
+                   data-abom-scope-editor-done="@Account.Owner">Done</MudButton>
+    </div>
+    @if (answer.Definitions.Count == 0)
+    {
+        <MudText Typo="Typo.body2" Class="mud-text-secondary">@Account.Owner defines no custom property.</MudText>
+    }
+    <div class="abom-property-choices">
+        @foreach (var d in answer.Definitions)
+        {
+            <div class="abom-property-choice" data-abom-property-choice="@d.Name">
+                <div>
+                    <code>@d.Name</code>
+                    <span class="mud-text-secondary mud-typography-caption">&nbsp;@TypeText(d.ValueType)</span>
+                </div>
+                @if (!d.Declarable)
+                {
+                    <MudText Typo="Typo.caption" Class="mud-text-secondary d-block" data-abom-property-refused>@d.Reason</MudText>
+                }
+                else
+                {
+                    @if (d.Description.Length > 0)
+                    {
+                        <MudText Typo="Typo.caption" Class="mud-text-secondary d-block">@d.Description</MudText>
+                    }
+                    var values = d.Values.Where(v => string.IsNullOrWhiteSpace(_filter)
+                        || v.Value.Contains(_filter.Trim(), StringComparison.OrdinalIgnoreCase)).ToList();
+                    @foreach (var v in values.Take(OfferedAtOnce))
+                    {
+                        <div class="abom-repo-option" data-abom-property-value="@v.Value">
+                            <MudCheckBox T="bool" Dense="true" Size="Size.Small"
+                                         Value="@Has(d.Name, v.Value)"
+                                         ValueChanged="@(on => Compose(d, v.Value, on))"
+                                         Label="@v.Value" />
+                            <span class="abom-repo-tags mud-text-secondary mud-typography-caption">@CountText.Of(v.Repositories, "repository", "repositories")</span>
+                            @if (v.IsDefault)
+                            {
+                                <span class="abom-repo-tags abom-unconfirmed mud-typography-caption" data-abom-value-default>given to every repository nobody set</span>
+                            }
+                        </div>
+                    }
+                    @if (values.Count > OfferedAtOnce)
+                    {
+                        <MudText Typo="Typo.caption" Class="mud-text-secondary d-block">
+                            @(values.Count - OfferedAtOnce) more values; narrow the filter to see them.
+                        </MudText>
+                    }
+                    else if (values.Count == 0)
+                    {
+                        <MudText Typo="Typo.caption" Class="mud-text-secondary d-block">
+                            @(d.Values.Count == 0 ? "No repository carries a value for it." : "No value matches the filter.")
+                        </MudText>
+                    }
+                }
+            </div>
+        }
+    </div>
+    <div class="d-flex flex-wrap align-center gap-3 mt-2" data-abom-scope-draft>
+        @if (_composing.Count == 0)
+        {
+            <MudText Typo="Typo.body2" Class="mud-text-secondary">Choose the values a repository must carry.</MudText>
+        }
+        else
+        {
+            <MudText Typo="Typo.body2">
+                <span>New scope: repositories carrying </span><PropertyTerms Terms="@_composing" />
+                @if (_composing.Count == 1 && Offered(answer, _composing[0]) is { } only)
+                {
+                    <span class="mud-text-secondary">, @CountText.Of(only.Repositories, "repository", "repositories") now</span>
+                }
+            </MudText>
+        }
+        <MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Primary"
+                   Disabled="@(!CanAdd)" OnClick="Add"
+                   title="Add this scope to the draft, beside the others. Nothing changes until you save."
+                   data-abom-scope-add>Add this scope</MudButton>
+        @if (_composing.Count > 0 && !CanAdd)
+        {
+            <MudText Typo="Typo.caption" Class="mud-text-secondary" data-abom-scope-duplicate>
+                This scope is already in the declaration.
+            </MudText>
+        }
+    </div>
+    @if (ChosenDefaults(answer) is { Count: > 0 } chosen)
+    {
+        <MudText Typo="Typo.caption" Class="abom-unconfirmed d-block mt-1" data-abom-draft-default>
+            @foreach (var (term, count) in chosen)
+            {
+                <span>@term.Name = @term.Value is what @Account.Owner gives every repository nobody set otherwise, and @CountText.Of(count, "repository carries", "repositories carry") it now. </span>
+            }
+            A scope naming it takes in each of them, and every repository created later, without anyone deciding.
+        </MudText>
+    }
+}
+
+@code {
+    [Parameter, EditorRequired] public DraftAccount Account { get; set; } = new();
+
+    private const int OfferedAtOnce = 50;
+
+    private string _filter = string.Empty;
+
+    // The scope being built, in the order its values were chosen.
+    private readonly List<PropertyTerm> _composing = [];
+
+    private DeclarationDraft.PropertyRead? Read => Draft.Properties(Account.Owner);
+
+    protected override Task OnInitializedAsync() => Count();
+
+    // Asks GitHub what the organization defines, and how many repositories carry each drafted scope.
+    private async Task Count()
+    {
+        var read = Draft.ReadingProperties(Account.Owner);
+        read.Loading = true;
+        read.Problem = null;
+        Draft.Read();
+        var clauses = Account.Clauses.Select(c => (IReadOnlyList<PropertyTerm>)c.ToList()).ToList();
+        var (answer, problem) = await Api.ReadAccountPropertiesAsync(Account.Owner, clauses);
+        read.Loading = false;
+        read.Problem = problem;
+        if (answer is not null)
+        {
+            read.Answer = answer;
+            read.Counts.Clear();
+            for (var i = 0; i < clauses.Count && i < answer.ClauseCounts.Count; i++)
+            {
+                read.Counts[DeclarationDraft.ClauseKey(clauses[i])] = answer.ClauseCounts[i];
+            }
+        }
+        Draft.Read();
+    }
+
+    private bool Has(string name, string value) => _composing.Any(t =>
+        string.Equals(t.Name, name, StringComparison.OrdinalIgnoreCase) && t.Value == value);
+
+    // One value per property unless it holds several: no repository carries two values of one that holds one.
+    private void Compose(PropertyChoice property, string value, bool chosen)
+    {
+        _composing.RemoveAll(t => string.Equals(t.Name, property.Name, StringComparison.OrdinalIgnoreCase)
+                                  && (t.Value == value || !property.MultiSelect));
+        if (chosen) _composing.Add(new PropertyTerm { Name = property.Name, Value = value });
+    }
+
+    private bool CanAdd => _composing.Count > 0
+        && Account.Clauses.All(c => DeclarationDraft.ClauseKey(c) != DeclarationDraft.ClauseKey(_composing));
+
+    private async Task Add()
+    {
+        if (!CanAdd) return;
+        Account.Clauses.Add([.. _composing]);
+        _composing.Clear();
+        await Draft.EditedAsync();
+        await Count();
+    }
+
+    public static PropertyValueCount? Offered(AccountProperties answer, PropertyTerm term) =>
+        answer.Definitions.FirstOrDefault(d => string.Equals(d.Name, term.Name, StringComparison.OrdinalIgnoreCase))
+            ?.Values.FirstOrDefault(v => v.Value == term.Value);
+
+    private List<(PropertyTerm Term, int Count)> ChosenDefaults(AccountProperties answer) =>
+        _composing.Select(t => (Term: t, Offered: Offered(answer, t)))
+            .Where(x => x.Offered is { IsDefault: true })
+            .Select(x => (x.Term, x.Offered!.Repositories)).ToList();
+
+    private static string TypeText(string valueType) => valueType switch
+    {
+        "single_select" => "one of a list",
+        "multi_select" => "any of a list",
+        "true_false" => "true or false",
+        "string" => "text",
+        "url" => "a URL",
+        "" => "type not reported",
+        _ => valueType,
+    };
+}

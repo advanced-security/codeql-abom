@@ -215,33 +215,27 @@
 
     private async Task Name()
     {
-        try
+        if (Number("request") is var request and > 0 && !_named.ContainsKey($"request:{request}"))
         {
-            if (Number("request") is var request and > 0 && !_named.ContainsKey($"request:{request}"))
+            var found = (await Api.GetQueryRequestsAsync())?.Requests.FirstOrDefault(r => r.RowId == request);
+            if (found is not null)
             {
-                var found = (await Api.GetQueryRequestsAsync())?.Requests.FirstOrDefault(r => r.RowId == request);
-                if (found is not null)
-                {
-                    var title = found.Title.Length > 0 ? found.Title : found.Description.Split('\n')[0];
-                    _named[$"request:{request}"] = $"Request #{request} · {Clip(title)}";
-                }
-            }
-            if (Number("run") is var run and > 0 && !_named.ContainsKey($"run:{run}") && await Api.GetAnalysisRunAsync(run) is { } analysis)
-            {
-                var queries = analysis.Queries.Select(q => q.QueryId).Distinct().ToList();
-                _named[$"run:{run}"] = queries.Count == 0 ? $"Run #{run}"
-                    : $"Run #{run} · {string.Join(", ", queries.Take(2))}{(queries.Count > 2 ? $" and {queries.Count - 2} more" : "")}";
-            }
-            if (Number("session") is var session and > 0 && !_named.ContainsKey($"session:{session}"))
-            {
-                var found = await Api.GetAuditSessionAsync(session);
-                _named[$"session:{session}"] = $"Session #{session} · {AuditText.Purpose(found.Purpose)}"
-                    + (found.RequestId > 0 ? $" · request #{found.RequestId}" : "");
+                var title = found.Title.Length > 0 ? found.Title : found.Description.Split('\n')[0];
+                _named[$"request:{request}"] = $"Request #{request} · {Clip(title)}";
             }
         }
-        catch (Exception ex) when (ex is HttpRequestException or System.Text.Json.JsonException or OperationCanceledException)
+        if (Number("run") is var run and > 0 && !_named.ContainsKey($"run:{run}") && await Api.GetAnalysisRunAsync(run) is { } analysis)
         {
-            // A scope that cannot be named is still shown, by its number.
+            var queries = analysis.Queries.Select(q => q.QueryId).Distinct().ToList();
+            _named[$"run:{run}"] = queries.Count == 0 ? $"Run #{run}"
+                : $"Run #{run} · {string.Join(", ", queries.Take(2))}{(queries.Count > 2 ? $" and {queries.Count - 2} more" : "")}";
+        }
+        // A scope that cannot be named is still shown, by its number.
+        if (Number("session") is var session and > 0 && !_named.ContainsKey($"session:{session}")
+            && (await Api.GetAuditSessionAsync(session)).Answer is { } named)
+        {
+            _named[$"session:{session}"] = $"Session #{session} · {AuditText.Purpose(named.Purpose)}"
+                + (named.RequestId > 0 ? $" · request #{named.RequestId}" : "");
         }
         await InvokeAsync(StateHasChanged);
     }

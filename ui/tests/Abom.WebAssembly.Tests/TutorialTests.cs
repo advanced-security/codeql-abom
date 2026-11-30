@@ -80,16 +80,6 @@ public class TutorialTests : AbomTestContext
     }
 
     [Fact]
-    public void SettingsOffersTheSameTutorialListAsHome()
-    {
-        Answer("api/accounts", """{"authenticated":true,"login":"operator","accounts":[]}""");
-        Answer("api/owned-scope", "[]");
-        var cut = Render<Pages.Settings>();
-
-        Assert.Equal(6, cut.FindAll("[data-abom-tutorial-title]").Count);
-    }
-
-    [Fact]
     public void AReadOnlyRequestPreviewCannotSaveOrFetchOrStartAnAgent()
     {
         var cut = Render<Shared.QueryRequestForm>(p => p
@@ -139,7 +129,7 @@ public class TutorialTests : AbomTestContext
         Answer("api/owner-candidates", "[]");
         var tutorial = Services.GetRequiredService<TutorialService>();
         await tutorial.InitializeAsync();
-        var cut = Render<Pages.Settings>();
+        var cut = Render<Shared.SettingsAccounts>();
         cut.WaitForAssertion(() => Assert.NotEmpty(cut.FindAll("[data-abom-undeclare]")));
         cut.Find("[data-abom-undeclare]").Click();
 

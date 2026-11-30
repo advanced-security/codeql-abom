@@ -1,0 +1,480 @@
+@using Abom.WebAssembly.Models
+@using Abom.WebAssembly.Services
+@inject AccountService Accounts
+@inject DeclarationDraft Draft
+@implements IDisposable
+
+@* The declaration being edited, one row per account, with what GitHub said about each. *@
+<MudSimpleTable Dense="true" Hover="true" Striped="false" FixedHeader="true" id="declared-accounts"
+                Class="abom-grid abom-table abom-grid-windowed abom-declared-grid mb-2">
+    <thead>
+        <tr>
+            <th><HeaderTip Tip="The account the declaration says is yours.">Account</HeaderTip></th><th><HeaderTip Tip="Whether the declaration names your user account or an organization.">Kind</HeaderTip></th><th><HeaderTip Tip="@(Accounts.Identity.ByApp ? "How the App holds that account: installed there, or not installed and so reporting no role." : "The role gh reports for you in that account, when it can read memberships.")">Role</HeaderTip></th><th><HeaderTip Tip="Whether discovery should use this declaration when it decides what to crawl.">On</HeaderTip></th><th><HeaderTip Tip="Whether the declaration covers every repository in the account or only the named repositories.">Scope</HeaderTip></th>
+            <th><HeaderTip Tip="@(Accounts.Identity.ByApp ? "Whether the App is installed on the account, which is what confirms a declaration while ABOM reads as the App." : "What gh has confirmed, contradicted or could not check about your access.")">Access</HeaderTip></th><th><HeaderTip Tip="When ABOM last listed repositories under this account and whether any declared repositories are missing.">Repository listing</HeaderTip></th><th></th>
+        </tr>
+    </thead>
+    <tbody>
+        @foreach (var a in Draft.Accounts)
+        {
+            <tr>
+                <td>
+                    @if (a.Contradicted)
+                    {
+                        <MudTooltip Text="@($"The accounts gh lists for you do not include {a.Owner}. The declaration is kept so you can correct it, but nothing it holds is counted as yours.")">
+                            <span class="abom-unconfirmed" data-abom-declared="@a.Owner">@a.Owner</span>
+                        </MudTooltip>
+                    }
+                    else
+                    {
+                        <span class="abom-owned-mark" data-abom-declared="@a.Owner">@a.Owner</span>
+                    }
+                </td>
+                <td>@(a.Kind == "user" ? "Your account" : "Organization")</td>
+                <td data-abom-role="@a.Owner">
+                    @{ var seen = Membership(a.Owner); }
+                    @if (seen is null)
+                    {
+                        <MudTooltip Text="@(Accounts.Identity.ByApp
+                                            ? $"The App is not installed on {a.Owner}, so no installation reports a role behind this declaration."
+                                            : "The gh result lists the accounts you belong to, and this account is not among them, so the role behind this declaration is unknown.")">
+                            <span class="abom-unconfirmed">not reported</span>
+                        </MudTooltip>
+                    }
+                    else if (!seen.CanDeclare && !(seen.CanInclude && a.IncludesOnly))
+                    {
+                        <MudTooltip Text="@(seen.CanInclude
+                                            ? $"A {seen.Role} may declare only the repositories they administer or maintain here, by name, so this declaration claims more than the access behind it."
+                                            : $"A {seen.Role} cannot change anything in this account, so this declaration claims more than the access behind it.")">
+                            <span class="abom-unconfirmed">@seen.RoleText</span>
+                        </MudTooltip>
+                    }
+                    else
+                    {
+                        <span class="mud-text-secondary">@seen.RoleText</span>
+                    }
+                </td>
+                <td>
+                    @* The column heading names the whole column, not this row's box. *@
+                    <MudCheckBox T="bool" Dense="true" Size="Size.Small" Value="a.Enabled"
+                                 ValueChanged="@(v => SetEnabled(a, v))"
+                                 aria-label="@($"Crawl {a.Owner}")"
+                                 data-abom-enabled="@a.Owner" />
+                </td>
+                <td class="abom-scope-cell">
+                    <div class="d-flex flex-wrap align-center gap-2">
+                        <MudCheckBox T="bool" Dense="true" Size="Size.Small"
+                                     Value="a.IncludesOnly"
+                                     ValueChanged="@(v => SetIncludesOnly(a, v))"
+                                     Label="only these repositories"
+                                     data-abom-restrict="@a.Owner" />
+                    </div>
+                    @if (a.IncludesOnly)
+                    {
+                        <div class="abom-includes" data-abom-includes="@a.Owner">
+                            @foreach (var name in a.Names())
+                            {
+                                <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined"
+                                         OnClose="@(_ => Choose(a, name, false))"
+                                         data-abom-include="@name">
+                                    @name
+                                    @if (Unlisted(a, name))
+                                    {
+                                        <MudTooltip Text="@($"GitHub did not list {name} under {a.Owner}. It stays declared until you remove it.")">
+                                            <span class="abom-unconfirmed" data-abom-include-unlisted="@name">&nbsp;not listed</span>
+                                        </MudTooltip>
+                                    }
+                                    @if (IncludeClaim(a, name) is { State: not "supported" } claim)
+                                    {
+                                        <MudTooltip Text="@claim.Detail">
+                                            <span class="abom-unconfirmed" data-abom-include-claim="@name" title="@claim.Detail">&nbsp;@(claim.State == "unsupported" ? $"you hold {claim.Role}" : "role cannot be said")</span>
+                                        </MudTooltip>
+                                    }
+                                    @if (NotInstalled(a, name))
+                                    {
+                                        <MudTooltip Text="@($"The App's installation on {a.Owner} does not include {name}. It stays declared, and is read only if it is public; an owner of {a.Owner} adds it to the installation.")">
+                                            <span class="abom-unconfirmed" data-abom-include-not-installed="@name">&nbsp;not in the App's installation</span>
+                                        </MudTooltip>
+                                    }
+                                </MudChip>
+                            }
+                            @if (!Draft.Choosing(a.Owner))
+                            {
+                                <Guarded Operation="abom/discovery-control" Context="denied"
+                                         Tip="@($"Ask GitHub, {Accounts.Through}, which repositories {a.Owner} holds. Nothing is chosen for you.")">
+                                    <MudButton Size="Size.Small" Variant="Variant.Text"
+                                               StartIcon="@Icons.Material.Filled.Checklist" Disabled="@(denied is not null)"
+                                               OnClick="@(() => Draft.Choose(a.Owner, true))"
+                                               data-abom-choose-repos="@a.Owner">
+                                        Choose repositories
+                                    </MudButton>
+                                </Guarded>
+                            }
+                        </div>
+                        <div class="abom-property-scopes" data-abom-property-scopes="@a.Owner">
+                            @for (var i = 0; i < a.Clauses.Count; i++)
+                            {
+                                var clause = a.Clauses[i];
+                                var saved = SavedClause(a.Owner, clause);
+                                var defaults = DefaultTerms(a.Owner, clause, saved);
+                                <div class="abom-property-scope" data-abom-property-scope>
+                                    <div class="abom-property-scope-line">
+                                        <span class="abom-property-scope-terms">
+                                            <span class="mud-text-secondary">@(i > 0 || a.Names().Length > 0 ? "or carrying " : "carrying ")</span><PropertyTerms Terms="@clause" />
+                                        </span>
+                                        <MudIconButton Icon="@Icons.Material.Filled.Close" Size="Size.Small"
+                                                       aria-label="Remove this property scope"
+                                                       title="Remove this property scope from the draft. Nothing changes until you save."
+                                                       OnClick="@(() => RemoveScope(a, clause))"
+                                                       data-abom-remove-scope />
+                                    </div>
+                                    <div class="abom-property-scope-notes mud-typography-caption">
+                                        @if (saved is { Held: true })
+                                        {
+                                            <div class="abom-unconfirmed" data-abom-scope-held>Held, counting nothing: @saved.HeldReason.</div>
+                                        }
+                                        else if (LiveCount(a.Owner, clause) is { } live)
+                                        {
+                                            <div class="mud-text-secondary" data-abom-scope-count
+                                                 title="@($"Counted against what GitHub reported {Accounts.Through}. Archived repositories are left out, because no listing records them.")">
+                                                @CountText.Of(live, "carries", "carry") it on GitHub now
+                                            </div>
+                                        }
+                                        else if (saved is not null)
+                                        {
+                                            <div class="mud-text-secondary" data-abom-scope-count
+                                                 title="Repositories recorded under this account whose values, as last read, carry every term.">
+                                                @CountText.Of(saved.Matching, "repository carries", "repositories carry") it
+                                            </div>
+                                        }
+                                        else if (Draft.Properties(a.Owner) is { Loading: true })
+                                        {
+                                            <div class="mud-text-secondary">counting&hellip;</div>
+                                        }
+                                        else
+                                        {
+                                            <div class="abom-unconfirmed">not counted until saved</div>
+                                        }
+                                        @if (defaults.Count > 0)
+                                        {
+                                            <div class="abom-unconfirmed" data-abom-scope-default>
+                                                @DefaultSentence(defaults) This scope takes in every repository nobody set,
+                                                and every one created later, without anyone deciding.
+                                            </div>
+                                        }
+                                    </div>
+                                </div>
+                            }
+                            @* Your user account has no custom properties, so only an organization offers a scope by one. *@
+                            @if (a.Kind != "user" && !Draft.Editing(a.Owner))
+                            {
+                                <Guarded Operation="abom/discovery-control" Context="denied"
+                                         Tip="@($"Ask GitHub, {Accounts.Through}, which custom properties {a.Owner} defines, to cover the repositories carrying the values you choose.")">
+                                    <MudButton Size="Size.Small" Variant="Variant.Text"
+                                               StartIcon="@Icons.Material.Filled.Sell" Disabled="@(denied is not null)"
+                                               OnClick="@(() => Draft.Edit(a.Owner, true))"
+                                               data-abom-add-scope="@a.Owner">
+                                        Add property scope
+                                    </MudButton>
+                                </Guarded>
+                            }
+                            @if (!a.IsNew && a.Clauses.Count > 0)
+                            {
+                                var judged = ListingFor(a.Owner);
+                                <MudText Typo="Typo.caption" Class="d-block mud-text-secondary" data-abom-scopes-judged="@a.Owner">
+                                    @if (judged.PropertiesJudgedAt.Length > 0)
+                                    {
+                                        <span>Values judged</span>
+                                        <time datetime="@judged.PropertiesJudgedAt" title="@judged.PropertiesJudgedAt">@TimeText.DayAndTime(judged.PropertiesJudgedAt)</time>
+                                        @if (judged.PropertiesUnjudged > 0)
+                                        {
+                                            <span class="abom-unconfirmed">; @CountText.Of(judged.PropertiesUnjudged, "repository", "repositories") not judged, because
+                                                @(judged.PropertiesUnjudged == 1 ? "its values" : "their values") did not arrive whole. Unknown is not a mismatch.</span>
+                                        }
+                                    }
+                                    else
+                                    {
+                                        <span class="abom-unconfirmed">Values not judged yet: no full listing has read them.</span>
+                                    }
+                                </MudText>
+                            }
+                        </div>
+                    }
+                    @if (a.IncludesOnly && a.NamesNothing)
+                    {
+                        <MudText Typo="Typo.caption" Class="abom-unconfirmed">
+                            names no repository and no property scope, so it covers nothing
+                        </MudText>
+                    }
+                </td>
+                <td data-abom-access="@a.Owner">
+                    @* A row not yet saved has no stored declaration for gh to have answered about. *@
+                    @if (a.IsNew)
+                    {
+                        <span class="mud-text-secondary">@(Accounts.Identity.ByApp ? "checked against the App's installations once saved" : "checked by gh once saved")</span>
+                    }
+                    else
+                    {
+                    @switch (a.State)
+                    {
+                        case "confirmed":
+                            <span class="mud-text-secondary">@(Accounts.Identity.ByApp ? "the App is installed here" : "confirmed by gh")</span>
+                            break;
+                        case "contradicted":
+                            <MudTooltip Text="The gh answer did not list this account. The declaration is kept so you can correct it, and nothing it holds is counted until you do.">
+                                <span class="abom-unconfirmed">gh does not list this</span>
+                            </MudTooltip>
+                            break;
+                        default:
+                            @if (Accounts.Identity.ByApp)
+                            {
+                                <MudTooltip Text="@($"The App is not installed on {a.Owner}, so no installation can confirm or contradict this declaration. Installing the App there is what confirms it.")">
+                                    <span class="abom-unconfirmed" data-abom-uncheckable="@a.Owner">App not installed</span>
+                                </MudTooltip>
+                            }
+                            else if (!Accounts.Identity.CanReadMemberships && Accounts.Identity.Authenticated)
+                            {
+                                <MudTooltip Text="Nothing on record says this token can read organization memberships, so gh can neither confirm nor contradict this. Check with gh to record it; if it still says this, the token needs read:org.">
+                                    <span class="abom-unconfirmed" data-abom-uncheckable="@a.Owner">cannot be checked</span>
+                                </MudTooltip>
+                            }
+                            else
+                            {
+                                <MudTooltip Text="The gh check has not answered yet, so nothing is established either way. Press Check with gh to record the result.">
+                                    <span class="abom-unconfirmed">not confirmed by gh</span>
+                                </MudTooltip>
+                            }
+                            break;
+                    }
+                    @if (Stored(a.Owner) is { Check: { } check } && check.State != "supported")
+                    {
+                        <div class="abom-unconfirmed" data-abom-claim="@a.Owner">
+                            <MudTooltip Text="@check.Detail">
+                                @(check.State == "unsupported" ? "role behind it: not supported" : "role behind it: cannot say")
+                            </MudTooltip>
+                        </div>
+                    }
+                    @if (Stored(a.Owner)?.Installation is { State: "installed" } installation)
+                    {
+                        <div class="mud-text-secondary mud-typography-caption" data-abom-installed-by="@a.Owner">
+                            @(installation.InstalledBy is { } by ? $"App installed by {by}" : "App installed; who installed it is not known")
+                        </div>
+                    }
+                    }
+                    @if (a.Unaccounted)
+                    {
+                        <MudTooltip Text="This row predates the record of how a declaration arrives, so nobody can say who wrote it. Save the declaration to account for it.">
+                            <div><span class="abom-unconfirmed" data-abom-unaccounted="@a.Owner">source unknown</span></div>
+                        </MudTooltip>
+                    }
+                </td>
+                <td class="abom-listing-cell" data-abom-listing="@a.Owner">
+                    @if (a.IsNew)
+                    {
+                        <MudText Typo="Typo.caption" Class="d-block mud-text-secondary">Listed from GitHub once saved.</MudText>
+                    }
+                    else
+                    {
+                    var listing = ListingFor(a.Owner);
+                    <MudText Typo="Typo.caption" Class="d-block">
+                        Route: @(listing.Route switch { "graphql" => "GraphQL", "rest" => "REST", "" => "not recorded", _ => listing.Route })
+                    </MudText>
+                    @if (listing.ListedAt.Length > 0)
+                    {
+                        <MudText Typo="Typo.caption" Class="d-block">
+                            Full listing:
+                            <time datetime="@listing.ListedAt" title="@listing.ListedAt" data-abom-listed-at>@TimeText.DayAndTime(listing.ListedAt)</time>
+                        </MudText>
+                        @* Only a full listing establishes absence, so only here may nothing be missing. *@
+                        @if (listing.Missing.Count == 0)
+                        {
+                            <MudText Typo="Typo.caption" Class="d-block mud-text-secondary" data-abom-listing-complete>
+                                Nothing declared is missing from it.
+                            </MudText>
+                        }
+                        else
+                        {
+                            <div data-abom-listing-missing="@a.Owner">
+                                <MudText Typo="Typo.caption" Class="d-block abom-unconfirmed">
+                                    @CountText.Of(listing.Missing.Count, "declared repository is", "declared repositories are")
+                                    missing from it, and no longer yours:
+                                </MudText>
+                                <ul class="abom-trace">
+                                    @foreach (var gone in listing.Missing)
+                                    {
+                                        <li>
+                                            <MudText Typo="Typo.caption">
+                                                <span class="abom-path">@gone.Repository</span>, since
+                                                <time datetime="@gone.MissingAt" title="@gone.MissingAt" data-abom-missing-at>@TimeText.DayAndTime(gone.MissingAt)</time>
+                                            </MudText>
+                                        </li>
+                                    }
+                                </ul>
+                                <MudText Typo="Typo.caption" Class="d-block mud-text-secondary">
+                                    Nothing was removed. What only these reached is offered on the
+                                    <MudLink Href="/settings?tab=data" Typo="Typo.caption"
+                                             title="Open the Data tab, where what you no longer own is reviewed before anything is removed.">Data</MudLink>
+                                    tab, under Removing what you no longer own, which says what it takes before anything goes.
+                                </MudText>
+                            </div>
+                        }
+                    }
+                    else
+                    {
+                        <MudText Typo="Typo.caption" Class="d-block abom-unconfirmed">No full listing recorded</MudText>
+                    }
+                    @if (listing.SweptAt.Length > 0)
+                    {
+                        <MudText Typo="Typo.caption" Class="d-block">
+                            Changes checked:
+                            <time datetime="@listing.SweptAt" title="@listing.SweptAt" data-abom-swept-at>@TimeText.DayAndTime(listing.SweptAt)</time>
+                        </MudText>
+                    }
+                    else
+                    {
+                        <MudText Typo="Typo.caption" Class="d-block mud-text-secondary">Changes checked: not recorded</MudText>
+                    }
+                    @if (listing.HighCreated.Length > 0 || listing.HighPushed.Length > 0)
+                    {
+                        <details class="mud-typography-caption">
+                            <summary>Observed changes</summary>
+                            <div>
+                                Newest repository created:
+                                @if (listing.HighCreated.Length > 0)
+                                {
+                                    <time datetime="@listing.HighCreated" title="@listing.HighCreated" data-abom-high-created>@TimeText.DayAndTime(listing.HighCreated)</time>
+                                }
+                                else
+                                {
+                                    <span>not recorded</span>
+                                }
+                            </div>
+                            <div>
+                                Newest push:
+                                @if (listing.HighPushed.Length > 0)
+                                {
+                                    <time datetime="@listing.HighPushed" title="@listing.HighPushed" data-abom-high-pushed>@TimeText.DayAndTime(listing.HighPushed)</time>
+                                }
+                                else
+                                {
+                                    <span>not recorded</span>
+                                }
+                            </div>
+                        </details>
+                    }
+                    }
+                </td>
+                <td>
+                    <MudTooltip Text="@($"Stop treating {a.Owner} as yours. Nothing already analyzed is deleted.")">
+                        <MudButton Size="Size.Small" Variant="Variant.Outlined"
+                                   OnClick="@(() => Undeclare(a))"
+                                   data-abom-undeclare="@a.Owner">
+                            Undeclare
+                        </MudButton>
+                    </MudTooltip>
+                </td>
+            </tr>
+            @if (Draft.Choosing(a.Owner))
+            {
+                <tr class="abom-include-chooser-row">
+                    <td colspan="8" data-abom-chooser="@a.Owner"><RepositoryChooser Account="@a" /></td>
+                </tr>
+            }
+            @if (Draft.Editing(a.Owner))
+            {
+                <tr class="abom-include-chooser-row">
+                    <td colspan="8" data-abom-scope-editor="@a.Owner"><PropertyScopeEditor Account="@a" /></td>
+                </tr>
+            }
+        }
+    </tbody>
+</MudSimpleTable>
+
+@code {
+    private OwnedAccount? Membership(string owner) =>
+        Accounts.Identity.Accounts.FirstOrDefault(a => string.Equals(a.Owner, owner, StringComparison.OrdinalIgnoreCase));
+
+    private DeclaredAccount? Stored(string owner) =>
+        Accounts.Declared?.FirstOrDefault(a => string.Equals(a.Owner, owner, StringComparison.OrdinalIgnoreCase));
+
+    private EnumerationMarks ListingFor(string owner) => Stored(owner)?.Enumeration ?? new();
+
+    // The server's check of the role behind one include, only for what is saved as it is drafted.
+    private IncludeCheck? IncludeClaim(DraftAccount account, string repo) =>
+        Stored(account.Owner)?.Check?.Includes.FirstOrDefault(
+            i => string.Equals(i.Repository, repo, StringComparison.OrdinalIgnoreCase));
+
+    private bool NotInstalled(DraftAccount account, string repo) =>
+        Stored(account.Owner)?.NotInstalled?.Contains(repo, StringComparer.OrdinalIgnoreCase) == true;
+
+    private bool Unlisted(DraftAccount account, string repo) =>
+        Draft.Listed(account.Owner) is { } listed
+        && !listed.Repositories.Any(r => string.Equals(r.Name, repo, StringComparison.OrdinalIgnoreCase));
+
+    // Read from the stored declaration, so a judgement made after the draft began is what the line shows.
+    private PropertyClause? SavedClause(string owner, IReadOnlyList<PropertyTerm> clause) =>
+        Stored(owner)?.Properties.FirstOrDefault(c => DeclarationDraft.ClauseKey(c.Terms) == DeclarationDraft.ClauseKey(clause));
+
+    private int? LiveCount(string owner, IReadOnlyList<PropertyTerm> clause) =>
+        Draft.Properties(owner) is { Answer.Problem: null } read && read.Counts.TryGetValue(DeclarationDraft.ClauseKey(clause), out var n)
+            ? n : null;
+
+    // Either source suffices: warning once too often costs a sentence; once too few hides a scope that grows itself.
+    private List<PropertyTerm> DefaultTerms(string owner, IReadOnlyList<PropertyTerm> clause, PropertyClause? saved)
+    {
+        var recorded = saved?.Defaults ?? [];
+        var answer = Draft.Properties(owner)?.Answer;
+        return clause.Where(t =>
+            recorded.Contains(t.Name, StringComparer.OrdinalIgnoreCase) ||
+            answer is { Problem: null } && PropertyScopeEditor.Offered(answer, t) is { IsDefault: true }).ToList();
+    }
+
+    // The line above already shows the value, which can run to a path; the property is enough.
+    private static string DefaultSentence(IReadOnlyList<PropertyTerm> terms) =>
+        $"The value of {string.Join(" and ", terms.Select(t => t.Name).Distinct(StringComparer.OrdinalIgnoreCase))} "
+        + "here is the organization's default.";
+
+    private async Task SetEnabled(DraftAccount account, bool value)
+    {
+        account.Enabled = value;
+        await Draft.EditedAsync();
+    }
+
+    private async Task SetIncludesOnly(DraftAccount account, bool value)
+    {
+        account.IncludesOnly = value;
+        await Draft.EditedAsync();
+    }
+
+    private async Task Choose(DraftAccount account, string repo, bool chosen)
+    {
+        account.Chosen.RemoveAll(n => string.Equals(n, repo, StringComparison.OrdinalIgnoreCase));
+        if (chosen) account.Chosen.Add(repo);
+        await Draft.EditedAsync();
+    }
+
+    private async Task RemoveScope(DraftAccount account, List<PropertyTerm> clause)
+    {
+        account.Clauses.Remove(clause);
+        await Draft.EditedAsync();
+    }
+
+    private async Task Undeclare(DraftAccount account)
+    {
+        Draft.Remove(account);
+        await Draft.EditedAsync();
+    }
+
+    protected override void OnInitialized()
+    {
+        Draft.Changed += Redraw;
+        Accounts.Changed += Redraw;
+    }
+
+    private void Redraw() => _ = InvokeAsync(StateHasChanged);
+
+    public void Dispose()
+    {
+        Draft.Changed -= Redraw;
+        Accounts.Changed -= Redraw;
+    }
+}

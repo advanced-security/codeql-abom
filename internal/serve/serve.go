@@ -23,6 +23,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/advanced-security/codeql-abom/internal/authz"
 	"github.com/advanced-security/codeql-abom/internal/catalog"
 	"github.com/advanced-security/codeql-abom/internal/declare"
 	"github.com/advanced-security/codeql-abom/internal/enumerate"
@@ -119,6 +120,8 @@ type Server struct {
 	// AllowedHosts are names admitted beside loopback, exactly as listed, such as the one a
 	// Codespace forwards the interface under.
 	AllowedHosts []string
+	// Access signs people in; nil leaves whoever is at this machine the only principal.
+	Access Access
 	// Instance is what this server is, fixed at startup; the zero value is an ordinary instance.
 	Instance Instance
 	// Served reports whether a run can fetch a repository. Nil fetches any; a Demo's names only
@@ -180,6 +183,10 @@ type Server struct {
 	// declarations is what reading them has learned, written off the request path.
 	declarations declarationState
 
+	// refusals bounds how many of one person's refusals are signed, set up on first use.
+	refusalsOnce sync.Once
+	refusals     authz.Limiter
+
 	// running holds how to stop each run this process started. Only those: a run left `running`
 	// by a server that died is not one this server can stop.
 	runsMu  sync.Mutex
@@ -225,6 +232,9 @@ func (s *Server) observe(next http.Handler) http.Handler {
 		// be wrong. Set before the handler runs: a header added after WriteHeader never leaves,
 		// and the error path writes its status first.
 		w.Header().Set("X-Content-Type-Options", "nosniff")
+		// Framed by another site, a click on a control here would be that site's.
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Content-Security-Policy", "frame-ancestors 'none'")
 		rec := &recorder{ResponseWriter: w, status: http.StatusOK, marshalNanos: -1}
 		start := time.Now()
 		next.ServeHTTP(rec, r)
@@ -304,19 +314,12 @@ var assetRoots = []string{"_framework/", "_content/", "css/", "js/", "lib/"}
 func (s *Server) ui() http.Handler {
 	files := http.FileServer(http.FS(s.UI))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		name := strings.TrimPrefix(r.URL.Path, "/")
-		if name == "" {
-			name = "index.html"
-		}
-		if _, err := fs.Stat(s.UI, name); err != nil {
-			for _, root := range assetRoots {
-				if strings.HasPrefix(name, root) {
-					http.NotFound(w, r)
-					return
-				}
-			}
+		if s.entry(r.URL.Path) {
 			r = r.Clone(r.Context())
 			r.URL.Path = "/"
+		} else if _, err := fs.Stat(s.UI, strings.TrimPrefix(r.URL.Path, "/")); err != nil {
+			http.NotFound(w, r)
+			return
 		}
 		// Revalidate rather than serve from cache. A browser holding an old ES module after a
 		// rebuild fails in a way that looks like a code bug and costs far more than the
@@ -324,6 +327,24 @@ func (s *Server) ui() http.Handler {
 		w.Header().Set("Cache-Control", "no-cache")
 		files.ServeHTTP(w, r)
 	})
+}
+
+// entry reports whether a path is answered with the interface's entry point: the root, and any
+// route that is not one of its files.
+func (s *Server) entry(path string) bool {
+	name := strings.TrimPrefix(path, "/")
+	if name == "" {
+		return true
+	}
+	if _, err := fs.Stat(s.UI, name); err == nil {
+		return false
+	}
+	for _, root := range assetRoots {
+		if strings.HasPrefix(name, root) {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *Server) summary(w http.ResponseWriter, r *http.Request) {

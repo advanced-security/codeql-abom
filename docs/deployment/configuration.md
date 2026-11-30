@@ -63,8 +63,8 @@ unknown completeness, not that the operator belongs to no organization.
 
 A process with a GitHub App configured reads no person's token for anything, and writes nothing.
 Its Copilot sessions need the App's organization Copilot Requests permission, approved by the
-installation; until then each session is refused with the missing grant named, and Settings → *What
-agent sessions run on* says so. Copilot requests are billed to the
+installation; until then each session is refused with the missing grant named, and Settings →
+*Agent sessions* says so. Copilot requests are billed to the
 App's own organization unless `--authoring-org` names another it is installed on, whose policy must
 allow Copilot requests from GitHub App installations. An installation is offered fewer models than
 a person; a session whose `--authoring-model` is not among them runs on the runtime's own choice, and
@@ -138,7 +138,7 @@ SQLite file or mutate the source while deriving comparisons.
 
 ## Ownership
 
-Declare ownership in **Settings**, as [source setup](source.md#start-and-declare-your-scope)
+Declare ownership in Settings → **Accounts**, as [source setup](source.md#start-and-declare-your-scope)
 describes. Saving there lists the declared accounts' repositories and queues them without
 analyzing anything, so you can review the scope before pressing **Start analysis**.
 
@@ -172,8 +172,8 @@ Every declaration, from `own`, Settings or a local file, is a decision signed wi
 `authz/` beside the database and logged. A PostgreSQL database, or a key kept anywhere else, names
 that directory with `ABOM_AUTHZ_DIR`, which every command reads; `serve`, `own` and `audit` also
 take `--authz-dir`. A command refuses rather than make a new key beside a log another key signed. A
-declaration no decision holds for drives nothing until it is confirmed: press **Confirm** in
-Settings, under **Accounts you own**, or run the same `own` command again.
+declaration no decision holds for drives nothing until it is
+confirmed: press **Confirm** in Settings → **Accounts**, or run the same `own` command again.
 
 On standard error `own` names each enabled declaration discovery cannot act on: one a complete membership list
 leaves out, which roots nothing, and, when the App beside the database verified the identity, one
@@ -276,33 +276,77 @@ choice explicit. Do not add `--expand` to installation commands merely to prove 
 | Custom queries | `--custom-ql-dir` names a writable operator pack and scaffolds it if empty. Preserve it as authored state, not as a disposable cache. |
 | AI authoring | Custom-query workspace plus `--copilot-cli` or `COPILOT_CLI_PATH`, supported Copilot CLI credentials and the configured ql-mcp/Node command. It is off without an executable explicitly named. Use authoring time and credit limits. Settings → *What agent sessions run on* lists the server's own check of each dependency (`GET /api/authoring/readiness`, `?fresh=1` to probe again) and can name the CodeQL and Copilot CLIs (`PUT /api/authoring/tools/{codeql\|copilot}`). Settings takes only an absolute path to a file named `codeql` or `copilot` that no other account can change, since the server runs it as itself; name any other program with the flag or variable. A saved path is run before it is kept, and is used ahead of `--codeql`, `--copilot-cli` and `COPILOT_CLI_PATH`; an empty one returns to them. A Copilot CLI applies from the next session, a CodeQL CLI from the next start. |
 | Explicit workflow-lock verification | The `gh actions-lock` extension; use the supported tool version and contracts described by the [lock-tooling plan](../../plans/tools/actions-lock.md). It is distinct from ABOM reading lockfiles during analysis. |
-| Diagnostics | `--diagnostics` enables performance endpoints. Keep these local; they are not an authenticated monitoring service. |
+| Diagnostics | `--diagnostics` enables performance endpoints. Keep these local; they are not an authenticated monitoring service, and cannot be combined with `--auth`. |
 
 Use `./bin/codeql-abom serve --help` for the flag reference. Store-backed preferences and suite
 bindings are configured through their existing interface controls, not guessed JSON keys.
 
 ## Network boundary
 
-The local service has neither browser-user authentication nor built-in TLS. `X-Abom-Control`,
-loopback Host checks and `--allow-remote-control` are not user identities. Do not expose it through
-a public listener or proxy as part of source setup.
+By default the service has no browser sign-in and no built-in TLS: `X-Abom-Control` and loopback
+Host checks are not user identities. Without sign-in, `serve` therefore listens on loopback alone: it
+refuses an `--addr` any network reaches, and `--allow-remote-control`, and says to sign people in
+with `--auth` instead. `--allow-host` still names the host a port-forward presents, because the
+listener stays on loopback. Do not expose it through a proxy as part of source setup.
+
+### Sign-in
+
+With sign-in on, every request needs a session, the interface's own files included: opening ABOM
+without one goes straight to signing in, so nothing is drawn for nobody. A refused sign-in, and
+signing out, land on `/auth/`, which says how it went and offers to sign in again without doing so
+by itself. Each control is refused below the role its operation needs, and every decision names who
+asked by an identifier their provider keeps for them: the issuer and subject, or the GitHub account
+ID. What they were called is kept beside it. Whoever a record says started a run, filed a request
+or adopted a policy is the person signed in; a name a request carries in `by`, `requestedBy` or
+`grantedBy` is ignored, with or without sign-in. The bar shows who you are signed in as and your role, and Settings → *You* says who
+vouched for you, what granted your role, what it lets you do and when the session ends. A control your
+role does not allow names the role it needs: on Settings → *Accounts* it is offered disabled, and
+elsewhere it is refused when you press it. Sessions are kept in the
+database, by a digest of the cookie, so a restart or a rollout signs nobody out: one through an
+identity provider lasts an hour, since its roles are read only at sign-in, one through GitHub lasts
+eight hours, and either ends after two hours unused. TLS is the ingress's to terminate. Choose one
+provider:
+
+- **`--auth=oidc`**, through an OpenID Connect provider: `--oidc-issuer`, `--oidc-client-id`,
+  `--oidc-redirect-url` (this deployment's `/auth/callback`) and the client secret in
+  `ABOM_OIDC_CLIENT_SECRET` or `--oidc-client-secret-file`. Roles come from the claim
+  `--oidc-roles-claim` names, a list or a single value, through `--oidc-role-map`:
+  - Entra ID: app roles in `roles`, by default `ABOM.Viewer`, `ABOM.Analyst`, `ABOM.Operator` and
+    `ABOM.Admin`. Where an MFA or conditional access policy is required, use this.
+  - Okta or Keycloak: groups, with `--oidc-roles-claim=groups` and a map such as
+    `abom-operators=operator`.
+  - Dex with its GitHub connector: teams in `groups` as `org:team`.
+- **`--auth=github`**, through the reading App: `--github-redirect-url`, added as a redirect URI
+  under *Identifying and authorizing users* in the App's settings; a client secret generated there, in `ABOM_GITHUB_CLIENT_SECRET` or
+  `--github-client-secret-file`; and `--github-role-map`, whose keys are `org/team` for a team's
+  members, `org` for every member and `org:owners` for owners alone. Memberships are read with the
+  App's `members: read` permission, which each organization's owners approve;
+  `codeql-abom app installations` names an installation that has not. A change made with a role
+  read more than `--github-role-refresh` ago (5 minutes) reads it again first, by account ID, so
+  someone removed from a team loses what it granted within that time and a login renamed and taken by
+  somebody else never carries their role. The token GitHub issues for signing in is used once, to
+  learn who signed in, and revoked. A sign-in in progress is carried in a cookie of its own, signed
+  by the server, so the server holds nothing for it.
 
 Every request, including reads and diagnostics, requires a loopback Host by default. A hostname
 that resolves to loopback is not enough, and forwarded headers do not grant access.
-`--allow-remote-control` explicitly relaxes that Host restriction for reads and controls; it does
-not remove the control-header or cross-site checks, or let a `--reader-only` instance accept writes.
+With sign-in on, `--allow-remote-control` relaxes that Host restriction for reads and controls; it
+does not remove the control-header or cross-site checks, or let a `--reader-only` instance accept writes.
 
 API mutations and linked-source reads require `X-Abom-Control: 1`. The ownership and dependency
 snapshot previews are read-only POSTs and need no control header, but still enforce the Host
 boundary. Only `POST /api/events/github` uses its webhook HMAC in place of these request checks;
 the webhook status and other event routes are not exempt. Every other write a browser marks
-cross-site (`Sec-Fetch-Site`) is refused, and a control's body is at most 4 MiB.
+cross-site (`Sec-Fetch-Site`) is refused. A control's body is at most 4 MiB, and its role is
+checked before the body is read. Refusals are signed and logged, up to a burst of 30 for one person
+and then one every 2 seconds; past that a refusal answers 429 unrecorded. Every response forbids
+framing.
 
 Every control is decided, signed and logged before it is acted on, and a refusal is an
-`application/problem+json` document, its reason in `detail` and its kind in `code`. A record of who
-acted names the GitHub identity this server verified; a name a request carries in `by`,
-`requestedBy` or `grantedBy` is ignored. A control that records who did it, such as starting a run
-or filing a request, is refused with `identity-required` until one is verified.
+`application/problem+json` document, its reason in `detail` and its kind in `code`. Without sign-in,
+a record of who acted names the GitHub identity this server verified. A control that records who did
+it, such as starting a run or filing a request, is refused with `identity-required` until one is
+verified.
 
 `make security-test` exercises these boundaries and deployed-suite input validation without
 external services. It also runs in the Go Self Audit job and before `make selfcheck`.

@@ -211,10 +211,13 @@ func TestAVerifierFindsTheFirstAlteredReorderedOrMissingEntryAndTrustsNothingAft
 }
 
 // An operation needing a role no ranking knows could be performed by nobody, or, compared as rank
-// zero, by anybody; every registered one names a ranked role and says what it lets you do.
+// zero, by anybody signed in; every registered one names a ranked role, and is listed by its name.
 func TestEveryRegisteredOperationNeedsARankedRole(t *testing.T) {
-	for name := range registry {
-		op, _ := Lookup(name)
+	ops := Operations()
+	if len(ops) != len(registry) || !slices.IsSortedFunc(ops, func(a, b Operation) int { return strings.Compare(a.Name, b.Name) }) {
+		t.Errorf("Operations lists %d of %d, sorted %v", len(ops), len(registry), ops)
+	}
+	for _, op := range ops {
 		if Rank(op.Role) == 0 || !strings.HasPrefix(op.Name, "abom/") || op.Words == "" {
 			t.Errorf("%q needs the role %q, which no ranking knows, or says nothing of what it lets you do", op.Name, op.Role)
 		}
@@ -236,5 +239,28 @@ func TestAnOperationPermitsItsRoleAndThoseAboveIt(t *testing.T) {
 		if unknown.Permits(role) || unregistered.Permits(role) || ok {
 			t.Errorf("%q is permitted an operation needing a role no ranking knows, or one nobody registered", role)
 		}
+	}
+}
+
+// Asking again and again signs a decision each time, and the log keeps each for good, so whoever asks
+// is held to a burst and then a steady allowance of their own, which time restores.
+func TestEachPrincipalIsHeldToAnAllowanceOfDecisions(t *testing.T) {
+	now := t0
+	l := &Limiter{Every: time.Second, Burst: 3, Now: func() time.Time { return now }}
+	ada, renamed, bob := SignedIn("ada", "Ada"), SignedIn("ada", "Ada L."), SignedIn("bob", "Bob")
+	for i := range 3 {
+		if !l.Allow(ada) {
+			t.Fatalf("decision %d of a burst of 3 was held back", i+1)
+		}
+	}
+	if l.Allow(renamed) {
+		t.Error("a fourth decision at once was allowed, under a name the same person was given")
+	}
+	if !l.Allow(bob) {
+		t.Error("another person was held to the first one's allowance")
+	}
+	now = now.Add(time.Second)
+	if !l.Allow(ada) || l.Allow(ada) {
+		t.Error("a second restored other than one decision")
 	}
 }

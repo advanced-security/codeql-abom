@@ -78,24 +78,24 @@ public class PropertyScopeTests : AbomTestContext
     private IEnumerable<SentRequest> Writes =>
         Sent.Where(r => r.Method == "PUT" && r.Url.Contains("api/owned-scope"));
 
-    private IRenderedComponent<Pages.Settings> Arrive()
+    private IRenderedComponent<Shared.SettingsAccounts> Arrive()
     {
-        var cut = Render<Pages.Settings>();
+        var cut = Render<Shared.SettingsAccounts>();
         cut.WaitForAssertion(() => Assert.NotEmpty(cut.FindAll("[data-abom-property-scope]")));
         return cut;
     }
 
-    private static List<AngleSharp.Dom.IElement> Lines(IRenderedComponent<Pages.Settings> cut) =>
+    private static List<AngleSharp.Dom.IElement> Lines(IRenderedComponent<Shared.SettingsAccounts> cut) =>
         cut.FindAll("[data-abom-property-scopes='ops-team'] [data-abom-property-scope]").ToList();
 
-    private void OpenEditor(IRenderedComponent<Pages.Settings> cut)
+    private void OpenEditor(IRenderedComponent<Shared.SettingsAccounts> cut)
     {
         AnswerWrite("api/accounts/ops-team/properties", OpsTeamProperties);
         cut.Find("[data-abom-add-scope='ops-team']").Click();
         cut.WaitForAssertion(() => Assert.NotEmpty(cut.FindAll("[data-abom-property-choice='team']")));
     }
 
-    private static void Pick(IRenderedComponent<Pages.Settings> cut, string property, string value) =>
+    private static void Pick(IRenderedComponent<Shared.SettingsAccounts> cut, string property, string value) =>
         cut.Find($"[data-abom-property-choice='{property}'] [data-abom-property-value='{value}'] input").Change(true);
 
     // Each scope is a line of its own, joined to the named repositories and to each other by "or",
@@ -370,7 +370,7 @@ public class PropertyScopeTests : AbomTestContext
               "includes":["dotfiles"],"declaredAt":"2026-10-06T00:00:00Z","declaredBy":"interface",
               "state":"confirmed","properties":[]}]
             """);
-        var cut = Render<Pages.Settings>();
+        var cut = Render<Shared.SettingsAccounts>();
         cut.WaitForAssertion(() => Assert.NotEmpty(cut.FindAll("[data-abom-includes='data-douser']")));
 
         Assert.Empty(cut.FindAll("[data-abom-add-scope]"));

@@ -1,60 +1,55 @@
 @using Abom.WebAssembly.Models
 @using Abom.WebAssembly.Services
-@inject AbomApi Api
+@inject DeclarationService Declaration
+@implements IDisposable
 
-@* Said wherever figures count what is yours, because an unconfirmed declaration otherwise reads as an empty one; in Settings it carries Confirm. *@
-@if (Unconfirmed(Shown))
+@* Said wherever figures count what is yours, because an unconfirmed declaration otherwise reads as an empty one; on Accounts it carries Confirm. *@
+@if (DeclarationService.Unconfirmed(_decision))
 {
-    var unsigned = Shown!.State == "unsigned";
+    var unsigned = _decision!.State == "unsigned";
     <MudAlert Dense="true" Severity="@(unsigned ? Severity.Warning : Severity.Error)" Class="mb-3"
-              data-abom-declaration-state="@Shown.State">
+              data-abom-declaration-state="@_decision.State">
         <div class="abom-alert">
             <MudText Typo="Typo.subtitle2">
                 @(unsigned ? "Your declaration is not confirmed" : "Your declaration changed after it was decided")
             </MudText>
-            @if (Shown.Reason.Length > 0)
+            @if (_decision.Reason.Length > 0)
             {
-                <MudText Typo="Typo.body2" data-abom-declaration-reason>@Sentence(Shown.Reason)</MudText>
+                <MudText Typo="Typo.body2" data-abom-declaration-reason>@Sentence(_decision.Reason)</MudText>
             }
             <MudText Typo="Typo.body2">
                 Discovery does not act on it, and nothing counts as yours, until it is confirmed@(unsigned ? "" : " as it now stands").
             </MudText>
-            @if (ChildContent is null)
-            {
-                <MudLink Href="/settings#declared-accounts" Typo="Typo.body2"
-                         title="Open Settings at your declaration, to review it and confirm it.">
-                    @(unsigned ? "Review and confirm it" : "Review what changed")
-                </MudLink>
-            }
+            <MudLink Href="/settings?tab=accounts#declared-accounts" Typo="Typo.body2"
+                     title="Open Settings at your declaration, to review it and confirm it.">
+                @(unsigned ? "Review and confirm it" : "Review what changed")
+            </MudLink>
             @ChildContent
         </div>
     </MudAlert>
 }
 
 @code {
-    /// <summary>The decision to say, where the page reads it itself; without one, this reads it.</summary>
-    [Parameter] public ScopeDecision? Decision { get; set; }
-
-    /// <summary>Confirm, where the declaration itself is shown.</summary>
+    /// <summary>What confirming would sign, and Confirm, where the declaration itself is shown.</summary>
     [Parameter] public RenderFragment? ChildContent { get; set; }
 
-    private ScopeDecision? _read;
-
-    private ScopeDecision? Shown => Decision ?? _read;
+    private ScopeDecision? _decision;
 
     protected override async Task OnInitializedAsync()
     {
-        if (Decision is null)
-        {
-            _read = await Api.ReadScopeDecisionAsync();
-        }
+        Declaration.Changed += Reread;
+        _decision = await Declaration.ReadAsync();
     }
-
-    /// <summary>Whether a declaration is on record that no signed decision, as it now reads, allowed.</summary>
-    public static bool Unconfirmed(ScopeDecision? decision) =>
-        decision is { State: "unsigned" or "unverified" };
 
     // The server writes its reason mid-sentence.
     private static string Sentence(string reason) =>
         char.ToUpperInvariant(reason[0]) + reason[1..] + (reason.EndsWith('.') ? "" : ".");
+
+    private void Reread() => _ = InvokeAsync(async () =>
+    {
+        _decision = await Declaration.ReadAsync();
+        StateHasChanged();
+    });
+
+    public void Dispose() => Declaration.Changed -= Reread;
 }

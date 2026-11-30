@@ -1,0 +1,222 @@
+@using Abom.WebAssembly.Models
+@using Abom.WebAssembly.Services
+@inject AbomApi Api
+@inject AccountService Accounts
+@inject DeclarationService Declaration
+@inject DeclarationDraft Draft
+@implements IDisposable
+
+@* What saving would change, Save itself, and what enumerating the saved declaration found. *@
+@if (Draft.Preview is { } p && Draft.Dirty)
+{
+    <MudAlert Dense="true" Severity="Severity.Info" Variant="Variant.Outlined" Class="mb-2">
+        <MudText Typo="Typo.body2">
+            @p.RootsNow &rarr; @p.RootsNext repositories declared directly,
+            reaching @p.ClosureNow &rarr; @p.ClosureNext,
+            with @p.QueuedNow &rarr; @p.QueuedNext queued dependencies.
+        </MudText>
+        @if (p.LeavingCount > 0)
+        {
+            <MudText Typo="Typo.body2" Class="mt-1">
+                Leaving (@p.LeavingCount): @string.Join(", ", p.Leaving)@(p.Truncated ? ", …" : "")
+            </MudText>
+            <MudText Typo="Typo.caption" Class="mud-text-secondary">
+                This work stops. Nothing already analyzed is deleted.
+            </MudText>
+        }
+        @if (p.EnteringCount > 0)
+        {
+            <MudText Typo="Typo.body2" Class="mt-1">
+                Entering (@p.EnteringCount): @string.Join(", ", p.Entering)@(p.Truncated ? ", …" : "")
+            </MudText>
+        }
+        @if (p.NotJudged > 0)
+        {
+            <MudText Typo="Typo.body2" Class="mt-1" data-abom-preview-unjudged>
+                @CountText.Of(p.NotJudged, "repository", "repositories") on record could not be judged
+                by a property scope, because no values have been read for
+                @(p.NotJudged == 1 ? "it" : "them"). They neither enter nor stay until a listing of the account reads them.
+            </MudText>
+        }
+        @foreach (var held in p.Held)
+        {
+            <MudText Typo="Typo.body2" Class="mt-1 abom-unconfirmed" data-abom-preview-held>
+                <span>@held.Owner's scope carrying </span><PropertyTerms Terms="@held.Terms" /><span> counts nothing in these
+                figures: @held.Reason.</span>
+            </MudText>
+        }
+        @if (p.Held.Count > 0)
+        {
+            <MudText Typo="Typo.caption" Class="mud-text-secondary d-block">
+                Saving reads each organization's custom properties before judging its scopes, and one
+                a property's own settings rule out is refused rather than saved.
+            </MudText>
+        }
+        @* A held scope already says why it counts nothing; this sentence would call that intent. *@
+        @if (p.ReachesNothing && Draft.Accounts.Count > 0 && p.Held.Count == 0)
+        {
+            <MudText Typo="Typo.body2" Class="mt-1">
+                This declaration reaches nothing discovery has found yet. That is a statement of
+                intent rather than a mistake, and every figure stays empty until discovery
+                finds something under it.
+            </MudText>
+        }
+    </MudAlert>
+}
+
+<div class="d-flex flex-wrap align-center gap-3 mb-6">
+    <Guarded Operation="abom/declare-scope" Context="denied"
+             Tip="Write this declaration. It replaces what is stored, and bounds everything discovery does next.">
+        <MudButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Primary"
+                   Disabled="@(!Draft.Dirty || _saving || denied is not null)" OnClick="Save" data-abom-save>
+            @(_saving ? "Saving…" : "Save")
+        </MudButton>
+    </Guarded>
+    <MudTooltip Text="Throw away these edits and go back to what is stored.">
+        <MudButton Size="Size.Small" Variant="Variant.Outlined" Disabled="@(!Draft.Dirty || _saving)"
+                   OnClick="Discard" data-abom-discard>
+            Discard
+        </MudButton>
+    </MudTooltip>
+    @if (!Draft.Dirty && _saved)
+    {
+        <span data-abom-next-action>
+            @if (Accounts.ScopeDeclared)
+            {
+                <MudText Typo="Typo.body2">
+                    Saved. Analysis of what these accounts reach starts on the
+                    <MudLink Href="/settings?tab=discovery" title="Open the Discovery tab, where analysis is started.">Discovery</MudLink>
+                    tab; nothing runs until you press Start.
+                </MudText>
+            }
+            else
+            {
+                <MudText Typo="Typo.body2">Saved. Nothing is declared, so discovery stays stopped.</MudText>
+            }
+        </span>
+    }
+    <AbomAlert Problem="@_saveError" data-abom-save-refusal />
+</div>
+
+@if (_enumerating || _enumeration is not null || _enumerateError is not null)
+{
+    <MudAlert Dense="true" Variant="Variant.Outlined" Class="mb-6"
+              Severity="@(_enumerateError is not null || _enumeration?.Failed.Count > 0
+                            ? Severity.Warning : Severity.Info)">
+        <div data-abom-enumeration>
+            @if (_enumerating)
+            {
+                <MudText Typo="Typo.body2">Asking GitHub what these accounts hold…</MudText>
+            }
+            else if (_enumerateError is not null)
+            {
+                <MudText Typo="Typo.body2">
+                    The declaration was saved, but nothing was enumerated: @_enumerateError.Detail
+                </MudText>
+                <MudText Typo="Typo.caption" Class="mud-text-secondary">
+                    Until it runs, this declaration bounds what discovery would accept and adds
+                    no repository to it.
+                </MudText>
+            }
+            else if (_enumeration is not null)
+            {
+                <MudText Typo="Typo.body2">
+                    @CountText.Of(_enumeration.Found, "repository", "repositories")
+                    found: @_enumeration.Added new,
+                    @_enumeration.Promoted already here as a dependency,
+                    @_enumeration.Unchanged unchanged.
+                </MudText>
+                @foreach (var account in _enumeration.Accounts)
+                {
+                    <MudText Typo="Typo.caption" Class="mud-text-secondary d-block" data-abom-enumerated="@account.Owner">
+                        @account.Owner: @CountText.Of(account.Found, "repository", "repositories")@(account.Left > 0
+                            ? $", {account.Left:N0} left your property scopes" : "")@(account.PropertiesUnjudged > 0
+                            ? $", {account.PropertiesUnjudged:N0} not judged because their property values did not arrive whole" : "")
+                    </MudText>
+                }
+                @foreach (var failure in _enumeration.Failed)
+                {
+                    <MudText Typo="Typo.caption" Class="abom-unconfirmed d-block">
+                        @failure.Owner could not be reached: @failure.Error
+                    </MudText>
+                }
+                @if (_enumeration.QueueError is not null)
+                {
+                    <MudText Typo="Typo.caption" Class="abom-unconfirmed d-block">
+                        Recorded, but not queued for analysis: @_enumeration.QueueError
+                    </MudText>
+                }
+                else if (_enumeration.Queued > 0)
+                {
+                    <MudText Typo="Typo.caption" Class="mud-text-secondary d-block">
+                        @_enumeration.Queued queued for analysis. Nothing runs until you press
+                        Start in Discovery.
+                    </MudText>
+                }
+            }
+        </div>
+    </MudAlert>
+}
+
+@code {
+    private bool _saving;
+    private bool _saved;
+    private ApiProblem? _saveError;
+    private bool _enumerating;
+    private EnumerationReport? _enumeration;
+    private ApiProblem? _enumerateError;
+
+    private async Task Save() => _saveError = await SaveAsync();
+
+    /// <summary>Writes the draft whole, then enumerates what it declares; answers why when nothing was saved.</summary>
+    public async Task<ApiProblem?> SaveAsync()
+    {
+        _saving = true;
+        _saveError = null;
+        _enumeration = null;
+        _enumerateError = null;
+        try
+        {
+            if ((await Api.SetOwnedScopeAsync(Draft.ToAccounts())).Problem is { } refused)
+            {
+                return refused with { Title = "The declaration was not saved" };
+            }
+            await Accounts.ReloadScopeAsync();
+            Draft.Seed();
+            _saved = true;
+            await Declaration.RefreshAsync();
+        }
+        finally
+        {
+            _saving = false;
+        }
+        await Enumerate();
+        return null;
+    }
+
+    // After the write, or it would crawl the previous scope; a failure here leaves the declaration saved.
+    private async Task Enumerate()
+    {
+        _enumerating = true;
+        StateHasChanged();
+        (_enumeration, _enumerateError) = await Api.EnumerateOwnedScopeAsync();
+        await Accounts.ReloadScopeAsync();
+        _enumerating = false;
+        StateHasChanged();
+    }
+
+    private void Discard()
+    {
+        Draft.Seed();
+        _saved = false;
+        _saveError = null;
+        _enumeration = null;
+        _enumerateError = null;
+    }
+
+    protected override void OnInitialized() => Draft.Changed += Redraw;
+
+    private void Redraw() => _ = InvokeAsync(StateHasChanged);
+
+    public void Dispose() => Draft.Changed -= Redraw;
+}

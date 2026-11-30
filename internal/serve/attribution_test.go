@@ -5,19 +5,39 @@ import (
 	"go/parser"
 	"go/token"
 	"net/http"
-	"net/http/httptest"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/advanced-security/codeql-abom/internal/access"
+	"github.com/advanced-security/codeql-abom/internal/authz"
 	"github.com/advanced-security/codeql-abom/internal/store"
 )
 
-// What you do is attributed to the GitHub identity this server verified itself, never to a name the
-// request carries, which anything able to send one could set.
-func TestTheIdentityThisServerVerifiedFiledTheRequest(t *testing.T) {
+// With sign-in on, who filed a request is the person signed in, whatever name the body carries:
+// anyone signed in could otherwise file one as somebody else.
+func TestWithSignInTheSignedInPersonIsWhoFiledARequest(t *testing.T) {
+	s, _, _ := controlServer(t, "")
+	s.Access = people{"admin": {ID: "https://github.com#1", Username: "ada", Role: authz.RoleAdmin}}
+	r := localRequest(http.MethodPost, "/api/query-requests", strings.NewReader(
+		`{"description":"flag a self-hosted runner","compliant":"runs-on: ubuntu-latest",
+		  "nonCompliant":"runs-on: self-hosted","requestedBy":"mallory"}`))
+	r.Header.Set(controlHeader, "1")
+
+	if w := serveAs(s, "admin", r); w.Code != http.StatusOK {
+		t.Fatalf("filing a request answered %d: %s", w.Code, w.Body.String())
+	}
+
+	if got := readRequests(t, s); len(got.Requests) != 1 || got.Requests[0].RequestedBy != "ada" {
+		t.Errorf("requests = %+v; want one filed by ada", got.Requests)
+	}
+}
+
+// Without sign-in, what you do is attributed to the GitHub identity this server verified itself,
+// never to a name the request carries, which anything able to send one could set.
+func TestWithoutSignInTheIdentityThisServerVerifiedFiledTheRequest(t *testing.T) {
 	s, st, _ := controlServer(t, "")
 	verifiedAs(t, st, "octocat")
 	r := localRequest(http.MethodPost, "/api/query-requests", strings.NewReader(
@@ -25,9 +45,7 @@ func TestTheIdentityThisServerVerifiedFiledTheRequest(t *testing.T) {
 		  "nonCompliant":"runs-on: self-hosted","requestedBy":"mallory"}`))
 	r.Header.Set(controlHeader, "1")
 
-	w := httptest.NewRecorder()
-	s.Handler().ServeHTTP(w, r)
-	if w.Code != http.StatusOK {
+	if w := serveAs(s, "", r); w.Code != http.StatusOK {
 		t.Fatalf("filing a request answered %d: %s", w.Code, w.Body.String())
 	}
 
@@ -45,12 +63,16 @@ func TestTheActorIsWhoeverThisServerKnowsAsked(t *testing.T) {
 	}
 	verifiedAs(t, st, "octocat")
 	if got := s.actor(r); got != "octocat" {
-		t.Errorf("actor = %q; want the verified octocat", got)
+		t.Errorf("without sign-in, actor = %q; want the verified octocat", got)
+	}
+	r = r.WithContext(withUser(r.Context(), access.User{ID: "https://github.com#1", Username: "ada"}))
+	if got := s.actor(r); got != "ada" {
+		t.Errorf("signed in, actor = %q; want ada", got)
 	}
 }
 
-// What records who did it is refused while nobody is known to have: without a verified identity, it
-// would be recorded as nobody's, or as whoever the request claimed.
+// What records who did it is refused while nobody is known to have: without sign-in and without a
+// verified identity, it would be recorded as nobody's, or as whoever the request claimed.
 func TestWhatRecordsWhoDidItWaitsForAnIdentity(t *testing.T) {
 	s, st := newServer(t)
 	unverified(t, st)

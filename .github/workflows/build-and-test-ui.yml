@@ -142,7 +142,7 @@ jobs:
       # Offline by construction: `make corpus` replays recorded CodeQL output, so the populated
       # run needs no CLI, no network and no token.
       - name: Build - Build the binary, the interface and the shared data set
-        run: make build publish corpus
+        run: make build publish corpus oidc-issuer
 
       # Which spec files exist, read from the directory rather than listed in this file: a suite
       # split across jobs by a hand-written list is one where a new spec file is silently never
@@ -167,7 +167,7 @@ jobs:
       # One tarball rather than 216 loose files, because an artifact of a Blazor publish is mostly
       # `_framework`, and it also carries the executable bit that the artifact format drops.
       - name: Build - Pack what the suite drives
-        run: tar -czf interface.tar.gz bin/codeql-abom .abom/ui/wwwroot .abom/corpus
+        run: tar -czf interface.tar.gz bin/codeql-abom .abom/oidc-issuer .abom/ui/wwwroot .abom/corpus
 
       - name: Build - Upload what the suite drives
         uses: actions/upload-artifact@v7.0.1
@@ -187,7 +187,8 @@ jobs:
   # the runner. Both databases run here, in the same job: they are different questions, the empty
   # one answering "does this work where nobody has crawled anything" and the populated one
   # reaching every assertion an empty database skips, and a second job per spec would pay the
-  # browser install again to save nothing.
+  # browser install again to save nothing. One more job signs people in through the test identity
+  # provider, which no spec file can do because each of their pages assumes nobody signs in.
   suite:
     name: Interface - Browser suite (${{ matrix.spec }})
     needs: build
@@ -200,6 +201,8 @@ jobs:
       fail-fast: false
       matrix:
         spec: ${{ fromJSON(needs.build.outputs.specs) }}
+        include:
+          - spec: sign-in
 
     steps:
       - name: Browser suite - Checkout repository
@@ -249,14 +252,20 @@ jobs:
       # `-run` rather than `make e2e`: the binary, the interface and the data set were built once
       # and unpacked above, and rebuilding them here would be the whole saving spent again.
       - name: Browser suite - Against an empty database
+        if: matrix.spec != 'sign-in'
         env:
           SPEC: ${{ matrix.spec }}
         run: make e2e-run ABOM_E2E_SPECS="specs/$SPEC"
 
       - name: Browser suite - Against the shared data set
+        if: matrix.spec != 'sign-in'
         env:
           SPEC: ${{ matrix.spec }}
         run: make e2e-corpus-run ABOM_E2E_SPECS="specs/$SPEC"
+
+      - name: Browser suite - Sign in as each role
+        if: matrix.spec == 'sign-in'
+        run: make e2e-signin-run
 
   # One check to read, and one name for a ruleset to require. A split workflow otherwise reports
   # as a list that grows whenever a spec file is added, which no required-check list can follow.
@@ -282,7 +291,7 @@ jobs:
             echo "| Browser module tests and style | $BROWSER |"
             echo "| Blazor build and component tests | $COMPONENTS |"
             echo "| Binary, interface and shared data set | $BUILD |"
-            echo "| Browser suite, empty and populated | $SUITE |"
+            echo "| Browser suite, empty, populated and signed in | $SUITE |"
           } >> "$GITHUB_STEP_SUMMARY"
           for result in "$BROWSER" "$BUILD" "$COMPONENTS" "$SUITE"; do
             if [ "$result" != "success" ]; then exit 1; fi

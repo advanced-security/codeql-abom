@@ -1,6 +1,6 @@
 module github.com/advanced-security/codeql-abom
 
-go 1.25
+go 1.25.0
 
 // Read by actions/setup-go via go-version-file, so CI installs the same toolchain the Makefile
 // pins. The `go` line above stays at the language version we actually require.
@@ -11,11 +11,14 @@ require (
 	github.com/aws/aws-sdk-go-v2 v1.48.0
 	github.com/aws/aws-sdk-go-v2/config v1.33.21
 	github.com/aws/aws-sdk-go-v2/service/kms v1.63.0
+	github.com/coreos/go-oidc/v3 v3.21.0
 	github.com/github/actions-lockfile/go v0.0.6
 	github.com/github/copilot-sdk/go v1.0.14
+	github.com/go-jose/go-jose/v4 v4.1.9
 	github.com/lib/pq v1.10.9
 	github.com/mattn/go-sqlite3 v1.14.50
 	github.com/spdx/tools-golang v0.5.7
+	golang.org/x/oauth2 v0.36.0
 	gopkg.in/yaml.v3 v3.0.1
 )
 

@@ -1,0 +1,15 @@
+@using Abom.WebAssembly.Models
+
+@* A property scope's terms, each key and value verbatim, because ABOM is told a key and never what it means. *@
+@for (var i = 0; i < Terms.Count; i++)
+{
+    if (i > 0)
+    {
+        <span class="mud-text-secondary"> and </span>
+    }
+    <span class="abom-property-term"><code>@Terms[i].Name</code> = <code>@Terms[i].Value</code></span>
+}
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<PropertyTerm> Terms { get; set; } = [];
+}

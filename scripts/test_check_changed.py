@@ -13,6 +13,7 @@ M = "github.com/advanced-security/codeql-abom"
 PACKAGES = {
     M + "/internal/failure": set(),
     M + "/internal/authz": set(),
+    M + "/internal/access": set(),
     M + "/internal/store": {M + "/internal/authz"},
     M + "/internal/expand": {M + "/internal/failure"},
     M + "/internal/serve": {M + "/internal/expand", M + "/internal/failure", M + "/internal/store", M + "/internal/authz"},
@@ -56,6 +57,12 @@ class CheckChangedTest(unittest.TestCase):
             "scripts/with-postgres.py": "checks:check-versions,script-test",
         }.items():
             self.assertIn(spec, chosen(path).specs(), path)
+
+    def test_signing_in_runs_the_browser_suite_with_sign_in_on(self):
+        for path in ("ui/tests/e2e/signin/signin.spec.mjs", "ui/tests/e2e/playwright.signin.config.mjs",
+                     "internal/access/access.go"):
+            self.assertIn("e2e-signin", chosen(path).groups.get("interface", []), path)
+        self.assertNotIn("interface", chosen("ui/tests/e2e/specs/tips.spec.mjs").groups)
 
     def test_what_only_people_read_runs_nothing(self):
         p = chosen("docs/architecture.md", "plans/next.md", ".github/skills/x/SKILL.md", "infra/tests/kind/README.md")

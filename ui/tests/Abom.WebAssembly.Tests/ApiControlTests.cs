@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json;
 using Abom.WebAssembly.Models;
 using Abom.WebAssembly.Services;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace Abom.WebAssembly.Tests;
@@ -61,8 +62,6 @@ public sealed class ApiControlTests
     [InlineData("retry", "/api/discovery/retry-unavailable", "POST")]
     [InlineData("prune", "/api/prune/apply", "POST")]
     [InlineData("compact", "/api/prune/compact", "POST")]
-    [InlineData("enumerate", "/api/owned-scope/enumerate", "POST")]
-    [InlineData("refresh", "/api/accounts/refresh", "POST")]
     public async Task ThrowingControlsNeverTurnARefusalIntoSuccess(string action, string path, string method)
     {
         using var handler = new Handler(request =>
@@ -85,8 +84,6 @@ public sealed class ApiControlTests
             "retry" => api.RetryUnavailableAsync(ct),
             "prune" => api.ApplyPruneAsync("P1", false, ct),
             "compact" => api.CompactPruneAsync(ct),
-            "enumerate" => api.EnumerateOwnedScopeAsync(ct),
-            "refresh" => api.RefreshAccountsAsync(ct),
             _ => throw new InvalidOperationException(action),
         });
     }
@@ -143,4 +140,55 @@ public sealed class ApiControlTests
         protected override Task<HttpResponseMessage> SendAsync(
             HttpRequestMessage request, CancellationToken cancellationToken) => send(request);
     }
+}
+
+/// <summary>Calls that answer with their refusal, sent through the handlers Program.cs puts in front of every request.</summary>
+public sealed class RefusableControlTests : AbomTestContext
+{
+    // The handler marks the call as a control, so a cross-site form cannot send it, and the refusal comes back as one.
+    [Theory]
+    [InlineData("enumerate", "POST", "api/owned-scope/enumerate")]
+    [InlineData("refresh", "POST", "api/accounts/refresh")]
+    [InlineData("declare", "PUT", "api/owned-scope")]
+    [InlineData("repositories", "POST", "api/accounts/acme/repositories")]
+    [InlineData("properties", "POST", "api/accounts/acme/properties")]
+    [InlineData("sign-out", "POST", "auth/logout")]
+    public async Task ARefusedControlIsMarkedAndItsRefusalIsNeverAnAnswer(string action, string method, string path)
+    {
+        RespondWrite(path, HttpStatusCode.Forbidden, """{"status":403,"code":"role-too-low","detail":"held"}""");
+        var api = Services.GetRequiredService<AbomApi>();
+        var ct = TestContext.Current.CancellationToken;
+
+        (object? Answer, ApiProblem? Problem) outcome = action switch
+        {
+            "enumerate" => Outcome(await api.EnumerateOwnedScopeAsync(ct)),
+            "refresh" => Outcome(await api.RefreshAccountsAsync(ct)),
+            "declare" => Outcome(await api.SetOwnedScopeAsync([], ct)),
+            "repositories" => Outcome(await api.ListAccountRepositoriesAsync("acme", ct)),
+            "properties" => Outcome(await api.ReadAccountPropertiesAsync("acme", [], ct)),
+            "sign-out" => Outcome(await api.SignOutAsync(ct)),
+            _ => throw new InvalidOperationException(action),
+        };
+
+        var sent = Assert.Single(Sent);
+        Assert.Equal((method, true), (sent.Method, sent.Control));
+        Assert.EndsWith(path, sent.Url);
+        Assert.Null(outcome.Answer);
+        Assert.Equal(("role-too-low", "held", 403), (outcome.Problem?.Code, outcome.Problem?.Detail, outcome.Problem?.Status));
+    }
+
+    // A body that is not the server's problem still says the call was refused, and with what status.
+    [Fact]
+    public async Task ARefusalWithoutAProblemBodyStillCarriesItsStatus()
+    {
+        RespondWrite("api/owned-scope/enumerate", HttpStatusCode.Conflict, "{}");
+
+        var (answer, problem) = await Services.GetRequiredService<AbomApi>().EnumerateOwnedScopeAsync(TestContext.Current.CancellationToken);
+
+        Assert.Null(answer);
+        Assert.Equal(409, problem?.Status);
+        Assert.Contains("409", problem?.Detail);
+    }
+
+    private static (object? Answer, ApiProblem? Problem) Outcome<T>(ApiResult<T> result) => (result.Answer, result.Problem);
 }

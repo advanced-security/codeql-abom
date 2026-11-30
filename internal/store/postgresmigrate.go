@@ -189,10 +189,11 @@ func createPostgresTables(tx *sql.Tx) error {
 }
 
 func (s *Store) trackPostgresWrites() error {
-	// A transaction changes the revision atomically with its writes, including non-graph facts.
+	// A transaction changes the revision atomically with its writes, including non-graph facts;
+	// coordination and sign-in change nothing a read is cached on.
 	rows, err := s.db.DB.Query(`SELECT tablename FROM pg_tables WHERE schemaname = current_schema()
 		AND (tablename = 'repository' OR starts_with(tablename, 'abom_'))
-		AND tablename NOT IN ('abom_store_revision', 'abom_coordination_lease', 'abom_ingest_receipt')`)
+		AND tablename NOT IN ('abom_store_revision', 'abom_coordination_lease', 'abom_ingest_receipt', 'abom_session')`)
 	if err != nil {
 		return err
 	}

@@ -82,7 +82,7 @@ public class OwnershipClaimTests : AbomTestContext
     public void ASecurityManagerIsOfferedByTheRoleThatMakesThemEligible()
     {
         Serve(Identity);
-        var cut = Render<Pages.Settings>();
+        var cut = Render<Shared.SettingsAccounts>();
         cut.WaitForAssertion(() => Assert.NotNull(cut.Find("[data-abom-declarable-toggle]")));
         cut.Find("[data-abom-declarable-toggle]").Click();
 
@@ -98,7 +98,7 @@ public class OwnershipClaimTests : AbomTestContext
     {
         Serve(Identity);
         AnswerWrite("api/accounts/member-org/repositories", MemberRepositories);
-        var cut = Render<Pages.Settings>();
+        var cut = Render<Shared.SettingsAccounts>();
         cut.WaitForAssertion(() => Assert.NotNull(cut.Find("[data-abom-members-toggle]")));
         cut.Find("[data-abom-members-toggle]").Click();
 
@@ -124,7 +124,7 @@ public class OwnershipClaimTests : AbomTestContext
     public void ASecurityManagerRoleThatCannotBeReadSaysSoAndHow()
     {
         Serve(Identity);
-        var cut = Render<Pages.Settings>();
+        var cut = Render<Shared.SettingsAccounts>();
         cut.WaitForAssertion(() => Assert.NotNull(cut.Find("[data-abom-members-toggle]")));
         cut.Find("[data-abom-members-toggle]").Click();
 
@@ -141,7 +141,7 @@ public class OwnershipClaimTests : AbomTestContext
     public void EachDeclarationSaysWhetherItsRoleStillSupportsIt()
     {
         Serve(Identity, Checked);
-        var cut = Render<Pages.Settings>();
+        var cut = Render<Shared.SettingsAccounts>();
 
         cut.WaitForAssertion(() => Assert.NotNull(cut.Find("[data-abom-claim='member-org']")));
         Assert.Contains("not supported", cut.Find("[data-abom-claim='member-org']").TextContent);
@@ -158,7 +158,7 @@ public class OwnershipClaimTests : AbomTestContext
     public void WithAnAppTheCheckNamesTheAppNotGh()
     {
         Serve(ByApp);
-        var cut = Render<Pages.Settings>();
+        var cut = Render<Shared.SettingsAccounts>();
 
         cut.WaitForAssertion(() => Assert.Contains("App", cut.Find("[data-abom-check]").TextContent));
         Assert.DoesNotContain("gh", cut.Find("[data-abom-check]").TextContent);
@@ -173,7 +173,7 @@ public class OwnershipClaimTests : AbomTestContext
     public void WithAnAppNothingOnThePageNamesGh()
     {
         Serve(ByApp, AppScope);
-        var cut = Render<Pages.Settings>();
+        var cut = Render<Shared.SettingsAccounts>();
         cut.WaitForAssertion(() => Assert.NotNull(cut.Find("[data-abom-declared='elsewhere']")));
         cut.Find("[data-abom-declarable-toggle]").Click();
         cut.Find("[data-abom-new-owner] input").Change("typed-org");
@@ -196,7 +196,7 @@ public class OwnershipClaimTests : AbomTestContext
     public void APersonsVerificationFromBeforeTheAppIsNotPresentedAsTheApps()
     {
         Serve(Identity.Replace("\"identityBy\":\"gh\"", "\"identityBy\":\"app\""));
-        var cut = Render<Pages.Settings>();
+        var cut = Render<Shared.SettingsAccounts>();
 
         cut.WaitForAssertion(() => Assert.Contains("Verified as data-douser", cut.Find("[data-abom-identity]").TextContent));
         Assert.DoesNotContain("Read as the App", cut.Find("[data-abom-identity]").TextContent);

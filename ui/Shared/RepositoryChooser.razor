@@ -1,0 +1,123 @@
+@using Abom.WebAssembly.Models
+@using Abom.WebAssembly.Services
+@inject AbomApi Api
+@inject AccountService Accounts
+@inject DeclarationDraft Draft
+
+@* What GitHub says an account holds, offered for its include list; nothing is chosen for you. *@
+@if (_listed is null && _refused is null)
+{
+    <MudText Typo="Typo.body2">Asking GitHub which repositories @Account.Owner holds&hellip;</MudText>
+}
+else if (_refused is not null || _listed?.Problem is not null)
+{
+    @if (_listed?.Problem is { } p)
+    {
+        <MudText Typo="Typo.body2" Class="abom-unconfirmed">@p.Reason</MudText>
+        <MudText Typo="Typo.body2">@p.Remedy</MudText>
+    }
+    else
+    {
+        <AbomAlert Problem="@(_refused! with { Title = "GitHub could not be asked" })" />
+    }
+    <div class="abom-owner-field mt-2" data-abom-includes-typed="@Account.Owner">
+        <MudTextField T="string" Value="@string.Join(", ", Account.Names())"
+                      ValueChanged="@(v => Type(v))"
+                      Variant="Variant.Outlined" Margin="Margin.Dense"
+                      Label="Name them instead" Placeholder="repo, other-repo" />
+    </div>
+}
+else if (_listed is { } answer)
+{
+    var matching = Matching(answer).ToList();
+    <div class="d-flex flex-wrap align-center gap-3 mb-1">
+        <div data-abom-repo-filter="@Account.Owner">
+            <SearchField Value="@_filter" ValueChanged="@(v => _filter = v ?? string.Empty)"
+                         Placeholder="@($"Filter {answer.Repositories.Count:N0} repositories")" />
+        </div>
+        <MudText Typo="Typo.caption" Class="mud-text-secondary">
+            @CountText.Of(answer.Repositories.Count, "repository", "repositories") in @Account.Owner, @Accounts.SeenThrough.
+        </MudText>
+        <MudButton Size="Size.Small" Variant="Variant.Text" OnClick="@(() => Draft.Choose(Account.Owner, false))"
+                   title="Close this list. What you chose stays in the draft until you save or discard it."
+                   data-abom-chooser-done="@Account.Owner">Done</MudButton>
+    </div>
+    <div class="abom-repo-options">
+        @foreach (var r in matching.Take(OfferedAtOnce))
+        {
+            <div class="abom-repo-option" data-abom-repo-option="@r.Name">
+                @* Already chosen stays removable, whatever the role behind it now. *@
+                <MudCheckBox T="bool" Dense="true" Size="Size.Small"
+                             Value="@Account.Has(r.Name)"
+                             ValueChanged="@(v => Choose(r.Name, v))"
+                             Disabled="@(!r.Declarable && !Account.Has(r.Name))"
+                             Label="@r.Name" />
+                @if (Tags(r) is { Length: > 0 } tags)
+                {
+                    <span class="abom-repo-tags mud-text-secondary mud-typography-caption">@tags</span>
+                }
+                @if (!r.Declarable)
+                {
+                    <span class="abom-repo-tags mud-text-secondary mud-typography-caption"
+                          title="Only a repository you administer or maintain may be declared in an organization you may not declare whole.">
+                        @(r.Permission.Length > 0 ? $"you hold {r.Permission}" : "no role reported")
+                    </span>
+                }
+            </div>
+        }
+    </div>
+    @if (matching.Count > OfferedAtOnce)
+    {
+        <MudText Typo="Typo.caption" Class="mud-text-secondary d-block" data-abom-repo-more="@Account.Owner">
+            @(matching.Count - OfferedAtOnce) more match; narrow the filter to see them.
+        </MudText>
+    }
+    else if (matching.Count == 0)
+    {
+        <MudText Typo="Typo.caption" Class="mud-text-secondary d-block">
+            @(answer.Repositories.Count == 0 ? $"GitHub lists no repository in {Account.Owner}." : "No repository matches the filter.")
+        </MudText>
+    }
+}
+
+@code {
+    [Parameter, EditorRequired] public DraftAccount Account { get; set; } = new();
+
+    // Enough to recognize what is wanted; a filter narrows the rest rather than a scroll of thousands.
+    private const int OfferedAtOnce = 50;
+
+    private AccountRepositories? _listed;
+    private ApiProblem? _refused;
+    private string _filter = string.Empty;
+
+    // Read once per visit and only when asked for; a listing that failed is asked again next time.
+    protected override async Task OnInitializedAsync()
+    {
+        _listed = Draft.Listed(Account.Owner);
+        if (_listed is not null) return;
+        (_listed, _refused) = await Api.ListAccountRepositoriesAsync(Account.Owner);
+        if (_listed is not null) Draft.Keep(_listed);
+    }
+
+    private static string Tags(AccountRepository r) => string.Join(" \u00b7 ", new[]
+    {
+        r.Private ? "private" : null, r.Archived ? "archived" : null, r.Fork ? "fork" : null,
+    }.OfType<string>());
+
+    private IEnumerable<AccountRepository> Matching(AccountRepositories listed) =>
+        listed.Repositories.Where(r => string.IsNullOrWhiteSpace(_filter) ||
+            r.Name.Contains(_filter.Trim(), StringComparison.OrdinalIgnoreCase));
+
+    private async Task Choose(string repo, bool chosen)
+    {
+        Account.Chosen.RemoveAll(n => string.Equals(n, repo, StringComparison.OrdinalIgnoreCase));
+        if (chosen) Account.Chosen.Add(repo);
+        await Draft.EditedAsync();
+    }
+
+    private async Task Type(string value)
+    {
+        Account.Chosen = [.. (value ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)];
+        await Draft.EditedAsync();
+    }
+}

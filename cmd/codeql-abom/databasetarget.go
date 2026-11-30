@@ -3,6 +3,7 @@ package main
 import (
 	"flag"
 	"os"
+	"strings"
 )
 
 // The environment keeps a PostgreSQL URL's password out of process listings.
@@ -18,4 +19,16 @@ func envFlag(fs *flag.FlagSet, name, env, usage string) *string {
 	value := fs.String(name, "", usage)
 	*value = os.Getenv(env)
 	return value
+}
+
+// splitList is the non-empty items of a comma-separated flag: an empty entry would otherwise name
+// the empty host, repository or account.
+func splitList(s string) []string {
+	var out []string
+	for _, item := range strings.Split(s, ",") {
+		if item = strings.TrimSpace(item); item != "" {
+			out = append(out, item)
+		}
+	}
+	return out
 }

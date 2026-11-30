@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -51,6 +53,17 @@ func Rank(role string) int {
 	return slices.Index([]string{RoleViewer, RoleAnalyst, RoleOperator, RoleAdmin}, role) + 1
 }
 
+// Highest is the highest-ranked of roles, and empty when none is a role.
+func Highest(roles ...string) string {
+	best := ""
+	for _, r := range roles {
+		if Rank(r) > Rank(best) {
+			best = r
+		}
+	}
+	return best
+}
+
 // Permits reports whether role is enough to perform op. One needing a role no ranking knows, as one
 // nobody registered does, is permitted to nobody.
 func (op Operation) Permits(role string) bool {
@@ -76,6 +89,16 @@ var registry = map[string]Operation{
 	OpSubmitSnapshot:   {Role: RoleOperator, Words: "Submit dependency snapshots"},
 }
 
+// Operations lists the registry, by name.
+func Operations() []Operation {
+	out := make([]Operation, 0, len(registry))
+	for _, name := range slices.Sorted(maps.Keys(registry)) {
+		op, _ := Lookup(name)
+		out = append(out, op)
+	}
+	return out
+}
+
 // Lookup reads one operation from the registry. One it does not hold permits nobody.
 func Lookup(name string) (Operation, bool) {
 	op, ok := registry[name]
@@ -83,8 +106,12 @@ func Lookup(name string) (Operation, bool) {
 	return op, ok
 }
 
-// The kind of principal a decision is made for: whoever reaches ABOM.
-const principalOperator = "operator"
+// The kinds of principal a decision is made for: whoever reaches ABOM without signing in, or a person
+// signed in through a provider.
+const (
+	principalOperator = "operator"
+	principalUser     = "user"
+)
 
 // Principal is who asked. ID never changes for one person; Name is what they were called when they
 // asked, kept as evidence and for reading, and absent where the ID is already a name.
@@ -120,6 +147,10 @@ func RequesterOf(ctx context.Context) (Requester, bool) {
 
 // The principals a decision names, and the subjects it is about. Their text is signed into the log,
 // so it changes here or nowhere.
+
+// SignedIn is a person signed in, by the identifier their provider keeps for them and the name it
+// gave when they signed in.
+func SignedIn(id, name string) Principal { return Principal{Kind: principalUser, ID: id, Name: name} }
 
 // Local is whoever reaches this process without signing in: the interface on loopback, or, with
 // channel, another way in such as the command line.
@@ -400,4 +431,44 @@ func (p *Point) checkpoint(ctx context.Context, head Entry, now time.Time) error
 		Subject:       []Subject{{Name: "abom_authz_log", Digest: map[string]string{"sha256": head.Chain}}},
 		PredicateType: PredicateCheckpoint, Predicate: body}, now)
 	return err
+}
+
+// Limiter bounds the decisions each principal may have signed: a burst, then one per Every. The log
+// is append-only and signing may spend a quota, so nobody asking repeatedly may grow either for good.
+type Limiter struct {
+	Every time.Duration
+	Burst int
+	Now   func() time.Time
+
+	mu sync.Mutex
+	// next is when each principal's allowance is next whole; one whole is forgotten.
+	next map[Principal]time.Time
+}
+
+// Allow reports whether p may have one more decision signed now, and counts it if so.
+func (l *Limiter) Allow(p Principal) bool {
+	now := time.Now()
+	if l.Now != nil {
+		now = l.Now()
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.next == nil {
+		l.next = map[Principal]time.Time{}
+	}
+	who := Principal{Kind: p.Kind, ID: p.ID}
+	whole := l.next[who]
+	if whole.Before(now) {
+		whole = now
+	}
+	if whole.Sub(now) > time.Duration(l.Burst-1)*l.Every {
+		return false
+	}
+	l.next[who] = whole.Add(l.Every)
+	for q, t := range l.next {
+		if !t.After(now) {
+			delete(l.next, q)
+		}
+	}
+	return true
 }

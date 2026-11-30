@@ -698,6 +698,7 @@ from its own crawl, not an import of a SQLite database.
 | `abom_app_installation`, `abom_app_installer` | The App's installations as last read, and who created each, from its delivery |
 | `repository` | Every repository seen, with `origin` recording how it entered |
 | `abom_authz_log` | Every signed authorization assertion in the order it was made, each chained to the one before; triggers refuse an update or a delete |
+| `abom_session` | Who is signed in, by the digest of each session cookie, until the session expires or is signed out |
 
 **A decision is signed and logged.** The decision point signs each verdict, a refusal as much as a
 grant, as a DSSE envelope holding an in-toto Statement, with an ECDSA P-256 key kept in `authz/`
@@ -726,16 +727,21 @@ as a registered operation before its handler runs, the decision binding the rout
 the digest of the request body; a control whose decision cannot be logged is not acted on. Each
 command that writes is decided the same way before it acts, and every command names its operation
 or why it needs none. One route table in `internal/serve/routes.go` says what each route is: the
-mux, the Demo policy and the decision all derive from it, and an operation nobody registered permits
-nobody. Tests fail a route or command added without one, a second writer of the declaration or the
-log, and any entry point reaching a different decision about the same declaration. Requests the
-boundary refuses are not logged, so no web page can grow the log. Each operation names the least
-role it needs, which nothing checks until people sign in: whoever reaches ABOM holds every role.
+mux, sign-in, the Demo policy and the decision all derive from it, and an operation nobody
+registered permits nobody. Tests fail a route or command added without one, a second writer of the
+declaration or the log, and any entry point reaching a different decision about the same
+declaration. Requests the boundary refuses are not logged, so no web page can grow the log; a role
+is checked before a body is read, and one person's signed refusals are rate-limited.
 
-**Who did something is the identity the server verified.** Every record of who acted, such as who
-started a run, filed a request, adopted a policy or advanced a query, is the GitHub identity the
-server verified itself, whatever name the request carries; a test refuses a handler that reads a
-claimed name before replacing it. A control that records who acted is refused while there is none.
+**Who did something is who signed in.** With sign-in on, every record of who acted, such as who
+started a run, filed a request, adopted a policy or advanced a query, is the signed-in person, whatever
+name the request carries; a test refuses a handler that reads a claimed name before replacing it.
+Without sign-in the record names the GitHub identity the server verified itself, and a control that
+records who acted is refused while it has none. A session
+is kept in `abom_session` by the digest of its cookie, never the cookie, so a restart signs nobody
+out: it lasts an hour through an identity provider, whose roles are read once at sign-in, and eight
+through GitHub, which reads memberships again before a change, and ends after two hours unused.
+Without sign-in the interface listens on loopback alone.
 
 ### The queue
 
@@ -1208,7 +1214,7 @@ assert an order between jobs that actually run in parallel.
 
 | Surface | |
 | --- | --- |
-| HTTP API | The whole capability set. Reads are open; anything that writes is guarded at the endpoint |
+| HTTP API | The whole capability set. Without sign-in, reads answer loopback and anything that writes is guarded at the endpoint; with it, every request needs a session and a role |
 | Dashboard | Where to start: each entry opens the Inventory already narrowed to it |
 | CodeQL | The queries findings come from: requests, the catalog of versions and stages, runs and their results per repository and query, what those results would add to the alerts developers already see, and which suites each tier runs |
 | Inventory | Which things match, in tabs that are named views, reprojected by a unit switch. An action's row opens in place onto its versions. Repositories chosen here are what a run is asked over |
