@@ -267,6 +267,90 @@ func TestResyncHasTheNextCycleReadWhatDecidesTheChosenRowsFirst(t *testing.T) {
 	}
 }
 
+// A resync follows a fix the next cycle reads first, so a row waiting on that read is claimed by no
+// worker, a standing pool's or the cycle's own, until it has been read; a row nothing reads runs at
+// once.
+func TestAResyncedRowWaitingOnAReadIsClaimedOnlyOnceItHasBeenRead(t *testing.T) {
+	sup, s := newSupervisor(t)
+	resyncFixture(t, s)
+	sup.LastEnumeratedAt = time.Now()
+	var claimedDuringRead []string
+	sup.Enumerate = func(context.Context, enumerate.Ask) (int, error) {
+		claimedDuringRead = claimedKeys(t, sup)
+		return 0, nil
+	}
+
+	if _, err := sup.Resync([]store.NodeRef{{NodeKey: "octo/mine"}, {NodeKey: "other/dep"}}, nil); err != nil {
+		t.Fatalf("Resync: %v", err)
+	}
+	if got := claimedKeys(t, sup); !slices.Equal(got, []string{"other/dep"}) {
+		t.Errorf("claimed %v before the cycle read octo/mine, want only other/dep", got)
+	}
+	sup.readOrganization(context.Background())
+	if len(claimedDuringRead) != 0 {
+		t.Errorf("claimed %v while octo/mine was being read", claimedDuringRead)
+	}
+	if got := claimedKeys(t, sup); !slices.Equal(got, []string{"octo/mine"}) {
+		t.Errorf("claimed %v once octo/mine was read, want it", got)
+	}
+}
+
+// A hold has a ceiling, so a resync whose reads were never asked, as after a restart, does not hold
+// its rows for ever. Paused past it, the next cycle renews the hold before its pool claims anything.
+func TestAResyncHoldThatLapsedWhilePausedIsRenewedBeforeTheNextCycleClaims(t *testing.T) {
+	sup, s := newSupervisor(t)
+	resyncFixture(t, s)
+	sup.LastEnumeratedAt = time.Now()
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	sup.Now = func() time.Time { return now }
+	sup.Queue.(*store.Queue).Now = func() time.Time { return now }
+	sup.Enumerate = func(context.Context, enumerate.Ask) (int, error) { return 0, nil }
+
+	if _, err := sup.Resync([]store.NodeRef{{NodeKey: "octo/mine"}}, nil); err != nil {
+		t.Fatalf("Resync: %v", err)
+	}
+	now = now.Add(ResyncHoldFor + time.Minute)
+	sup.holdResynced()
+	if got := claimedKeys(t, sup); len(got) != 0 {
+		t.Errorf("claimed %v at the next cycle's start, before octo/mine was read", got)
+	}
+	sup.readOrganization(context.Background())
+	if got := claimedKeys(t, sup); !slices.Equal(got, []string{"octo/mine"}) {
+		t.Errorf("claimed %v once octo/mine was read, want it", got)
+	}
+}
+
+// resyncFixture declares octo and settles one row it owns and one dependency nothing declares.
+func resyncFixture(t *testing.T, s *store.Store) {
+	t.Helper()
+	if err := s.DeclareOwnedScope(context.Background(), []store.DeclaredAccount{{Owner: "octo", Kind: store.AccountOrganization, Enabled: true}},
+		store.DeclaredByInterface); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"octo/mine", "other/dep"} {
+		owner, repo, _ := strings.Cut(key, "/")
+		if _, err := s.DB().Exec(`INSERT INTO abom_frontier (node_key, owner, repo, depth, status, score, enqueued_at)
+			VALUES (?, ?, ?, 1, 'done', 1, '2026-01-01')`, key, owner, repo); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// claimedKeys claims what a worker could now, and names it.
+func claimedKeys(t *testing.T, sup *Supervisor) []string {
+	t.Helper()
+	items, err := sup.Queue.Claim(10)
+	if err != nil {
+		t.Fatalf("Claim: %v", err)
+	}
+	keys := []string{}
+	for _, it := range items {
+		keys = append(keys, it.NodeKey)
+	}
+	slices.Sort(keys)
+	return keys
+}
+
 // What each listed repository protects is read beside the loop rather than before its queue, so
 // the loop runs the reader, and the status says how many wait: a crawl analyzing while they are
 // read must not read as one that has read them.

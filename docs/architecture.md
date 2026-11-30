@@ -805,11 +805,11 @@ repository, such as one built from an expression, is never put back.
 reference — goes back as its state allows: analyzed, nothing to analyze, unavailable or retrying
 rows return pending with a fresh budget; a queued row keeps its place; a running row finishes; a
 row waiting for code scanning keeps its hold. Every chosen row runs ahead of the ranking with its
-source eligibility read again, and the next cycle reads each owned repository among them from GitHub
-before it claims anything, because the fix behind a resync is as often to the declaration, the App
-or the token as to the repository. A declared account chosen there is listed whole on the next
-cycle. Nothing already known is cleared, and no other row moves — not even another reference of
-the same dependency.
+source eligibility read again. The next cycle reads each owned repository among them from GitHub,
+and lists each declared account chosen there whole, and until it has, no worker claims a chosen row
+those reads decide, for an hour at most: the fix behind a resync is as often to the declaration,
+the App or the token as to the repository. Nothing already known is cleared, and no other row
+moves — not even another reference of the same dependency.
 
 An owned repository whose tree holds no workflow and no action manifest, or that has no commit, is
 `nothing`: read in full, recorded at the commit it was read at, settled, and never counted as
