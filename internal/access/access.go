@@ -146,6 +146,9 @@ type held struct {
 	user User
 	// roleAt is when the role was last read, and usedAt when the session was last used.
 	roleAt, usedAt time.Time
+	// asked orders reads of the role by when they were asked, and changes counts what changed here:
+	// neither is kept, so a server reading the session back starts both again.
+	asked, changes uint64
 }
 
 // keptSession is a held session as the store keeps it.
@@ -174,6 +177,8 @@ type Authenticator struct {
 	sessions map[string]held
 	// ended counts sessions forgotten here, so a session read back while one ended is read again.
 	ended uint64
+	// asks numbers each read of a role as it is asked.
+	asks uint64
 }
 
 func authenticate(p provider, redirectURL string, ttl, refresh time.Duration, keep SessionStore, log io.Writer) (*Authenticator, error) {
@@ -453,14 +458,18 @@ func (a *Authenticator) User(r *http.Request) (User, bool) {
 		a.forget(cookie.Value)
 		return User{}, false
 	} else if now.Sub(s.usedAt) > touchEvery {
-		s.usedAt = now
-		if !a.update(cookie.Value, s) {
+		// Only when it was used: a request that read the session before its role changed holds the old one.
+		if s, ok = a.change(cookie.Value, func(h *held) { h.usedAt = later(h.usedAt, now) }); !ok {
 			return User{}, false
 		}
 	}
 	if a.refresh <= 0 || !changes(r) || a.now().Sub(s.roleAt) <= a.refresh {
 		return s.user, ok
 	}
+	a.mu.Lock()
+	a.asks++
+	asked, at := a.asks, a.now()
+	a.mu.Unlock()
 	role, rereads, err := a.provider.reread(r.Context(), s.user)
 	switch {
 	case !rereads:
@@ -474,11 +483,22 @@ func (a *Authenticator) User(r *http.Request) (User, bool) {
 		u.Role = ""
 		return u, true
 	}
-	s.user.Role, s.roleAt = role, a.now()
-	if !a.update(cookie.Value, s) {
+	// A read asked before the one already applied is older than it, however late it answered.
+	if s, ok = a.change(cookie.Value, func(h *held) {
+		if asked > h.asked {
+			h.user.Role, h.roleAt, h.asked = role, at, asked
+		}
+	}); !ok {
 		return User{}, false
 	}
 	return s.user, true
+}
+
+func later(a, b time.Time) time.Time {
+	if b.After(a) {
+		return b
+	}
+	return a
 }
 
 // held is the session a cookie names, from memory or, after a restart, from where it is kept.
@@ -529,39 +549,54 @@ func (a *Authenticator) begin(id string, s held) {
 	}
 }
 
-// update holds what changed about a session, and reports false once it has ended: here while this
+// change applies edit to the session as it is held now, never to a copy a request read earlier, and
+// keeps the result. It answers the session as changed, or false once it has ended: here while this
 // request ran, or where it is kept, which a sign-out on another server does. It never brings an
 // ended session back.
-func (a *Authenticator) update(id string, s held) bool {
+func (a *Authenticator) change(id string, edit func(*held)) (held, bool) {
 	a.mu.Lock()
-	_, still := a.sessions[id]
+	s, still := a.sessions[id]
 	if still {
+		edit(&s)
+		s.changes++
 		a.sessions[id] = s
 	}
 	a.mu.Unlock()
-	if !still {
-		return false
+	if !still || a.keep == nil {
+		return s, still
 	}
-	if a.keep == nil {
-		return true
-	}
-	record, err := json.Marshal(keptSession{User: s.user, RoleAt: s.roleAt, UsedAt: s.usedAt})
-	kept := false
-	if err == nil {
-		kept, err = a.keep.UpdateSession(sessionDigest(id), record, s.user.Expires)
-	}
-	if err != nil {
-		if a.log != nil {
-			fmt.Fprintf(a.log, "access: %s's session could not be kept, so a restart signs them out: %v\n", s.user.Called(), err)
+	return s, a.keepNewest(id, s)
+}
+
+// keepNewest writes a session where it is kept until what is kept is what is held: two changes
+// written out of order would otherwise leave the older one for the next server.
+func (a *Authenticator) keepNewest(id string, s held) bool {
+	for {
+		record, err := json.Marshal(keptSession{User: s.user, RoleAt: s.roleAt, UsedAt: s.usedAt})
+		kept := false
+		if err == nil {
+			kept, err = a.keep.UpdateSession(sessionDigest(id), record, s.user.Expires)
 		}
-		return true
-	}
-	if !kept {
+		if err != nil {
+			if a.log != nil {
+				fmt.Fprintf(a.log, "access: %s's session could not be kept, so a restart signs them out: %v\n", s.user.Called(), err)
+			}
+			return true
+		}
 		a.mu.Lock()
-		delete(a.sessions, id)
+		newest, still := a.sessions[id]
+		if !kept {
+			delete(a.sessions, id)
+		}
 		a.mu.Unlock()
+		if !kept || !still {
+			return false
+		}
+		if newest.changes == s.changes {
+			return true
+		}
+		s = newest
 	}
-	return kept
 }
 
 // forget ends a session here and wherever it is kept. It is let go of again once deleted, and

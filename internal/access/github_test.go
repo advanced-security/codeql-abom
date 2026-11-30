@@ -25,6 +25,8 @@ type gitHub struct {
 	down  error
 	// shown are the user tokens it was asked about.
 	shown []string
+	// answered, when set, runs once a role has been read and before it is returned.
+	answered func()
 }
 
 func (g *gitHub) WhoIs(_ context.Context, token string) (GitHubUser, error) {
@@ -44,7 +46,11 @@ func (g *gitHub) Role(_ context.Context, org, team string, account int64) (strin
 	if team != "" {
 		group += "/" + team
 	}
-	return g.roles[group+"|"+login], nil
+	role := g.roles[group+"|"+login]
+	if g.answered != nil {
+		g.answered()
+	}
+	return role, nil
 }
 
 func newGitHubSignIn(t *testing.T, g *gitHub, roleMap map[string]string) (*Authenticator, *site, *time.Time) {
@@ -179,5 +185,97 @@ func TestSigningInWithGitHubSaysSo(t *testing.T) {
 		if !strings.Contains(w.Body.String(), want) {
 			t.Errorf("signing in through %s offers %q; want %q", web, w.Body.String(), want)
 		}
+	}
+}
+
+// gitHubSignInKept is newGitHubSignIn with its sessions kept, so a test can restart the server.
+func gitHubSignInKept(t *testing.T, g *gitHub, s *site, sessions SessionStore, now *time.Time) *Authenticator {
+	t.Helper()
+	a, err := NewGitHub(GitHubConfig{App: g, Web: s.srv.URL, ClientID: "Iv23li", ClientSecret: "s3cret",
+		RedirectURL: "https://abom.example/auth/callback", RoleMap: map[string]string{"acme": authz.RoleOperator},
+		Refresh: 5 * time.Minute, Sessions: sessions})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.now = func() time.Time { return *now }
+	return a
+}
+
+// A request that read the session before its role was taken away must not write the role back when
+// it records that the session was used.
+func TestARequestThatReadTheSessionEarlierNeverRestoresARoleTakenAway(t *testing.T) {
+	g := &gitHub{person: octocat, roles: map[string]string{"acme|octocat": "member"}}
+	a, site, now := newGitHubSignIn(t, g, map[string]string{"acme": authz.RoleOperator})
+	c := signedIn(t, a, site)
+	*now = now.Add(10 * time.Minute)
+	delete(g.roles, "acme|octocat")
+
+	base := a.now
+	hook, reached, release := pause()
+	a.now = func() time.Time { hook(); return base() }
+	done := make(chan struct{})
+	go func() { defer close(done); a.User(as(c, http.MethodGet)) }()
+	<-reached
+	if u, _ := a.User(as(c, http.MethodPost)); u.Role != "" {
+		t.Fatalf("a change after the membership ended ran as %q", u.Role)
+	}
+	release()
+	<-done
+
+	if u, _ := a.User(as(c, http.MethodGet)); u.Role != "" {
+		t.Errorf("a request that read the session earlier restored the role %q", u.Role)
+	}
+}
+
+// Two changes read the role at once: the one asked first, answered last, is older than the other's.
+func TestAnOlderReadOfARoleNeverReplacesANewerOne(t *testing.T) {
+	g := &gitHub{person: octocat, roles: map[string]string{"acme|octocat": "member"}}
+	a, site, now := newGitHubSignIn(t, g, map[string]string{"acme": authz.RoleOperator})
+	c := signedIn(t, a, site)
+	*now = now.Add(10 * time.Minute)
+
+	var reached chan struct{}
+	var release func()
+	g.answered, reached, release = pause()
+	done := make(chan struct{})
+	go func() { defer close(done); a.User(as(c, http.MethodPost)) }()
+	<-reached
+	delete(g.roles, "acme|octocat")
+	if u, _ := a.User(as(c, http.MethodPost)); u.Role != "" {
+		t.Fatalf("a change after the membership ended ran as %q", u.Role)
+	}
+	release()
+	<-done
+
+	if u, _ := a.User(as(c, http.MethodPost)); u.Role != "" {
+		t.Errorf("an older read of the role replaced the newer one: %q", u.Role)
+	}
+}
+
+// Changes kept out of the order they were made in still leave the newest kept, for the next server.
+func TestTheNewestChangeToASessionIsTheOneKept(t *testing.T) {
+	g := &gitHub{person: octocat, roles: map[string]string{"acme|octocat": "member"}}
+	s := newGitHubSite(t)
+	sessions := newKept()
+	now := time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)
+	a := gitHubSignInKept(t, g, s, sessions, &now)
+	c := signedIn(t, a, s)
+	now = now.Add(10 * time.Minute)
+	delete(g.roles, "acme|octocat")
+
+	var reached chan struct{}
+	var release func()
+	sessions.rewriting, reached, release = pause()
+	done := make(chan struct{})
+	go func() { defer close(done); a.User(as(c, http.MethodGet)) }()
+	<-reached
+	if u, _ := a.User(as(c, http.MethodPost)); u.Role != "" {
+		t.Fatalf("a change after the membership ended ran as %q", u.Role)
+	}
+	release()
+	<-done
+
+	if u, ok := gitHubSignInKept(t, g, s, sessions, &now).User(as(c, http.MethodGet)); !ok || u.Role != "" {
+		t.Errorf("after a restart the session reads %q, %v; want signed in with the role taken away", u.Role, ok)
 	}
 }

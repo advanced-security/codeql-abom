@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -464,12 +465,17 @@ func (k *kept) DeleteSession(digest string) error {
 	return nil
 }
 
-// pause makes a hook that stops the first time it runs, until the returned release; reached is
-// closed once it has stopped.
+// pause makes a hook that stops the first time it runs, until the returned release, and lets every
+// later call through; reached is closed once it has stopped.
 func pause() (hook func(), reached chan struct{}, release func()) {
 	reached, resume := make(chan struct{}), make(chan struct{})
-	var once sync.Once
-	return func() { once.Do(func() { close(reached); <-resume }) }, reached, func() { close(resume) }
+	var first atomic.Bool
+	return func() {
+		if first.CompareAndSwap(false, true) {
+			close(reached)
+			<-resume
+		}
+	}, reached, func() { close(resume) }
 }
 
 // A request that refreshes a session while it is signed out must not keep it: the sign-out wins,
