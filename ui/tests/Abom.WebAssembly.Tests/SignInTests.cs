@@ -177,29 +177,43 @@ public class SignInTests : AbomTestContext
         bar.WaitForAssertion(() => Assert.Equal("viewer", bar.Find("[data-abom-account-bar-role]").TextContent.Trim()));
     }
 
-    // After a control your role may have changed, so who you are failing to read then is as unknown as
-    // it is before the first read: the page waits for it, and everything that showed the old role
-    // follows once it is read again.
+    // After a control your role may have changed, so who you are failing to read then refuses every
+    // control that needs a role until it is read again. The page is not taken away: what you were
+    // doing on it stays, and so does the bar you sign out from.
     [Fact]
-    public async Task WhoYouAreFailingToReadAfterAControlHidesThePageUntilItIsRead()
+    public async Task WhoYouAreFailingToReadAfterAControlKeepsThePageAndRefusesItsControls()
     {
         SignedInAs("operator", "abom/declare-scope");
-        var page = Render<Shared.AccessState>(p => p.AddChildContent("<p data-the-page>page</p>"));
+        var page = Render<Shared.AccessState>(p => p.AddChildContent<Shared.Guarded>(g => g
+            .Add(c => c.Operation, "abom/declare-scope").Add(c => c.Tip, "Declare it.")
+            .Add(c => c.ChildContent, (string? refusal) => b => b.AddMarkupContent(0, $"<button data-refused=\"{refusal is not null}\">Declare</button>"))));
         var bar = Render<Shared.SignedIn>();
-        page.WaitForElement("[data-the-page]");
+        page.WaitForAssertion(() => Assert.Equal("False", page.Find("[data-refused]").GetAttribute("data-refused")));
         bar.WaitForAssertion(() => Assert.Equal("operator", bar.Find("[data-abom-account-bar-role]").TextContent.Trim()));
+        var drawn = page.FindComponent<Shared.Guarded>().Instance;
 
         Fail("api/me", HttpStatusCode.ServiceUnavailable);
         RespondWrite("api/owned-scope/enumerate", HttpStatusCode.OK, "{}");
         await Services.GetRequiredService<AbomApi>().EnumerateOwnedScopeAsync(Xunit.TestContext.Current.CancellationToken);
 
-        page.WaitForElement("[data-abom-access-unread]");
-        Assert.Empty(page.FindAll("[data-the-page]"));
+        page.WaitForAssertion(() =>
+        {
+            Assert.NotNull(page.Find("[data-abom-access-unread]"));
+            Assert.Equal("True", page.Find("[data-refused]").GetAttribute("data-refused"));
+            Assert.Contains("could not say who you are", page.Find("[data-refused]").Closest("[data-abom-tip]")!.GetAttribute("data-abom-tip"));
+        });
+        Assert.Same(drawn, page.FindComponent<Shared.Guarded>().Instance);
+        Assert.Equal("operator", bar.Find("[data-abom-account-bar-role]").TextContent.Trim());
 
         Recover("api/me");
         SignedInAs("viewer");
         page.Find("[data-abom-access-retry]").Click();
-        page.WaitForElement("[data-the-page]");
+        page.WaitForAssertion(() =>
+        {
+            Assert.Empty(page.FindAll("[data-abom-access-unread]"));
+            Assert.Contains("operator role", page.Find("[data-refused]").Closest("[data-abom-tip]")!.GetAttribute("data-abom-tip"));
+        });
+        Assert.Same(drawn, page.FindComponent<Shared.Guarded>().Instance);
         bar.WaitForAssertion(() => Assert.Equal("viewer", bar.Find("[data-abom-account-bar-role]").TextContent.Trim()));
     }
 

@@ -15,7 +15,7 @@ public sealed class RoleService
 
     /// <summary>
     /// Raised when who you are, or what your role allows, has changed since it was read: including
-    /// when it could not be read after a control, and when it is read again after that.
+    /// when it could no longer be read after it had been, and when it is read again after a failure.
     /// </summary>
     public event Action? Changed;
 
@@ -23,50 +23,55 @@ public sealed class RoleService
     private bool _unread;
 
     /// <summary>Who is asking, or null when it could not be read, which says nothing either way.</summary>
-    public async Task<Me?> MeAsync()
-    {
-        var me = await _me.ReadAsync();
-        if (me is null)
-        {
-            _unread = true;
-        }
-        else if (_unread)
-        {
-            _unread = false;
-            Changed?.Invoke();
-        }
-        return me;
-    }
+    public async Task<Me?> MeAsync() => Settle(await _me.ReadAsync(), changed: false);
 
     // A control may have read your role again; asked now, ABOM answers with the role it decided under.
     private async Task RereadAsync()
     {
         var before = _me.Value;
         var after = await _me.RefreshAsync();
-        if (after is null)
+        Settle(after, changed: after is not null && !Same(before, after));
+    }
+
+    // Raised once whichever caller sees it first: who you are lost after it was known, or read again
+    // after a failure.
+    private Me? Settle(Me? me, bool changed)
+    {
+        if (me is null)
         {
-            if (!_unread)
-            {
-                _unread = true;
-                Changed?.Invoke();
-            }
-            return;
+            changed |= !_unread && _me.Value is not null;
+            _unread = true;
         }
-        var recovered = _unread;
-        _unread = false;
-        if (recovered || !Same(before, after))
+        else if (_unread)
+        {
+            _unread = false;
+            changed = true;
+        }
+        if (changed)
         {
             Changed?.Invoke();
         }
+        return me;
     }
+
+    private const string Lost = "ABOM could not say who you are after your last change, so this waits until it can. Press Try again above the page.";
 
     private static bool Same(Me? a, Me? b) =>
         a is not null && b is not null && a.Mode == b.Mode && a.User?.Role == b.User?.Role && a.May.SequenceEqual(b.May);
 
-    /// <summary>Why <paramref name="operation"/> is not offered, or null; offered when <c>/api/me</c> is unread, since the server still decides.</summary>
+    /// <summary>
+    /// Why <paramref name="operation"/> is not offered, or null. Before who you are has ever been read
+    /// it is offered, since the server still decides and no page is drawn yet; once read, a read that
+    /// then fails refuses it, since the change you just made may have changed your role.
+    /// </summary>
     public async Task<string?> RefusalAsync(string operation)
     {
-        if (await MeAsync() is not { } me || me.May.Contains(operation))
+        var me = await MeAsync();
+        if (me is null)
+        {
+            return _me.Value is null ? null : Lost;
+        }
+        if (me.May.Contains(operation))
         {
             return null;
         }

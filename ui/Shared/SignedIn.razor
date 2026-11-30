@@ -56,9 +56,10 @@
         _me = await Roles.MeAsync();
     }
 
+    // A read that fails keeps who you were last read as: the page says it could not read you again.
     private void Reread() => _ = InvokeAsync(async () =>
     {
-        _me = await Roles.MeAsync();
+        _me = await Roles.MeAsync() ?? _me;
         StateHasChanged();
     });
 

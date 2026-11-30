@@ -5,12 +5,13 @@
 
 @* No page is drawn until ABOM has said who is asking: drawn first, a page fetches figures the server
    may refuse and shows them as none. An account with no ABOM role sees one state for the whole page,
-   rather than every page failing on its own. *@
+   rather than every page failing on its own. Once drawn, a page stays, with whatever you were doing
+   on it: who you are failing to be read again refuses every control that needs a role, and says so. *@
 @if (!_known)
 {
     <MudProgressLinear Indeterminate="true" Class="my-8" data-abom-access-pending />
 }
-else if (_unread)
+else if (_last is null)
 {
     <MudAlert Severity="Severity.Error" Class="my-4" data-abom-access-unread>
         <MudText Typo="Typo.subtitle1">ABOM could not say who you are</MudText>
@@ -18,11 +19,11 @@ else if (_unread)
             Nothing is shown until it can: a page drawn without knowing your role can show what it is
             refused as nothing.
         </MudText>
-        <MudButton Size="Size.Small" Variant="Variant.Text" OnClick="Load" Class="mt-1"
+        <MudButton Size="Size.Small" Variant="Variant.Text" OnClick="Retry" Disabled="_retrying" Class="mt-1"
                    title="Ask ABOM again who you are." data-abom-access-retry>Try again</MudButton>
     </MudAlert>
 }
-else if (_noRole)
+else if (_last is { Mode: "signed-in", User.Role.Length: 0 })
 {
     <MudAlert Severity="Severity.Info" Class="my-4" data-abom-no-role>
         <MudText Typo="Typo.subtitle1">Your account has no ABOM role</MudText>
@@ -34,6 +35,18 @@ else if (_noRole)
 }
 else
 {
+    @if (_unread)
+    {
+        <MudAlert Severity="Severity.Warning" Dense="true" Class="my-2" data-abom-access-unread>
+            <MudText Typo="Typo.subtitle2">ABOM could not say who you are just now</MudText>
+            <MudText Typo="Typo.body2">
+                What you just did may have changed your role, so nothing that needs a role is offered
+                until ABOM can say again. This page is kept as it was.
+            </MudText>
+            <MudButton Size="Size.Small" Variant="Variant.Text" OnClick="Retry" Disabled="_retrying" Class="mt-1"
+                       title="Ask ABOM again who you are." data-abom-access-retry>Try again</MudButton>
+        </MudAlert>
+    }
     @ChildContent
 }
 
@@ -41,8 +54,10 @@ else
     [Parameter] public RenderFragment? ChildContent { get; set; }
 
     private bool _known;
+    // Who you were last read as, kept while a later read fails, and whether the newest read failed.
+    private Me? _last;
     private bool _unread;
-    private bool _noRole;
+    private bool _retrying;
 
     protected override Task OnInitializedAsync()
     {
@@ -50,25 +65,33 @@ else
         return Load();
     }
 
-    // A role taken away since the page was drawn, or who you are no longer known, is the whole
-    // page's state, as before the first read.
     private void Reconsider() => _ = InvokeAsync(async () =>
     {
-        var me = await Roles.MeAsync();
-        _unread = me is null;
-        _noRole = me is { Mode: "signed-in", User.Role.Length: 0 };
+        await Load();
         StateHasChanged();
     });
 
     public void Dispose() => Roles.Changed -= Reconsider;
 
+    private async Task Retry()
+    {
+        _retrying = true;
+        try
+        {
+            await Load();
+        }
+        finally
+        {
+            _retrying = false;
+        }
+    }
+
     // A failed read is not kept, so asking again reads again.
     private async Task Load()
     {
-        _known = false;
         var me = await Roles.MeAsync();
         _unread = me is null;
-        _noRole = me is { Mode: "signed-in", User.Role.Length: 0 };
+        _last = me ?? _last;
         _known = true;
     }
 }
