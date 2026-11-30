@@ -177,6 +177,32 @@ public class SignInTests : AbomTestContext
         bar.WaitForAssertion(() => Assert.Equal("viewer", bar.Find("[data-abom-account-bar-role]").TextContent.Trim()));
     }
 
+    // After a control your role may have changed, so who you are failing to read then is as unknown as
+    // it is before the first read: the page waits for it, and everything that showed the old role
+    // follows once it is read again.
+    [Fact]
+    public async Task WhoYouAreFailingToReadAfterAControlHidesThePageUntilItIsRead()
+    {
+        SignedInAs("operator", "abom/declare-scope");
+        var page = Render<Shared.AccessState>(p => p.AddChildContent("<p data-the-page>page</p>"));
+        var bar = Render<Shared.SignedIn>();
+        page.WaitForElement("[data-the-page]");
+        bar.WaitForAssertion(() => Assert.Equal("operator", bar.Find("[data-abom-account-bar-role]").TextContent.Trim()));
+
+        Fail("api/me", HttpStatusCode.ServiceUnavailable);
+        RespondWrite("api/owned-scope/enumerate", HttpStatusCode.OK, "{}");
+        await Services.GetRequiredService<AbomApi>().EnumerateOwnedScopeAsync(Xunit.TestContext.Current.CancellationToken);
+
+        page.WaitForElement("[data-abom-access-unread]");
+        Assert.Empty(page.FindAll("[data-the-page]"));
+
+        Recover("api/me");
+        SignedInAs("viewer");
+        page.Find("[data-abom-access-retry]").Click();
+        page.WaitForElement("[data-the-page]");
+        bar.WaitForAssertion(() => Assert.Equal("viewer", bar.Find("[data-abom-account-bar-role]").TextContent.Trim()));
+    }
+
     // Asked who you are after signing out, ABOM would answer that you must sign in, and the
     // interface would go straight back to the provider.
     [Fact]

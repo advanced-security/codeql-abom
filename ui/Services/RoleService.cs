@@ -13,17 +13,48 @@ public sealed class RoleService
         answers.Answered += () => _ = RereadAsync();
     }
 
-    /// <summary>Raised when who you are, or what your role allows, has changed since it was read.</summary>
+    /// <summary>
+    /// Raised when who you are, or what your role allows, has changed since it was read: including
+    /// when it could not be read after a control, and when it is read again after that.
+    /// </summary>
     public event Action? Changed;
 
+    // The newest read failed, so the next that answers is news to whatever showed the failure.
+    private bool _unread;
+
     /// <summary>Who is asking, or null when it could not be read, which says nothing either way.</summary>
-    public Task<Me?> MeAsync() => _me.ReadAsync();
+    public async Task<Me?> MeAsync()
+    {
+        var me = await _me.ReadAsync();
+        if (me is null)
+        {
+            _unread = true;
+        }
+        else if (_unread)
+        {
+            _unread = false;
+            Changed?.Invoke();
+        }
+        return me;
+    }
 
     // A control may have read your role again; asked now, ABOM answers with the role it decided under.
     private async Task RereadAsync()
     {
         var before = _me.Value;
-        if (await _me.RefreshAsync() is { } after && !Same(before, after))
+        var after = await _me.RefreshAsync();
+        if (after is null)
+        {
+            if (!_unread)
+            {
+                _unread = true;
+                Changed?.Invoke();
+            }
+            return;
+        }
+        var recovered = _unread;
+        _unread = false;
+        if (recovered || !Same(before, after))
         {
             Changed?.Invoke();
         }

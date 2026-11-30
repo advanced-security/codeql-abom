@@ -50,10 +50,13 @@ else
         return Load();
     }
 
-    // A role taken away since the page was drawn is the whole page's state, as one never held is.
+    // A role taken away since the page was drawn, or who you are no longer known, is the whole
+    // page's state, as before the first read.
     private void Reconsider() => _ = InvokeAsync(async () =>
     {
-        _noRole = await Roles.MeAsync() is { Mode: "signed-in", User.Role.Length: 0 };
+        var me = await Roles.MeAsync();
+        _unread = me is null;
+        _noRole = me is { Mode: "signed-in", User.Role.Length: 0 };
         StateHasChanged();
     });
 
