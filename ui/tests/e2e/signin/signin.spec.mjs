@@ -38,12 +38,13 @@ test('signing in returns to where you were, and the bar says who you are and you
 
 // A viewer is offered what needs a higher role disabled, with the role named, rather than refused on press.
 test('a viewer sees the controls a viewer cannot use disabled, naming the role they need', async ({ page }) => {
-    await signIn(page, 'vera', '/settings');
+    await signIn(page, 'vera', '/settings?tab=accounts');
 
-    await expect(page.locator('[data-abom-run]')).toBeDisabled();
-    await expect(page.locator('[data-abom-crawl-toggle]')).toBeDisabled();
-    await expect(page.locator('[data-abom-tip]').filter({ has: page.locator('[data-abom-run]') }))
-        .toHaveAttribute('data-abom-tip', /operator role/);
+    for (const control of ['[data-abom-check]', '[data-abom-save]']) {
+        await expect(page.locator(control)).toBeDisabled();
+        await expect(page.locator('[data-abom-tip]').filter({ has: page.locator(control) }))
+            .toHaveAttribute('data-abom-tip', /operator role/);
+    }
 });
 
 // Signing out stays signed out: the page that says so does not sign straight back in through a

@@ -47,13 +47,14 @@ export default defineConfig({
             stderr: 'pipe',
         },
         {
-            command: `${bin} serve --addr 127.0.0.1:${port} --ui-dir ${ui} --wait-for-coordinator 35s ` +
+            command: `${bin} serve --addr 127.0.0.1:${port} --ui-dir ${ui} ` +
                 `--auth oidc --oidc-issuer ${issuer} --oidc-client-id abom ` +
                 `--oidc-redirect-url http://127.0.0.1:${port}/auth/callback`,
             // The test issuer checks no secret; ABOM needs one to be configured all the same.
             env: { ...process.env, ABOM_DB: db, ABOM_OIDC_CLIENT_SECRET: 'not-checked',
                 PATH: `${path.join(here, 'stubs')}${path.delimiter}${process.env.PATH ?? ''}` },
-            url: `http://127.0.0.1:${port}/healthz`,
+            // The one page anybody may load with sign-in on.
+            url: `http://127.0.0.1:${port}/auth/`,
             reuseExistingServer: false,
             timeout: 75_000,
             stdout: 'pipe',
