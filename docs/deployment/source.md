@@ -129,7 +129,7 @@ Install every workspace pack, including its locked upstream dependencies:
 
 The parentheses keep a failure from closing your shell, and it fails outside a checkout rather
 than installing nothing. This follows the repository's
-[CI setup](../../.github/actions/setup-codeql/action.yml). Run it again after changing the checkout's
+[CI setup](../../.github/actions/setup-codeql/install.sh). Run it again after changing the checkout's
 pack manifests or CodeQL pin; `make start` does not install query dependencies. It needs network
 access to the package registry.
 
