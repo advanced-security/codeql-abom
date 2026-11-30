@@ -292,8 +292,9 @@ ID. What they were called is kept beside it. Whoever a record says started a run
 or adopted a policy is the person signed in; a name a request carries in `by`, `requestedBy` or
 `grantedBy` is ignored, with or without sign-in. The bar shows who you are signed in as and your role, and Settings → *You* says who
 vouched for you, what granted your role, what it lets you do and when the session ends. A control your
-role does not allow names the role it needs: on Settings → *Accounts* it is offered disabled, and
-elsewhere it is refused when you press it. Sessions are kept in the
+role does not allow names the role it needs: it is offered disabled, except **Run**, testing a
+query or printing its tree from its steps, and the controls of agent sessions and the tools they run
+on, which are refused when you press them. Sessions are kept in the
 database, by a digest of the cookie, so a restart or a rollout signs nobody out: one through an
 identity provider lasts an hour, since its roles are read only at sign-in, one through GitHub lasts
 eight hours, and either ends after two hours unused. TLS is the ingress's to terminate. Choose one
