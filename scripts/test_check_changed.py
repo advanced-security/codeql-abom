@@ -51,6 +51,7 @@ class CheckChangedTest(unittest.TestCase):
             "scripts/verify.sh": "checks:check-versions,shellcheck,script-test",
             ".github/workflows/self-audit.yml": "checks:check-versions,pins,workflows",
             ".github/actions/setup-codeql/action.yml": "checks:check-versions,pins,workflows",
+            ".github/actions/setup-codeql/install.sh": "checks:check-versions,pins,workflows,shellcheck",
             ".github/actionlint.yaml": "checks:check-versions,workflows",
             "scripts/check-workflows.sh": "checks:check-versions,workflows,shellcheck",
             "scripts/with-postgres.py": "checks:check-versions,script-test",

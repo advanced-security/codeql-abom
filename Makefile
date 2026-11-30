@@ -260,7 +260,7 @@ shellcheck:
 	@if ! command -v shellcheck >/dev/null 2>&1; then \
 		echo "shellcheck is not installed: brew install shellcheck, or apt-get install shellcheck"; exit 1; \
 	fi
-	@shellcheck -x scripts/*.sh scripts/release/*.sh && echo "shellcheck: clean"
+	@shellcheck -x scripts/*.sh scripts/release/*.sh .github/actions/*/*.sh && echo "shellcheck: clean"
 
 ## publish: build the interface into $(ABOM_UI). Separate from `ui`, which only typechecks it.
 publish:

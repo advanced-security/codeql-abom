@@ -41,7 +41,7 @@ UNCHECKED = {"LICENSE", "NOTICE", "CODEOWNERS", ".gitattributes", ".gitignore"}
 UNCHECKED_UNDER = ("docs/", "plans/", ".github/skills/", ".github/instructions/", ".github/agents/",
                    ".github/codeql/")
 # The scripts shellcheck reads.
-SHELL_SCRIPTS = ("scripts/",)
+SHELL_SCRIPTS = ("scripts/", ".github/actions/")
 
 STORE = "/internal/store"
 
