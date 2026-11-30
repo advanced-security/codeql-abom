@@ -60,6 +60,8 @@ const (
 // digest of the session cookie, never the cookie, so a copy of what is kept signs nobody in.
 type SessionStore interface {
 	PutSession(digest string, record []byte, now, expires time.Time) error
+	// UpdateSession rewrites a session only while it is still kept, and reports whether it was.
+	UpdateSession(digest string, record []byte, expires time.Time) (bool, error)
 	Session(digest string, now time.Time) ([]byte, bool, error)
 	DeleteSession(digest string) error
 }
@@ -170,6 +172,8 @@ type Authenticator struct {
 
 	mu       sync.Mutex
 	sessions map[string]held
+	// ended counts sessions forgotten here, so a session read back while one ended is read again.
+	ended uint64
 }
 
 func authenticate(p provider, redirectURL string, ttl, refresh time.Duration, keep SessionStore, log io.Writer) (*Authenticator, error) {
@@ -336,7 +340,7 @@ func (a *Authenticator) Callback(w http.ResponseWriter, r *http.Request) {
 	}
 	u.Expires, u.Provider = a.now().Add(a.ttl), a.provider.name()
 	id := random()
-	a.update(id, held{user: u, roleAt: a.now(), usedAt: a.now()}, true)
+	a.begin(id, held{user: u, roleAt: a.now(), usedAt: a.now()})
 	http.SetCookie(w, &http.Cookie{Name: SessionCookie, Value: id, Path: "/", MaxAge: int(a.ttl.Seconds()),
 		HttpOnly: true, Secure: a.secure, SameSite: http.SameSiteStrictMode})
 	// A page that navigates on, rather than a redirect, so the Strict cookie goes with the next
@@ -450,7 +454,9 @@ func (a *Authenticator) User(r *http.Request) (User, bool) {
 		return User{}, false
 	} else if now.Sub(s.usedAt) > touchEvery {
 		s.usedAt = now
-		a.update(cookie.Value, s, false)
+		if !a.update(cookie.Value, s) {
+			return User{}, false
+		}
 	}
 	if a.refresh <= 0 || !changes(r) || a.now().Sub(s.roleAt) <= a.refresh {
 		return s.user, ok
@@ -469,43 +475,49 @@ func (a *Authenticator) User(r *http.Request) (User, bool) {
 		return u, true
 	}
 	s.user.Role, s.roleAt = role, a.now()
-	a.update(cookie.Value, s, false)
+	if !a.update(cookie.Value, s) {
+		return User{}, false
+	}
 	return s.user, true
 }
 
 // held is the session a cookie names, from memory or, after a restart, from where it is kept.
 func (a *Authenticator) held(id string) (held, bool) {
-	a.mu.Lock()
-	s, ok := a.sessions[id]
-	a.mu.Unlock()
-	if ok || a.keep == nil {
-		return s, ok
+	for {
+		a.mu.Lock()
+		s, ok := a.sessions[id]
+		ended := a.ended
+		a.mu.Unlock()
+		if ok || a.keep == nil {
+			return s, ok
+		}
+		record, found, err := a.keep.Session(sessionDigest(id), a.now())
+		if err != nil && a.log != nil {
+			fmt.Fprintf(a.log, "access: a kept session could not be read, so it signs nobody in: %v\n", err)
+		}
+		var k keptSession
+		if !found || err != nil || json.Unmarshal(record, &k) != nil {
+			return held{}, false
+		}
+		s = held{user: k.User, roleAt: k.RoleAt, usedAt: k.UsedAt}
+		a.mu.Lock()
+		// A session ended while this one was read may be this one, read before it was deleted.
+		if a.ended != ended {
+			a.mu.Unlock()
+			continue
+		}
+		a.sessions[id] = s
+		a.mu.Unlock()
+		return s, true
 	}
-	record, found, err := a.keep.Session(sessionDigest(id), a.now())
-	if err != nil && a.log != nil {
-		fmt.Fprintf(a.log, "access: a kept session could not be read, so it signs nobody in: %v\n", err)
-	}
-	var k keptSession
-	if !found || err != nil || json.Unmarshal(record, &k) != nil {
-		return held{}, false
-	}
-	s = held{user: k.User, roleAt: k.RoleAt, usedAt: k.UsedAt}
+}
+
+// begin holds a new session, and keeps it where the next server reads it.
+func (a *Authenticator) begin(id string, s held) {
 	a.mu.Lock()
 	a.sessions[id] = s
 	a.mu.Unlock()
-	return s, true
-}
-
-// update holds a session, and keeps it where the next server reads it. Only a new one is added: a
-// session ended while this request ran stays ended.
-func (a *Authenticator) update(id string, s held, created bool) {
-	a.mu.Lock()
-	_, still := a.sessions[id]
-	if created || still {
-		a.sessions[id] = s
-	}
-	a.mu.Unlock()
-	if (!created && !still) || a.keep == nil {
+	if a.keep == nil {
 		return
 	}
 	record, err := json.Marshal(keptSession{User: s.user, RoleAt: s.roleAt, UsedAt: s.usedAt})
@@ -517,17 +529,56 @@ func (a *Authenticator) update(id string, s held, created bool) {
 	}
 }
 
-// forget ends a session here and wherever it is kept.
+// update holds what changed about a session, and reports false once it has ended: here while this
+// request ran, or where it is kept, which a sign-out on another server does. It never brings an
+// ended session back.
+func (a *Authenticator) update(id string, s held) bool {
+	a.mu.Lock()
+	_, still := a.sessions[id]
+	if still {
+		a.sessions[id] = s
+	}
+	a.mu.Unlock()
+	if !still {
+		return false
+	}
+	if a.keep == nil {
+		return true
+	}
+	record, err := json.Marshal(keptSession{User: s.user, RoleAt: s.roleAt, UsedAt: s.usedAt})
+	kept := false
+	if err == nil {
+		kept, err = a.keep.UpdateSession(sessionDigest(id), record, s.user.Expires)
+	}
+	if err != nil {
+		if a.log != nil {
+			fmt.Fprintf(a.log, "access: %s's session could not be kept, so a restart signs them out: %v\n", s.user.Called(), err)
+		}
+		return true
+	}
+	if !kept {
+		a.mu.Lock()
+		delete(a.sessions, id)
+		a.mu.Unlock()
+	}
+	return kept
+}
+
+// forget ends a session here and wherever it is kept. It is let go of again once deleted, and
+// counted, so a request holding or reading it back meanwhile cannot keep it.
 func (a *Authenticator) forget(id string) {
 	a.mu.Lock()
 	delete(a.sessions, id)
 	a.mu.Unlock()
-	if a.keep == nil {
-		return
+	if a.keep != nil {
+		if err := a.keep.DeleteSession(sessionDigest(id)); err != nil && a.log != nil {
+			fmt.Fprintf(a.log, "access: an ended session is still kept, until it expires: %v\n", err)
+		}
 	}
-	if err := a.keep.DeleteSession(sessionDigest(id)); err != nil && a.log != nil {
-		fmt.Fprintf(a.log, "access: an ended session is still kept, until it expires: %v\n", err)
-	}
+	a.mu.Lock()
+	delete(a.sessions, id)
+	a.ended++
+	a.mu.Unlock()
 }
 
 // sessionDigest is how a session is named where it is kept: never by the cookie itself.

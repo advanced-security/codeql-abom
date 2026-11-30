@@ -53,3 +53,29 @@ func TestExpiredSessionsAreRemovedAsOthersArrive(t *testing.T) {
 		t.Errorf("sessions held = %d, %v; want only the live one", n, err)
 	}
 }
+
+// A refresh only rewrites a session that is still kept: one deleted while the refresh ran stays
+// deleted, and the refresh says so.
+func TestARefreshNeverKeepsASessionThatEnded(t *testing.T) {
+	var s Backend = newTestStore(t)
+	now := time.Date(2026, 11, 26, 12, 0, 0, 0, time.UTC)
+	if err := s.PutSession("d1", []byte(`{"user":"ada"}`), now, now.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if kept, err := s.UpdateSession("d1", []byte(`{"user":"ada","used":"later"}`), now.Add(time.Hour)); !kept || err != nil {
+		t.Fatalf("refreshing a kept session answered %v, %v", kept, err)
+	}
+	if got, _, _ := s.Session("d1", now); !strings.Contains(string(got), "later") {
+		t.Errorf("a refreshed session reads %q; want the newer record", got)
+	}
+
+	if err := s.DeleteSession("d1"); err != nil {
+		t.Fatal(err)
+	}
+	if kept, err := s.UpdateSession("d1", []byte(`{"user":"ada"}`), now.Add(time.Hour)); kept || err != nil {
+		t.Errorf("refreshing a deleted session answered %v, %v; want false", kept, err)
+	}
+	if _, ok, _ := s.Session("d1", now); ok {
+		t.Error("a refresh brought a deleted session back")
+	}
+}

@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -402,31 +403,150 @@ func TestASessionThroughAnIdentityProviderLastsAnHour(t *testing.T) {
 	}
 }
 
-// kept stands in for the store: sessions by digest, as the store holds them.
+// kept stands in for the store: sessions by digest, as the store holds them. rewriting runs as a
+// write to a session already kept begins, and loaded as a read has its answer, so a test can land a
+// sign-out inside either.
 type kept struct {
+	mu      sync.Mutex
 	records map[string][]byte
 	expires map[string]time.Time
+
+	rewriting, loaded func()
 }
 
 func newKept() *kept { return &kept{records: map[string][]byte{}, expires: map[string]time.Time{}} }
 
 func (k *kept) PutSession(digest string, record []byte, _, expires time.Time) error {
+	k.mu.Lock()
+	_, rewrite := k.records[digest]
+	k.mu.Unlock()
+	if rewrite && k.rewriting != nil {
+		k.rewriting()
+	}
+	k.mu.Lock()
+	defer k.mu.Unlock()
 	k.records[digest], k.expires[digest] = append([]byte(nil), record...), expires
 	return nil
 }
 
+func (k *kept) UpdateSession(digest string, record []byte, expires time.Time) (bool, error) {
+	if k.rewriting != nil {
+		k.rewriting()
+	}
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if _, ok := k.records[digest]; !ok {
+		return false, nil
+	}
+	k.records[digest], k.expires[digest] = append([]byte(nil), record...), expires
+	return true, nil
+}
+
 func (k *kept) Session(digest string, now time.Time) ([]byte, bool, error) {
+	k.mu.Lock()
 	r, ok := k.records[digest]
-	if !ok || now.After(k.expires[digest]) {
+	live := ok && !now.After(k.expires[digest])
+	k.mu.Unlock()
+	if !live {
 		return nil, false, nil
+	}
+	if k.loaded != nil {
+		k.loaded()
 	}
 	return r, true, nil
 }
 
 func (k *kept) DeleteSession(digest string) error {
+	k.mu.Lock()
+	defer k.mu.Unlock()
 	delete(k.records, digest)
 	delete(k.expires, digest)
 	return nil
+}
+
+// pause makes a hook that stops the first time it runs, until the returned release; reached is
+// closed once it has stopped.
+func pause() (hook func(), reached chan struct{}, release func()) {
+	reached, resume := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	return func() { once.Do(func() { close(reached); <-resume }) }, reached, func() { close(resume) }
+}
+
+// A request that refreshes a session while it is signed out must not keep it: the sign-out wins,
+// here and on the next server, however the two interleave.
+func TestASignOutDuringARefreshOfTheSessionStaysSignedOut(t *testing.T) {
+	i := newIssuer(t)
+	i.People["user-1"] = ada(map[string]any{"roles": []string{"ABOM.Operator"}})
+	sessions := newKept()
+	a := newAuthenticator(t, i, Config{Sessions: sessions})
+	c := signedIn(t, a, i)
+
+	later := time.Now().Add(touchEvery + time.Minute)
+	a.now = func() time.Time { return later }
+	var reached chan struct{}
+	var release func()
+	sessions.rewriting, reached, release = pause()
+	done := make(chan struct{})
+	go func() { defer close(done); a.User(as(c, http.MethodGet)) }()
+	<-reached
+	a.Logout(httptest.NewRecorder(), as(c, http.MethodPost))
+	release()
+	<-done
+
+	if _, ok := a.User(as(c, http.MethodGet)); ok {
+		t.Error("a refresh that ran across the sign-out signed the session in again")
+	}
+	if _, ok := newAuthenticator(t, i, Config{Sessions: sessions}).User(as(c, http.MethodGet)); ok {
+		t.Error("a refresh that ran across the sign-out kept the session for the next server")
+	}
+}
+
+// A session being read back after a restart, while it is signed out, stays signed out.
+func TestASignOutWhileASessionIsReadBackStaysSignedOut(t *testing.T) {
+	i := newIssuer(t)
+	i.People["user-1"] = ada(map[string]any{"roles": []string{"ABOM.Operator"}})
+	sessions := newKept()
+	c := signedIn(t, newAuthenticator(t, i, Config{Sessions: sessions}), i)
+	next := newAuthenticator(t, i, Config{Sessions: sessions})
+
+	var reached chan struct{}
+	var release func()
+	sessions.loaded, reached, release = pause()
+	done := make(chan struct{})
+	go func() { defer close(done); next.User(as(c, http.MethodGet)) }()
+	<-reached
+	next.Logout(httptest.NewRecorder(), as(c, http.MethodPost))
+	release()
+	<-done
+
+	if _, ok := next.User(as(c, http.MethodGet)); ok {
+		t.Error("a session read back across its sign-out signed it in again")
+	}
+}
+
+// Signed out on one server, a session another still holds ends there by its next refresh, rather
+// than living on in that server's memory.
+func TestASessionSignedOutElsewhereEndsAtItsNextRefresh(t *testing.T) {
+	i := newIssuer(t)
+	i.People["user-1"] = ada(map[string]any{"roles": []string{"ABOM.Operator"}})
+	sessions := newKept()
+	first := newAuthenticator(t, i, Config{Sessions: sessions})
+	c := signedIn(t, first, i)
+	second := newAuthenticator(t, i, Config{Sessions: sessions})
+	if _, ok := second.User(as(c, http.MethodGet)); !ok {
+		t.Fatal("the second server does not honor the session")
+	}
+
+	first.Logout(httptest.NewRecorder(), as(c, http.MethodPost))
+	later := time.Now().Add(touchEvery + time.Minute)
+	second.now = func() time.Time { return later }
+
+	if _, ok := second.User(as(c, http.MethodGet)); ok {
+		t.Error("a session signed out on another server was honored at its next refresh")
+	}
+	if len(sessions.records) != 0 {
+		t.Errorf("the refresh kept the signed-out session again: %d kept", len(sessions.records))
+	}
 }
 
 // A restart or a rollout signs nobody out: the session is kept where the next server reads it, by

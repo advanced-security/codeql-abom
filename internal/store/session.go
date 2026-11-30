@@ -17,9 +17,12 @@ CREATE TABLE IF NOT EXISTS abom_session (
 
 // SessionStore keeps signed-in sessions, each an opaque record the access package writes.
 type SessionStore interface {
-	// PutSession keeps a session's record until it expires, replacing what was kept for it, and
-	// removes the sessions that have expired by now.
+	// PutSession keeps a new session's record until it expires, and removes the sessions that have
+	// expired by now.
 	PutSession(digest string, record []byte, now, expires time.Time) error
+	// UpdateSession rewrites a session that is still kept, and reports false for one that is not:
+	// a session deleted while a request refreshed it stays deleted.
+	UpdateSession(digest string, record []byte, expires time.Time) (bool, error)
 	// Session is the record kept for a live session, or false when there is none by now.
 	Session(digest string, now time.Time) ([]byte, bool, error)
 	DeleteSession(digest string) error
@@ -33,6 +36,16 @@ func (s *Store) PutSession(digest string, record []byte, now, expires time.Time)
 		ON CONFLICT (digest) DO UPDATE SET record = excluded.record, expires_at = excluded.expires_at`,
 		digest, string(record), sessionTime(expires))
 	return err
+}
+
+func (s *Store) UpdateSession(digest string, record []byte, expires time.Time) (bool, error) {
+	res, err := s.db.Exec(`UPDATE abom_session SET record = ?, expires_at = ? WHERE digest = ?`,
+		string(record), sessionTime(expires), digest)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
 }
 
 func (s *Store) Session(digest string, now time.Time) ([]byte, bool, error) {
