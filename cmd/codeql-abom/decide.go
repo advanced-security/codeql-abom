@@ -2,8 +2,11 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"net/url"
+	"os"
 	"regexp"
 	"strings"
 
@@ -40,10 +43,13 @@ var commandDecisions = map[string]commandDecision{
 	"version":       {exempt: "reads only"},
 	"serve":         {exempt: "decides each control it serves"},
 	"code-scanning": {exempt: "asks the running server, which decides each change"},
+	"worker":        {exempt: "acts only under a grant the coordinator signed"},
+	"attestor":      {exempt: "signs only what its worker leaves under a grant the coordinator signed"},
 	"check":         {exempt: "compares on copies of the database and writes only its own report"},
 	"demo":          {exempt: "a Demo database is practice data no declaration or analysis depends on"},
 	"selfcheck":     {exempt: "analyzes a source tree and writes no database"},
 	"serialize-mcp": {exempt: "relays tool calls for a session the server decided"},
+	"egress-proxy":  {exempt: "forwards tunnels to the hosts it is told and writes nothing"},
 	"app": {exempt: "manages the read-only App's own credentials through GitHub, which records them; " +
 		"ABOM decides nothing with them"},
 }
@@ -92,8 +98,29 @@ func decideCommand(ctx context.Context, s store.Backend, name string, args []str
 	return decision, nil
 }
 
-// commandLine is who runs a command: whoever is at this machine's command line.
-func commandLine() authz.Principal { return authz.Local("command line") }
+// serviceAccountToken is where Kubernetes projects the pod's ServiceAccount token.
+var serviceAccountToken = "/var/run/secrets/kubernetes.io/serviceaccount/token"
+
+// commandLine is who runs a command: the command line, and in a pod the ServiceAccount it runs as,
+// read from the token's subject. The token is not verified; it names, it does not authorize.
+func commandLine() authz.Principal {
+	body, err := os.ReadFile(serviceAccountToken)
+	if err != nil {
+		return authz.Local("command line")
+	}
+	parts := strings.Split(strings.TrimSpace(string(body)), ".")
+	if len(parts) != 3 {
+		return authz.Local("command line")
+	}
+	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
+	var claims struct {
+		Subject string `json:"sub"`
+	}
+	if err != nil || json.Unmarshal(payload, &claims) != nil || claims.Subject == "" {
+		return authz.Local("command line")
+	}
+	return authz.Local("command line as " + claims.Subject)
+}
 
 // redacted stands in for anything that could sign in somewhere by itself. The log cannot be edited
 // and every viewer reads it, so a credential reaching it would be published for good.

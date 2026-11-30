@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/advanced-security/codeql-abom/internal/declare"
-	"github.com/advanced-security/codeql-abom/internal/ghapp"
 	"github.com/advanced-security/codeql-abom/internal/ghauth"
 	"github.com/advanced-security/codeql-abom/internal/store"
 )
@@ -88,7 +87,7 @@ func runAccounts(ctx context.Context, args []string, stdout, stderr io.Writer) e
 // variable so a test can answer for GitHub.
 var declarer = func(dbPath string) (func(context.Context) (ghauth.Identity, error),
 	func(ctx context.Context, owner, repo, login string) (string, error), error) {
-	app, err := readerApp(ghapp.DefaultDir(dbPath), "", defaultAPIURL())
+	app, err := readerApp(readerAppDir(dbPath), "", defaultAPIURL())
 	if err != nil {
 		return nil, nil, err
 	}
