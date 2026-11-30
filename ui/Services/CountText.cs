@@ -20,4 +20,9 @@ public static class CountText
 
     /// <summary>The number alone, grouped the way every other figure on every surface is.</summary>
     public static string Number(int n) => n.ToString("N0", CultureInfo.CurrentCulture);
+
+    /// <summary>A file's size, in bytes below a kilobyte.</summary>
+    public static string Size(long bytes) => bytes < 1024
+        ? Of((int)bytes, "byte", "bytes")
+        : (bytes / 1024.0).ToString("0.#", CultureInfo.CurrentCulture) + " KB";
 }

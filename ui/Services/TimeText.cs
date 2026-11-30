@@ -1,12 +1,6 @@
 namespace Abom.WebAssembly.Services;
 
-/// <summary>
-/// Clock times that say which day they belong to.
-///
-/// A bare "17:44" is unambiguous only to someone who knows the page was loaded today. These
-/// views are meant to be left open across a long expansion, which is exactly when that stops
-/// being true and the reader has no way to tell.
-/// </summary>
+/// <summary>Clock times that say which day they belong to, because these views stay open across days.</summary>
 public static class TimeText
 {
     /// <summary>A local time qualified by the day it fell on.</summary>
@@ -26,6 +20,11 @@ public static class TimeText
             : local.ToString("d MMM");
         return $"{day} at {local.ToString(format)}";
     }
+
+    /// <summary>Whether a time has come, such as a retry that now waits only for discovery to run.</summary>
+    public static bool Passed(string timestamp) =>
+        DateTime.TryParse(timestamp, null, System.Globalization.DateTimeStyles.AdjustToUniversal, out var at) &&
+        at <= DateTime.UtcNow;
 
     /// <summary>A local clock time alone, for rows under a heading that already names the day.</summary>
     public static string Clock(string timestamp) =>

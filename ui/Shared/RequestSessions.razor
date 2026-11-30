@@ -2,7 +2,6 @@
 @using Abom.WebAssembly.Models
 @using Abom.WebAssembly.Services
 @inject AbomApi Api
-@inject AccountService Accounts
 @inject FollowService Follow
 @implements IDisposable
 
@@ -24,7 +23,7 @@
         {
             <Tip Text="@StartTip">
                 <MudButton Size="Size.Small" Variant="Variant.Outlined" DropShadow="false"
-                           StartIcon="@Icons.Material.Outlined.SmartToy" Disabled="@(!CanStart || Blocking is not null || _busy)"
+                           StartIcon="@Icons.Material.Outlined.SmartToy" Disabled="@(Blocking is not null || _busy)"
                            OnClick="Start" data-abom-session-start>Work it with an agent</MudButton>
             </Tip>
         }
@@ -35,10 +34,7 @@
             Cannot start: @blocking.Name: @blocking.Reason. What every check found is listed above.
         </MudText>
     }
-    @if (_refusal is { Length: > 0 } refused)
-    {
-        <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-2" data-abom-session-refusal>@refused</MudAlert>
-    }
+    <AbomAlert Problem="@_refusal" Class="mt-2" data-abom-session-refusal />
     @if (_unread is { Length: > 0 } unread)
     {
         <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-2" data-abom-sessions-unread>@unread</MudAlert>
@@ -115,7 +111,7 @@
     private AuthoringSessionList? _sessions;
     private IReadOnlyList<AuthoringAst> _asts = [];
     private Dictionary<long, AuditSession> _meta = [];
-    private string? _refusal;
+    private ApiProblem? _refusal;
     private string? _unread;
     private bool _busy;
     private Timer? _timer;
@@ -129,20 +125,16 @@
     private List<AuthoringAst> Unattributed => _asts
         .Where(a => a.SessionId == 0 || _sessions?.Sessions.Any(s => s.RowId == a.SessionId) != true).ToList();
 
-    private bool CanStart => Accounts.Identity.Login.Length > 0;
-
     private ReadinessCheck? Blocking => Readiness?.FirstProblem;
 
-    private string StartTip =>
-        !CanStart ? "Sign in with gh to record who started it."
-        : Blocking is { } b ? $"No session can start until this is fixed: {b.Name}: {b.Reason}."
+    private string StartTip => Blocking is { } b
+        ? $"No session can start until this is fixed: {b.Name}: {b.Reason}."
         : "Have an agent write and test this query in your pack.";
 
     protected override async Task OnInitializedAsync()
     {
         Follow.Changed += Arm;
         _started = Started;
-        await Accounts.EnsureLoadedAsync();
         await Load();
     }
 
@@ -191,8 +183,7 @@
         _busy = true;
         try
         {
-            var (_, refusal) = await Api.StartAuthoringSessionAsync(Request.RowId, Accounts.Identity.Actor);
-            _refusal = refusal;
+            (_, _refusal) = await Api.StartAuthoringSessionAsync(Request.RowId);
             await Load();
         }
         finally
@@ -206,8 +197,7 @@
         _busy = true;
         try
         {
-            var (_, refusal) = await Api.StopAuthoringSessionAsync(Request.RowId);
-            _refusal = refusal;
+            (_, _refusal) = await Api.StopAuthoringSessionAsync(Request.RowId);
             await Load();
         }
         finally
