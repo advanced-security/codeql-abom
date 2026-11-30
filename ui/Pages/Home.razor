@@ -19,6 +19,13 @@
         ABOM could not read its figures just now, so none is shown. Reload the page to ask again.
     </MudAlert>
 }
+else if (_read && _decision is null)
+{
+    <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-3" data-abom-decision-unread>
+        ABOM could not read whether your declaration is confirmed, so nothing is counted as yours.
+        Reload the page to ask again.
+    </MudAlert>
+}
 
 <section class="abom-home-scopes" data-abom-home-scopes aria-labelledby="abom-home-scopes-title">
 <h2 id="abom-home-scopes-title" class="mud-typography mud-typography-subtitle1">Explore your inventory</h2>
@@ -76,8 +83,8 @@
     protected override async Task OnInitializedAsync()
     {
         _summary = await Api.GetSummaryAsync();
-        _read = true;
         _decision = await Declaration.ReadAsync();
+        _read = true;
     }
 
     private void Go(string href) => Nav.NavigateTo(href);
@@ -86,11 +93,12 @@
         string Icon, string Tip, bool Owned = false, string Severity = "");
 
     // What a card says in place of its count, or null when the count stands. Nothing read is not a
-    // nought; a declaration nobody confirmed is not an empty one; and nothing declared is an absence
-    // of a claim. Each nought would read as a set examined and found clean.
+    // nought; a declaration nobody confirmed, or whose decision could not be read, is not an empty
+    // one; and nothing declared is an absence of a claim. Each nought would read as a set examined
+    // and found clean.
     private string? Said(Entry e) =>
         !_read ? "\u2026"
-        : _summary is null ? "not read"
+        : _summary is null || (e.Owned && _decision is null) ? "not read"
         : e.Owned && DeclarationService.Unconfirmed(_decision) ? DeclarationWords.NotConfirmed
         : e.Owned && _summary.OwnedRepos == 0 ? "none"
         : null;

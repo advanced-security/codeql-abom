@@ -54,6 +54,24 @@ public class HomeTests : AbomTestContext
         Assert.Empty(cut.FindAll("[data-abom-declaration-state]"));
     }
 
+    // A decision that could not be read is not a confirmed one: what counts as yours waits on it,
+    // while what is not yours is counted as read.
+    [Fact]
+    public void AnUnreadDecisionLeavesWhatIsYoursUnread()
+    {
+        Refuse("api/owned-scope/decision", HttpStatusCode.InternalServerError, "the store is unavailable");
+        Answer("api/summary", Summary);
+
+        var cut = Render<Pages.Home>();
+
+        cut.WaitForAssertion(() => Assert.Equal("14", Count(cut, "advisories")));
+        Assert.Equal("74", Count(cut, "actions"));
+        Assert.Equal("not read", Count(cut, "repositories"));
+        Assert.Equal("not read", Count(cut, "findings"));
+        Assert.Equal("not read", Count(cut, "exposure"));
+        Assert.Contains("confirmed", cut.Find("[data-abom-decision-unread]").TextContent);
+    }
+
     // A summary that could not be read says so; it never draws noughts as though it were counted.
     [Fact]
     public void ASummaryThatCouldNotBeReadIsNotDrawnAsNoughts()
