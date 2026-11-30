@@ -210,8 +210,9 @@ func (a *App) mint(ctx context.Context, id int64, owner string, perms Permission
 			a.forget(id, owner)
 			return minted{}, fmt.Errorf("%w: %s (installation %d is gone)", ErrNotInstalled, owner, id)
 		case http.StatusUnprocessableEntity:
-			// With every permission approved, the refusal can only be of the one repository named.
-			if repo != "" && len(perms.missingFrom(a.granted(id))) == 0 {
+			// The one repository named is outside the installation only where GitHub says so: a listing
+			// older than a withdrawn approval would otherwise read every refusal as the repository's.
+			if repo != "" && namesTheRepository(refused) {
 				return minted{}, fmt.Errorf("%w: %s/%s", errNotSelected, owner, repo)
 			}
 			// The listing reported an approval GitHub no longer holds, so the next request reads it again.
@@ -232,6 +233,14 @@ func (a *App) mint(ctx context.Context, id int64, owner string, perms Permission
 	t := minted{token: out.Token, expires: out.ExpiresAt}
 	a.tokens[key] = t
 	return t, nil
+}
+
+// namesTheRepository reports whether GitHub refused a token because a repository it names is outside
+// the installation ("There is at least one repository that does not exist or is not accessible to the
+// parent installation."), rather than for a permission the installation has not approved.
+func namesTheRepository(refused *StatusError) bool {
+	message := strings.ToLower(refused.Message)
+	return strings.Contains(message, "repositor") && !strings.Contains(message, "permission")
 }
 
 // Reject drops token from the cache, since GitHub answered 401 to it: it was revoked before it

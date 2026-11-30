@@ -114,31 +114,48 @@ func TestAPermissionTheInstallationHasNotApprovedIsRefusedBeforeGitHubIsAsked(t 
 }
 
 // A listing can be older than the approval it reports; GitHub's own refusal is the same refusal, not a fallback.
+// A worker's token is no different: a refusal is read as the repository being outside the
+// installation only where GitHub says so, never because a stale listing has every permission approved,
+// or the worker would be launched with nothing lent and the stale approval kept.
 func TestGitHubRefusingAGrantTheListingReportedIsTheSameRefusal(t *testing.T) {
-	key, _ := testKeys(t)
-	c := newClock()
-	gh := newFakeGitHub(t, key, c.Now,
-		fakeInstallation{ID: 11, Login: "has-ghas", Type: "Organization", Selection: "all", Granted: approvedEverything})
-	app := gh.app(c.Now)
-	ctx := context.Background()
-	if _, _, err := app.Token(ctx, "has-ghas"); err != nil {
-		t.Fatal(err)
-	}
-	gh.mu.Lock()
-	gh.installations[0].Granted = approvedReadsOnly
-	gh.mu.Unlock()
+	for name, c := range map[string]struct {
+		withdrawn map[string]string
+		ask       func(context.Context, *App) (string, error)
+	}{
+		"a Copilot token": {approvedReadsOnly, func(ctx context.Context, app *App) (string, error) {
+			token, _, err := app.TokenWith(ctx, "has-ghas", CopilotPermissions, false)
+			return token, err
+		}},
+		"a worker's token": {map[string]string{"metadata": "read"}, func(ctx context.Context, app *App) (string, error) {
+			return app.RepositoryToken(ctx, "has-ghas", "dubbo")
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			key, _ := testKeys(t)
+			clock := newClock()
+			gh := newFakeGitHub(t, key, clock.Now,
+				fakeInstallation{ID: 11, Login: "has-ghas", Type: "Organization", Selection: "all", Granted: approvedEverything})
+			app := gh.app(clock.Now)
+			ctx := context.Background()
+			if _, _, err := app.Token(ctx, "has-ghas"); err != nil {
+				t.Fatal(err)
+			}
+			gh.mu.Lock()
+			gh.installations[0].Granted = c.withdrawn
+			gh.mu.Unlock()
 
-	token, _, err := app.TokenWith(ctx, "has-ghas", CopilotPermissions, false)
-	if token != "" || !errors.Is(err, ErrNotGranted) || !strings.Contains(err.Error(), "has-ghas") {
-		t.Fatalf("TokenWith after GitHub refused = %q, %v; want ErrNotGranted", token, err)
-	}
-	if n := gh.count("GET /app/installations"); n != 1 {
-		t.Fatalf("listings %d before the next request, want 1", n)
-	}
-	if _, _, err := app.TokenWith(ctx, "has-ghas", CopilotPermissions, false); !errors.Is(err, ErrNotGranted) ||
-		gh.count("GET /app/installations") != 2 {
-		t.Errorf("after GitHub's refusal the next request did not read the listing again (%d listings): %v",
-			gh.count("GET /app/installations"), err)
+			token, err := c.ask(ctx, app)
+			if token != "" || !errors.Is(err, ErrNotGranted) || !strings.Contains(err.Error(), "has-ghas") {
+				t.Fatalf("%s after GitHub refused = %q, %v; want ErrNotGranted", name, token, err)
+			}
+			if n := gh.count("GET /app/installations"); n != 1 {
+				t.Fatalf("listings %d before the next request, want 1", n)
+			}
+			if _, err := c.ask(ctx, app); !errors.Is(err, ErrNotGranted) || gh.count("GET /app/installations") != 2 {
+				t.Errorf("after GitHub's refusal the next request did not read the listing again (%d listings): %v",
+					gh.count("GET /app/installations"), err)
+			}
+		})
 	}
 }
 
