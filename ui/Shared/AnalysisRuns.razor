@@ -8,17 +8,24 @@
 <div data-abom-runs>
     <AbomAlert Problem="@_refusal" Class="mb-3" OnClose="@(() => _refusal = null)" data-abom-runs-refusal />
 
-    @if (_runs is null && _unread is not null)
+    @* Said whenever the last read failed: a list read earlier is the list as it was, and an empty
+       one would go on claiming no run was asked for. *@
+    @if (_unread is not null)
     {
-        <MudText Typo="Typo.body2" Class="abom-unconfirmed" data-abom-runs-unread>
-            The runs could not be read, which says nothing about whether any were asked for: @_unread
+        <MudText Typo="Typo.body2" Class="abom-unconfirmed mb-2" data-abom-runs-unread>
+            @(_runs is { Count: > 0 }
+                ? "The runs could not be read again, so the list below is as last read: "
+                : "The runs could not be read, which says nothing about whether any were asked for: ")@_unread
         </MudText>
     }
-    else if (_runs is null)
+    @if (_runs is null)
     {
-        <MudProgressLinear Indeterminate="true" />
+        @if (_unread is null)
+        {
+            <MudProgressLinear Indeterminate="true" />
+        }
     }
-    else if (_runs.Count == 0)
+    else if (_runs.Count == 0 && _unread is null)
     {
         <MudPaper Class="pa-6" Outlined="true" data-abom-runs-empty>
             <MudText Typo="Typo.h6">No run has been asked for yet</MudText>
@@ -29,7 +36,7 @@
             </MudText>
         </MudPaper>
     }
-    else
+    else if (_runs.Count > 0)
     {
         <MudDataGrid T="AnalysisRun" Items="_runs" Dense="true" Hover="true" Bordered="false"
                      SortMode="SortMode.None" Filterable="false" ShowColumnOptions="false"
@@ -230,7 +237,8 @@
     private async Task Load()
     {
         var runs = await Api.GetAnalysisRunsAsync();
-        _unread = runs is null ? Api.LastError : null;
+        // A read another view made meanwhile can have cleared the reason; unread is unread all the same.
+        _unread = runs is null ? Api.LastError ?? "ABOM did not answer" : null;
         _runs = runs ?? _runs;
         Arm();
     }
