@@ -166,9 +166,18 @@ policy abom-egress-proxy | grep -A3 -F 'name: monitoring' | grep -qF 'ports: [{p
 # whether analysis keeps up with changes is recorded and alerted on against the objective set.
 render monitoring --api-versions monitoring.coreos.com/v1 --set metrics.lagObjectiveSeconds=900
 for want in '{port: probes, path: /metrics' '{port: discovery-m, path: /metrics' 'record: abom:changes_backlog_slope:rate30m' \
-	'alert: ABOMChangesOutpaceAnalysis' 'abom:change_lag_seconds:p95_30m > 900'; do
+	'alert: ABOMChangesOutpaceAnalysis' 'abom:change_lag_seconds:p95_30m{namespace="abom", service="abom"} > 900'; do
 	grep -qF -- "$want" "$out" || note "the monitoring profile does not render $want"
 done
+# Each release's rules read its own coordinator's series, by namespace and Service, and what they record
+# keeps which release it was, so releases sharing a Prometheus neither hide one another's silence nor
+# write the same series.
+rules=$(awk '/^kind: PrometheusRule/ {on=1} /^---/ {on=0} on' "$out" | grep -E '^ +expr:')
+unscoped=$(grep -oE 'abom[_:][a-z0-9_:]+(\{[^}]*\})?' <<<"$rules" | grep -vF '{namespace="abom", service="abom"' | sort -u)
+[ -z "$unscoped" ] || note "the monitoring rules read $(echo "$unscoped" | tr '\n' ' ')from every release"
+! grep -oE '\b(by|on) \([^)]*\)' <<<"$rules" | grep -vqF '(namespace, service' ||
+	note "a monitoring rule aggregates or joins releases together"
+! grep -qE '\b(sum|min|max) ?\(' <<<"$rules" || note "a monitoring rule aggregates releases together"
 github=(--set signIn.mode=github --set signIn.clientSecretName=abom-github-signin
 	--set signIn.redirectUrl=https://abom.example/auth/callback --set 'signIn.roleMap=acme/abom-operators=operator\,acme:owners=admin'
 	--set githubApp.secretName=abom-github-app)

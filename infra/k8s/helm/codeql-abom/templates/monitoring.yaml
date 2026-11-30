@@ -1,4 +1,7 @@
 {{- if and .Values.metrics.enabled (.Capabilities.APIVersions.Has "monitoring.coreos.com/v1") }}
+{{- /* This release's coordinator, as the ServiceMonitor's targets are labeled: every rule reads its
+   series alone and keeps these labels, so releases sharing a Prometheus are told apart. */ -}}
+{{- $own := printf "namespace=%q, service=%q" .Release.Namespace (include "abom.name" .) }}
 apiVersion: monitoring.coreos.com/v1
 kind: ServiceMonitor
 metadata:
@@ -26,35 +29,35 @@ spec:
     - name: abom-coverage
       rules:
         - alert: ABOMCoverageNeedsAccess
-          expr: sum(abom_frontier_unavailable_rows{cause="access"}) > 0
+          expr: sum by (namespace, service) (abom_frontier_unavailable_rows{ {{- $own }}, cause="access"}) > 0
           for: 1h
           labels: {severity: warning}
           annotations:
             summary: "{{`{{ $value }}`}} references are unavailable because the App cannot read them."
             description: "Grant the App access to those repositories, then press Re-analyze unavailable in Settings, under How discovery runs."
         - alert: ABOMCoverageStuck
-          expr: sum(abom_frontier_rows{state="stuck"}) > 0
+          expr: sum by (namespace, service) (abom_frontier_rows{ {{- $own }}, state="stuck"}) > 0
           for: 30m
           labels: {severity: warning}
           annotations:
             summary: "{{`{{ $value }}`}} queue rows have failed past the attempt ceiling."
             description: "Inventory > Coverage shows each one's cause."
         - alert: ABOMDeclaredAccountUnread
-          expr: max by (account) (abom_account_unread) == 1
+          expr: max by (namespace, service, account) (abom_account_unread{ {{- $own -}} }) == 1
           for: 2h
           labels: {severity: warning}
           annotations:
             summary: "Declared account {{`{{ $labels.account }}`}} was not read, or its last read failed."
             description: "Discovery adds nothing from an account it cannot list; check the App is installed on it and can read it."
         - alert: ABOMUnavailableForAnUnclassifiedCause
-          expr: time() - min(abom_frontier_unavailable_oldest_timestamp_seconds{cause="other"}) > 86400
+          expr: time() - min by (namespace, service) (abom_frontier_unavailable_oldest_timestamp_seconds{ {{- $own }}, cause="other"}) > 86400
           labels: {severity: info}
           annotations:
             summary: "A reference has been unavailable for a day for a cause ABOM does not classify."
             description: "Its reason is in Inventory > Coverage; a cause a retry could change is a defect to report."
         # Every rule above reads nothing while the scrape fails, which would look like good health.
         - alert: ABOMMetricsAbsent
-          expr: absent(abom_frontier_rows)
+          expr: absent(abom_frontier_rows{ {{- $own -}} })
           for: 15m
           labels: {severity: warning}
           annotations:
@@ -66,25 +69,25 @@ spec:
     - name: abom-changes
       rules:
         - record: abom:changes_arriving:rate5m
-          expr: sum(rate(abom_changes_arrived_total{via=~"event|poll|sweep"}[5m]))
+          expr: sum by (namespace, service) (rate(abom_changes_arrived_total{ {{- $own }}, via=~"event|poll|sweep"}[5m]))
         - record: abom:changes_settling:rate5m
-          expr: sum(rate(abom_changes_settled_total{via=~"event|poll|sweep"}[5m]))
+          expr: sum by (namespace, service) (rate(abom_changes_settled_total{ {{- $own }}, via=~"event|poll|sweep"}[5m]))
         # Positive while the backlog grows: changes arrive faster than they settle.
         - record: abom:changes_backlog_slope:rate30m
-          expr: sum(rate(abom_changes_arrived_total{via=~"event|poll|sweep"}[30m])) - sum(rate(abom_changes_settled_total{via=~"event|poll|sweep"}[30m]))
+          expr: sum by (namespace, service) (rate(abom_changes_arrived_total{ {{- $own }}, via=~"event|poll|sweep"}[30m])) - sum by (namespace, service) (rate(abom_changes_settled_total{ {{- $own }}, via=~"event|poll|sweep"}[30m]))
         - record: abom:change_lag_seconds:p95_30m
-          expr: histogram_quantile(0.95, sum by (le) (rate(abom_change_lag_seconds_bucket{via=~"event|poll|sweep"}[30m])))
+          expr: histogram_quantile(0.95, sum by (namespace, service, le) (rate(abom_change_lag_seconds_bucket{ {{- $own }}, via=~"event|poll|sweep"}[30m])))
         - record: abom:changes_oldest_pending_seconds
-          expr: time() - min(abom_changes_oldest_pending_timestamp_seconds{via=~"event|poll|sweep"})
+          expr: time() - min by (namespace, service) (abom_changes_oldest_pending_timestamp_seconds{ {{- $own }}, via=~"event|poll|sweep"})
         - alert: ABOMChangesOutpaceAnalysis
-          expr: abom:changes_oldest_pending_seconds > {{ .Values.metrics.lagObjectiveSeconds }} and on () abom:changes_backlog_slope:rate30m > 0
+          expr: abom:changes_oldest_pending_seconds{ {{- $own -}} } > {{ .Values.metrics.lagObjectiveSeconds }} and on (namespace, service) abom:changes_backlog_slope:rate30m{ {{- $own -}} } > 0
           for: 1h
           labels: {severity: warning}
           annotations:
             summary: "Changes arrive faster than ABOM analyzes them, and the oldest has waited {{`{{ $value | humanizeDuration }}`}}."
             description: "abom_pool_busy against abom_pool_slots shows which pool is full, and abom_stage_seconds which stage holds the time."
         - alert: ABOMChangeLagAboveObjective
-          expr: abom:change_lag_seconds:p95_30m > {{ .Values.metrics.lagObjectiveSeconds }}
+          expr: abom:change_lag_seconds:p95_30m{ {{- $own -}} } > {{ .Values.metrics.lagObjectiveSeconds }}
           for: 30m
           labels: {severity: warning}
           annotations:
