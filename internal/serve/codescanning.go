@@ -66,8 +66,7 @@ func (s *Server) createPreview(w http.ResponseWriter, r *http.Request) {
 		View    string   `json:"view"`
 		Exclude []string `json:"exclude"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeError(w, http.StatusBadRequest, "a preview is an object naming a view and the repositories it leaves out")
+	if !decodeBody(w, r, &body, "a preview is an object naming a view and the repositories it leaves out") {
 		return
 	}
 	req := setup.PreviewRequest{ViewName: body.View, Exclude: body.Exclude, CreatedBy: store.DeclaredByInterface}

@@ -37,7 +37,7 @@ func TestRowCollectionPreservesOrderEmptySetsAndErrors(t *testing.T) {
 			} else if err != nil || !reflect.DeepEqual(got, tc.want) {
 				t.Fatalf("got %v, %v; want %v", got, err, tc.want)
 			}
-			if s.db.Stats().InUse != 0 {
+			if s.db.raw.Stats().InUse != 0 {
 				t.Fatal("the cursor still owns the store's only connection")
 			}
 		})

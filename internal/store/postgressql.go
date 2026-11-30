@@ -136,6 +136,10 @@ func adaptStatement(t []sqlToken) ([]sqlToken, error) {
 	return adaptFunctions(adaptNullOrdering(out))
 }
 
+// orderByEnd are the tokens that close an ORDER BY list when met outside parentheses.
+var orderByEnd = map[string]bool{")": true, "LIMIT": true, "OFFSET": true, "FETCH": true, "UNION": true,
+	"EXCEPT": true, "INTERSECT": true, "FOR": true, "ROWS": true, "RANGE": true, "GROUPS": true}
+
 // SQLite puts NULL first ascending and last descending; PostgreSQL's defaults are reversed.
 func adaptNullOrdering(t []sqlToken) []sqlToken {
 	insert := map[int]sqlToken{}
@@ -158,28 +162,20 @@ func adaptNullOrdering(t []sqlToken) []sqlToken {
 		if !tokenIs(t[i], "ORDER") || !tokenIs(t[i+1], "BY") {
 			continue
 		}
-		start, depth := i+2, 0
-		j := start
+		start, depth, j := i+2, 0, i+2
 		for ; j < len(t); j++ {
-			end := false
-			comma := false
-			if depth == 0 {
-				comma = t[j].text == ","
-				switch strings.ToUpper(t[j].text) {
-				case ")", "LIMIT", "OFFSET", "FETCH", "UNION", "EXCEPT", "INTERSECT", "FOR", "ROWS", "RANGE", "GROUPS":
-					end = true
-				}
-			}
-			if end || comma {
+			word := strings.ToUpper(t[j].text)
+			if depth == 0 && (word == "," || orderByEnd[word]) {
 				finish(start, j)
 				start = j + 1
+				if word != "," {
+					break
+				}
 			}
-			if end {
-				break
-			}
-			if t[j].text == "(" {
+			switch word {
+			case "(":
 				depth++
-			} else if t[j].text == ")" {
+			case ")":
 				depth--
 			}
 		}

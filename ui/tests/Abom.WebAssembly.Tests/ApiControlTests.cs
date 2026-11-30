@@ -12,7 +12,6 @@ public sealed class ApiControlTests
     [Theory]
     [InlineData("test", "POST", "/api/queries/test", "this test run")]
     [InlineData("cancel", "POST", "/api/runs/7/cancel", "to stop this run")]
-    [InlineData("pool", "PUT", "/api/pools", "it")]
     [InlineData("scanning", "POST", "/api/code-scanning/previews", "it")]
     public async Task GuardedRequestsKeepTheirMethodBodyAndRefusal(
         string action, string method, string path, string refused)
@@ -41,7 +40,6 @@ public sealed class ApiControlTests
     [Theory]
     [InlineData("test", "api/queries/test", false)]
     [InlineData("cancel", "api/runs/7/cancel", false)]
-    [InlineData("pool", "api/pools", true)]
     [InlineData("scanning", "api/code-scanning/previews", true)]
     public async Task TransportFailuresKeepTheExistingContext(
         string action, string path, bool contextual)
@@ -92,7 +90,6 @@ public sealed class ApiControlTests
     {
         "test" => (await api.TestQueryAsync("acme/test", "v1", TestContext.Current.CancellationToken)).Refusal,
         "cancel" => (await api.CancelAnalysisRunAsync(7, TestContext.Current.CancellationToken)).Refusal,
-        "pool" => (await api.SetPoolRateAsync("git", "requests", 42, 2, TestContext.Current.CancellationToken)).Refusal,
         "scanning" => (await api.SendCodeScanningAsync<SetupPreview>("api/code-scanning/previews", null, TestContext.Current.CancellationToken)).Refusal,
         _ => throw new InvalidOperationException(action),
     };

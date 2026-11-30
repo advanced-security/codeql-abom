@@ -104,16 +104,9 @@ func TestEditingARequestNobodyMadeIsNotFound(t *testing.T) {
 	}
 }
 
-func deleteRequest(s *Server, id string, control bool) *httptest.ResponseRecorder {
-	r := httptest.NewRequest("DELETE", "/api/query-requests/"+id, nil)
-	r.Host = "127.0.0.1:8080"
-	r.SetPathValue("id", id)
-	if control {
-		r.Header.Set(controlHeader, "1")
-	}
-	w := httptest.NewRecorder()
-	s.deleteQueryRequest(w, r)
-	return w
+func deleteRequest(t *testing.T, s *Server, id string) *httptest.ResponseRecorder {
+	t.Helper()
+	return control(t, s, http.MethodDelete, "/api/query-requests/"+id, "")
 }
 
 func TestADeletedRequestLeavesTheListAndTheRestStay(t *testing.T) {
@@ -128,7 +121,7 @@ func TestADeletedRequestLeavesTheListAndTheRestStay(t *testing.T) {
 	}
 	first := readRequests(t, s).Requests[0].RowID
 
-	w := deleteRequest(s, strconv.FormatInt(first, 10), true)
+	w := deleteRequest(t, s, strconv.FormatInt(first, 10))
 	if w.Code != http.StatusOK {
 		t.Fatalf("deleting answered %d: %s", w.Code, w.Body.String())
 	}
@@ -139,7 +132,7 @@ func TestADeletedRequestLeavesTheListAndTheRestStay(t *testing.T) {
 	if len(answered.Requests) != 1 || answered.Requests[0].RowID == first {
 		t.Fatalf("the answer lists %+v, want only the request that was kept", answered.Requests)
 	}
-	if w := deleteRequest(s, strconv.FormatInt(first, 10), true); w.Code != http.StatusNotFound {
+	if w := deleteRequest(t, s, strconv.FormatInt(first, 10)); w.Code != http.StatusNotFound {
 		t.Errorf("deleting it again answered %d, want 404", w.Code)
 	}
 }
@@ -152,7 +145,7 @@ func TestARequestASessionIsWorkingCannotBeDeleted(t *testing.T) {
 	if _, err := st.StartAuthoringSession(id, "operator", "a-model"); err != nil {
 		t.Fatal(err)
 	}
-	if w := deleteRequest(s, strconv.FormatInt(id, 10), true); w.Code != http.StatusConflict {
+	if w := deleteRequest(t, s, strconv.FormatInt(id, 10)); w.Code != http.StatusConflict {
 		t.Errorf("deleting a request under way answered %d, want 409: %s", w.Code, w.Body.String())
 	}
 }
@@ -169,7 +162,7 @@ func TestARequestAnAgentWorkedCannotBeDeleted(t *testing.T) {
 	if err := st.EndAuthoringSession(session, store.SessionFinished, ""); err != nil {
 		t.Fatal(err)
 	}
-	w = deleteRequest(s, strconv.FormatInt(id, 10), true)
+	w = deleteRequest(t, s, strconv.FormatInt(id, 10))
 	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "resubmit") {
 		t.Errorf("deleting a worked request answered %d, want 409 naming what to do instead: %s", w.Code, w.Body.String())
 	}

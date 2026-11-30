@@ -46,14 +46,16 @@ not that identity, query resolution or analysis succeeded. In the interface, che
 identity evidence, discovery problems, failed or unavailable repositories and coverage alongside
 finding counts. An empty new database is not a security assessment.
 
-The local `--diagnostics` flag enables additional performance endpoints; it is not required for
-installation. Do not publish them or run expensive measurements against an active crawl.
+The local `--diagnostics` flag serves `/debug/pprof/`; it is not required for installation. Do not
+publish it or run expensive measurements against an active crawl.
 
-## Source-policy warnings and retry
+## Source-policy refusals and retry
 
-A `source policy:` warning allows analysis to continue; a refusal leaves the source unavailable
-with a reason. Correct the reported ownership or scanning configuration, then requeue from
-Discovery or use `expand-all --requeue owner/repository` with your database options.
+A `source policy:` refusal leaves the source unavailable with a reason, including
+`code-scanning eligibility not confirmed` when GitHub would not say whether scanning is licensed
+there; a read that failed transiently is retried on its own. Correct the reported ownership,
+scanning configuration or the App's access, then requeue from Discovery, or use
+`expand-all --requeue owner/repository` with your database options.
 Retry refreshes the evidence immediately; setup refreshes and GitHub events also reconsider skips.
 
 ## State and backups
@@ -152,7 +154,7 @@ existing corpus; direct-database CLI commands belong outside a running server's 
 | Query or pack cannot be found | Run from the checkout, match the CodeQL pin and rerun [workspace pack installation](source.md#install-query-dependencies). A copied executable is insufficient. |
 | Database cannot open | Create its parent directory and confirm permissions, path and exclusive process ownership. A directory override for Make is not a flag passed to a direct CLI command. |
 | Private repositories are missing from the listing | The server reads its token at startup, so a listing made before authenticating is incomplete. Run `make restart` after `gh auth login` or `gh auth refresh`. The next listing uses the new token: saving a changed declaration, or the first cycle after **Start analysis**. **Check with gh** succeeding does not prove the running server's reader has the same token. |
-| Private repositories are unavailable | Git could not fetch them, and nothing retries them on its own. Fix access until the [`git ls-remote` check](source.md#configure-authentication) succeeds, then in **Settings**, under **How discovery runs**, press **Re-analyze unavailable**, or enter one repository under **Or one repository**. A reference built from an expression names no repository and stays unavailable. The **Unavailable** view of the Coverage unit shows why each one failed. |
+| Private repositories are unavailable | Git could not fetch them. Each is probed again once a day, and at once when an installation that can grant access names its owner. Fix access until the [`git ls-remote` check](source.md#configure-authentication) succeeds, then in **Settings**, under **How discovery runs**, press **Re-analyze unavailable**, or enter one repository under **Or one repository**. A reference built from an expression names no repository and stays unavailable. The **Unavailable** view of the Coverage unit shows why each one failed. |
 | Ownership is unknown or contradicted | Check the declared account and refresh identity through the interface, or stop the server before `accounts --refresh`. A missing scope is not proof that the account has no repositories. |
 | Discovery does not start | Read its stated problem: scope, missing Git/CodeQL, query path or writable work directory. New installations deliberately start stopped. |
 | `serve` will not start: "this server needs Graphviz", or a figure or stable layout answers that the server cannot run Graphviz | Graphviz is required and `dot` is not on the server's `PATH`, or was removed while it ran. Install it ([prerequisites](source.md#prerequisites)), then `make restart`. |

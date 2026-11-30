@@ -95,7 +95,7 @@ jobs:
             echo ""
             echo "- Checks (corrupted writes, gofmt, vet, scripts, build, workflows, shellcheck, versions): $CHECKS"
             echo "- \`go test ./... -race\` with the store on SQLite: $SQLITE"
-            echo "- Replica routing on a PostgreSQL physical standby, and the store suite on PostgreSQL: $POSTGRES"
+            echo "- The read pool, store and graph suites on PostgreSQL: $POSTGRES"
           } >> "$GITHUB_STEP_SUMMARY"
           for result in "$CHECKS" "$SQLITE" "$POSTGRES"; do
             [ "$result" = success ] || { echo "a Go job did not succeed: $CHECKS $SQLITE $POSTGRES"; exit 1; }

@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -83,14 +84,13 @@ func TestDemoServerIsComposedOnlyFromLocalBackends(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if srv.Instance.Mode != serve.ModeDemo || srv.Instance.Dataset != ws.Manifest.Dataset ||
-		srv.Instance.Repositories != "simulated" {
+	if !slices.Equal([]string{srv.Instance.Mode, srv.Instance.Dataset, srv.Instance.Repositories},
+		[]string{serve.ModeDemo, ws.Manifest.Dataset, "simulated"}) {
 		t.Errorf("instance %+v", srv.Instance)
 	}
 	for name, absent := range map[string]bool{
 		"Discovery":          srv.Discovery == nil,
-		"Enumerate":          srv.Enumerate == nil,
-		"EnumerateSetup":     srv.EnumerateSetup == nil,
+		"Enumeration":        srv.Enumeration == nil,
 		"CodeScanningWrites": srv.CodeScanningWrites == nil,
 		"FindDatabase":       srv.FindDatabase == nil,
 		"Files":              srv.Files == nil,
@@ -98,7 +98,6 @@ func TestDemoServerIsComposedOnlyFromLocalBackends(t *testing.T) {
 		"VerifyLock":         srv.VerifyLock == nil,
 		"SnapshotSubmit":     srv.SnapshotSubmit == nil,
 		"Events":             srv.Events == nil,
-		"QueueOwned":         srv.QueueOwned == nil,
 	} {
 		if !absent {
 			t.Errorf("a Demo server was given %s", name)
@@ -109,7 +108,7 @@ func TestDemoServerIsComposedOnlyFromLocalBackends(t *testing.T) {
 		t.Error("a Demo run is not bounded to the dataset's repositories")
 	}
 	// Nil here would fall back to the gh CLI and the operator's own credential.
-	if srv.Verify == nil || srv.ListRepositories == nil || srv.ReadProperties == nil {
+	if slices.Contains([]bool{srv.Verify == nil, srv.ListRepositories == nil, srv.ReadProperties == nil}, true) {
 		t.Fatal("a Demo server leaves an identity read to fall back to gh")
 	}
 	if _, err := srv.Verify(t.Context()); err == nil {
@@ -126,6 +125,9 @@ func TestDemoServerIsComposedOnlyFromLocalBackends(t *testing.T) {
 	checkout, ok := executor.Crawl.Fetcher.(*expand.Checkout)
 	if !ok || checkout.BaseURL != "http://127.0.0.1:1/git" || checkout.Tokens != nil {
 		t.Fatalf("runs fetch through %#v", executor.Crawl.Fetcher)
+	}
+	if executor.Crawl.SourcePolicy == nil {
+		t.Error("runs fetch with no source policy to admit what they fetch")
 	}
 }
 

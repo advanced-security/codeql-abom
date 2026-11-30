@@ -57,7 +57,7 @@ func BenchmarkFrontierSnapshot(b *testing.B) {
 	b.ResetTimer()
 
 	for b.Loop() {
-		items, err := s.FrontierSnapshot("", 500)
+		items, err := s.FrontierSnapshot("", 500, DefaultStuckAfter, uncaused)
 		if err != nil {
 			b.Fatalf("FrontierSnapshot: %v", err)
 		}

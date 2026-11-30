@@ -89,6 +89,10 @@ func runDiscover(ctx context.Context, args []string, stdout, stderr io.Writer) e
 	return nil
 }
 
+// defaultRound is how long a served crawl keeps every slot busy before it settles what it found, so
+// reach and the interface's figures move at least this often while the workers never wait on them.
+const defaultRound = 2 * time.Minute
+
 // defaultConcurrency bounds simultaneous GitHub API and CodeQL work. Small enough that a
 // laptop-class runner is not overwhelmed, large enough that a single slow repository does not
 // serialize an entire organization behind it.
@@ -132,32 +136,59 @@ func githubToken(ctx context.Context) string {
 	return token
 }
 
-// githubPace spaces every REST read this process makes.
-//
-// One limiter rather than one per client: the budget belongs to the token, so two clients pacing
-// independently would each think it had the whole of it and spend twice the rate.
+// githubPace spaces every paced read this process makes, since the budget is the token's, not a client's.
 var githubPace = work.NewLimiter(0)
+
+// githubUse is one thing this process reads GitHub for, and how the client reading it is built.
+type githubUse struct {
+	pool string
+	// graphQL charges GraphQL to the pool as well as REST.
+	graphQL bool
+	// cache keeps validators in the store, so asking again about something unchanged costs no quota.
+	cache bool
+	// fallsBack is a read with a cheaper way round a short budget, a clone or a build, so it is never
+	// retried after a refusal.
+	fallsBack bool
+	// unpaced does not wait on githubPace either, since that wait is the cost falling back avoids.
+	unpaced bool
+}
+
+// What serve reads GitHub for. Every use paces on githubPace unless it falls back rather than wait.
+var (
+	enumerationReads  = githubUse{pool: work.PoolEnumeration, graphQL: true, cache: true}
+	eventReads        = githubUse{pool: work.PoolEvents, cache: true}
+	sourcePolicyReads = githubUse{pool: work.PoolFetching, fallsBack: true}
+	treeReads         = githubUse{pool: work.PoolFetching, fallsBack: true, unpaced: true}
+	codeScanningReads = githubUse{pool: work.PoolFetching, cache: true, fallsBack: true, unpaced: true}
+	consistencyReads  = githubUse{pool: work.PoolConsistency, graphQL: true}
+)
+
+// githubReader is the client one use reads GitHub through, charged to that use's pool in pools.
+func githubReader(ctx context.Context, apiURL string, s store.Backend, tokens ghapp.TokenSource,
+	pools *work.TokenPools, use githubUse,
+) *catalog.Client {
+	c := newReader(ctx, apiURL, tokens)
+	if use.cache {
+		c.Cache = s.ResponseCache()
+	}
+	if !use.unpaced {
+		c.Pace = githubPace
+	}
+	if use.fallsBack {
+		c.MaxRetries = 0
+	}
+	c.REST = pools.Pool(use.pool, work.UnitREST)
+	if use.graphQL {
+		c.GraphQL = pools.Pool(use.pool, work.UnitGraphQL)
+	}
+	return c
+}
 
 // githubClient reads GitHub on this database's behalf, remembering validators in it so that asking
 // again about something unchanged costs a round trip and no primary quota.
 func githubClient(ctx context.Context, apiURL string, s store.Backend, tokens ghapp.TokenSource) *catalog.Client {
-	c := newReader(ctx, apiURL, tokens)
-	c.Cache = s.ResponseCache()
-	c.Pace = githubPace
-	c.REST = processPools.Pool(work.PoolEnumeration, work.UnitREST)
-	c.GraphQL = processPools.Pool(work.PoolEnumeration, work.UnitGraphQL)
-	protectSources(s, c, os.Stderr)
-	return c
-}
-
-// eventsClient reads GitHub for the event processor. Following up an event is work of its own, so
-// what it reads — all of it REST — is charged to the event follow-up pool, not enumeration's.
-func eventsClient(ctx context.Context, apiURL string, s store.Backend, tokens ghapp.TokenSource,
-	pools *work.TokenPools) *catalog.Client {
-	c := newReader(ctx, apiURL, tokens)
-	c.Cache = s.ResponseCache()
-	c.Pace = githubPace
-	c.REST = pools.Pool(work.PoolEvents, work.UnitREST)
+	c := githubReader(ctx, apiURL, s, tokens, processPools, enumerationReads)
+	protectSources(s, c)
 	return c
 }
 

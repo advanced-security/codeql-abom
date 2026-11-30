@@ -11,7 +11,8 @@ import (
 
 // The adapter stays inside store: callers receive domain operations, never a driver.
 type database struct {
-	*sql.DB
+	// raw is unexported so nothing outside these methods skips the fence or the dialect translation.
+	raw        *sql.DB
 	postgres   bool
 	relationMu sync.RWMutex
 	relations  map[string]string
@@ -23,6 +24,27 @@ type database struct {
 type transaction struct {
 	*sql.Tx
 	postgres bool
+	// committed runs after a commit, so what it reports never counts a write that rolled back.
+	committed []func()
+}
+
+func (t *transaction) Commit() error {
+	if err := t.Tx.Commit(); err != nil {
+		return err
+	}
+	for _, f := range t.committed {
+		f()
+	}
+	return nil
+}
+
+// afterCommit runs f once what db writes is committed: at once outside a transaction.
+func afterCommit(db execer, f func()) {
+	if t, ok := db.(*transaction); ok {
+		t.committed = append(t.committed, f)
+		return
+	}
+	f()
 }
 
 type connection struct {
@@ -297,7 +319,7 @@ func (d *database) ExecContext(ctx context.Context, q string, a ...any) (sql.Res
 		return nil, err
 	}
 	if !fenced {
-		return execSQL(ctx, d.DB, d.postgres, q, a...)
+		return execSQL(ctx, d.raw, d.postgres, q, a...)
 	}
 	tx, err := d.BeginTx(ctx, nil)
 	if err != nil {
@@ -325,7 +347,7 @@ func (d *database) QueryContext(ctx context.Context, q string, a ...any) (*sql.R
 	if err != nil {
 		return nil, err
 	}
-	return queryRows(ctx, d.DB, d.postgres, q, a...)
+	return queryRows(ctx, d.raw, d.postgres, q, a...)
 }
 func (d *database) QueryRow(q string, a ...any) *row {
 	return d.QueryRowContext(context.Background(), q, a...)
@@ -347,7 +369,7 @@ func (d *database) QueryRowContext(ctx context.Context, q string, a ...any) *row
 		}
 		return commitRow(queryRow(ctx, tx.Tx, d.postgres, q, a...), tx)
 	}
-	return queryRow(ctx, d.DB, d.postgres, q, a...)
+	return queryRow(ctx, d.raw, d.postgres, q, a...)
 }
 func (d *database) Prepare(q string) (*statement, error) {
 	return d.PrepareContext(context.Background(), q)
@@ -359,7 +381,7 @@ func (d *database) PrepareContext(ctx context.Context, q string) (*statement, er
 		}
 		return nil, err
 	}
-	return prepareSQLContext(ctx, d.DB, d.postgres, q)
+	return prepareSQLContext(ctx, d.raw, d.postgres, q)
 }
 func (d *database) Begin() (*transaction, error) {
 	return d.BeginTx(context.Background(), nil)
@@ -368,14 +390,14 @@ func (d *database) BeginTx(ctx context.Context, opts *sql.TxOptions) (*transacti
 	if d.readOnly {
 		return nil, fmt.Errorf("write transactions are unavailable on a read-only backend")
 	}
-	t, err := d.DB.BeginTx(ctx, opts)
+	t, err := d.raw.BeginTx(ctx, opts)
 	if err != nil {
 		return nil, err
 	}
 	return d.guarded(t)
 }
 func (d *database) Conn(ctx context.Context) (*connection, error) {
-	c, err := d.DB.Conn(ctx)
+	c, err := d.raw.Conn(ctx)
 	if err != nil {
 		return nil, err
 	}

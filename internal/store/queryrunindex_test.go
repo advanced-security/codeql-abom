@@ -11,29 +11,11 @@ import (
 func TestSQLiteRunIdentityIsIndexedForTheProvenanceJoin(t *testing.T) {
 	s := newTestStore(t)
 
-	rows, err := s.DB().Query(`
-		EXPLAIN QUERY PLAN
+	plan := sqlitePlan(t, s, `
 		SELECT (SELECT GROUP_CONCAT(r.pack) FROM abom_query_run r
 		        WHERE r.repository = abom_frontier.owner || '/' || abom_frontier.repo
 		          AND r.db_commit = abom_frontier.resolved_sha)
 		FROM abom_frontier`)
-	if err != nil {
-		t.Fatalf("explaining the provenance join: %v", err)
-	}
-	defer rows.Close()
-
-	var plan []string
-	for rows.Next() {
-		var id, parent, notUsed int
-		var detail string
-		if err := rows.Scan(&id, &parent, &notUsed, &detail); err != nil {
-			t.Fatalf("reading the plan: %v", err)
-		}
-		plan = append(plan, detail)
-	}
-	if err := rows.Err(); err != nil {
-		t.Fatalf("reading the plan: %v", err)
-	}
 
 	joined := strings.Join(plan, "; ")
 	if !strings.Contains(joined, "idx_query_run_repo") {

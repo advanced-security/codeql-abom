@@ -148,7 +148,12 @@ Membership comes from an authenticated `gh` session, or the App's installations,
 nothing on its own: holding an analyzed repository proves nothing about who can change it. A role
 makes an account eligible to be offered — an owner, an organization admin, its security manager, or
 an installation of the App — and a member who is none of these may declare, by name, the
-repositories they administer or maintain. The security manager role and a repository role are read
+repositories they administer or maintain. That rule is the store's, so the page, the API, `own` and
+a local file are held to it alike: what a declaration newly claims is refused unless the role on
+record makes it eligible, a member's new includes are read from GitHub before the write, and `own`
+asks who is declaring before it writes. Eligibility is a reading, so a role that could not be read
+makes nothing newly eligible, and the refusal says it could not be read. An account GitHub does not
+report stays declarable. The security manager role and a repository role are read
 apart from membership, and one that cannot be read is "cannot say", never "no". Beside each
 declaration ABOM says whether the role recorded behind it still supports it; that check changes
 nothing, and what is declared stays what bounds discovery. An include the App's installation does
@@ -182,8 +187,7 @@ consequence of the declaration rather than a separate configuration.
 because a repository is what is fetched. The two scopes every unit and the Explorer read are
 narrower, and both root on the declared repositories: `owned` is what they hold, and `supply-chain`
 adds what they run, directly or through another action. A dependency's repository also holds that
-project's own CI, which is fetched and is never yours; admitted whole, it was 1,874 of the 1,991
-workflows the crawled organization's closure listed. A property filter on the Explorer draws its
+project's own CI, which is fetched and is never yours. A property filter on the Explorer draws its
 group's repositories the way `supply-chain` does. What depends on a listed action is counted over
 the declared repositories reaching it, never every starting point, since a repository another account
 holds is not yours to count.
@@ -220,6 +224,10 @@ filter matches nothing. A moved reference whose listing matches an analyzed comm
 repository settles with one read and no clone, carrying lock coverage only where the digest covers
 the workflows that hold the locks. A truncated or failed listing, or an empty tree, settles nothing,
 and each cycle records the tree reads it spent.
+
+**A checkout keeps a link only when it names a file inside the checkout.** The extractor follows a
+link wherever it points, so any other link, out of the repository, into its `.git` or to a
+directory, is removed before anything reads the tree.
 
 **A result names the CodeQL that produced it, extraction included, and nothing recorded under one
 CodeQL answers for another.** Test results are kept per CLI, a printed tree and a run name theirs,
@@ -599,12 +607,17 @@ whose keys say which setup made them; a full listing also reads the account's co
 configurations. One view, `abom_setup_class`, gives each repository one class with its evidence:
 advanced, conflict, covered, add, enable, blocked by an enforced configuration, a language the write
 refuses, no Actions code, or a state saying it was not read or crawled. The Inventory, the API and
-`codeql-abom code-scanning status` all read it.
+`codeql-abom code-scanning status` all read it. The crawl's own listing queues what it names first
+and reads each repository's setup and protected branches beside the crawl, a request or more each
+that would otherwise hold a large organization's first analysis for hours; a repository an event
+names is read before it is claimed. Saving a declaration in Settings lists its accounts with
+the loop's options, so it queues each account as it is listed and leaves the readings to the same
+reader.
 
-**Code scanning's configuration is the repository owner's to change, outside ABOM.** What was built
-earlier to add `actions` to default setup from an approved preview remains for a server without an
-App, writing with the operator's own token, and is not extended; a server reading as the App refuses
-to start with a target for it. A
+**Code scanning's configuration is the repository owner's to change, outside ABOM.** Adding
+`actions` to default setup from an approved preview is kept for a server without an App, writing
+with your own token, and is not extended; a server reading as the App refuses to start
+with a target for it. A
 preview asks GitHub nothing and records the body each write would send; an approval names the write
 token's owner. A batch writes one repository at a time in the `default setup` pool, reading each
 again first and skipping any whose setup changed. The body repeats every setting read and adds
@@ -628,8 +641,8 @@ answers `defaultBranchRef: null`.
 | What changed? | Order by push, descending; stop below the last read | The moved prefix |
 | What is gone? | **A full listing. Nothing else.** | Every page |
 
-- **The sorted walk follows `pushedAt`, never `updatedAt`.** Neither contains the other: 17 of 27
-  repositories on the reference organization carried a `pushedAt` later than their `updatedAt`.
+- **The sorted walk follows `pushedAt`, never `updatedAt`.** Neither contains the other: a
+  repository can carry a `pushedAt` later than its `updatedAt`.
 - **A sweep is two walks, so it costs at least two reads.** An account of one or two pages is read
   whole instead (`enumerate.sweepWorthIt`), which costs less and still sees deletions; the saving
   starts at three pages. A full listing still comes round on its period, a day by default, whatever
@@ -662,21 +675,26 @@ went missing, kept across later listings, for as long as the declaration covers 
 it in any later listing, a sweep's included, makes it yours again with nothing to rebuild; a sweep
 that does not reach it, and a read that failed, record nothing. Its ledger and its repository row
 stay. What it alone reached is what no longer belongs, which the prune in Settings states and offers
+- **A declaration saved since an account's last full listing has it listed whole**, on the next
+  discovery cycle whichever process saved it: a repository it newly includes need not have moved,
+  so no sweep would name it.
 to take out of view — it is never removed inside an enumeration, which runs on a timer, because a
-listing can under-report without failing: one read without a token found 91 of 181 repositories
-and said nothing. A directly recorded repository no declared account covers is treated the same way: it is
+listing can under-report without failing. A directly recorded repository no declared account covers is treated the same way: it is
 outside the closure, kept until somebody accepts the prune that says what removing it takes.
 
 The prune is asked for, never offered by itself. Settings reads what it would remove when somebody
 opens the review, and applying it names that review: the server reads the scope again and, if
+**A read that fails is kept beside what it failed to read.** `abom_enumeration_failure` holds the
+last failure for an account, or for one repository in it, until a read of the same subject answers,
+so an account that could not be listed never reads as one holding nothing.
+
 anything the review kept would now go, removes nothing and answers 409 with the removal as it now
 stands. The scope can shrink between the two — a listing that under-reports, or a `gh` check that
-cannot see an organization's membership, stops a repository counting as owned — and a removal read
-against one scope and applied against a smaller one took out what had been shown as kept. A removal
+cannot see an organization's membership, stops a repository counting as owned. A removal
 of at least half of what is in view is applied only when said outright, because a scope that could
 not be confirmed reads exactly like one that owns little. The closure is walked without regard to
-case, as GitHub names it: a `uses:` spelled unlike the repository it resolves to stopped the walk,
-and everything past it read as outside.
+case, as GitHub names it, so a `uses:` spelled unlike the repository it resolves to does not stop
+the walk and put everything past it outside.
 
 ## The data model
 
@@ -692,7 +710,7 @@ from its own crawl, not an import of a SQLite database.
 | `abom_owned_org`, `abom_owned_scope`, `abom_owned_include` | What the operator declared, and how it arrived |
 | `abom_owned_property_clause`, `abom_owned_property_term` | Property scopes on a restricted organization, each the terms a repository must all carry; `abom_owned_property_clause_honored` is the view, derived from the recorded schema, of the ones that count |
 | `abom_property_schema`, `abom_property_schema_read` | Each organization's custom properties as last read whole — type, default, who may set the values — and when |
-| `abom_enumeration_state`, `abom_repository_absence` | When each account was last listed whole and read for changes, by which route and to which marks, and the declared repositories a full listing no longer names, since when |
+| `abom_enumeration_state`, `abom_repository_absence`, `abom_enumeration_failure` | When each account was last listed whole and read for changes, by which route and to which marks, the declared repositories a full listing no longer names, since when, and the last read of an account or repository that did not answer, with why |
 | `abom_account` | What `gh` reports about membership, with the token scopes that made the answer possible and each member's security manager role; with an App, where it is installed |
 | `abom_repository_role` | The verified login's role on each repository a member declared, or why it could not be read |
 | `abom_app_installation`, `abom_app_installer` | The App's installations as last read, and who created each, from its delivery |
@@ -727,9 +745,9 @@ as a registered operation before its handler runs, the decision binding the rout
 the digest of the request body; a control whose decision cannot be logged is not acted on. Each
 command that writes is decided the same way before it acts, and every command names its operation
 or why it needs none. One route table in `internal/serve/routes.go` says what each route is: the
-mux, sign-in, the Demo policy and the decision all derive from it, and an operation nobody
-registered permits nobody. Tests fail a route or command added without one, a second writer of the
-declaration or the log, and any entry point reaching a different decision about the same
+mux, sign-in, read routing, the Demo policy and the decision all derive from it, and an operation
+nobody registered permits nobody. Tests fail a route or command added without one, a second writer
+of the declaration or the log, and any entry point reaching a different decision about the same
 declaration. Requests the boundary refuses are not logged, so no web page can grow the log; a role
 is checked before a body is read, and one person's signed refusals are rate-limited.
 
@@ -752,10 +770,20 @@ Without sign-in the interface listens on loopback alone.
 | `abom_tier_suite`, `abom_tier_configured`, `abom_suite_query` | Which queries run against which tier |
 | `abom_cycle_spend` | What each crawl cycle cost, the databases it built, and what code scanning supplied and refused |
 
-A dependency Git could not fetch is `unavailable` and stays so: Git reports a missing credential
-and a missing repository alike, so nothing retries it on its own. An operator's retry, for all of
-them or for one named repository, puts it back with a fresh attempt budget. A reference that names
-no repository, such as one built from an expression, is never put back.
+**A dependency is `unavailable` only for a reason a retry would not change.** What Git said
+decides it, never its exit status: access refused — a 401, 403 or 404, an App not installed, a
+repository the credential cannot see — or a reference the remote answered without listing. Anything
+else, a resolver, connection or TLS failure, a timeout, a 429 or 5xx, or words nothing recognizes,
+is retried on the queue's backoff, doubling up to a day; at eight attempts a row is *stuck*,
+still retried and no longer holding its depth open. A probe of an analyzed reference follows the
+same rule, so a failed probe leaves the analysis `done`. An unavailable reference is probed again
+with `git ls-remote` once a day, and at once when an installation that can grant access names its
+owner, and goes back when it answers; a server start puts back whatever is
+unavailable for a reason no longer terminal. `/metrics` exports unavailable rows by tier and
+cause, *access* or *absent* only where Git or a probe worded it, with each declared account's last
+read. Your retry, for all of them or for one named repository, puts a row back with a fresh attempt
+budget. A reference that names no
+repository, such as one built from an expression, is never put back.
 
 An owned repository whose tree holds no workflow and no action manifest, or that has no commit, is
 `nothing`: read in full, recorded at the commit it was read at, settled, and never counted as
@@ -771,11 +799,27 @@ a push to it is compared with that commit like any other. A dependency in the sa
 **The crawl claims in stages, inside the owned closure.** What somebody asked for by name, or an
 owned push moved, goes first, a push whose `uses:` moved first among the pushes. Then what was never
 analyzed, shallowest depth first and the most used within a depth, with a commit being re-observed
+**Analysis is admitted before it is granted.** The source policy decides whether a repository may
+be read: public, or declared owned with evidence that code scanning is licensed there; eligibility
+GitHub cannot confirm is refused, and a read that failed transiently is asked again within minutes.
+A repository's eligibility is read once a day rather than for every analysis; a `repository` or
+`security_and_analysis` delivery has it read again at once, so only a change whose delivery was lost
+waits for the day to pass.
+
+**A round's work runs in a standing pool.** The pool claims as slots free, what settles between
+rounds is counted in the next, and a claim the pool still holds is never taken back as abandoned,
+however old. A pause claims nothing more at once and lets what is held settle. Analysis on this
+machine retires the pool at each round's end, so the checkout cache is trimmed only while nothing
+reads it.
+
 ahead of it; then references that moved since they were analyzed, the longest since analyzed first.
 A moved reference does not reopen its depth, so freshness never waits on itself. Only repositories
 the owned closure reaches are claimed, probed, polled, re-observed or counted toward completeness
 and the pools' estimates: a row the closure no longer reaches stays queued and unclaimed until a
-prune removes it, and Settings says how many there are. A row keeps two clocks: `analyzed_at` when
+prune removes it, and Settings says how many there are. The crawl walks the closure, and how each
+dependency comes into the supply chain, once a round or once a minute, and adds what each analysis
+names as it settles: what an analysis adds is claimable at once, and what a declaration or a dropped
+dependency takes away leaves at the next walk. A row keeps two clocks: `analyzed_at` when
 an analysis settled it, and `checked_at` when a probe last asked where its reference is. Nothing
 else writes either, so "probed since it was analyzed" is a measurement rather than a coincidence of
 one write.
@@ -822,6 +866,17 @@ as written, never in its place:
 - the queue names whose lock chose a commit;
 - a node page lists the commits locks select behind each declared reference, and each repository
   naming it says what its lock did — locked it, has no lockfile, does not list these uses, was
+**How long a change waits is measured where it waits.** Each row records when its current spell of
+pending work began and what began it: first queued, a webhook, the poller, the recheck sweep, a
+resync, or one of ABOM's own requeues. A claim, a retry or a release keeps the spell, and settling
+ends it. `/metrics` reports the wait by tier, cause and outcome, with arrivals, settles and the
+oldest change still waiting; a spell begun before the ledger existed has no start and is counted
+apart. Each pool's stages and slots are reported too, along with the store's connection wait and
+GitHub's allowance. No series names a repository, a reference or an attempt, so the number of series does not
+grow with the organization, and a scrape reads no store. With `--trace-endpoint`, each slow,
+retried or unavailable change, and a share of the rest, is also sent as an OpenTelemetry trace built
+from those recorded times.
+
   refused, or was never read, which is unknown rather than unlocked;
 - a relationship names the commit its declaring line's lock selects and through which workflow or
   caller pin, and each drawn line carries the commits behind it;
@@ -888,7 +943,9 @@ the row-based walks; a re-observed commit adds the routes it declares.
 
 **Unreadable and changed locks.** A lock with one malformed entry is unsupported as a whole and
 selects nothing, and a digest of the wrong length or alphabet selects nothing whatever the parser
-allowed. Each reading records the parser release and interpretation that made it; a start under a
+allowed. Schemas `v0.0.1` through `v0.0.3` are read; an entry `v0.0.3` places on another GitHub
+instance makes the lock unsupported, because ABOM reads github.com and a tenant's repository is not
+its same-named one there. Each reading records the parser release and interpretation that made it; a start under a
 different one requeues every commit that has a lockfile, and re-reading one repeats the checkout
 and no evaluation.
 
@@ -898,7 +955,8 @@ read. It runs no-fix, on a copy of the tree made a repository of its own (the to
 actions through git), and is not believed if it changed that copy. A network check of one commit
 is not repeated within the hour and a day has a ceiling. What the tool says is kept verbatim and
 appended: **passed**, **warnings**, **failed**, **inconclusive** — a category this build does not
-know, or reachability the tool could not confirm — and **error**, for a tool that gave no report.
+know, reachability the tool could not confirm, or a check the tool marks retryable because GitHub
+did not answer it — and **error**, for a tool that gave no report.
 None of them is a statement that a workflow is safe.
 
 **Policy.** A requirement for native locking is a policy like any other, over the rules the crawl
@@ -978,11 +1036,9 @@ upgrade, the catalog's run counts, and where a rule's query came from — read r
 closure resolves the owned tier without recording what its suites resolved to.
 
 **What a closure adds, and what it is not allowed to move.** A resolved callee is the edge it
-already is: the edge names the callee and the manifest names the commit, and on the crawled
-organization no staged callee went unresolved. A route across a boundary is the code flow the
+already is: the edge names the callee and the manifest names the commit. A route across a boundary is the code flow the
 extended sighting keeps verbatim. Extended evidence enters no aggregate, reach included, and is
-read through `mode=` and a finding's trace. On the crawled organization the closures resolved 15
-calls into another repository and reported no finding the regular analysis had not; on a staged
+read through `mode=` and a finding's trace. On a staged
 fixture the same rule fires as `code-injection/critical` across two staged composites where each
 callee's own analysis reports `code-injection/medium`. A sink in a composite or reusable workflow
 with no `uses:` attaches to no node, which is the attribution gap regular findings already have.
@@ -997,9 +1053,13 @@ The shared semantic suite runs against SQLite and Docker PostgreSQL; SQLite plan
 file-migration tests remain explicitly backend-specific.
 
 One coordinator holds a renewable database-clock lease. Every fenced write checks ownership in
-its transaction, so a former coordinator cannot publish buffered work after takeover. Durable
-claim IDs and content-bound ingestion receipts distinguish an unfinished attempt from a committed
-replay. Constraints deduplicate evidence; a publication lock orders concurrent transactions.
+its transaction, so a former coordinator cannot publish buffered work after takeover. On PostgreSQL
+the lease is renewed on a connection of its own, outside the publication lock, and a fenced write
+shares the lease's row where a takeover locks it whole: a long write such as a full recompute of
+reach cannot let its holder's lease lapse, and a successor waits for every write still in flight.
+On SQLite every write waits on the file.
+Durable claim IDs and content-bound ingestion receipts distinguish an unfinished attempt from a
+committed replay. Constraints deduplicate evidence; a publication lock orders concurrent transactions.
 
 Read-only API instances require an initialized store and do not acquire the scheduler lease.
 Eligible graph and inventory reads may use a physical PostgreSQL standby, with the source and lag
@@ -1100,10 +1160,6 @@ no file is gets a reason instead, kept until the server stops: *not on disk* nam
 that is missing and the ones that are there, because a local pack answers a reference to any
 version of itself. A run that recorded no version says its declaration *cannot be known*, which
 is permanent, and a server whose CodeQL cannot run says so rather than calling every pack missing.
-Measured on the crawled organization: 0 of 45 versions declared before, 35 after the first start
-with no request made, and the 10 left are 3 unversioned rows, 5 `abom/*` versions edited since
-they ran, the operator's query outside that server's search path, and one upstream hash no file on
-disk has.
 
 ```mermaid
 flowchart LR
@@ -1157,7 +1213,7 @@ flowchart LR
 
 | Table | |
 | --- | --- |
-| `abom_blast_radius`, `abom_node_reach`, `abom_node_version_reach`, `abom_exposure` | Reach — counted, by repository, by the version each repository runs, and by route. Each cycle derives only what changed; the wholesale rebuild runs on its own schedule — when the queue drains after a cycle changed the graph, when enough dependencies arrive, or after a day — and is the oracle the derivation must equal |
+| `abom_blast_radius`, `abom_node_reach`, `abom_node_version_reach`, `abom_exposure` | Reach — counted, by repository, by the version each repository runs, and by route. Each cycle derives only what changed; the wholesale rebuild runs on its own schedule — when the queue drains after a cycle changed the graph, when enough dependencies arrive, or after a day, and never more than a tenth of the store's time, since it costs the whole graph — and is the oracle the derivation must equal |
 | `abom_reach_mark`, `abom_reach_input` | Which build's walk stored reach answers for, and a digest of what each node's walk read. A node whose digest changed is walked again, with everything it leads to; a missing or foreign mark means a full rebuild, never a guess |
 | `abom_advisory`, `abom_advisory_package` | GHSA records, stored as attributed external statements |
 | `abom_submission` | What was sent to GitHub, because GitHub offers no way to ask |
@@ -1395,9 +1451,8 @@ flowchart LR
 
 **A unit is a shape, not a scope.** Inventory reprojects one scope as actions, workflows, jobs,
 repositories, advisories, relationships or coverage, each asking its own endpoint for its own
-columns. A unit only exists once its columns are its own: listing repositories as nodes drew six
-absent measurements as zeroes for all 193 of them, which is the same rule the graph follows about
-an unmeasured node. A relationship's columns are what declares it, what it crosses, how its
+columns. A unit only exists once its columns are its own: listing repositories as nodes would draw
+absent measurements as zeroes, which the graph refuses for an unmeasured node. A relationship's columns are what declares it, what it crosses, how its
 reference is written, and what was reported against the line itself — a rule fires on a `uses:`
 line, and no unit of nodes lists the steps those lines are. Containment is absent from it by
 construction: nothing declares a repository holding its own files, so there is no line to go and
@@ -1615,8 +1670,9 @@ than pretending their generic models cover these application contracts.
 reading of the same thing, and files every disagreement as a question with its reproduction, never
 as a correction. The checks that spend nothing run exhaustively: the incremental derivation against
 a wholesale rebuild, reach, exposure and the submission closure against each other on every owned
-repository, and graph-wide invariants such as each reach rollup equalling its breakdown and reach
-naming only starting points. Both recomputes run on `VACUUM INTO` snapshots, so the checker writes
+repository, and graph-wide invariants such as each reach rollup equalling its breakdown, reach
+naming only starting points, no row unavailable for a reason a retry could change, and the declared
+scope being the one its signed decision allowed. Both recomputes run on `VACUUM INTO` snapshots, so the checker writes
 nothing but its own `abom_check_*` tables and its own pools' meter. The checks that read GitHub are
 sampled and spend only the checker's pools: what each commit the queue stands at declared, as the
 graph reads it, against that commit's own indexed files read with a YAML walk of the checker's own

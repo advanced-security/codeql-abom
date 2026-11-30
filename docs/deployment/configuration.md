@@ -15,13 +15,8 @@ flowchart LR
 
 ## Authentication
 
-Use an authenticated GitHub CLI session for interactive setup:
-
-```bash
-gh auth login --hostname github.com --git-protocol https --scopes read:org
-gh auth setup-git --hostname github.com
-gh auth status --hostname github.com
-```
+Use an authenticated GitHub CLI session for interactive setup; [source
+setup](source.md#configure-authentication) has the commands.
 
 The normal GitHub CLI login requests repository access. Private repositories and organizations
 with SSO also require the corresponding access and authorization. The `read:org` scope lets ABOM
@@ -82,8 +77,9 @@ license inspection; private/internal repositories must be within declared owners
 
 Enabled Code Security/GHAS or scanning configuration, recorded analyses, or successful
 code-scanning access provide sufficient evidence. Alerts and an Actions database are not required.
-Explicit disablement skips the download; inconclusive evidence warns and continues for owned
-repositories. See [retry guidance](operations.md#source-policy-warnings-and-retry).
+Explicit disablement skips the download, and so does eligibility GitHub cannot confirm, such as a
+permission the App lacks; a read that failed transiently is asked again. See
+[retry guidance](operations.md#source-policy-refusals-and-retry).
 
 Local source and cached databases remain trusted, and custom query/library development is
 unrestricted by these checks. Use synthetic or anonymized test fixtures.
@@ -112,25 +108,17 @@ twice or change their evidence.
 The lease lasts 30 seconds and is renewed every 10 seconds. A database copy can contain a live
 lease from its source; wait for that copied lease to expire before starting a coordinator on it.
 Startup refuses a competing coordinator; it does not turn that process into an automatic standby.
+`--wait-for-coordinator` has it wait that long for a lease another coordinator left behind to lapse
+before refusing.
 Run readers explicitly and let process orchestration retry coordinator startup after a failure.
 
-### Read replicas
+### The read pool
 
-An optional `ABOM_READ_REPLICA` or `--read-replica` names a physical PostgreSQL standby belonging
-to the same database and schema. Graph and inventory reads use it when eligible. Responses state
-`X-Abom-Read-Source` and `X-Abom-Replica-Lag-Ms`; unknown or excessive lag uses the primary rather
-than pretending the replica is current. The default `--replica-max-lag=0` requires WAL catch-up;
-an operator may explicitly allow a bounded lag for ordinary reads.
-
-Controls and their immediate responses use the primary. A control response sets an HTTP-only
-consistency cookie: subsequent reads stay on the primary until the standby has replayed that
-write. Cookie-aware API clients preserve the same guarantee as the browser.
-
-`serve --reader-only` starts an independently scalable API reader without running migrations,
-acquiring the coordinator lease, receiving events, or starting analysis. Give it read-only
-database credentials and an already initialized schema. It refuses mutation requests; route
-controls and live execution/authoring endpoints to the coordinator. Data reads may use the
-standby while consistent readbacks use its read-only connection to the primary.
+`--read-pool` has the interface read a PostgreSQL store through a connection of its own, so no write
+holds a read back. It reads the database the coordinator writes, so what a control writes is there
+for the next read. Every interface read goes through it, except the query catalog and prune, which
+answer from what the coordinator holds beside the store. Responses read through it say
+`X-Abom-Read-Source: read-pool`.
 
 Consistency checks use native, isolated snapshots on either backend. PostgreSQL checks require
 permission to create and remove their temporary schemas; they do not convert the graph into a
@@ -225,7 +213,10 @@ An optional untracked `abom.local.json` in the working directory can initialize 
 Only include the `includes` or `properties` property when you intend that restriction; each
 `properties` entry is the object `--property` takes. `--declare-file` selects
 another file. This is a declaration channel, not a general application configuration file. It is
-read at startup, missing files are allowed, and malformed files are refused. A valid file does not
+read at startup, missing files are allowed, and malformed files are refused. What it declares is
+judged against the accounts last verified as anything `own` writes is. A declaration the role on
+record cannot support is not applied: the server says why and starts with nothing declared, so the
+interface is there to make one the role supports. A valid file does not
 replace an existing declaration. Clearing the declaration while leaving this file configured
 can restore it at the next startup. Like `own`, a file-based declaration lists nothing until
 discovery starts.
@@ -276,7 +267,8 @@ choice explicit. Do not add `--expand` to installation commands merely to prove 
 | Custom queries | `--custom-ql-dir` names a writable operator pack and scaffolds it if empty. Preserve it as authored state, not as a disposable cache. |
 | AI authoring | Custom-query workspace plus `--copilot-cli` or `COPILOT_CLI_PATH`, supported Copilot CLI credentials and the configured ql-mcp/Node command. It is off without an executable explicitly named. Use authoring time and credit limits. Settings → *What agent sessions run on* lists the server's own check of each dependency (`GET /api/authoring/readiness`, `?fresh=1` to probe again) and can name the CodeQL and Copilot CLIs (`PUT /api/authoring/tools/{codeql\|copilot}`). Settings takes only an absolute path to a file named `codeql` or `copilot` that no other account can change, since the server runs it as itself; name any other program with the flag or variable. A saved path is run before it is kept, and is used ahead of `--codeql`, `--copilot-cli` and `COPILOT_CLI_PATH`; an empty one returns to them. A Copilot CLI applies from the next session, a CodeQL CLI from the next start. |
 | Explicit workflow-lock verification | The `gh actions-lock` extension; use the supported tool version and contracts described by the [lock-tooling plan](../../plans/tools/actions-lock.md). It is distinct from ABOM reading lockfiles during analysis. |
-| Diagnostics | `--diagnostics` enables performance endpoints. Keep these local; they are not an authenticated monitoring service, and cannot be combined with `--auth`. |
+| Diagnostics | `--diagnostics` serves `/debug/pprof/`, which reads the heap; keep it on this machine. It cannot be combined with `--auth`. |
+| Metrics, traces and probes | `/metrics` serves Prometheus metrics, guarded as any read is. `--probe-addr` opens a second listener that serves only `/healthz` and `/metrics`, with no host check or sign-in, for a cluster's kubelet and scraper. `--trace-endpoint` sends the trace of every discovery cycle and of each slow change to an OTLP/HTTP collector: https, or http on loopback or a cluster Service. `--trace-slow` (30 minutes) is how long a change may wait before its trace is always kept, and `--trace-ratio` (0.01) the share of the rest that is. |
 
 Use `./bin/codeql-abom serve --help` for the flag reference. Store-backed preferences and suite
 bindings are configured through their existing interface controls, not guessed JSON keys.
@@ -331,7 +323,7 @@ provider:
 Every request, including reads and diagnostics, requires a loopback Host by default. A hostname
 that resolves to loopback is not enough, and forwarded headers do not grant access.
 With sign-in on, `--allow-remote-control` relaxes that Host restriction for reads and controls; it
-does not remove the control-header or cross-site checks, or let a `--reader-only` instance accept writes.
+does not remove the control-header or cross-site checks.
 
 API mutations and linked-source reads require `X-Abom-Control: 1`. The ownership and dependency
 snapshot previews are read-only POSTs and need no control header, but still enforce the Host

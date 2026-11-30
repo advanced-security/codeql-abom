@@ -159,7 +159,7 @@ func TestARunUnderWayCanBeStopped(t *testing.T) {
 	}
 	<-executor.started
 
-	if got := cancelExecution(t, s, id, true); got != 200 {
+	if got := cancelExecution(t, s, id); got != 200 {
 		t.Fatalf("canceling answered %d, want 200", got)
 	}
 
@@ -181,25 +181,15 @@ func TestARunThisServerIsNotCarryingOutCannotBeStopped(t *testing.T) {
 		t.Fatalf("recording a run answered %d", code)
 	}
 
-	got := cancelExecution(t, s, strconv.FormatInt(run.RowID, 10), true)
+	got := cancelExecution(t, s, strconv.FormatInt(run.RowID, 10))
 	if got != http.StatusConflict {
 		t.Errorf("canceling a run nothing is carrying out answered %d, want 409", got)
 	}
 }
 
-func cancelExecution(t *testing.T, s *Server, id string, guarded bool) int {
+func cancelExecution(t *testing.T, s *Server, id string) int {
 	t.Helper()
-	w := httptest.NewRecorder()
-	req := httptest.NewRequest("POST", "/api/runs/"+id+"/cancel", nil)
-	if guarded {
-		req.Header.Set("X-Abom-Control", "1")
-	}
-	// Control endpoints answer only over loopback, and httptest addresses the request to
-	// example.com.
-	req.Host = "127.0.0.1"
-	req.SetPathValue("id", id)
-	s.cancelRun(w, req)
-	return w.Code
+	return control(t, s, http.MethodPost, "/api/runs/"+id+"/cancel", "").Code
 }
 
 // blockingExecutor stays in Run until released, so a test can cancel something that is genuinely

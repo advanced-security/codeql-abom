@@ -8,6 +8,7 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"github.com/advanced-security/codeql-abom/internal/expand"
 	"github.com/advanced-security/codeql-abom/internal/graph"
 	"github.com/advanced-security/codeql-abom/internal/store"
 )
@@ -166,6 +167,33 @@ func TestFrontierEndpoint(t *testing.T) {
 	pending := decode[[]store.FrontierItem](t, get(t, srv, "/api/frontier?status=pending"))
 	if len(pending) != 1 {
 		t.Errorf("filtered to %d items, want 1", len(pending))
+	}
+}
+
+// A row past the attempt ceiling is retried like any other but no longer holds its depth open, so a
+// reader sees it as stuck rather than as one on its second try, against the very ceiling the
+// objective counts by. An unavailable row says whether access or a gone reference is the cause.
+func TestTheFrontierSaysWhatIsStuckAndWhyARowIsUnavailable(t *testing.T) {
+	srv, s := newServer(t)
+	if _, err := s.DB().Exec(`
+		INSERT INTO abom_frontier (node_key, owner, repo, depth, status, score, enqueued_at, attempts, reason)
+		VALUES ('a/stuck','a','stuck',1,'pending',3,'2026-01-01',?, 'exit status 32'),
+		       ('a/trying','a','trying',1,'pending',2,'2026-01-01',?, 'exit status 32'),
+		       ('a/private','a','private',1,'unavailable',1,'2026-01-01',0,
+		        'dependency unavailable: cloning https://github.com/a/private.git at "": remote: Repository not found.')`,
+		store.DefaultStuckAfter, store.DefaultStuckAfter-1); err != nil {
+		t.Fatalf("seeding frontier: %v", err)
+	}
+
+	got := map[string]store.FrontierItem{}
+	for _, it := range decode[[]store.FrontierItem](t, get(t, srv, "/api/frontier")) {
+		got[it.NodeKey] = it
+	}
+	if !got["a/stuck"].Stuck || got["a/trying"].Stuck || got["a/private"].Stuck {
+		t.Errorf("stuck = %v, %v, %v; want only a/stuck", got["a/stuck"].Stuck, got["a/trying"].Stuck, got["a/private"].Stuck)
+	}
+	if got["a/private"].Cause != expand.CauseAccess || got["a/stuck"].Cause != "" {
+		t.Errorf("causes = %q and %q, want access for the refused clone alone", got["a/private"].Cause, got["a/stuck"].Cause)
 	}
 }
 
@@ -333,6 +361,27 @@ func TestUnknownAPIPathIsNotAnsweredWithHTML(t *testing.T) {
 	}
 }
 
+// No page of ABOM may be drawn inside another site's frame, where a click on a control is the
+// framing page's: every response, a refusal and the interface included, forbids it.
+func TestNoResponseCanBeFramed(t *testing.T) {
+	srv, _ := newServer(t)
+	srv.UI = fstest.MapFS{"index.html": &fstest.MapFile{Data: []byte("<html>abom</html>")}}
+	for _, r := range []*http.Request{
+		localRequest(http.MethodGet, "/", nil),
+		localRequest(http.MethodGet, "/api/summary", nil),
+		localRequest(http.MethodPost, "/api/discovery/start", nil),
+	} {
+		header := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(header, r)
+		if got := header.Result().Header.Get("X-Frame-Options"); got != "DENY" {
+			t.Errorf("%s %s: X-Frame-Options = %q, want DENY", r.Method, r.URL, got)
+		}
+		if got := header.Result().Header.Get("Content-Security-Policy"); !strings.Contains(got, "frame-ancestors 'none'") {
+			t.Errorf("%s %s: Content-Security-Policy = %q, want frame-ancestors 'none'", r.Method, r.URL, got)
+		}
+	}
+}
+
 // Every response says what it is and says not to guess. The export carries corpus names and the
 // caller's own query string, and a document a browser re-reads as markup runs on this origin.
 func TestEveryResponseNamesItsTypeAndRefusesSniffing(t *testing.T) {
@@ -360,7 +409,7 @@ func TestEveryResponseNamesItsTypeAndRefusesSniffing(t *testing.T) {
 // The last writer before the wire is the only place that knows the handler is finished deciding.
 func TestAnUndeclaredBodyIsTypedRatherThanSniffed(t *testing.T) {
 	inner := httptest.NewRecorder()
-	rec := &recorder{ResponseWriter: inner, status: http.StatusOK, marshalNanos: -1}
+	rec := &recorder{ResponseWriter: inner, status: http.StatusOK}
 
 	if _, err := rec.Write([]byte("<html>whatever a handler forgot to name</html>")); err != nil {
 		t.Fatalf("Write: %v", err)

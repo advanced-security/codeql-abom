@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+	"sync"
 
 	_ "github.com/mattn/go-sqlite3"
 )
@@ -25,6 +26,12 @@ type Store struct {
 	// snapshot views.
 	decisions *decisionKeys
 	borrowed  bool
+	// renewal is the PostgreSQL connection the coordinator's lease is renewed on, opened when first
+	// renewed.
+	renewal   *sql.DB
+	renewalMu sync.Mutex
+	// closure is what this process last wrote of the closure its queue claims inside.
+	closure *closureMirror
 }
 
 // Options tunes how the database is opened.
@@ -44,6 +51,10 @@ type Options struct {
 	// AuthzDir holds the key decisions are signed with and the bundle that verifies them. Empty is
 	// DefaultAuthzDir: beside a SQLite file, and none for PostgreSQL, which then declares nothing.
 	AuthzDir string
+
+	// Measured names the store in what this process serves about itself, such as how long work
+	// waited for its connection. Empty serves nothing, as for every store but a server's own.
+	Measured string
 }
 
 // DefaultCacheSizeKB gives SQLite a 256 MiB page cache, which keeps the b-tree interior pages
@@ -53,7 +64,7 @@ const DefaultCacheSizeKB = 256 * 1024
 // Open opens SQLite directly for backend-specific tests; production uses OpenBackend.
 func Open(path string, opts Options) (*Store, error) {
 	keys := &decisionKeys{dir: cmp.Or(opts.AuthzDir, DefaultAuthzDir(path))}
-	dsn := path + "?_busy_timeout=30000&_foreign_keys=on&_txlock=immediate"
+	dsn := sqliteDSN(path)
 	if opts.ReadOnly {
 		if !strings.HasPrefix(path, "file:") {
 			path = (&url.URL{Scheme: "file", Path: path, OmitHost: true}).String()
@@ -73,7 +84,8 @@ func Open(path string, opts Options) (*Store, error) {
 	// feeding this store, not in competing writers.
 	db.SetMaxOpenConns(1)
 
-	s := &Store{db: &database{DB: db, readOnly: opts.ReadOnly}, bulkMode: opts.BulkLoad, dsn: path, decisions: keys}
+	s := &Store{db: &database{raw: db, readOnly: opts.ReadOnly}, bulkMode: opts.BulkLoad, dsn: path, decisions: keys,
+		closure: newClosureMirror()}
 	if opts.ReadOnly {
 		if err := db.Ping(); err != nil {
 			_ = db.Close()
@@ -88,6 +100,11 @@ func Open(path string, opts Options) (*Store, error) {
 		return nil, err
 	}
 	return s, nil
+}
+
+// sqliteDSN is what a writable store opens the database at path with.
+func sqliteDSN(path string) string {
+	return path + "?_busy_timeout=30000&_foreign_keys=on&_txlock=immediate"
 }
 
 func (s *Store) applyPragmas(opts Options) error {
@@ -160,6 +177,9 @@ var createTables = []struct {
 	{"the code scanning setup tables", setupDDL},
 	{"the default setup write tables", setupWriteDDL},
 	{"the coordinator lease and receipt tables", coordinationDDL},
+	{"the kept document table", keptObjectDDL},
+	{"the queue's closure", queueClosureDDL},
+	{"who wrote the queue's closure", queueClosureWriterDDL},
 	{"the signed-in session table", sessionDDL},
 	{"the demo dataset marker", demoDatasetDDL},
 }
@@ -176,12 +196,41 @@ func (s *Store) Migrate() error {
 	if s.db.postgres {
 		return s.migratePostgres()
 	}
-	if err := s.dropStaleDerivedTables(); err != nil {
+	if err := inOrder(s.dropStaleDerivedTables, s.migrateHeldNames, s.createSchema,
+		// After the columns exist, because the rebuild copies every one of them forward.
+		s.migrateFrontierRefKey); err != nil {
 		return err
 	}
-	if err := s.migrateHeldNames(); err != nil {
+	rebuiltObservations, err := s.migrateObservationFactKey()
+	if err != nil {
 		return err
 	}
+	if err := inOrder(s.migrateAuthoringOwners, s.migrateQueryTestKey, s.migrateEvidenceKey,
+		s.finishMigration); err != nil {
+		return err
+	}
+	if rebuiltObservations {
+		// Later view/trigger migrations can free pages too; reclaim only after all of them.
+		if _, err := s.db.Exec(`VACUUM`); err != nil {
+			return fmt.Errorf("reclaiming the space the observation rebuild freed: %w", err)
+		}
+	}
+	return nil
+}
+
+// inOrder runs each step until one fails.
+func inOrder(steps ...func() error) error {
+	for _, step := range steps {
+		if err := step(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// createSchema creates every table, adds the columns introduced since the database was made, then
+// drops the retired ones.
+func (s *Store) createSchema() error {
 	if _, err := s.db.Exec(schemaDDL); err != nil {
 		return fmt.Errorf("creating schema: %w", err)
 	}
@@ -210,32 +259,6 @@ func (s *Store) Migrate() error {
 			return fmt.Errorf("dropping %s.%s: %w", c.table, c.column, err)
 		}
 	}
-	// After the columns exist, because the rebuild copies every one of them forward.
-	if err := s.migrateFrontierRefKey(); err != nil {
-		return err
-	}
-	rebuiltObservations, err := s.migrateObservationFactKey()
-	if err != nil {
-		return err
-	}
-	if err := s.migrateAuthoringOwners(); err != nil {
-		return err
-	}
-	if err := s.migrateQueryTestKey(); err != nil {
-		return err
-	}
-	if err := s.migrateEvidenceKey(); err != nil {
-		return err
-	}
-	if err := s.finishMigration(); err != nil {
-		return err
-	}
-	if rebuiltObservations {
-		// Later view/trigger migrations can free pages too; reclaim only after all of them.
-		if _, err := s.db.Exec(`VACUUM`); err != nil {
-			return fmt.Errorf("reclaiming the space the observation rebuild freed: %w", err)
-		}
-	}
 	return nil
 }
 
@@ -245,63 +268,42 @@ func (s *Store) finishMigration() error {
 		ON abom_authoring_event(session_id,source_id) WHERE source_id<>''`); err != nil {
 		return err
 	}
-	if err := s.reviveWhatLiveEdgesName(); err != nil {
+	if err := inOrder(s.reviveWhatLiveEdgesName, s.upgradeSavedViews); err != nil {
 		return err
 	}
-	if err := s.upgradeSavedViews(); err != nil {
-		return err
+	for _, index := range []struct{ what, ddl string }{
+		// The one index a read-only server cannot wait for CreateIndexes to build.
+		{"run identity", queryRunIndexDDL},
+		// The observation table's other reader asks by attribute name, which the fact key cannot serve.
+		{"observations by name", observationIndexDDL},
+		// After the column pass, which gives a session table from before drafts the column it is on.
+		{"drafting sessions", draftSessionIndexDDL},
+		// After the column pass, which gives a request table from before slugs the column.
+		{"request slugs", requestSlugIndexDDL},
+	} {
+		if _, err := s.db.Exec(index.ddl); err != nil {
+			return fmt.Errorf("indexing %s: %w", index.what, err)
+		}
 	}
-	// The one index a read-only server cannot wait for CreateIndexes to build.
-	if _, err := s.db.Exec(queryRunIndexDDL); err != nil {
-		return fmt.Errorf("indexing run identity: %w", err)
-	}
-	// The observation table's other reader asks by attribute name, which the fact key cannot
-	// serve. Here rather than in indexDDL because that only runs after a bulk load, so an index
-	// added there never reaches a database that already exists.
-	if _, err := s.db.Exec(observationIndexDDL); err != nil {
-		return fmt.Errorf("indexing observations by name: %w", err)
-	}
-	// After the column pass, which gives a session table from before drafts the column it is on.
-	if _, err := s.db.Exec(draftSessionIndexDDL); err != nil {
-		return fmt.Errorf("indexing drafting sessions: %w", err)
-	}
-	// After the column pass, which gives a request table from before slugs the column.
-	if _, err := s.db.Exec(requestSlugIndexDDL); err != nil {
-		return fmt.Errorf("indexing request slugs: %w", err)
-	}
-	// And the rest of them, for the same reason, once there is no bulk load to slow down.
-	// `CreateIndexes` is called by the seed build alone, so every other database — one being
-	// served, expanded or read by the CLI — otherwise carries only the indexes it was built with.
-	// Rebuilding an index that exists costs a catalog lookup.
+	// Every other index, unless a bulk load defers them; rebuilding one that exists costs a lookup.
 	if !s.bulkMode {
 		if err := s.CreateIndexes(); err != nil {
 			return err
 		}
 	}
-	// After the columns, which the views select on.
-	if err := s.createViews(); err != nil {
-		return err
-	}
-	// After the views, whose back-fill gives a row's own run a sighting that names no kind.
-	if err := s.fillDeclarationKinds(); err != nil {
-		return err
-	}
-	// After the views, which back-fill the sightings this reads.
-	if err := s.backfillRunRules(); err != nil {
-		return err
-	}
-	if err := s.backfillRuleTags(); err != nil {
-		return err
-	}
-	// Before seeding, so a binding that only needs renaming still counts as configured and the
-	// defaults are not written over it.
-	if err := s.migrateSuiteNames(); err != nil {
-		return err
-	}
-	if err := s.seedTierSuites(); err != nil {
-		return err
-	}
-	return s.installChangeFeed()
+	return inOrder(
+		// After the columns, which the views select on.
+		s.createViews,
+		// After the views, whose back-fill gives a row's own run a sighting that names no kind.
+		s.fillDeclarationKinds,
+		// After the views, which back-fill the sightings this reads.
+		s.backfillRunRules,
+		s.backfillRuleTags,
+		// Before seeding, so a binding that only needs renaming still counts as configured and the
+		// defaults are not written over it.
+		s.migrateSuiteNames,
+		s.seedTierSuites,
+		s.installChangeFeed)
 }
 
 // createViews builds every view, in the order each reads the one before it.
@@ -325,30 +327,21 @@ func (s *Store) createViews() error {
 	return nil
 }
 
-// dropStaleDerivedTables removes derived tables that no longer have a consumer.
-//
-// Columns are normally only added, because dropping one loses data. This table held nothing
-// that is not recomputed from the findings themselves, so it is discarded rather than migrated.
+// dropStaleDerivedTables discards what nothing reads, rather than migrating it.
 func (s *Store) dropStaleDerivedTables() error {
-	// Recreated last; until then a table rebuild would refuse a view naming what it renames.
-	if _, err := s.db.Exec(`DROP VIEW IF EXISTS abom_setup_class`); err != nil {
-		return fmt.Errorf("setting the code scanning setup view aside: %w", err)
-	}
-	if _, err := s.db.Exec(`DROP VIEW IF EXISTS abom_owned_property_clause_honored`); err != nil {
-		return fmt.Errorf("setting the property scope view aside: %w", err)
-	}
-	// abom_pinning cached findings per rule alongside a denominator, and both were a liability:
-	// the denominator related two unconnected quantities, and the cache could fall behind the
-	// findings it summarized. Callers now count from abom_finding directly.
-	if _, err := s.db.Exec(`DROP TABLE IF EXISTS abom_pinning`); err != nil {
-		return fmt.Errorf("dropping abom_pinning: %w", err)
-	}
-	// abom_owned_org held accounts the operator typed in. A declaration cannot be told apart from
-	// a guess, yet it decided which findings were reported as theirs to fix, so those rows are
-	// discarded rather than carried into abom_account: they were never verified and there is no
-	// way to verify them retroactively.
-	if _, err := s.db.Exec(`DROP TABLE IF EXISTS abom_owned_org`); err != nil {
-		return fmt.Errorf("dropping abom_owned_org: %w", err)
+	for _, drop := range []struct{ ddl, what string }{
+		// Recreated last; until then a table rebuild would refuse a view naming what it renames.
+		{`DROP VIEW IF EXISTS abom_setup_class`, "setting the code scanning setup view aside"},
+		{`DROP VIEW IF EXISTS abom_owned_property_clause_honored`, "setting the property scope view aside"},
+		// Recomputed from abom_finding, which callers now count directly.
+		{`DROP TABLE IF EXISTS abom_pinning`, "dropping abom_pinning"},
+		// Typed-in accounts cannot be told apart from guesses and cannot be verified retroactively, so
+		// they are not carried into abom_account.
+		{`DROP TABLE IF EXISTS abom_owned_org`, "dropping abom_owned_org"},
+	} {
+		if _, err := s.db.Exec(drop.ddl); err != nil {
+			return fmt.Errorf("%s: %w", drop.what, err)
+		}
 	}
 	return nil
 }
@@ -374,38 +367,13 @@ func (s *Store) addColumns(keep func(table string) bool) error {
 	return nil
 }
 
-func (s *Store) hasColumn(table, column string) (bool, error) {
-	if s.db.postgres {
-		var exists bool
-		err := s.db.QueryRow(`SELECT EXISTS (SELECT 1 FROM information_schema.columns
-			WHERE table_schema = current_schema() AND table_name = ? AND column_name = ?)`,
-			table, column).Scan(&exists)
-		return exists, err
-	}
-	rows, err := s.db.Query(fmt.Sprintf("PRAGMA table_info(%s)", table))
-	if err != nil {
-		return false, fmt.Errorf("inspecting %s: %w", table, err)
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var cid int
-		var name, colType string
-		var notNull, pk int
-		var dflt sql.NullString
-		if err := rows.Scan(&cid, &name, &colType, &notNull, &dflt, &pk); err != nil {
-			return false, err
-		}
-		if name == column {
-			return true, nil
-		}
-	}
-	return false, rows.Err()
-}
-
 // CreateIndexes builds every index. Call once after bulk loading has finished.
 func (s *Store) CreateIndexes() error {
 	if _, err := s.db.Exec(indexDDL); err != nil {
 		return fmt.Errorf("creating indexes: %w", err)
+	}
+	if err := s.indexClaimOrder(); err != nil {
+		return fmt.Errorf("indexing the claim order: %w", err)
 	}
 	return nil
 }
@@ -420,7 +388,7 @@ func (s *Store) Optimize() error {
 		}
 		// PostgreSQL VACUUM cannot run in a transaction; it publishes no graph mutation.
 		for _, stmt := range []string{"ANALYZE", "VACUUM"} {
-			if _, err := s.db.DB.Exec(stmt); err != nil {
+			if _, err := s.db.raw.Exec(stmt); err != nil {
 				return fmt.Errorf("running %s: %w", stmt, err)
 			}
 		}
@@ -441,12 +409,18 @@ func (s *Store) Close() error {
 		return nil
 	}
 	if s.db.postgres || s.db.readOnly {
-		return s.db.Close()
+		s.renewalMu.Lock()
+		renewal := s.renewal
+		s.renewalMu.Unlock()
+		if renewal != nil {
+			_ = renewal.Close()
+		}
+		return s.db.raw.Close()
 	}
 	if _, err := s.db.Exec("PRAGMA wal_checkpoint(TRUNCATE)"); err != nil {
 		// The checkpoint failure is the one worth reporting; closing is best effort after it.
-		_ = s.db.Close()
+		_ = s.db.raw.Close()
 		return fmt.Errorf("checkpointing wal: %w", err)
 	}
-	return s.db.Close()
+	return s.db.raw.Close()
 }

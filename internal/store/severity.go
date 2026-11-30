@@ -138,16 +138,13 @@ func (s *Store) severityByNode(mode string, keys []string) (map[string]SeverityC
 	if len(keys) == 0 {
 		return out, nil
 	}
-	args := make([]any, 0, len(keys))
-	for _, k := range keys {
-		args = append(args, k)
-	}
+	list, args := inValues(keys)
 	return out, s.bandCounts(out, `
 		SELECT n.node_key, `+bandSQL("f.security_severity")+`, COUNT(*)
 		FROM abom_node_live n
 		JOIN abom_finding_node fn ON fn.node_row_id = n.row_id
 		JOIN `+findingSource(mode)+` f ON f.row_id = fn.finding_row_id
-		WHERE n.node_key IN (`+placeholders(len(keys))+`)
+		WHERE n.node_key IN `+list+`
 		GROUP BY 1, 2`, args...)
 }
 
@@ -157,15 +154,12 @@ func (s *Store) severityByRepository(names []string) (map[string]SeverityCounts,
 	if len(names) == 0 {
 		return out, nil
 	}
-	args := make([]any, 0, len(names))
-	for _, n := range names {
-		args = append(args, n)
-	}
+	list, args := inValues(names)
 	return out, s.bandCounts(out, `
 		SELECT r.repository_full_name, `+bandSQL("f.security_severity")+`, COUNT(*)
 		FROM abom_finding_regular f
 		JOIN repository r ON r.row_id = f.repository_row_id
-		WHERE r.repository_full_name IN (`+placeholders(len(names))+`)
+		WHERE r.repository_full_name IN `+list+`
 		GROUP BY 1, 2`, args...)
 }
 

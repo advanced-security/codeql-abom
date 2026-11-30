@@ -55,7 +55,7 @@ func runCodeScanningWrite(ctx context.Context, command string, args []string, st
 	switch command {
 	case "preview":
 		method, path = http.MethodPost, "/api/code-scanning/previews"
-		body = map[string]any{"view": *view, "exclude": splitTargets(*exclude)}
+		body = map[string]any{"view": *view, "exclude": splitList(*exclude)}
 	case "approve":
 		method, path = http.MethodPost, fmt.Sprintf("/api/code-scanning/previews/%d/approve", *preview)
 	case "batch":
@@ -244,10 +244,12 @@ func runCodeScanningStatus(args []string, stdout, stderr io.Writer) error {
 
 // codeScanningWrites is the default setup write service. Reads stay the App's; the one write is made
 // with the operator's own token, only to what the flags name, and never by a server reading as an App.
-func codeScanningWrites(ctx context.Context, cfg serveConfig, s store.Backend, reader setup.Reader) *setup.Service {
-	sv := &setup.Service{Store: s, Targets: splitTargets(cfg.enableTargets), Accounts: splitTargets(cfg.enableAccounts)}
+func codeScanningWrites(ctx context.Context, cfg serveConfig, credentials githubCredentials, s store.Backend,
+	reader setup.Reader,
+) *setup.Service {
+	sv := &setup.Service{Store: s, Targets: cfg.enableTargets, Accounts: cfg.enableAccounts}
 	if len(sv.Targets)+len(sv.Accounts) > 0 {
-		patcher := cfg.credentials.patcher(ctx, cfg.apiURL, sv.Allowed())
+		patcher := credentials.patcher(ctx, cfg.apiURL, sv.Allowed())
 		sv.Login = patcher.Login
 		sv.Runner = &setup.Runner{Store: s, Reader: reader, Patch: patcher,
 			Pace:     processPools.Pool(work.PoolDefaultSetup, work.UnitREST).Take,

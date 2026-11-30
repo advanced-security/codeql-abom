@@ -13,8 +13,8 @@ import (
 	"time"
 
 	"github.com/advanced-security/codeql-abom/internal/customql"
+	"github.com/advanced-security/codeql-abom/internal/enumerate"
 	"github.com/advanced-security/codeql-abom/internal/expand"
-	"github.com/advanced-security/codeql-abom/internal/frontier"
 	"github.com/advanced-security/codeql-abom/internal/ghapp"
 	"github.com/advanced-security/codeql-abom/internal/graph"
 	"github.com/advanced-security/codeql-abom/internal/ingest"
@@ -36,6 +36,7 @@ type discoveryOptions struct {
 	threads            int
 	ramMB              int
 	limit              int
+	round              time.Duration
 	maxDepth           int
 	interval           time.Duration
 	lease              time.Duration
@@ -61,14 +62,14 @@ type discoveryOptions struct {
 // CodeQL defaults to every core, so four concurrent database builds oversubscribe a machine
 // fourfold and the contention costs more than the parallelism wins. Zero keeps CodeQL's own
 // default, for anyone who would rather tune it themselves.
-func (o discoveryOptions) codeqlThreads() int {
-	if o.threads != 0 {
-		return o.threads
+func (d discoveryOptions) codeqlThreads() int {
+	if d.threads != 0 {
+		return d.threads
 	}
-	if o.concurrency <= 1 {
+	if d.concurrency <= 1 {
 		return 0
 	}
-	return max(1, runtime.NumCPU()/o.concurrency)
+	return max(1, runtime.NumCPU()/d.concurrency)
 }
 
 // newRunExecutor carries out recorded runs.
@@ -110,9 +111,15 @@ func runnableSuites() []string {
 	return suites
 }
 
-// crawlQueue is the discovery queue a crawl claims from, kept inside the owned closure.
-func crawlQueue(s store.Backend, maxDepth int) *frontier.Queue {
-	return &frontier.Queue{Store: s, MaxDepth: maxDepth, Closure: graph.OwnedClosureNames(s)}
+// closureMaxAge is how long the crawl's closure holds before whatever asks next walks it again, so a
+// declaration bounds the queue within it while nothing crawls; a round walks it as it starts.
+const closureMaxAge = time.Minute
+
+// crawlQueue is the discovery queue a crawl claims from, kept inside the owned closure, and the walk of
+// it the crawl's settles extend.
+func crawlQueue(s store.Backend, maxDepth int) (store.Frontier, *graph.Walks) {
+	walks := &graph.Walks{Store: s, MaxAge: closureMaxAge}
+	return s.Frontier(store.FrontierOptions{MaxDepth: maxDepth, Closure: walks.Names, ClosureVersion: walks.Version}), walks
 }
 
 // newSupervisor wires the expansion loop serve hosts.
@@ -120,7 +127,7 @@ func crawlQueue(s store.Backend, maxDepth int) *frontier.Queue {
 // It is built whether or not it will autostart, because the interface can start it later and a
 // button that has nothing behind it is worse than no button.
 func newSupervisor(
-	s store.Backend, opts discoveryOptions, tokens ghapp.TokenSource, logTo io.Writer,
+	s store.Backend, opts discoveryOptions, apiURL string, tokens ghapp.TokenSource, logTo io.Writer,
 ) (*supervisor.Supervisor, error) {
 	dir := opts.workDir
 	if dir == "" {
@@ -133,7 +140,7 @@ func newSupervisor(
 		return nil, fmt.Errorf("creating %s: %w", dir, err)
 	}
 
-	queue := crawlQueue(s, opts.maxDepth)
+	queue, walks := crawlQueue(s, opts.maxDepth)
 	if err := configurePools(processPools, s, opts.rateLimitPerHour); err != nil {
 		return nil, err
 	}
@@ -143,14 +150,8 @@ func newSupervisor(
 	// The crawl runs for hours, so both the small commands and the BQRS lane are worth a JVM that
 	// stays up. Neither is closed here: the supervisor outlives this function and the CLI exits
 	// when the process does.
-	r := &runner.Runner{
-		CodeQLPath: opts.codeqlPath, Threads: opts.codeqlThreads(), RAMMB: opts.ramMB,
-		Lock:   runner.SharedLock(),
-		Server: &runner.CLIServer{CodeQLPath: opts.codeqlPath},
-		Evaluator: &runner.QueryServer{
-			CodeQLPath: opts.codeqlPath, Threads: opts.codeqlThreads(), RAMMB: opts.ramMB,
-		},
-	}
+	r := runner.New(runner.Settings{CodeQLPath: opts.codeqlPath, Threads: opts.codeqlThreads(), RAMMB: opts.ramMB})
+	r.Lock = runner.SharedLock()
 	checkout := &expand.Checkout{Tokens: tokens}
 	cache, err := checkoutCache(opts.cacheDir, opts.cacheMaxMB)
 	if err != nil {
@@ -167,34 +168,34 @@ func newSupervisor(
 		return nil, fmt.Errorf("reading how old the advisory set is: %w", err)
 	}
 
+	x := &expand.Expander{
+		Queue:     queue,
+		Walks:     walks,
+		Store:     s,
+		Ingester:  ingest.New(s, w),
+		Writer:    w,
+		Fetcher:   checkout,
+		Probe:     pacedProbe{RefProbe: checkout, pool: fetching},
+		Builder:   r,
+		CodeQL:    r,
+		Resolver:  r,
+		Analyzer:  r,
+		Decode:    expand.Decoder(r.Decode),
+		Pace:      fetching,
+		Capacity:  processPools.Pool(work.PoolAnalysis, work.UnitWorkerSeconds),
+		Cache:     cache,
+		Databases: databases,
+		Install:   r.InstallPack,
+		// Without this a repository that fails every time is invisible: the count moves
+		// and nothing says which one, or why.
+		OnEvent: logDiscoveryFailures(logTo),
+	}
 	return &supervisor.Supervisor{
-		Store: s,
-		Queue: queue,
-		Expander: &expand.Expander{
-			Queue:     queue,
-			Store:     s,
-			Ingester:  ingest.New(s, w),
-			Writer:    w,
-			Fetcher:   checkout,
-			Probe:     pacedProbe{RefProbe: checkout, pool: fetching},
-			Builder:   r,
-			CodeQL:    r,
-			Resolver:  r,
-			Analyzer:  r,
-			Decode:    expand.Decoder(r.Decode),
-			Pace:      fetching,
-			Capacity:  processPools.Pool(work.PoolAnalysis, work.UnitWorkerSeconds),
-			Cache:     cache,
-			Databases: databases,
-			Install:   r.InstallPack,
-			// Without this a repository that fails every time is invisible: the count moves
-			// and nothing says which one, or why.
-			OnEvent: logDiscoveryFailures(logTo),
-		},
-		Rechecker: &expand.Rechecker{
-			Queue: queue, Probe: checkout, Pace: processPools.Pool(work.PoolProbing, work.UnitGit),
-		},
-		Builder: &graph.Builder{Store: s},
+		Store:     s,
+		Queue:     queue,
+		Expander:  x,
+		Rechecker: &expand.Rechecker{Expander: x, Probe: checkout, Pace: processPools.Pool(work.PoolProbing, work.UnitGit)},
+		Builder:   &graph.Builder{Store: s},
 		Options: expand.Options{
 			QueryPath:   opts.queryPath,
 			QueryID:     opts.queryID,
@@ -202,6 +203,7 @@ func newSupervisor(
 			WorkDir:     dir,
 			Concurrency: opts.concurrency,
 			Limit:       opts.limit,
+			Round:       opts.round,
 		},
 		Interval:   opts.interval,
 		Lease:      opts.lease,
@@ -216,7 +218,7 @@ func newSupervisor(
 		Reclassifier: func() (int, error) {
 			return expand.ReclassifySupplyChain(s, queue)
 		},
-		Advisor: newAdvisor(s, tokens, logTo),
+		Advisor: newAdvisor(s, apiURL, tokens, logTo),
 
 		AdvisoryMaxAge:      opts.advisoryMaxAge,
 		AdvisoryMinInterval: opts.advisoryMinPeriod,
@@ -224,6 +226,20 @@ func newSupervisor(
 
 		Log: logTo,
 	}, nil
+}
+
+// enumeration is how every reading of the declared accounts runs, the loop's on its period and the
+// Discovery button's alike: each listing queues its account at once, for the loop's pool to claim,
+// and hands what each repository protects and how code scanning is set up for it to the loop's
+// readings, so no per-repository read stands between a listing and its queue.
+func enumeration(base enumerate.Options, loop *supervisor.Supervisor) func(enumerate.Ask) enumerate.Options {
+	loop.Readings = base.Readings
+	base.Queue = loop.QueueOwned
+	return func(ask enumerate.Ask) enumerate.Options {
+		o := base
+		o.Ask = ask
+		return o
+	}
 }
 
 // processPools are the token pools every kind of work this process does draws on. One set per

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/advanced-security/codeql-abom/internal/catalog"
+	"github.com/advanced-security/codeql-abom/internal/enumerate"
 	"github.com/advanced-security/codeql-abom/internal/store"
 )
 
@@ -37,10 +38,10 @@ func TestTheScopeSaysWhenAnAccountWasLastReadAndHow(t *testing.T) {
 		t.Errorf("an unread account reported %+v, want nothing established", before[0].Enumeration)
 	}
 
-	srv.Enumerate = fakeEnumerator(map[string][]string{
+	readWith(srv, fakeEnumerator(map[string][]string{
 		"advanced-security": {"advanced-security/one"},
-	})
-	var report EnumerationReport
+	}), nil)
+	var report enumerate.Report
 	postJSON(t, srv, "/api/owned-scope/enumerate", &report)
 
 	after := readScope(t, srv)
@@ -64,10 +65,10 @@ func TestASweptAccountIsNotReportedAsFullyListed(t *testing.T) {
 	}
 	listed := readScope(t, srv)[0].Enumeration.ListedAt
 
-	srv.Enumerate = func(context.Context, string, catalog.Marks) (catalog.Listing, error) {
+	readWith(srv, func(context.Context, string, catalog.Marks) (catalog.Listing, error) {
 		return catalog.Listing{Route: catalog.RouteGraphQL, Full: false}, nil
-	}
-	var report EnumerationReport
+	}, nil)
+	var report enumerate.Report
 	postJSON(t, srv, "/api/owned-scope/enumerate", &report)
 
 	after := readScope(t, srv)[0].Enumeration
@@ -109,10 +110,10 @@ func TestTheScopeNamesWhatAFullListingNoLongerHolds(t *testing.T) {
 		t.Errorf("an unread account names %v missing, want an empty list", got)
 	}
 
-	srv.Enumerate = fakeEnumerator(map[string][]string{
+	readWith(srv, fakeEnumerator(map[string][]string{
 		"advanced-security": {"advanced-security/one"},
-	})
-	var report EnumerationReport
+	}), nil)
+	var report enumerate.Report
 	postJSON(t, srv, "/api/owned-scope/enumerate", &report)
 
 	missing := readScope(t, srv)[0].Enumeration.Missing
@@ -132,10 +133,10 @@ func TestPreviewingTheSameDeclarationDoesNotBringAMissingRepositoryBack(t *testi
 			t.Fatal(err)
 		}
 	}
-	srv.Enumerate = fakeEnumerator(map[string][]string{
+	readWith(srv, fakeEnumerator(map[string][]string{
 		"advanced-security": {"advanced-security/one"},
-	})
-	var report EnumerationReport
+	}), nil)
+	var report enumerate.Report
 	postJSON(t, srv, "/api/owned-scope/enumerate", &report)
 
 	preview, err := srv.scopePreview([]store.DeclaredAccount{

@@ -2,7 +2,6 @@ package store
 
 import (
 	"fmt"
-	"strings"
 )
 
 // tagsFromDocumentation selects the tags of whichever recorded rules `scope` names.
@@ -12,14 +11,13 @@ const tagsFromDocumentation = `
 	FROM abom_query_run_rule r, json_each(r.documentation_json, '$.tags') j
 	WHERE json_valid(r.documentation_json) AND j.type = 'text' AND `
 
-// refreshRuleTags rewrites one recorded rule's tags from its documentation as it now stands.
-func refreshRuleTags(tx *transaction, run int64, rule string) error {
-	if _, err := tx.Exec(`DELETE FROM abom_query_run_rule_tag WHERE query_run_id = ? AND rule_id = ?`,
-		run, rule); err != nil {
-		return fmt.Errorf("clearing the tags of %s: %w", rule, err)
+// refreshRuleTags rewrites recorded rules' tags, each named as (run, rule), from their documentation.
+func refreshRuleTags(tx *transaction, rules [][]any) error {
+	if _, err := execIn(tx, `DELETE FROM abom_query_run_rule_tag WHERE (query_run_id, rule_id) IN `, nil, rules); err != nil {
+		return fmt.Errorf("clearing the tags of %d rules: %w", len(rules), err)
 	}
-	if _, err := tx.Exec(tagsFromDocumentation+`r.query_run_id = ? AND r.rule_id = ?`, run, rule); err != nil {
-		return fmt.Errorf("recording the tags of %s: %w", rule, err)
+	if _, err := execIn(tx, tagsFromDocumentation+`(r.query_run_id, r.rule_id) IN `, nil, rules); err != nil {
+		return fmt.Errorf("recording the tags of %d rules: %w", len(rules), err)
 	}
 	return nil
 }
@@ -36,13 +34,9 @@ func (s *Store) backfillRuleTags() error {
 // tagClause matches a finding whose rule declared any of `tags`, exactly, in the evaluation that
 // reported it. Not inList, which lower-cases for account names: a tag is compared as written.
 func tagClause(alias string, tags []string) (string, []any) {
-	marks := strings.TrimSuffix(strings.Repeat("?, ", len(tags)), ", ")
-	args := make([]any, 0, len(tags))
-	for _, tag := range tags {
-		args = append(args, tag)
-	}
+	list, args := inValues(tags)
 	return `EXISTS (SELECT 1 FROM abom_query_run_rule_tag t
 	                 WHERE t.query_run_id = ` + alias + `.query_run_id
 	                   AND t.rule_id = ` + alias + `.rule_id
-	                   AND t.tag IN (` + marks + `))`, args
+	                   AND t.tag IN ` + list + `)`, args
 }

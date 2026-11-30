@@ -2,10 +2,16 @@ package store
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"io"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/collectors"
+
 	"github.com/advanced-security/codeql-abom/internal/authz"
+	"github.com/advanced-security/codeql-abom/internal/telemetry"
 	viewspec "github.com/advanced-security/codeql-abom/internal/view"
 )
 
@@ -29,23 +35,35 @@ type Backend interface {
 
 // OpenBackend opens the supported SQLite backend without exposing its connection.
 func OpenBackend(path string, opts Options) (Backend, error) {
+	open := Open
 	if IsPostgresTarget(path) {
-		s, err := openPostgres(path, opts)
-		if err != nil {
-			return nil, err
-		}
-		return s, nil
+		open = openPostgres
 	}
-	s, err := Open(path, opts)
+	s, err := open(path, opts)
 	if err != nil {
 		return nil, err
+	}
+	if opts.Measured != "" {
+		measure(s.db.raw, opts.Measured)
 	}
 	return s, nil
 }
 
+// measure serves db's connection pool under name, in place of any store measured under it before:
+// a process that reopens its store measures the one it has.
+func measure(db *sql.DB, name string) {
+	stats := collectors.NewDBStatsCollector(db, name)
+	if err := telemetry.Registry.Register(stats); err != nil {
+		var held prometheus.AlreadyRegisteredError
+		if errors.As(err, &held) {
+			telemetry.Registry.Unregister(held.ExistingCollector)
+			_ = telemetry.Registry.Register(stats)
+		}
+	}
+}
+
 type LifecycleStore interface {
 	io.Closer
-	ReplicationState() (ReplicaState, error)
 	Migrate() error
 	CreateIndexes() error
 	Optimize() error
@@ -76,6 +94,7 @@ type GraphStore interface {
 	UpsertRepository(fullName, url string) (int64, error)
 	InsertUpstreamRepository(fullName string) (int64, error)
 	InsertOwnedRepository(fullName string) (int64, error)
+	RecordListedRepositories(listed []ListedRepository) ([]string, error)
 	RepositoryOrigin(fullName string) (string, error)
 	ReachStaleness() (ReachStaleness, error)
 	GraphVersion() (GraphVersion, error)
@@ -87,9 +106,7 @@ type GraphStore interface {
 	Summary() (Summary, error)
 	SearchNodes(search string, limit int, sc RepositoryScope) ([]NodeMatch, error)
 	ActionsInventoryPage(q InventoryQuery) (InventoryPage, error)
-	ActionsInventory(search string, limit int, sc RepositoryScope) ([]ActionSummary, error)
 	RepositoriesPage(q RepositoriesQuery) (RepositoriesPage, error)
-	RepositoriesOverview(search string, limit int, sc RepositoryScope) ([]RepositorySummary, error)
 	RepositoryDetailOf(fullName string) (RepositoryDetail, error)
 	RepositoriesFor(q RepositoriesQuery) ([]string, error)
 	InventoryFindingsPage(q FindingReviewQuery) (FindingsPage, error)
@@ -108,8 +125,6 @@ type GraphStore interface {
 	DeriveContainment() (int, error)
 	Containment() ([]Containment, error)
 	ClassifyEdgeBoundaries() (int, error)
-	DeriveEdgeFacts() (int, error)
-	ActionsReachedThroughComposites() ([]ReachedAction, error)
 	ReadReachMark() (ReachMark, bool, error)
 	ExplainOutsideClosure(inClosure []string) (PruneReport, error)
 	MarkOutsideClosure(inClosure []string) (PruneReport, error)
@@ -129,6 +144,7 @@ type EvidenceStore interface {
 	RemediationPriority(limit int, sc RepositoryScope) ([]RemediationItem, error)
 	AdvisoriesPage(q AdvisoriesQuery) (AdvisoriesPage, error)
 	RecordQueryRun(q QueryRun) (int64, error)
+	RecordKeptObjects(run int64, kept []KeptObject, at time.Time) error
 	AttachQueryRunRef(q QueryRun) (bool, error)
 	QueryRunRefs(runID int64) ([]string, error)
 	AddFindings(findings []Finding) (int, error)
@@ -140,15 +156,12 @@ type EvidenceStore interface {
 	BeginUnit(u Unit) error
 	CompleteUnit(u Unit, rows int) error
 	FailUnit(u Unit, cause error) error
-	LedgerCounts() (map[string]int, error)
 	RecordCommitContent(repository, commit, digest string) error
 	CommitContentDigest(repository, commit string) (string, bool, error)
 	QueryRunExistsForContent(q QueryRun, digest string) (bool, error)
 	HasCommitContentLabeled(repository, label, except string) (bool, error)
 	CarryLockReading(repository, commit, digest, reader string) (bool, error)
 	RecordLockReading(repository, commit, reader string, rows []LockCoverage, graph LockGraph) error
-	LockGraphAt(repository, commit string) (LockGraph, error)
-	LockCoverageCounts() (map[string]int, error)
 	HasLockCoverage(repository, commit, reader string) (bool, error)
 	RequeueLocksReadByAnotherReader(reader string) (int, error)
 	LockSelectedDependencies(repository, analyzed string) ([]LockSelection, error)
@@ -158,9 +171,6 @@ type EvidenceStore interface {
 	LastLockVerification(repository, commit, mode string) (LockVerification, bool, error)
 	LockVerificationsSince(mode string, since time.Time) (int, error)
 	CurrentLockfileCommit(repository string) (string, bool, error)
-	RecordRefResolution(r RefResolution) error
-	SemverForSHA(owner, repo, sha string) (string, bool, error)
-	SHAForTag(owner, repo, tag string) (string, bool, error)
 	BackfillRefResolutions() (int, error)
 	EdgeRunExists(q QueryRun) (bool, error)
 	EdgeRunExistsForContent(q QueryRun, digest string) (bool, error)
@@ -194,8 +204,7 @@ type EvidenceStore interface {
 
 type DiscoveryStore interface {
 	Frontier(FrontierOptions) Frontier
-	RefsCovered() (RefCoverage, error)
-	FrontierSnapshot(status string, limit int) ([]FrontierItem, error)
+	FrontierSnapshot(status string, limit, stuckAfter int, cause func(reason string) string) ([]FrontierItem, error)
 	FrontierRepositoryCounts() (map[string]int, error)
 	FrontierCounts() (map[string]int, error)
 	UnanalyzedCompositePins() ([]CompositePin, error)
@@ -211,7 +220,6 @@ type DiscoveryStore interface {
 	DiscoveryResumeOnStart() (bool, error)
 	DiscoveryIntent() (running, known bool, err error)
 	AppendDelivery(d EventDelivery) (bool, error)
-	Delivery(deliveryID string) (EventDelivery, bool, error)
 	PendingDeliveries(after int64, limit int) ([]EventDelivery, error)
 	SettleDelivery(id int64, status, reason, detail string) (bool, error)
 	DeferDelivery(id int64, reason, detail string) error
@@ -231,7 +239,6 @@ type DiscoveryStore interface {
 	DefaultSetupRanAt(repository, commit string) (bool, error)
 	RecordWorkflowRun(r WorkflowRun) (bool, error)
 	WorkflowRunFrame() (WorkflowRunFrame, error)
-	RecentWorkflowRuns(limit int) ([]WorkflowRun, error)
 	RequeueTier(tier string) (int, error)
 	TierCounts() (map[string]TierCount, error)
 	TierSuites() (map[string][]string, error)
@@ -260,11 +267,16 @@ type OwnershipStore interface {
 	ProtectedBranches(fullName string) ([]string, bool, error)
 	UpsertCatalogEntry(e CatalogEntry) error
 	CatalogRepositories(language string) ([]string, error)
-	CatalogCoverage(language string) (withDB, total int, err error)
-	CatalogCommit(repository, language string) (string, bool, error)
 	RecordRepositoryListing(owner string, seen []string, full bool) (int, error)
 	RecordPropertyJudgement(owner string, unjudged int) error
 	EnumerationState(owner string) (EnumerationMarks, bool, error)
+	RecordEnumerationFailure(subject, reason string, at time.Time) error
+	ClearEnumerationFailure(subject string) error
+	ResyncRows(refs []NodeRef) (Resync, error)
+	UnavailableRows() ([]UnavailableRow, error)
+	FrontierTallies(stuckAfter int) ([]FrontierTally, error)
+	SpellTallies(stuckAfter int) ([]SpellTally, error)
+	ReconsiderUnavailable(back func(UnavailableRow) bool) (int, error)
 	RecordFullListing(owner, route string, pages int, highCreated, highPushed time.Time) error
 	RecordSweep(owner, route string, highCreated, highPushed time.Time) error
 	MissingRepositories() (map[string]bool, error)
@@ -279,12 +291,12 @@ type OwnershipStore interface {
 	OwnedScopeDeclared() (bool, error)
 	AllRepositories() ([]string, error)
 	OwnedRepositories() ([]string, error)
+	OwnedRepositoriesOf(owners ...string) ([]string, error)
 	RepositoryIsOwned(fullName string) (bool, error)
 	OwnedAmong(fullNames []string) (map[string]bool, error)
 	ReplacePropertyValues(repository string, values []PropertyValue) error
 	ForgetPropertyValues(repositories []string) error
 	PropertyValuesByRepository() (map[string][]PropertyValue, error)
-	PropertyValues(repository string) ([]PropertyValue, error)
 	PropertyBreakdown(name string) (PropertyBreakdown, error)
 	SourceRepositoriesFor(include, exclude []viewspec.PropertyMatch) ([]string, error)
 	PropertyKeys() ([]string, error)
@@ -318,7 +330,6 @@ type QueryStore interface {
 	CheckPicked(run int64, queryID string, evidence []RequestEvidence) error
 	DraftSessions(run int64) ([]DraftSession, error)
 	RecordAuthoringReview(r AuthoringReview) (int64, error)
-	AuthoringReviews(request int64) ([]AuthoringReview, error)
 	StartAuthoringSession(request int64, startedBy, model string) (int64, error)
 	EndAuthoringSession(session int64, state, detail string) error
 	InterruptAuthoringSessions() (int, error)
@@ -327,7 +338,6 @@ type QueryStore interface {
 	AddAuthoringSpend(session int64, spent AuthoringSpend) error
 	SetAuthoringSessionModel(session int64, model string) error
 	RecordAuthoringEvent(e AuthoringEvent) (int64, error)
-	AuthoringEvents(session, after int64, limit int) ([]AuthoringEvent, error)
 	AuditEvents(filter AuditFilter) (AuditPage, error)
 	AuditSession(session int64, through ...int64) (AuditSession, error)
 	AuditSessions(request, run int64) ([]AuditSession, error)
@@ -345,9 +355,7 @@ type QueryStore interface {
 	ComparisonResults(id int64, repository string) ([]ComparedResult, error)
 	SuggestFindings(queries []AnalysisQuery) (FindingsSuggestion, error)
 	RetainDatabase(d RetainedDatabase) (int64, error)
-	RetainedDatabaseAt(id DatabaseIdentity) (RetainedDatabase, bool, error)
 	UseDatabase(id DatabaseIdentity) (bool, error)
-	RetainedDatabases() ([]RetainedDatabase, error)
 	RetainedDatabaseBytes() (int64, error)
 	EvictDatabasesOver(budget int64) ([]RetainedDatabase, error)
 	QueryCatalog(working ...WorkingQuery) ([]CatalogQuery, error)
@@ -391,7 +399,6 @@ type SetupStore interface {
 	SourcePolicySkipped(repository string) (bool, error)
 	RetrySourcePolicy(repository string) (int, error)
 	RecordListedFacts(facts []ListedFacts, at time.Time) error
-	ListedFactsOf(repository string) (ListedFacts, bool, error)
 	RecordSetupReading(r SetupReading) error
 	RecordActionsPolicy(repository, policy string, at time.Time) error
 	RecordAnalysesSummary(a AnalysesSummary) error
@@ -406,7 +413,6 @@ type SetupStore interface {
 	SetupBatchOf(id int64) (SetupBatch, bool, error)
 	SetupBatchRemaining(batch int64) ([]SetupPreviewRow, error)
 	AppendSetupWrite(w SetupWrite) error
-	SetupLedger(repository string, batch int64) ([]SetupWrite, error)
 	SetupLedgerNewest(repository string, batch int64, limit int) (SetupLedgerPage, error)
 	SetupWritesInFlight() ([]SetupWrite, error)
 	SetupPreviews() ([]SetupPreview, error)

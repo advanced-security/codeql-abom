@@ -1,6 +1,7 @@
 package store
 
 import (
+	"database/sql"
 	"fmt"
 )
 
@@ -188,77 +189,100 @@ func nodeModeFilter(mode string) string {
 	}
 }
 
-func guardEdgeAnalysisMode(tx *transaction, edge Edge, targetID int64) error {
-	var conflict bool
-	err := tx.QueryRow(`WITH incoming(mode) AS (
-		SELECT COALESCE((SELECT analysis_mode FROM abom_query_run WHERE row_id = ?), 'regular')
-	)
-	SELECT EXISTS (SELECT 1 FROM abom_edge_live e, incoming
-		WHERE e.edge_key = ?
-		  AND (e.dst_node_row_id <> ? OR e.ref_raw IS NOT ? OR e.ref_value IS NOT ?
-		       OR e.pin_comment IS NOT ?)
-		  AND (COALESCE((SELECT analysis_mode FROM abom_query_run WHERE row_id = e.query_run_id),
-		                'regular') <> incoming.mode
-		       OR EXISTS (SELECT 1 FROM abom_edge_sighting seen
-		                  JOIN abom_query_run run ON run.row_id = seen.query_run_id
-		                  WHERE seen.edge_row_id = e.row_id AND run.analysis_mode <> incoming.mode)))`,
-		edge.QueryRunID, edge.Key, targetID, nullable(edge.RefRaw), nullable(edge.RefValue),
-		nullable(edge.PinComment)).Scan(&conflict)
-	if err != nil {
-		return fmt.Errorf("checking edge analysis mode: %w", err)
+// incomingMode is the analysis mode of the run an incoming edge i names, regular for none.
+const incomingMode = `COALESCE((SELECT analysis_mode FROM abom_query_run WHERE row_id = i.run), 'regular')`
+
+// incomingEdges renders edges as the CTE incoming(edge_key, run, kind, src, dst, raw, value, pin).
+func incomingEdges(edges []incomingEdge) (string, []any) {
+	rows := make([][]any, len(edges))
+	for i, e := range edges {
+		rows[i] = []any{e.Key, e.QueryRunID, e.Kind, e.src, e.dst, nullable(e.RefRaw), nullable(e.RefValue),
+			nullable(e.PinComment)}
 	}
-	if conflict {
-		return fmt.Errorf("edge %q has conflicting observations across analysis modes", edge.Key)
+	values, args := valuesOf([]string{"TEXT", "BIGINT", "TEXT", "BIGINT", "BIGINT", "TEXT", "TEXT", "TEXT"}, rows)
+	return `WITH incoming(edge_key, run, kind, src, dst, raw, value, pin) AS (` + values + `)`, args
+}
+
+// guardEdgeAnalysisModes refuses an edge whose observation contradicts one on record made by a run of
+// another analysis mode.
+func guardEdgeAnalysisModes(tx *transaction, edges []incomingEdge) error {
+	with, args := incomingEdges(edges)
+	rows, err := tx.Query(with+`
+	SELECT i.edge_key FROM incoming i JOIN abom_edge_live e ON e.edge_key = i.edge_key
+	 WHERE (e.dst_node_row_id <> i.dst OR e.ref_raw IS NOT i.raw OR e.ref_value IS NOT i.value
+	        OR e.pin_comment IS NOT i.pin)
+	   AND (COALESCE((SELECT analysis_mode FROM abom_query_run WHERE row_id = e.query_run_id),
+	                 'regular') <> `+incomingMode+`
+	        OR EXISTS (SELECT 1 FROM abom_edge_sighting seen
+	                   JOIN abom_query_run run ON run.row_id = seen.query_run_id
+	                   WHERE seen.edge_row_id = e.row_id AND run.analysis_mode <> `+incomingMode+`))`, args...)
+	if err != nil {
+		return fmt.Errorf("checking edge analysis modes: %w", err)
+	}
+	conflicting, err := collectRows(rows, func(r *sql.Rows) (string, error) {
+		var key string
+		return key, r.Scan(&key)
+	})
+	if err != nil {
+		return fmt.Errorf("checking edge analysis modes: %w", err)
+	}
+	if len(conflicting) == 0 {
+		return nil
+	}
+	refused := map[string]bool{}
+	for _, key := range conflicting {
+		refused[key] = true
+	}
+	for _, e := range edges {
+		if refused[e.Key] {
+			return fmt.Errorf("edge %q has conflicting observations across analysis modes", e.Key)
+		}
 	}
 	return nil
 }
 
-// edgeModeBroadens reports whether this observation moves an edge already on record into a shape
-// it was not a member of.
+// edgeModesBroaden reports whether an observation moves an edge already on record into a shape it
+// was not a member of.
 //
 // Asked before the row is written, because both halves of a broadening are invisible afterwards:
 // the sighting adds a membership without changing `row_id`, and the upsert can hand the row to a
 // run of another shape. A delta selects edges newer than the cursor's watermark, so neither
 // reaches a graph somebody already has open — it has to be told to load again instead. A first
 // observation broadens nothing: its row is newer than every cursor, so the delta carries it.
-func edgeModeBroadens(tx *transaction, edge Edge) (bool, error) {
-	if edge.QueryRunID <= 0 {
-		return false, nil
-	}
+func edgeModesBroaden(tx *transaction, edges []incomingEdge) (bool, error) {
+	with, args := incomingEdges(edges)
 	var broadens bool
-	err := tx.QueryRow(`WITH incoming(mode) AS (
-		SELECT COALESCE((SELECT analysis_mode FROM abom_query_run WHERE row_id = ?), 'regular')
-	)
-	SELECT EXISTS (SELECT 1 FROM abom_edge_live e, incoming
-		WHERE e.edge_key = ?
+	if err := tx.QueryRow(with+`
+	SELECT EXISTS (SELECT 1 FROM incoming i JOIN abom_edge_live e ON e.edge_key = i.edge_key
+		WHERE i.run > 0
 		  AND COALESCE((SELECT q.analysis_mode FROM abom_query_run q
-		                WHERE q.row_id = e.query_run_id), 'regular') <> incoming.mode
+		                WHERE q.row_id = e.query_run_id), 'regular') <> `+incomingMode+`
 		  AND NOT EXISTS (SELECT 1 FROM abom_edge_sighting s
 		                  JOIN abom_query_run q ON q.row_id = s.query_run_id
-		                  WHERE s.edge_row_id = e.row_id AND q.analysis_mode = incoming.mode))`,
-		edge.QueryRunID, edge.Key).Scan(&broadens)
-	if err != nil {
-		return false, fmt.Errorf("checking whether an edge gains an analysis mode: %w", err)
+		                  WHERE s.edge_row_id = e.row_id AND q.analysis_mode = `+incomingMode+`))`,
+		args...).Scan(&broadens); err != nil {
+		return false, fmt.Errorf("checking whether edges gain an analysis mode: %w", err)
 	}
 	return broadens, nil
 }
 
-// recordEdgeSighting records that this run saw the edge, and what its commit declared there: the
+// recordEdgeSightings records that each run saw its edge, and what its commit declared there: the
 // declaration's kind, the job or step declaring it, its target and its reference. Run again for the
 // same run, it refreshes the content rather than keeping a stale reading.
-func recordEdgeSighting(tx *transaction, edge Edge, sourceID, targetID int64) error {
-	_, err := tx.Exec(`INSERT INTO abom_edge_sighting
+func recordEdgeSightings(tx *transaction, edges []incomingEdge) error {
+	with, args := incomingEdges(edges)
+	if _, err := tx.Exec(with+`
+		INSERT INTO abom_edge_sighting
 		  (edge_row_id, query_run_id, edge_kind, src_node_row_id, dst_node_row_id, ref_raw, ref_value,
 		   pin_comment)
-		SELECT row_id, ?, ?, ?, ?, ?, ?, ? FROM abom_edge_live WHERE edge_key = ? AND ? > 0
+		SELECT e.row_id, i.run, i.kind, i.src, i.dst, i.raw, i.value, i.pin
+		  FROM incoming i JOIN abom_edge_live e ON e.edge_key = i.edge_key
+		 WHERE i.run > 0
 		ON CONFLICT(edge_row_id, query_run_id) DO UPDATE SET
 		  edge_kind = excluded.edge_kind, src_node_row_id = excluded.src_node_row_id,
 		  dst_node_row_id = excluded.dst_node_row_id, ref_raw = excluded.ref_raw,
-		  ref_value = excluded.ref_value, pin_comment = excluded.pin_comment`,
-		edge.QueryRunID, edge.Kind, sourceID, targetID, nullable(edge.RefRaw), nullable(edge.RefValue),
-		nullable(edge.PinComment), edge.Key, edge.QueryRunID)
-	if err != nil {
-		return fmt.Errorf("recording edge sighting: %w", err)
+		  ref_value = excluded.ref_value, pin_comment = excluded.pin_comment`, args...); err != nil {
+		return fmt.Errorf("recording edge sightings: %w", err)
 	}
 	return nil
 }

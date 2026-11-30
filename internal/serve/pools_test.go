@@ -2,12 +2,10 @@ package serve
 
 import (
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/advanced-security/codeql-abom/internal/frontier"
 	"github.com/advanced-security/codeql-abom/internal/store"
 	"github.com/advanced-security/codeql-abom/internal/work"
 )
@@ -53,17 +51,6 @@ func pooledServer(t *testing.T) (*Server, *store.Store) {
 	srv, s := newServer(t)
 	srv.Pools = work.NewTokenPools()
 	return srv, s
-}
-
-func putPool(srv *Server, body string, guarded bool) *httptest.ResponseRecorder {
-	rec := httptest.NewRecorder()
-	req := localRequest(http.MethodPut, "/api/pools", strings.NewReader(body))
-	req.Host = "127.0.0.1:8080"
-	if guarded {
-		req.Header.Set(controlHeader, "1")
-	}
-	srv.Handler().ServeHTTP(rec, req)
-	return rec
 }
 
 // Every pool is listed, and a database that has never spent reports no spend rather than zero.
@@ -125,7 +112,7 @@ func TestTheMeterReportsSpendAndWhatGitHubLastReported(t *testing.T) {
 func TestARateOnTheCheckersPoolIsRecordedForTheChecker(t *testing.T) {
 	srv, s := pooledServer(t)
 
-	rec := putPool(srv, `{"pool":"consistency checker","unit":"GraphQL points","perHour":120}`, true)
+	rec := control(t, srv, http.MethodPut, "/api/pools", `{"pool":"consistency checker","unit":"GraphQL points","perHour":120}`)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("a rate on the checker's GraphQL pool answered %d: %s", rec.Code, rec.Body.String())
 	}
@@ -140,7 +127,7 @@ func TestARateOnTheCheckersPoolIsRecordedForTheChecker(t *testing.T) {
 func TestSettingARatePersistsItAndTheLivePoolEnforcesIt(t *testing.T) {
 	srv, s := pooledServer(t)
 
-	rec := putPool(srv, `{"pool":"reference probing","unit":"git requests","perHour":600,"burst":4}`, true)
+	rec := control(t, srv, http.MethodPut, "/api/pools", `{"pool":"reference probing","unit":"git requests","perHour":600,"burst":4}`)
 	got := decode[poolsBody](t, rec).find(t, work.PoolProbing, work.UnitGit)
 
 	if got.PerHour == nil || *got.PerHour != 600 || got.Burst != 4 {
@@ -153,7 +140,7 @@ func TestSettingARatePersistsItAndTheLivePoolEnforcesIt(t *testing.T) {
 		t.Errorf("the live pool enforces it; got %d with burst %d", perHour, burst)
 	}
 
-	rec = putPool(srv, `{"pool":"reference probing","unit":"git requests","perHour":null}`, true)
+	rec = control(t, srv, http.MethodPut, "/api/pools", `{"pool":"reference probing","unit":"git requests","perHour":null}`)
 	if got := decode[poolsBody](t, rec).find(t, work.PoolProbing, work.UnitGit); got.PerHour != nil {
 		t.Errorf("a cleared rate is none; got %d", *got.PerHour)
 	}
@@ -167,18 +154,16 @@ func TestARateIsGuardedAndRefusedWhereItWouldLimitNothing(t *testing.T) {
 	srv, s := pooledServer(t)
 
 	for _, tc := range []struct {
-		name    string
-		body    string
-		guarded bool
-		want    int
+		name string
+		body string
+		want int
 	}{
-		{"without the control header", `{"pool":"fetching","unit":"git requests","perHour":60}`, false, http.StatusForbidden},
-		{"on a pool nothing draws on", `{"pool":"Copilot agents","unit":"Copilot credits","perHour":60}`, true, http.StatusBadRequest},
-		{"on a pool that does not exist", `{"pool":"fetching","unit":"GraphQL points","perHour":60}`, true, http.StatusBadRequest},
-		{"at zero, which would hold the work for ever", `{"pool":"fetching","unit":"git requests","perHour":0}`, true, http.StatusBadRequest},
-		{"with a burst below one", `{"pool":"fetching","unit":"git requests","perHour":60,"burst":0}`, true, http.StatusBadRequest},
+		{"on a pool nothing draws on", `{"pool":"Copilot agents","unit":"Copilot credits","perHour":60}`, http.StatusBadRequest},
+		{"on a pool that does not exist", `{"pool":"fetching","unit":"GraphQL points","perHour":60}`, http.StatusBadRequest},
+		{"at zero, which would hold the work for ever", `{"pool":"fetching","unit":"git requests","perHour":0}`, http.StatusBadRequest},
+		{"with a burst below one", `{"pool":"fetching","unit":"git requests","perHour":60,"burst":0}`, http.StatusBadRequest},
 	} {
-		if got := putPool(srv, tc.body, tc.guarded).Code; got != tc.want {
+		if got := control(t, srv, http.MethodPut, "/api/pools", tc.body).Code; got != tc.want {
 			t.Errorf("a rate %s answered %d, want %d", tc.name, got, tc.want)
 		}
 	}
@@ -219,7 +204,7 @@ func TestTheProbingEstimateCountsWhatTheSweepWouldProbe(t *testing.T) {
 	seedReferences(t, s)
 	srv.Pools.Pool(work.PoolProbing, work.UnitGit).Configure(3600, 1)
 
-	due, err := (&frontier.Queue{Store: s}).DueForRecheck(0, 1000)
+	due, err := s.Frontier(store.FrontierOptions{}).DueForRecheck(0, 1000)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -240,7 +225,7 @@ func TestTheEstimatesCountOnlyWhatTheBoundedCrawlWouldDo(t *testing.T) {
 	closure := func() ([]string, error) { return []string{"actions/checkout", "actions/labeler"}, nil }
 	srv.QueueClosure = closure
 
-	due, err := (&frontier.Queue{Store: s, Closure: closure}).DueForRecheck(0, 1000)
+	due, err := s.Frontier(store.FrontierOptions{Closure: closure}).DueForRecheck(0, 1000)
 	if err != nil {
 		t.Fatal(err)
 	}

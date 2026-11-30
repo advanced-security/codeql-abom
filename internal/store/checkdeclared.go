@@ -105,10 +105,8 @@ func (s *Store) CommitDeclarations(repository string, commits []string) ([]Decla
 	if len(commits) == 0 {
 		return nil, nil
 	}
-	args := []any{strings.ToLower(repository)}
-	for _, c := range commits {
-		args = append(args, strings.ToLower(c))
-	}
+	list, listed := inList(commits)
+	args := append([]any{strings.ToLower(repository)}, listed...)
 	return queryAll(s, "reading what "+repository+" declared", func(r *sql.Rows) (Declaration, error) {
 		var d Declaration
 		return d, r.Scan(&d.File, &d.Line, &d.Kind, &d.Raw, &d.Target, &d.Ref)
@@ -120,7 +118,7 @@ func (s *Store) CommitDeclarations(repository string, commits []string) ([]Decla
 		  JOIN abom_edge_any_mode x ON x.row_id = e.edge_row_id
 		  LEFT JOIN abom_node_live n ON n.row_id = e.dst_node_row_id
 		 WHERE LOWER(r.repository_full_name) = ? AND `+DependencyEdgeFilter+`
-		   AND e.commit_sha IN (`+strings.TrimSuffix(strings.Repeat("?, ", len(commits)), ", ")+`)
+		   AND e.commit_sha IN `+list+`
 		 ORDER BY 1, 2, 3, 4, 5, 6`, args...)
 }
 

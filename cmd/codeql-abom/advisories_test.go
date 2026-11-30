@@ -3,15 +3,45 @@ package main
 import (
 	"context"
 	"errors"
-	"path/filepath"
+	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/advanced-security/codeql-abom/internal/advisory"
 	"github.com/advanced-security/codeql-abom/internal/ingest"
 	"github.com/advanced-security/codeql-abom/internal/store"
 )
+
+// Advisories are read from the API this server reads everything else from. On an enterprise host,
+// or a simulated one, api.github.com is a different host, and the token this server holds is not
+// one to show it.
+func TestAdvisoriesAreReadFromTheConfiguredAPI(t *testing.T) {
+	s := openStore(t)
+	seedExternalAction(t, s, "actions/checkout")
+	t.Setenv("GITHUB_TOKEN", "person-token")
+	var mu sync.Mutex
+	var asked []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		asked = append(asked, r.URL.Path+" "+r.Header.Get("Authorization"))
+		mu.Unlock()
+		_, _ = w.Write([]byte(`[]`))
+	}))
+	t.Cleanup(srv.Close)
+
+	if _, err := newAdvisor(s, srv.URL+"/api/v3", nil, nil)(context.Background()); err != nil {
+		t.Fatalf("refresh: %v", err)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(asked) == 0 || asked[0] != "/api/v3/advisories Bearer person-token" {
+		t.Errorf("the configured API was asked %v; want the advisories read there", asked)
+	}
+}
 
 // The two Advisory types are field-identical today, which is exactly what makes a hand-written
 // conversion dangerous: a field added to one side and forgotten here loses data silently, and
@@ -110,7 +140,7 @@ func TestAWithdrawnAdvisoryIsStillRecorded(t *testing.T) {
 // The advisory endpoint is rate limited, and an empty graph names no packages. Asking anyway
 // spends budget to be told nothing, on exactly the cycles that run before any data exists.
 func TestNoPackagesMeansNoRequest(t *testing.T) {
-	s := newTestStore(t)
+	s := openStore(t)
 	var asked bool
 	refresh := advisorFor(s, func(context.Context, []string) ([]advisory.Advisory, error) {
 		asked = true
@@ -133,7 +163,7 @@ func TestNoPackagesMeansNoRequest(t *testing.T) {
 // The store is the thing that has to end up holding them; a refresh that fetched perfectly and
 // wrote nowhere is the failure mode this whole package already had once.
 func TestAFetchedAdvisoryReachesTheStore(t *testing.T) {
-	s := newTestStore(t)
+	s := openStore(t)
 	seedExternalAction(t, s, "actions/checkout")
 
 	var named []string
@@ -169,7 +199,7 @@ func TestAFetchedAdvisoryReachesTheStore(t *testing.T) {
 // A failure has to reach the supervisor, which is what decides that enrichment failing is not
 // the crawl failing. Swallowing it here would make an outage look like "no advisories exist".
 func TestAFailedFetchIsReportedRatherThanCountedAsNone(t *testing.T) {
-	s := newTestStore(t)
+	s := openStore(t)
 	seedExternalAction(t, s, "actions/checkout")
 	refresh := advisorFor(s, func(context.Context, []string) ([]advisory.Advisory, error) {
 		return nil, errors.New("rate limit exhausted")
@@ -178,19 +208,6 @@ func TestAFailedFetchIsReportedRatherThanCountedAsNone(t *testing.T) {
 	if _, err := refresh(context.Background()); err == nil {
 		t.Error("a failed fetch was reported as a successful refresh of nothing")
 	}
-}
-
-func newTestStore(t *testing.T) *store.Store {
-	t.Helper()
-	s, err := store.Open(filepath.Join(t.TempDir(), "abom.db"), store.Options{})
-	if err != nil {
-		t.Fatalf("store.Open: %v", err)
-	}
-	t.Cleanup(func() { s.Close() })
-	if err := s.Migrate(); err != nil {
-		t.Fatalf("Migrate: %v", err)
-	}
-	return s
 }
 
 func seedExternalAction(t *testing.T, s *store.Store, key string) {

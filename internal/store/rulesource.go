@@ -133,26 +133,24 @@ func (s *Store) recordRunRules(runID int64, rules []QueryRunRule) error {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	stmt, err := tx.Prepare(`
+	// merged names each rule once, which a statement naming one row twice needs on PostgreSQL.
+	rows := make([][]any, 0, len(merged))
+	for _, r := range merged {
+		rows = append(rows, []any{runID, r.RuleID, nullable(r.QueryVersion), nullable(r.Pack),
+			nullable(r.PackVersion), nullable(r.PackDigest), nullable(sourceOfPack(r.Pack)),
+			nullable(r.CLIVersion), nullable(r.TakenFrom)})
+	}
+	if err := insertRows(tx, `
 		INSERT INTO abom_query_run_rule
-			(query_run_id, rule_id, query_version, pack, pack_version, pack_digest, source, cli_version, taken_from)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+			(query_run_id, rule_id, query_version, pack, pack_version, pack_digest, source, cli_version, taken_from)`,
+		rows, `
 		ON CONFLICT(query_run_id, rule_id) DO UPDATE SET
 			query_version = COALESCE(abom_query_run_rule.query_version, excluded.query_version),
 			pack_version  = COALESCE(abom_query_run_rule.pack_version, excluded.pack_version),
 			pack_digest   = COALESCE(abom_query_run_rule.pack_digest, excluded.pack_digest),
 			cli_version   = COALESCE(abom_query_run_rule.cli_version, excluded.cli_version),
-			taken_from    = COALESCE(abom_query_run_rule.taken_from, excluded.taken_from)`)
-	if err != nil {
-		return err
-	}
-	defer stmt.Close()
-	for _, r := range merged {
-		if _, err := stmt.Exec(runID, r.RuleID, nullable(r.QueryVersion), nullable(r.Pack),
-			nullable(r.PackVersion), nullable(r.PackDigest), nullable(sourceOfPack(r.Pack)),
-			nullable(r.CLIVersion), nullable(r.TakenFrom)); err != nil {
-			return fmt.Errorf("recording rule %s: %w", r.RuleID, err)
-		}
+			taken_from    = COALESCE(abom_query_run_rule.taken_from, excluded.taken_from)`); err != nil {
+		return fmt.Errorf("recording the %d rules of evaluation %d: %w", len(rows), runID, err)
 	}
 	return tx.Commit()
 }

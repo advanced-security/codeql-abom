@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -24,7 +25,6 @@ import (
 	"github.com/advanced-security/codeql-abom/internal/enumerate"
 	"github.com/advanced-security/codeql-abom/internal/events"
 	"github.com/advanced-security/codeql-abom/internal/expand"
-	"github.com/advanced-security/codeql-abom/internal/frontier"
 	"github.com/advanced-security/codeql-abom/internal/ghapp"
 	"github.com/advanced-security/codeql-abom/internal/layout"
 	"github.com/advanced-security/codeql-abom/internal/lockfile"
@@ -32,9 +32,9 @@ import (
 	"github.com/advanced-security/codeql-abom/internal/runner"
 	"github.com/advanced-security/codeql-abom/internal/serve"
 	"github.com/advanced-security/codeql-abom/internal/setup"
-	"github.com/advanced-security/codeql-abom/internal/sourcepolicy"
 	"github.com/advanced-security/codeql-abom/internal/store"
 	"github.com/advanced-security/codeql-abom/internal/supervisor"
+	"github.com/advanced-security/codeql-abom/internal/telemetry"
 	"github.com/advanced-security/codeql-abom/internal/toolchain"
 	"github.com/advanced-security/codeql-abom/internal/work"
 )
@@ -49,40 +49,39 @@ var _ serve.QueryTester = (*runner.Runner)(nil)
 
 var _ serve.ASTPrinter = (*runner.Runner)(nil)
 
-// wireEnumeration lets the loop re-read declared accounts on a period.
 // wireTrees lets the crawl recognize a commit's content from one tree read instead of a clone.
-// A read is not retried after rate limiting: the clone it falls back to costs less than the wait.
 func wireTrees(ctx context.Context, loop *supervisor.Supervisor, apiURL string, tokens ghapp.TokenSource) {
-	client := newReader(ctx, apiURL, tokens)
-	client.MaxRetries = 0
-	client.REST = processPools.Pool(work.PoolFetching, work.UnitREST)
-	loop.Expander.Trees = expand.GitHubTrees{Client: client}
+	loop.Expander.Trees = expand.GitHubTrees{Client: githubReader(ctx, apiURL, nil, tokens, processPools, treeReads)}
 }
 
+// wireEnumeration lets the loop re-read declared accounts on a period, with the options every reading
+// of them runs with.
 func wireEnumeration(
-	loop *supervisor.Supervisor, srv *serve.Server, s store.Backend, every time.Duration,
+	loop *supervisor.Supervisor, enumerateWith func(enumerate.Ask) enumerate.Options, s store.Backend, every time.Duration,
 ) {
 	if every <= 0 {
 		return
 	}
 	loop.EnumerateEvery = every
-	loop.Enumerate = func(ctx context.Context, ask supervisor.Ask) (int, error) {
-		report, err := enumerate.Run(ctx, enumerate.Options{
-			Store:            s,
-			Read:             srv.Enumerate,
-			Schema:           srv.EnumerateSchema,
-			Branches:         srv.EnumerateBranches,
-			Setup:            srv.EnumerateSetup,
-			Configurations:   srv.EnumerateConfigurations,
-			QueueOwned:       srv.QueueOwned,
-			FullListingEvery: srv.FullListingEvery,
-			Owners:           ask.Owners,
-			Full:             ask.Full,
-			Repositories:     ask.Repositories,
-			ReadRepository:   srv.EnumerateRepository,
-		})
+	loop.Declared = func() (string, []string, error) {
+		accounts, err := s.OwnedScope()
+		if err != nil {
+			return "", nil, err
+		}
+		// Every save is a new decision, so the digests its rows name identify the declaration.
+		digests, owners := make([]string, 0, len(accounts)), make([]string, 0, len(accounts))
+		for _, a := range accounts {
+			digests, owners = append(digests, a.DecisionDigest), append(owners, a.Owner)
+		}
+		return strings.Join(digests, ","), owners, nil
+	}
+	loop.Enumerate = func(ctx context.Context, ask enumerate.Ask) (int, error) {
+		report, err := enumerate.Run(ctx, enumerateWith(ask))
 		if err != nil {
 			return 0, err
+		}
+		if s := report.Scope; s.Undecided() {
+			return report.Queued, fmt.Errorf("the declared scope is not acted on: %s; %s", s.Reason, undecidedRemedy)
 		}
 		if len(report.Failed) > 0 {
 			return report.Queued, fmt.Errorf("%s could not be read: %s",
@@ -93,8 +92,8 @@ func wireEnumeration(
 }
 
 // prepareQueue puts initial owned, discovered and priority work in the queue.
-func prepareQueue(s store.Backend, queue *frontier.Queue, stdout, stderr io.Writer) {
-	if seeded, err := expand.SeedOwnedRepositories(s, queue); err != nil {
+func prepareQueue(s store.Backend, queue store.Frontier, stdout, stderr io.Writer) {
+	if seeded, err := expand.QueueOwned(s, queue); err != nil {
 		fmt.Fprintf(stderr, "serve: queueing owned repositories: %v\n", err)
 	} else if seeded > 0 {
 		fmt.Fprintf(stdout, "serve: %d repositories you own queued for analysis\n", seeded)
@@ -109,6 +108,12 @@ func prepareQueue(s store.Backend, queue *frontier.Queue, stdout, stderr io.Writ
 	} else if requeued > 0 {
 		fmt.Fprintf(stdout, "serve: %d dependencies requeued to read their lock again\n", requeued)
 	}
+	if back, err := s.ReconsiderUnavailable(expand.Reconsidered); err != nil {
+		fmt.Fprintf(stderr, "serve: reconsidering unavailable dependencies: %v\n", err)
+	} else if back > 0 {
+		fmt.Fprintf(stdout,
+			"serve: %d dependencies settled unavailable for a reason that no longer holds were queued again\n", back)
+	}
 	if pinned, err := expand.ExpediteCompositePins(s, queue); err != nil {
 		fmt.Fprintf(stderr, "serve: prioritizing composite pins: %v\n", err)
 	} else if pinned > 0 {
@@ -118,7 +123,7 @@ func prepareQueue(s store.Backend, queue *frontier.Queue, stdout, stderr io.Writ
 }
 
 // reclaimAbandonedWork settles claims left by a stopped server before serving.
-func reclaimAbandonedWork(s store.Backend, queue *frontier.Queue, stdout, stderr io.Writer) error {
+func reclaimAbandonedWork(s store.Backend, queue store.Frontier, stdout, stderr io.Writer) error {
 	if n, err := queue.ReclaimOrphaned(); err != nil {
 		fmt.Fprintf(stderr, "serve: reclaiming abandoned work: %v\n", err)
 	} else if n > 0 {
@@ -275,25 +280,17 @@ func newProcessor(
 		Store: s, Queue: loop.Queue, Log: stdout, Installations: installations, Wake: loop.Wake,
 		Pace: processPools.Pool(work.PoolEvents, work.UnitGit),
 	}
+	processor.Forget = loop.Expander.SourcePolicy.Invalidate
 	// Waiting for code scanning buys something only where the crawl takes what it supplies.
-	if loop.Expander != nil && loop.Expander.CodeScanning != nil {
+	if loop.Expander.CodeScanning != nil {
 		processor.CodeScanningWait = codeScanningWait
 	}
 	if reader != nil {
 		processor.Branches, processor.Databases = reader.ProtectedBranches, reader.FindDatabase
-		var policy *sourcepolicy.Policy
-		if loop.Expander != nil {
-			policy = loop.Expander.SourcePolicy
-		}
-		processor.Setup = sourceSetupReader(s, policy, setup.Reader{Store: s, Catalog: reader}.Read)
+		processor.Setup = sourceSetupReader(s, loop.Expander.SourcePolicy, setup.Reader{Store: s, Catalog: reader}.Read)
 		processor.Dependencies = reader.CompareDependencies
 	}
-	if loop.Enumerate != nil {
-		processor.List, processor.ListFully, processor.Read = loop.ListSoon, loop.ListFullySoon, loop.ReadSoon
-	}
-	if loop.Advisor != nil {
-		processor.Advisories = loop.RefreshAdvisoriesSoon
-	}
+	processor.Loop = loop
 	if loop.Rechecker != nil {
 		processor.Probe = loop.Rechecker.Probe
 	}
@@ -310,15 +307,14 @@ func nudge(ch chan<- struct{}) func() {
 	}
 }
 
+// serveConfig is what serve's flags and its environment say.
 type serveConfig struct {
-	dbPath        string
-	readReplica   string
-	replicaMaxLag time.Duration
-	readerOnly    bool
-	// graphviz is the version every figure is drawn with, read once at startup.
-	graphviz       string
+	dbPath string
+	// readPool reads for the interface through a connection of its own to dbPath.
+	readPool       bool
 	declareFile    string
 	addr           string
+	probeAddr      string
 	uiDir          string
 	allowRemote    bool
 	diagnostics    bool
@@ -327,24 +323,37 @@ type serveConfig struct {
 	listEvery      time.Duration
 	route          string
 	groupProperty  string
-	submitTargets  string
-	enableTargets  string
-	enableAccounts string
-	webhookSecret  []byte
-	appDir         string
-	authzDir       string
-	access         accessFlags
-	allowHosts     []string
+	submitTargets  []string
+	enableTargets  []string
+	enableAccounts []string
+	// webhookSecret is what a file or the environment holds; an App's own replaces it.
+	webhookSecret []byte
+	appDir        string
+	authzDir      string
+	access        accessFlags
+	allowHosts    []string
+	// waitForLease is how long to wait for a coordinator that died holding the lease; zero refuses at once.
+	waitForLease   time.Duration
 	appPublicReads string
 	eventsRelay    string
-	// tokens is the App's token source once loaded, nil while reading as the operator.
+	discovery      discoveryOptions
+	authoring      authoringOptions
+	// tracing is where the traces of slow changes and of every cycle go; no endpoint sends none.
+	tracing telemetry.Tracing
+}
+
+// started is what serve learns before it listens: what it draws with and what it reads GitHub as.
+type started struct {
+	// graphviz is the version every figure is drawn with.
+	graphviz string
+	// tokens is the App's token source, nil while reading as you.
 	tokens ghapp.TokenSource
-	// credentials chooses what each call carries: the App's tokens, or the operator's without one.
+	// credentials chooses what each call carries: the App's tokens, or yours without one.
 	credentials githubCredentials
-	discovery   discoveryOptions
-	authoring   authoringOptions
 	// toolchain is what sessions need, nil where nothing checks it.
 	toolchain *toolchain.Toolchain
+	// webhookSecret verifies deliveries: the App's, or the one the flags named.
+	webhookSecret []byte
 }
 
 // runServe answers interface queries over HTTP until the context is canceled.
@@ -353,20 +362,12 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) (res
 	if err != nil {
 		return err
 	}
-	// Every details page draws with Graphviz, so without it this is a broken installation. Asked
-	// apart from ctx, which a caller may cancel before serving to run only the open-time work.
-	graphviz, err := layout.Require(context.WithoutCancel(ctx))
-	if err != nil {
-		return fmt.Errorf("serve: %w", err)
+	var st started
+	var stopTracing func()
+	if st.graphviz, stopTracing, err = beforeServing(ctx, cfg, stdout, stderr); err != nil {
+		return err
 	}
-	fmt.Fprintf(stdout, "serve: drawing with Graphviz %s\n", graphviz)
-	cfg.graphviz = graphviz
-	if cfg.readerOnly {
-		return runReader(ctx, cfg, stdout, stderr)
-	}
-	if reason := volatileDatabase(cfg.dbPath); reason != "" {
-		fmt.Fprintf(stderr, "serve: %s\n", reason)
-	}
+	defer stopTracing()
 
 	s, err := openServeStore(cfg, stdout, stderr)
 	if err != nil {
@@ -374,7 +375,7 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) (res
 	}
 	defer s.Close()
 
-	ctx, s, release, err := coordination.Hold(ctx, s)
+	ctx, s, release, err := coordination.HoldWaiting(ctx, s, cfg.waitForLease)
 	if err != nil {
 		return fmt.Errorf("serve: acquiring coordinator ownership: %w", err)
 	}
@@ -389,54 +390,40 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) (res
 	if decisions != nil {
 		defer func() { result = errors.Join(result, decisions.Checkpoint(context.WithoutCancel(ctx))) }()
 	}
-	app, err := readerApp(cfg.appDir, cfg.appPublicReads, cfg.apiURL)
+	app, err := st.readAs(ctx, &cfg, s, stderr)
 	if err != nil {
-		return fmt.Errorf("serve: %w", err)
-	}
-	tokens := readerTokens(app)
-	cfg.tokens = tokens
-	cfg.credentials = newCredentials(app, cfg.authoring.org)
-	if err := cfg.credentials.refuseWrites(cfg); err != nil {
 		return err
 	}
-	if err := seedDeclaration(ctx, s, cfg.declareFile, cfg.credentials.roleReader(), stderr); err != nil {
-		return err
-	}
-	cfg.credentials.copilot(&cfg.authoring)
-	if cfg.webhookSecret, err = eventSecret(app, cfg.appDir, cfg.webhookSecret); err != nil {
-		return err
-	}
-
-	cfg.toolchain = newToolchain(s, &cfg, stderr)
+	st.toolchain = newToolchain(s, &cfg, stderr)
 	openCustomQueries(cfg.discovery.customQLDir, cfg.discovery.codeqlPath, stdout, stderr)
 
-	loop, err := newSupervisor(s, cfg.discovery, tokens, stderr)
+	loop, err := newSupervisor(s, cfg.discovery, cfg.apiURL, st.tokens, stderr)
 	if err != nil {
 		return fmt.Errorf("serve: %w", err)
 	}
-	wireTrees(ctx, loop, cfg.apiURL, tokens)
-	wireSourcePolicy(ctx, loop.Expander, s, cfg.apiURL, tokens, stderr)
-	wireCodeScanning(ctx, loop, s, cfg)
+	wireTrees(ctx, loop, cfg.apiURL, st.tokens)
+	wireSourcePolicy(ctx, loop.Expander, s, cfg.apiURL, st.tokens)
+	wireCodeScanning(ctx, loop, s, cfg, st.tokens)
 	if err := primeServedStore(s, loop.Queue, stdout, stderr); err != nil {
 		return err
 	}
 
-	srv, err := newConfiguredServer(ctx, cfg, s, loop, tokens, stderr)
+	srv, err := newConfiguredServer(ctx, cfg, st, s, loop, stderr)
 	if err != nil {
 		return err
 	}
-	if cfg.readReplica != "" {
-		reader, err := openReadReplica(cfg, s)
+	if cfg.readPool {
+		pool, err := store.OpenBackend(cfg.dbPath, store.Options{ReadOnly: true, AuthzDir: cfg.authzDir, Measured: "read-pool"})
 		if err != nil {
-			return err
+			return fmt.Errorf("opening the read pool: %w", err)
 		}
-		defer reader.Close()
-		srv.SetReplica(reader, cfg.replicaMaxLag)
+		defer pool.Close()
+		srv.ReadPool = pool
 	}
 	resync := make(chan struct{}, 1)
-	receiveEvents(ctx, srv, s, loop, eventsClient(ctx, cfg.apiURL, s, tokens, processPools),
-		cfg.webhookSecret, nudge(resync), cfg.discovery.codeScanningWait, stdout)
-	if err := startRelay(ctx, cfg, stdout); err != nil {
+	receiveEvents(ctx, srv, s, loop, githubReader(ctx, cfg.apiURL, s, st.tokens, processPools, eventReads),
+		st.webhookSecret, nudge(resync), cfg.discovery.codeScanningWait, stdout)
+	if err := startRelay(ctx, cfg, st.webhookSecret, stdout); err != nil {
 		return err
 	}
 	if app != nil {
@@ -448,48 +435,104 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) (res
 	go srv.ReadUnreadDeclarations(ctx)
 	go srv.MeterPools(ctx, poolFlushEvery)
 	go pruneHistory(ctx, s, time.Hour, time.Now, stdout)
-	pollExternalReferences(ctx, cfg, s, loop, stdout)
+	pollExternalReferences(ctx, cfg, st.tokens, s, loop, stdout)
 
 	loopCtx, stopLoop := context.WithCancel(ctx)
 	defer stopLoop()
+	startDiscovery(loopCtx, loop, s, cfg.discovery.autostart, stdout, stderr)
+
+	return serveWithProbes(ctx, cfg, srv, stdout)
+}
+
+// beforeServing checks what serving needs before it opens anything, and starts tracing; the stop it
+// answers flushes the traces.
+func beforeServing(ctx context.Context, cfg serveConfig, stdout, stderr io.Writer) (graphviz string, stop func(), err error) {
+	// Every details page draws with Graphviz, so without it this is a broken installation. Asked
+	// apart from ctx, which a caller may cancel before serving to run only the open-time work.
+	if graphviz, err = layout.Require(context.WithoutCancel(ctx)); err != nil {
+		return "", nil, fmt.Errorf("serve: %w", err)
+	}
+	fmt.Fprintf(stdout, "serve: drawing with Graphviz %s\n", graphviz)
+	stopTracing, err := telemetry.StartTracing(ctx, cfg.tracing)
+	if err != nil {
+		return "", nil, fmt.Errorf("serve: tracing to %s: %w", redactURL(cfg.tracing.Endpoint), err)
+	}
+	stop = func() {
+		flush, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		_ = stopTracing(flush)
+	}
+	if cfg.tracing.Endpoint != "" {
+		fmt.Fprintf(stdout, "serve: the trace of every cycle, of every change waiting %s or more, of every "+
+			"retried or unavailable one, and of %.0f%% of the rest, goes to %s\n",
+			cfg.tracing.Slow, cfg.tracing.Ratio*100, redactURL(cfg.tracing.Endpoint))
+	}
+	if reason := volatileDatabase(cfg.dbPath); reason != "" {
+		fmt.Fprintf(stderr, "serve: %s\n", reason)
+	}
+	return graphviz, stop, nil
+}
+
+// readAs settles what this server reads GitHub as, and what verifies the deliveries it is sent.
+func (st *started) readAs(ctx context.Context, cfg *serveConfig, s store.Backend, stderr io.Writer) (*ghapp.App, error) {
+	app, err := readerApp(cfg.appDir, cfg.appPublicReads, cfg.apiURL)
+	if err != nil {
+		return nil, fmt.Errorf("serve: %w", err)
+	}
+	st.tokens = readerTokens(app)
+	st.credentials = newCredentials(app, cfg.authoring.org)
+	if err := st.credentials.refuseWrites(*cfg); err != nil {
+		return nil, err
+	}
+	if err := seedDeclaration(ctx, s, cfg.declareFile, st.credentials.roleReader(), stderr); err != nil {
+		return nil, err
+	}
+	st.credentials.copilot(&cfg.authoring)
+	if st.webhookSecret, err = eventSecret(app, cfg.appDir, cfg.webhookSecret); err != nil {
+		return nil, err
+	}
+	return app, nil
+}
+
+// startDiscovery runs the supervisor until ctx ends, and starts it when the last run is to resume.
+func startDiscovery(ctx context.Context, loop *supervisor.Supervisor, s store.Backend, autostart bool, stdout, stderr io.Writer) {
 	go func() {
-		if err := loop.Run(loopCtx); err != nil {
+		if err := loop.Run(ctx); err != nil {
 			fmt.Fprintf(stderr, "serve: discovery stopped: %v\n", err)
 		}
 	}()
-	if shouldResume(s, cfg.discovery.autostart, stdout, stderr) {
-		if problem := loop.Start(); problem != nil {
-			fmt.Fprintf(stderr, "serve: discovery cannot start: %s\n  %s\n",
-				problem.Reason, problem.Remedy)
-		} else {
-			fmt.Fprintln(stdout, "serve: discovery running")
-		}
+	if !shouldResume(s, autostart, stdout, stderr) {
+		return
 	}
-
-	return serveHTTP(ctx, &http.Server{Addr: cfg.addr, Handler: srv.Handler()}, cfg.addr, stdout)
+	if problem := loop.Start(); problem != nil {
+		fmt.Fprintf(stderr, "serve: discovery cannot start: %s\n  %s\n", problem.Reason, problem.Remedy)
+		return
+	}
+	fmt.Fprintln(stdout, "serve: discovery running")
 }
 
 func parseServeArgs(args []string, stderr io.Writer) (serveConfig, error) {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	dbPath := databaseFlag(fs)
-	readReplica := fs.String("read-replica", os.Getenv("ABOM_READ_REPLICA"),
-		"PostgreSQL standby URL for pure API reads (defaults to ABOM_READ_REPLICA)")
-	replicaMaxLag := fs.Duration("replica-max-lag", 0,
-		"maximum measured standby lag for ordinary reads; zero requires catch-up, writes read back from primary")
-	readerOnly := fs.Bool("reader-only", false, "serve read-only APIs without acquiring a coordinator lease or starting work")
+	readPool := fs.Bool("read-pool", false,
+		"read for the interface through a connection of its own to the PostgreSQL store, so no write holds a read back")
 	declareFile := fs.String("declare-file", declare.DefaultFileName,
 		"local file declaring owned accounts, applied only when nothing is declared")
 	addr := fs.String("addr", "localhost:8080", "address to listen on")
+	probeAddr := fs.String("probe-addr", "",
+		"address for a second listener serving only /healthz and /metrics, with no host check or sign-in, "+
+			"for a cluster's kubelet and scraper (default: off)")
 	uiDir := fs.String("ui-dir", "", "directory containing the published interface (optional)")
 	allowRemote := fs.Bool("allow-remote-control", false,
 		"allow non-loopback request hosts for reads and controls; this does not authenticate callers")
-	allowHosts := fs.String("allow-host", "",
-		"comma-separated request hosts admitted beside loopback, exactly as written, such as the name a Codespace "+
-			"forwards the interface under")
-	signIn := addAccessFlags(fs)
-	diagnostics := fs.Bool("diagnostics", false,
-		"expose /api/metrics and /debug/pprof/ for local performance analysis")
+	diagnostics := fs.Bool("diagnostics", false, "expose /debug/pprof/ for local performance analysis")
+	traceEndpoint := fs.String("trace-endpoint", "",
+		"OTLP/HTTP collector the traces of slow changes and of every discovery cycle are sent to: https, or http "+
+			"on loopback or a cluster Service such as http://tempo.monitoring.svc:4318 (default: none, and nothing is traced)")
+	traceSlow := fs.Duration("trace-slow", 30*time.Minute,
+		"how long a change may wait to be analyzed before its trace is always kept")
+	traceRatio := fs.Float64("trace-ratio", 0.01, "the share of other changes whose trace is kept, from 0 to 1")
 	apiURL := fs.String("api-url", defaultAPIURL(), "GitHub API base URL")
 	enumerateEvery := fs.Duration("enumerate-every", supervisor.DefaultEnumerateEvery,
 		"how often the declared accounts are re-read for new repositories (0: never)")
@@ -510,60 +553,20 @@ func parseServeArgs(args []string, stderr io.Writer) (serveConfig, error) {
 			"(default: $"+webhookSecretEnv+"; neither refuses every delivery; an App's own is used when one is configured)")
 	appDir := fs.String("app-dir", "",
 		"directory holding the GitHub App ABOM reads as (default: github-app beside --db; none there reads as you)")
+	signIn := addAccessFlags(fs)
+	allowHosts := fs.String("allow-host", "",
+		"comma-separated request hosts admitted beside loopback, exactly as written, such as the name a Codespace "+
+			"forwards the interface under")
+	waitForLease := fs.Duration("wait-for-coordinator", 0,
+		"how long to wait for another coordinator's lease to lapse before refusing (default: refuse at once)")
 	authzDir := fs.String("authz-dir", "",
 		"directory holding the key decisions are signed with and the bundle that verifies them (default: authz beside --db)")
-	eventsRelay := fs.String("events-relay", "",
+	eventsRelay := envFlag(fs, "events-relay", eventsRelayEnv,
 		"relay channel to read deliveries from, such as https://smee.io/<channel> (default: $"+eventsRelayEnv+")")
 	appPublicReads := fs.String("app-public-reads", "",
 		"account whose installation reads owners the App is not installed on (default: the earliest installation)")
 	var d discoveryOptions
-	fs.BoolVar(&d.autostart, "expand", false, "start discovery as soon as the server is up")
-	fs.StringVar(&d.queryPath, "query", "", "single edges query to run instead of the stored per-tier suites")
-	fs.StringVar(&d.queryID, "query-id", defaultEdgesQueryID, "ledger identity for the query")
-	fs.StringVar(&d.suite, "expand-suite", "",
-		"query suite to run against each database instead of a single query")
-	fs.StringVar(&d.codeqlPath, "codeql", "", "codeql CLI to invoke (default: codeql on PATH)")
-	fs.StringVar(&d.workDir, "work-dir", "", "scratch directory for checkouts (default: a temp dir)")
-	fs.IntVar(&d.concurrency, "expand-concurrency", defaultConcurrency, "repositories analyzed at once")
-	fs.IntVar(&d.threads, "expand-threads", 0,
-		"threads per codeql invocation (0: share the machine between concurrent analyses)")
-	fs.IntVar(&d.ramMB, "expand-ram", 0, "memory cap per codeql invocation in MB (0: codeql decides)")
-	fs.IntVar(&d.limit, "expand-limit", 20, "dependencies claimed per cycle")
-	fs.IntVar(&d.maxDepth, "max-depth", frontier.DefaultMaxDepth, "hops beyond a seed repository to follow")
-	fs.DurationVar(&d.interval, "expand-interval", supervisor.DefaultInterval,
-		"longest a cycle waits before looking for work again")
-	fs.DurationVar(&d.recheckTTL, "recheck-ttl", supervisor.DefaultRecheckTTL,
-		"how old an analysis must be before its ref is probed for drift")
-	fs.DurationVar(&d.lease, "expand-lease", supervisor.DefaultLease,
-		"how long a claimed dependency may sit before an interrupted run's work is taken back")
-	fs.DurationVar(&d.advisoryMaxAge, "advisory-max-age", supervisor.DefaultAdvisoryMaxAge,
-		"longest the advisory set may go unrefreshed once the queue has drained (0: only on arrival)")
-	fs.DurationVar(&d.advisoryMinPeriod, "advisory-min-interval", supervisor.DefaultAdvisoryMinInterval,
-		"shortest gap between two advisory refreshes, however much arrives")
-	fs.IntVar(&d.rateLimitPerHour, "rate-limit-per-hour", 0,
-		"git requests an hour for fetching and probing, where Settings saved no rate (0: none)")
-	fs.StringVar(&d.cacheDir, "cache-dir", "",
-		"retain fetched checkouts here and reuse each commit across references (default: off)")
-	fs.Int64Var(&d.cacheMaxMB, "cache-max-mb", defaultCacheMaxMB,
-		"ceiling for retained checkouts, least recently used evicted first (0: unbounded)")
-	fs.StringVar(&d.databaseCacheDir, "database-cache-dir", "",
-		"retain built CodeQL databases here and analyze them again without extracting (default: off)")
-	fs.Int64Var(&d.databaseCacheMaxMB, "database-cache-max-mb", defaultDatabaseCacheMaxMB,
-		"ceiling for retained databases, least recently used evicted first (0: unbounded)")
-	fs.StringVar(&d.customQLDir, "custom-ql-dir", "",
-		"directory holding your own CodeQL pack, scaffolded if empty (default: off)")
-	fs.IntVar(&d.aggregateAfter, "aggregate-after-edges", supervisor.DefaultAfterEdges,
-		"dependencies that must arrive before reach is recomputed")
-	fs.DurationVar(&d.aggregateMaxAge, "aggregate-max-age", supervisor.DefaultMaxAge,
-		"longest reach may go unmeasured, however little arrives")
-	fs.DurationVar(&d.aggregateMinPeriod, "aggregate-min-interval", supervisor.DefaultMinInterval,
-		"shortest gap between two reach rebuilds")
-	fs.BoolVar(&d.codeScanningReuse, "code-scanning-reuse", true,
-		"take code scanning's database and default setup's analysis where each is what ABOM would "+
-			"produce; false builds and evaluates everything")
-	fs.DurationVar(&d.codeScanningWait, "code-scanning-wait", 10*time.Minute,
-		"longest a push to an owned default branch whose default setup reads Actions waits for code "+
-			"scanning's own analysis of it before ABOM builds anyway (0: never waits)")
+	d.register(fs)
 	var authoring authoringOptions
 	authoring.register(fs)
 	if err := fs.Parse(args); err != nil {
@@ -573,16 +576,8 @@ func parseServeArgs(args []string, stderr io.Writer) (serveConfig, error) {
 		fs.Usage()
 		return serveConfig{}, errors.New("serve: --db is required")
 	}
-	if *replicaMaxLag < 0 {
-		return serveConfig{}, errors.New("replica-max-lag must not be negative")
-	}
-	if *readerOnly && d.autostart {
-		return serveConfig{}, errors.New("a reader-only instance cannot start discovery")
-	}
-	if *readReplica != "" && (!store.IsPostgresTarget(*dbPath) || !store.IsPostgresTarget(*readReplica)) {
-		return serveConfig{}, errors.New("read replicas require PostgreSQL primary and standby URLs")
-	}
-	if err := refuseFlagsThatCannotApply(*addr, *allowRemote, *diagnostics, *readerOnly, signIn.mode); err != nil {
+	tracing := telemetry.Tracing{Endpoint: *traceEndpoint, Slow: *traceSlow, Ratio: *traceRatio}
+	if err := refuseFlagsThatCannotApply(*dbPath, *addr, *readPool, *allowRemote, *diagnostics, signIn.mode, tracing); err != nil {
 		return serveConfig{}, err
 	}
 	secret, err := webhookSecret(*webhookSecretFile)
@@ -599,43 +594,64 @@ func parseServeArgs(args []string, stderr io.Writer) (serveConfig, error) {
 	}
 	return serveConfig{
 		dbPath:         *dbPath,
-		readReplica:    *readReplica,
-		replicaMaxLag:  *replicaMaxLag,
-		readerOnly:     *readerOnly,
+		readPool:       *readPool,
 		declareFile:    *declareFile,
 		addr:           *addr,
+		probeAddr:      *probeAddr,
+		tracing:        tracing,
 		uiDir:          *uiDir,
 		allowRemote:    *allowRemote,
-		allowHosts:     splitList(*allowHosts),
-		access:         *signIn,
 		diagnostics:    *diagnostics,
 		apiURL:         *apiURL,
 		enumerateEvery: *enumerateEvery,
 		listEvery:      *listEvery,
 		route:          *route,
 		groupProperty:  *groupProperty,
-		submitTargets:  *submitTargets,
-		enableTargets:  *enableTargets,
-		enableAccounts: *enableAccounts,
+		submitTargets:  splitList(*submitTargets),
+		enableTargets:  splitList(*enableTargets),
+		enableAccounts: splitList(*enableAccounts),
 		webhookSecret:  secret,
 		appDir:         cmp.Or(*appDir, ghapp.DefaultDir(*dbPath)),
 		authzDir:       cmp.Or(*authzDir, store.DefaultAuthzDir(*dbPath)),
+		access:         *signIn,
+		allowHosts:     splitList(*allowHosts),
+		waitForLease:   *waitForLease,
 		appPublicReads: *appPublicReads,
-		eventsRelay:    cmp.Or(*eventsRelay, os.Getenv(eventsRelayEnv)),
+		eventsRelay:    *eventsRelay,
 		discovery:      d,
 		authoring:      authoring,
 	}, nil
 }
 
+// privateCollector reports whether traces reach endpoint encrypted, or without leaving this machine or
+// the cluster.
+func privateCollector(endpoint string) bool {
+	u, err := url.Parse(endpoint)
+	switch {
+	case err != nil || u.Host == "":
+		return false
+	case u.Scheme == "https":
+		return true
+	}
+	host := u.Hostname()
+	return u.Scheme == "http" && (loopback.Is(host) || strings.HasSuffix(strings.ToLower(host), ".svc"))
+}
+
 // refuseFlagsThatCannotApply refuses a combination serve could only honor by doing something else.
-func refuseFlagsThatCannotApply(addr string, allowRemote, diagnostics, readerOnly bool, signIn string) error {
+func refuseFlagsThatCannotApply(dbPath, addr string, readPool, allowRemote, diagnostics bool, signIn string,
+	tracing telemetry.Tracing,
+) error {
+	if tracing.Slow < 0 || tracing.Ratio < 0 || tracing.Ratio > 1 {
+		return errors.New("serve: --trace-slow must not be negative, and --trace-ratio is a share from 0 to 1")
+	}
+	if tracing.Endpoint != "" && !privateCollector(tracing.Endpoint) {
+		return fmt.Errorf("--trace-endpoint %s would send traces, which name repositories and changes, in the clear; "+
+			"name an https collector, or one on this machine or a cluster Service ending in .svc", redactURL(tracing.Endpoint))
+	}
 	signedIn := signIn != "" && signIn != "none"
 	if diagnostics && signedIn {
 		return errors.New("--diagnostics serves the heap, which holds sessions and the provider's " +
 			"secret; it is for this machine only and cannot be combined with --auth")
-	}
-	if readerOnly && signedIn {
-		return errors.New("--reader-only serves this machine alone and signs nobody in; it cannot be combined with --auth")
 	}
 	// Without sign-in nobody is asked who they are, so the interface listens on loopback alone.
 	if !signedIn {
@@ -648,11 +664,14 @@ func refuseFlagsThatCannotApply(addr string, allowRemote, diagnostics, readerOnl
 				"without sign-in anyone who reaches it may change anything; have people sign in with --auth")
 		}
 	}
+	if readPool && !store.IsPostgresTarget(dbPath) {
+		return errors.New("--read-pool reads a PostgreSQL store; SQLite has one connection to read through")
+	}
 	return nil
 }
 
 func openServeStore(cfg serveConfig, stdout, stderr io.Writer) (store.Backend, error) {
-	s, err := store.OpenBackend(cfg.dbPath, store.Options{AuthzDir: cfg.authzDir})
+	s, err := store.OpenBackend(cfg.dbPath, store.Options{AuthzDir: cfg.authzDir, Measured: "primary"})
 	if err != nil {
 		return nil, fmt.Errorf("opening %s: %w", store.DatabaseLabel(cfg.dbPath), err)
 	}
@@ -662,6 +681,17 @@ func openServeStore(cfg serveConfig, stdout, stderr io.Writer) (store.Backend, e
 	}
 	migratePolicyScopes(s, cfg.groupProperty, stdout, stderr)
 	return s, nil
+}
+
+func primeServedStore(s store.Backend, queue store.Frontier, stdout, stderr io.Writer) error {
+	if _, err := s.LinkFindingsToNodes(); err != nil {
+		fmt.Fprintf(stderr, "serve: attributing findings: %v\n", err)
+	}
+	if _, err := s.ClassifyEdgeBoundaries(); err != nil {
+		fmt.Fprintf(stderr, "serve: classifying edge boundaries: %v\n", err)
+	}
+	prepareQueue(s, queue, stdout, stderr)
+	return reclaimAbandonedWork(s, queue, stdout, stderr)
 }
 
 // openDecisionPoint opens the key decisions are signed with, making it on first start, and names it.
@@ -680,31 +710,26 @@ func openDecisionPoint(ctx context.Context, dir string, s store.Backend, stdout 
 	return point, nil
 }
 
-func primeServedStore(s store.Backend, queue *frontier.Queue, stdout, stderr io.Writer) error {
-	if _, err := s.LinkFindingsToNodes(); err != nil {
-		fmt.Fprintf(stderr, "serve: attributing findings: %v\n", err)
+// baseServer is the server serve's flags describe, before anything that reads or runs is wired to it.
+func baseServer(cfg serveConfig, s store.Backend) *serve.Server {
+	srv := &serve.Server{Store: s, Config: serve.Config{
+		AllowRemoteControl: cfg.allowRemote, AllowedHosts: cfg.allowHosts, Diagnostics: cfg.diagnostics,
+		GroupProperty: cfg.groupProperty,
+	}}
+	if cfg.uiDir != "" {
+		srv.UI = os.DirFS(cfg.uiDir)
 	}
-	if _, err := s.ClassifyEdgeBoundaries(); err != nil {
-		fmt.Fprintf(stderr, "serve: classifying edge boundaries: %v\n", err)
-	}
-	prepareQueue(s, queue, stdout, stderr)
-	return reclaimAbandonedWork(s, queue, stdout, stderr)
+	return srv
 }
 
 func newConfiguredServer(
-	ctx context.Context, cfg serveConfig, s store.Backend, loop *supervisor.Supervisor,
-	tokens ghapp.TokenSource, stderr io.Writer,
+	ctx context.Context, cfg serveConfig, st started, s store.Backend, loop *supervisor.Supervisor, stderr io.Writer,
 ) (*serve.Server, error) {
-	srv := &serve.Server{
-		Store: s, Discovery: loop, AllowRemoteControl: cfg.allowRemote, Log: stderr,
-		AllowedHosts: cfg.allowHosts,
-		Graphviz:     cfg.graphviz,
-		Diagnostics:  cfg.diagnostics,
-		WorkDir:      loop.Options.WorkDir,
-		Pools:        processPools,
-		RecheckFloor: cmp.Or(loop.RecheckTTL, supervisor.DefaultRecheckTTL),
-	}
-	through, err := wireAccess(ctx, cfg.access, cfg.credentials.app, srv)
+	srv := baseServer(cfg, s)
+	srv.Graphviz, srv.Discovery, srv.Log = st.graphviz, loop, stderr
+	srv.WorkDir, srv.Pools = loop.Options.WorkDir, processPools
+	srv.RecheckFloor = cmp.Or(loop.RecheckTTL, supervisor.DefaultRecheckTTL)
+	through, err := wireAccess(ctx, cfg.access, st.credentials.app, srv)
 	if err != nil {
 		return nil, fmt.Errorf("serve: %w", err)
 	}
@@ -725,41 +750,32 @@ func newConfiguredServer(
 	}
 	if sessions, agentFor := newAuthoring(s, cfg.authoring, loop.Expander, loop.Options.WorkDir, stderr); sessions != nil {
 		srv.Authoring = sessions
-		if cfg.toolchain != nil {
-			cfg.toolchain.ApplyCopilot = func(cli string) { sessions.SetAgent(agentFor(cli)) }
+		if st.toolchain != nil {
+			st.toolchain.ApplyCopilot = func(cli string) { sessions.SetAgent(agentFor(cli)) }
 		}
 	}
-	if cfg.toolchain != nil {
-		srv.Toolchain = cfg.toolchain
+	if st.toolchain != nil {
+		srv.Toolchain = st.toolchain
 	}
-	reader, err := readClient(ctx, cfg.apiURL, s, cfg.route, tokens)
+	reader, err := readClient(ctx, cfg.apiURL, s, cfg.route, st.tokens)
 	if err != nil {
 		return nil, fmt.Errorf("serve: %w", err)
 	}
-	srv.Enumerate = reader.Sweep
-	srv.EnumerateSchema = reader.PropertySchema
-	srv.EnumerateBranches = reader.ProtectedBranches
-	srv.EnumerateRepository = reader.ReadRepository
 	setupReader := setup.Reader{Store: s, Catalog: reader}
 	if policy := loop.Expander.SourcePolicy; policy != nil {
 		reader.SourcePolicy = policy.Check
 		srv.InvalidateSources = policy.InvalidateAll
 	}
-	srv.EnumerateSetup = sourceSetupReader(s, loop.Expander.SourcePolicy, setupReader.Read)
-	srv.EnumerateConfigurations = setupReader.ReadConfigurations
-	srv.CodeScanningWrites = codeScanningWrites(ctx, cfg, s, setupReader)
+	srv.CodeScanningWrites = codeScanningWrites(ctx, cfg, st.credentials, s, setupReader)
 	srv.FindDatabase = reader.FindDatabase
 	srv.Files = reader
 	srv.Comparer = &compare.Comparer{Store: s, Read: reader}
-	srv.FullListingEvery = cfg.listEvery
-	srv.GroupProperty = cfg.groupProperty
-	srv.QueueOwned = func() (int, error) { return expand.SeedOwnedRepositories(s, loop.Queue) }
-	srv.QueueClosure = loop.Queue.Closure
+	srv.QueueClosure = loop.Expander.Walks.Names
 	var sourceCheck func(context.Context, string) error
 	if policy := loop.Expander.SourcePolicy; policy != nil {
 		sourceCheck = policy.Check
 	}
-	verifier := lockVerifierWithPolicy(s, tokens, sourceCheck, cfg.apiURL)
+	verifier := lockVerifierWithPolicy(s, st.tokens, sourceCheck, cfg.apiURL)
 	fetchTree, locks := verifier.Fetch, processPools.Pool(work.PoolLocks, work.UnitGit)
 	verifier.Fetch = func(ctx context.Context, dest, owner, repo, commit string) error {
 		if err := locks.Take(ctx); err != nil {
@@ -770,26 +786,85 @@ func newConfiguredServer(
 	srv.VerifyLock = func(ctx context.Context, repository, mode string) (store.LockVerification, error) {
 		return verifier.Request(ctx, repository, mode, "interface")
 	}
-	wireEnumeration(loop, srv, s, cfg.enumerateEvery)
-	submissions, headSHA := cfg.credentials.snapshotClient(ctx, cfg.apiURL, splitTargets(cfg.submitTargets))
+	srv.Enumeration = enumeration(enumerate.Options{Store: s, Read: reader.Sweep, Schema: reader.PropertySchema,
+		ReadRepository: reader.ReadRepository, Configurations: setupReader.ReadConfigurations,
+		FullListingEvery: cfg.listEvery, Readings: &enumerate.Readings{Store: s, Branches: reader.ProtectedBranches,
+			Setup: sourceSetupReader(s, loop.Expander.SourcePolicy, setupReader.Read)}}, loop)
+	wireEnumeration(loop, srv.Enumeration, s, cfg.enumerateEvery)
+	submissions, headSHA := st.credentials.snapshotClient(ctx, cfg.apiURL, cfg.submitTargets)
 	wireSnapshots(srv, s, submissions, headSHA)
-	srv.Verify, srv.ReadRepositoryRole = cfg.credentials.verify(), cfg.credentials.roleReader()
-	if cfg.credentials.app != nil {
+	srv.Verify, srv.ReadRepositoryRole = st.credentials.verify(), st.credentials.roleReader()
+	if st.credentials.app != nil {
 		srv.IdentityBy = serve.IdentityByApp
 	}
-	srv.ListRepositories, srv.ReadProperties = cfg.credentials.picker()
-	if cfg.uiDir != "" {
-		srv.UI = os.DirFS(cfg.uiDir)
-	}
+	srv.ListRepositories, srv.ReadProperties = st.credentials.picker()
 	return srv, nil
 }
 
+// serveWithProbes runs the interface's listener, and the probe listener beside it when one is named.
+// Either failing stops both.
+func serveWithProbes(ctx context.Context, cfg serveConfig, srv *serve.Server, stdout io.Writer) error {
+	web, err := net.Listen("tcp", cfg.addr)
+	if err != nil {
+		return fmt.Errorf("serve: %w", err)
+	}
+	var probes net.Listener
+	if cfg.probeAddr != "" {
+		if probes, err = net.Listen("tcp", cfg.probeAddr); err != nil {
+			_ = web.Close()
+			return fmt.Errorf("serve: probes: %w", err)
+		}
+	}
+	return serveOn(ctx, srv, web, probes, stdout)
+}
+
+// serveOn serves the interface on web, and health and metrics on probes unless it is nil.
+func serveOn(ctx context.Context, srv *serve.Server, web, probes net.Listener, stdout io.Writer) error {
+	if probes == nil {
+		return serveListener(ctx, listener(srv.Handler()), web, stdout)
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	probing := listener(srv.ProbeHandler())
+	stopped := make(chan error, 1)
+	go func() {
+		fmt.Fprintf(stdout, "serve: probes on http://%s\n", probes.Addr())
+		err := probing.Serve(probes)
+		cancel()
+		stopped <- err
+	}()
+	err := serveListener(ctx, listener(srv.Handler()), web, stdout)
+	shutdownCtx, done := context.WithTimeout(context.Background(), shutdownGrace)
+	defer done()
+	_ = probing.Shutdown(shutdownCtx)
+	if probeErr := <-stopped; err == nil && !errors.Is(probeErr, http.ErrServerClosed) {
+		return fmt.Errorf("serve: probes: %w", probeErr)
+	}
+	return err
+}
+
+// listener is how serve answers on a port a network may reach, which a slow or bloated request must
+// not be able to hold.
+func listener(h http.Handler) *http.Server {
+	return &http.Server{Handler: h, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute,
+		MaxHeaderBytes: 64 << 10}
+}
+
+// serveHTTP serves httpServer on addr until the context is canceled.
 func serveHTTP(ctx context.Context, httpServer *http.Server, addr string, stdout io.Writer) error {
+	l, err := net.Listen("tcp", addr)
+	if err != nil {
+		return fmt.Errorf("serve: %w", err)
+	}
+	return serveListener(ctx, httpServer, l, stdout)
+}
+
+func serveListener(ctx context.Context, httpServer *http.Server, l net.Listener, stdout io.Writer) error {
 	errCh := make(chan error, 1)
 	go func() {
 		fmt.Fprintf(stdout, "%s serve: listening on http://%s (pid %d)\n",
-			time.Now().UTC().Format(time.RFC3339), addr, os.Getpid())
-		errCh <- httpServer.ListenAndServe()
+			time.Now().UTC().Format(time.RFC3339), l.Addr(), os.Getpid())
+		errCh <- httpServer.Serve(l)
 	}()
 
 	select {

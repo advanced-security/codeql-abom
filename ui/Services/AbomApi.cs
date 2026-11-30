@@ -132,12 +132,10 @@ public sealed class AbomApi(HttpClient http, TutorialService? tutorial = null)
 
     /// <summary>
     /// Sets one pool's rate, or clears it with a null rate. Guarded like every write, and the
-    /// server's refusal comes back as the reason rather than an exception.
+    /// server's refusal comes back as a problem rather than an exception.
     /// </summary>
-    public Task<(PoolsReport? Report, string? Refusal)> SetPoolRateAsync(
-        string pool, string unit, int? perHour, int burst, CancellationToken ct = default) =>
-        ControlAsync<PoolsReport>(HttpMethod.Put, "api/pools",
-            new { pool, unit, perHour, burst }, ct, contextualFailure: true);
+    public Task<ApiResult<PoolsReport>> SetPoolRateAsync(string pool, string unit, int? perHour, int burst, CancellationToken ct = default) =>
+        SendAsync<PoolsReport>(HttpMethod.Put, "api/pools", new { pool, unit, perHour, burst }, ct);
 
     /// <summary>
     /// Puts a whole dependency tier back in the queue, so a changed or extended query suite can

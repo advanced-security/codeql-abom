@@ -3,6 +3,7 @@ package store
 import (
 	"errors"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -258,24 +259,7 @@ func TestARunNamingRepositoriesStillNarrowsBySource(t *testing.T) {
 func TestSQLiteSourceIsLookedUpThroughTheFindingsOwnSightings(t *testing.T) {
 	s := newTestStore(t)
 	clause, args := sourceClause("f", AnalysisModeRegular, []string{QuerySourceUpstream})
-	rows, err := s.db.Query("EXPLAIN QUERY PLAN SELECT f.row_id FROM abom_finding f WHERE "+clause, args...)
-	if err != nil {
-		t.Fatalf("explaining the source filter: %v", err)
-	}
-	defer rows.Close()
-	var plan []string
-	for rows.Next() {
-		var id, parent, notUsed int
-		var detail string
-		if err := rows.Scan(&id, &parent, &notUsed, &detail); err != nil {
-			t.Fatal(err)
-		}
-		plan = append(plan, detail)
-	}
-	if err := rows.Err(); err != nil {
-		t.Fatal(err)
-	}
-	joined := strings.Join(plan, "\n")
+	joined := strings.Join(sqlitePlan(t, s, "SELECT f.row_id FROM abom_finding f WHERE "+clause, args...), "\n")
 	for _, alias := range []string{"sg", "sq", "qr"} {
 		if strings.Contains(joined, "SCAN "+alias) || !strings.Contains(joined, "SEARCH "+alias) {
 			t.Errorf("the source filter does not look %s up by key:\n%s", alias, joined)
@@ -334,10 +318,11 @@ func TestAFindingIsTracedToEveryEvaluationThatReportedIt(t *testing.T) {
 		t.Fatalf("traced to %d evaluations, want the lane and the custom run: %+v", len(got.Evaluations), got.Evaluations)
 	}
 	lane, custom := got.Evaluations[0], got.Evaluations[1]
-	if lane.Invoked != "abom-findings.qls" || !reflect.DeepEqual(lane.Packs, []string{upstreamFindings, abomFindings}) ||
-		lane.RuleVersion != "u1" || lane.Pack != upstreamFindings || lane.PackVersion != "0.6.36" ||
-		lane.PackDigest != "d-up" || lane.Source != QuerySourceUpstream || lane.CLIVersion != "2.27.1" ||
-		lane.Mode != AnalysisModeRegular || lane.Commit != "c-app" || lane.RecordedBy != RecordedByCrawl ||
+	laneFields := []string{lane.Invoked, lane.RuleVersion, lane.Pack, lane.PackVersion, lane.PackDigest, lane.Source,
+		lane.CLIVersion, lane.Mode, lane.Commit, lane.RecordedBy}
+	wantFields := []string{"abom-findings.qls", "u1", upstreamFindings, "0.6.36", "d-up", QuerySourceUpstream,
+		"2.27.1", AnalysisModeRegular, "c-app", RecordedByCrawl}
+	if !slices.Equal(laneFields, wantFields) || !reflect.DeepEqual(lane.Packs, []string{upstreamFindings, abomFindings}) ||
 		lane.RanAt == "" || len(lane.Runs) != 0 || lane.Runs == nil {
 		t.Errorf("the lane reads %+v", lane)
 	}

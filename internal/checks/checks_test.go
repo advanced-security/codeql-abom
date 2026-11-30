@@ -99,6 +99,10 @@ func fixture(t *testing.T) *store.Store {
 			enqueued_at, resolved_sha) VALUES (?, ?, ?, ?, ?, 'done', '2026-10-01T00:00:00Z', ?)`,
 			q.key, q.ref, owner, repo, q.depth, q.commit)
 	}
+	// A reference that is gone, which a retry would not change.
+	exec(t, s, `INSERT INTO abom_frontier (node_key, ref, owner, repo, depth, status, enqueued_at, reason)
+		VALUES ('gone/act', 'v1', 'gone', 'act', 2, 'unavailable', '2026-10-01T00:00:00Z',
+		'dependency unavailable: cloning https://github.com/gone/act.git at "v1": fatal: Remote branch v1 not found in upstream origin')`)
 	for _, pkg := range []string{"vendor/act", "actions/cache"} {
 		if _, err := s.AddAdvisories([]store.Advisory{{GHSAID: "GHSA-" + pkg, Severity: "high",
 			Summary: pkg, Packages: []store.AdvisoryPackage{
@@ -251,12 +255,22 @@ func TestChecks8And9AreSkippedWhenTheRecomputeTheyReadFailed(t *testing.T) {
 
 // Each invariant is its own comparison, and must catch a violation of exactly what it states.
 func TestCheck9CatchesEachPlantedViolation(t *testing.T) {
-	clean, err := invariants(derivedFixture(t))
+	fixture := derivedFixture(t)
+	// A signed declaration, so 9h has one to compare.
+	if err := fixture.DeclareOwnedScope(context.Background(), []store.DeclaredAccount{{Owner: "octo", Kind: store.AccountOrganization,
+		Enabled: true}}, store.DeclaredByCLI); err != nil {
+		t.Fatal(err)
+	}
+	clean, err := invariants(fixture)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(clean) != 6 {
-		t.Fatalf("check 9 made %d comparisons, want one per invariant a to f", len(clean))
+	var parts []string
+	for _, p := range clean {
+		parts = append(parts, strings.Fields(p.Part)[0])
+	}
+	if want := []string{"9a", "9b", "9c", "9d", "9e", "9f", "9g", "9h"}; !slices.Equal(parts, want) {
+		t.Fatalf("check 9 compared %v, want one part per invariant %v", parts, want)
 	}
 	for _, p := range clean {
 		if p.Compared == 0 {
@@ -273,38 +287,7 @@ func TestCheck9CatchesEachPlantedViolation(t *testing.T) {
 		part, subject string
 		plant         func(*testing.T, *store.Store)
 	}{
-		{"9a", "dependencies", func(t *testing.T, s *store.Store) {
-			// A composite only a closure database observed: the Actions unit lists regular evidence.
-			id, err := s.RecordQueryRun(store.QueryRun{AnalysisMode: store.AnalysisModeExtended,
-				QueryID: "abom/edges", Repository: "octo/app", DBCommit: "a1"})
-			if err != nil {
-				t.Fatal(err)
-			}
-			app, err := s.UpsertRepository("octo/app", "")
-			if err != nil {
-				t.Fatal(err)
-			}
-			w := store.NewWriter(s, 0)
-			local := "octo/app/.github/actions/setup"
-			for _, n := range []store.Node{
-				{Key: local, Kind: "composite_action", RepositoryID: app, Path: ".github/actions/setup"},
-				{Key: local + ":step:3", Kind: "step", RepositoryID: app, ContainerKey: local},
-				{Key: "actions/cache", Kind: "action", Owner: "actions", Repo: "cache", IsExternal: true},
-			} {
-				if err := w.AddNode(n); err != nil {
-					t.Fatal(err)
-				}
-			}
-			if err := w.AddEdge(store.Edge{Key: "octo/app:setup:3:9", SrcKey: local + ":step:3",
-				DstKey: "actions/cache", Kind: store.EdgeKindCompositeStepUsesAction,
-				RefValue: "v4", RepositoryID: app, QueryRunID: id,
-				FilePath: ".github/actions/setup/action.yml", StartLine: 3}); err != nil {
-				t.Fatal(err)
-			}
-			if err := w.Flush(); err != nil {
-				t.Fatal(err)
-			}
-		}},
+		{"9a", "dependencies", plantClosureOnlyComposite},
 		{"9b", "actions/cache", func(t *testing.T, s *store.Store) {
 			exec(t, s, `UPDATE abom_blast_radius SET dependent_repos = 5 WHERE node_row_id =
 				(SELECT row_id FROM abom_node_live WHERE node_key = 'actions/cache')`)
@@ -329,6 +312,20 @@ func TestCheck9CatchesEachPlantedViolation(t *testing.T) {
 			exec(t, s, `UPDATE abom_node SET removed_at = '2026-10-02T00:00:00Z'
 				WHERE node_key = 'actions/cache'`)
 		}},
+		{"9g", "octo/lib@v1", func(t *testing.T, s *store.Store) {
+			// Settled unavailable on a resolver outage, which a retry would change.
+			exec(t, s, `INSERT INTO abom_frontier (node_key, ref, owner, repo, depth, status, enqueued_at, reason)
+				VALUES ('octo/lib', 'v1', 'octo', 'lib', 1, 'unavailable', '2026-10-01T00:00:00Z',
+				'dependency unavailable: cloning https://github.com/octo/lib.git at "v1": fatal: unable to access ''https://github.com/octo/lib.git/'': Could not resolve host: github.com')`)
+		}},
+		{"9h", "the declared scope", func(t *testing.T, s *store.Store) {
+			// Widened after it was decided, as a direct database write would.
+			if err := s.DeclareOwnedScope(context.Background(), []store.DeclaredAccount{{Owner: "octo", Kind: store.AccountOrganization,
+				Enabled: true, IncludesOnly: true, Includes: []string{"app"}}}, store.DeclaredByCLI); err != nil {
+				t.Fatal(err)
+			}
+			exec(t, s, `UPDATE abom_owned_scope SET includes_only = 0`)
+		}},
 	} {
 		t.Run(c.part, func(t *testing.T) {
 			s := derivedFixture(t)
@@ -352,6 +349,40 @@ func TestCheck9CatchesEachPlantedViolation(t *testing.T) {
 					got.Compared, c.subject)
 			}
 		})
+	}
+}
+
+// plantClosureOnlyComposite is a composite only a closure database observed: the Actions unit lists regular evidence.
+func plantClosureOnlyComposite(t *testing.T, s *store.Store) {
+	t.Helper()
+	id, err := s.RecordQueryRun(store.QueryRun{AnalysisMode: store.AnalysisModeExtended,
+		QueryID: "abom/edges", Repository: "octo/app", DBCommit: "a1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, err := s.UpsertRepository("octo/app", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := store.NewWriter(s, 0)
+	local := "octo/app/.github/actions/setup"
+	for _, n := range []store.Node{
+		{Key: local, Kind: "composite_action", RepositoryID: app, Path: ".github/actions/setup"},
+		{Key: local + ":step:3", Kind: "step", RepositoryID: app, ContainerKey: local},
+		{Key: "actions/cache", Kind: "action", Owner: "actions", Repo: "cache", IsExternal: true},
+	} {
+		if err := w.AddNode(n); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := w.AddEdge(store.Edge{Key: "octo/app:setup:3:9", SrcKey: local + ":step:3",
+		DstKey: "actions/cache", Kind: store.EdgeKindCompositeStepUsesAction,
+		RefValue: "v4", RepositoryID: app, QueryRunID: id,
+		FilePath: ".github/actions/setup/action.yml", StartLine: 3}); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Flush(); err != nil {
+		t.Fatal(err)
 	}
 }
 

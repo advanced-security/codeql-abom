@@ -55,26 +55,35 @@ BEGIN
   RETURN extract(epoch FROM value::timestamptz)::double precision / 86400.0 + 2440587.5;
 EXCEPTION WHEN invalid_datetime_format OR datetime_field_overflow THEN RETURN NULL;
 END $$;
+-- SQLite's SUBSTR, one expression so PostgreSQL inlines it rather than calling it a row: neither STRICT,
+-- which a CASE cannot be proved to be, nor a CTE. greatest() ignores NULLs, so they are answered first.
 CREATE OR REPLACE FUNCTION abom_substr2(value text, start bigint)
-RETURNS text LANGUAGE sql IMMUTABLE STRICT AS $$
-SELECT substr(value, greatest(CASE WHEN start < 0 THEN length(value)+start+1 ELSE start END,1)::integer)
+RETURNS text LANGUAGE sql IMMUTABLE AS $$
+SELECT CASE WHEN value IS NULL OR start IS NULL THEN NULL
+  ELSE substr(value, greatest(CASE WHEN start < 0 THEN length(value)+start+1 ELSE start END,1)::integer) END
 $$;
 CREATE OR REPLACE FUNCTION abom_substr3(value text, start bigint, count bigint)
-RETURNS text LANGUAGE sql IMMUTABLE STRICT AS $$
-WITH location AS (SELECT CASE WHEN start < 0 THEN length(value)+start+1 ELSE start END AS pos)
-SELECT CASE WHEN count >= 0 THEN
-  substr(value, greatest(pos,1)::integer, greatest(count+least(pos-1,0),0)::integer)
-ELSE substr(value, greatest(pos+count,1)::integer, greatest(-count+least(pos+count-1,0),0)::integer)
-END FROM location
+RETURNS text LANGUAGE sql IMMUTABLE AS $$
+SELECT CASE WHEN value IS NULL OR start IS NULL OR count IS NULL THEN NULL
+  WHEN count >= 0 THEN substr(value, greatest(CASE WHEN start < 0 THEN length(value)+start+1 ELSE start END,1)::integer,
+    greatest(count+least((CASE WHEN start < 0 THEN length(value)+start+1 ELSE start END)-1,0),0)::integer)
+  ELSE substr(value, greatest((CASE WHEN start < 0 THEN length(value)+start+1 ELSE start END)+count,1)::integer,
+    greatest(-count+least((CASE WHEN start < 0 THEN length(value)+start+1 ELSE start END)+count-1,0),0)::integer)
+END
 $$;
 CREATE TABLE IF NOT EXISTS abom_store_revision (
   singleton integer PRIMARY KEY CHECK (singleton = 1),
   revision bigint NOT NULL
 );
 INSERT INTO abom_store_revision VALUES (1, 0) ON CONFLICT DO NOTHING;
+-- Once a transaction: PostgreSQL keeps every version of a row one transaction rewrites until it commits,
+-- so a revision rewritten every statement made a transaction quadratic in its statements.
 CREATE OR REPLACE FUNCTION abom_bump_revision() RETURNS trigger LANGUAGE plpgsql SET search_path FROM CURRENT AS $$
 BEGIN
-  UPDATE abom_store_revision SET revision = revision + 1 WHERE singleton = 1;
+  IF current_setting('abom.revision_moved', true) IS DISTINCT FROM 'yes' THEN
+    UPDATE abom_store_revision SET revision = revision + 1 WHERE singleton = 1;
+    PERFORM set_config('abom.revision_moved', 'yes', true);
+  END IF;
   RETURN NULL;
 END $$;
 `
@@ -133,7 +142,7 @@ func columnHasCollation(t []sqlToken) bool {
 }
 
 func (s *Store) migratePostgres() error {
-	tx, err := s.db.DB.Begin()
+	tx, err := s.db.raw.Begin()
 	if err != nil {
 		return err
 	}
@@ -191,39 +200,22 @@ func createPostgresTables(tx *sql.Tx) error {
 func (s *Store) trackPostgresWrites() error {
 	// A transaction changes the revision atomically with its writes, including non-graph facts;
 	// coordination and sign-in change nothing a read is cached on.
-	rows, err := s.db.DB.Query(`SELECT tablename FROM pg_tables WHERE schemaname = current_schema()
-		AND (tablename = 'repository' OR starts_with(tablename, 'abom_'))
-		AND tablename NOT IN ('abom_store_revision', 'abom_coordination_lease', 'abom_ingest_receipt', 'abom_session')`)
+	rows, err := s.db.raw.Query(`SELECT tablename FROM pg_tables WHERE schemaname = current_schema()
+		AND (tablename = 'repository' OR starts_with(tablename, 'abom_')) AND tablename <> ALL($1)`,
+		pq.Array([]string{"abom_store_revision", "abom_coordination_lease", "abom_ingest_receipt", "abom_session"}))
 	if err != nil {
 		return err
 	}
-	var tablesWithTriggers []string
-	for rows.Next() {
-		var name string
-		if err := rows.Scan(&name); err != nil {
-			_ = rows.Close()
-			return err
-		}
-		tablesWithTriggers = append(tablesWithTriggers, name)
-	}
-	if err := rows.Err(); err != nil {
-		_ = rows.Close()
-		return err
-	}
-	if err := rows.Close(); err != nil {
+	tablesWithTriggers, err := collectRows(rows, func(r *sql.Rows) (name string, err error) { return name, r.Scan(&name) })
+	if err != nil {
 		return err
 	}
 	for _, table := range tablesWithTriggers {
 		name := pq.QuoteIdentifier(table)
-		if _, err := s.db.DB.Exec(`CREATE OR REPLACE TRIGGER abom_revision
+		if _, err := s.db.raw.Exec(`CREATE OR REPLACE TRIGGER abom_revision
 			BEFORE INSERT OR UPDATE OR DELETE OR TRUNCATE ON ` + name + `
 			FOR EACH STATEMENT EXECUTE FUNCTION abom_bump_revision()`); err != nil {
 			return fmt.Errorf("tracking PostgreSQL writes to %s: %w", table, err)
-		}
-	}
-	for _, table := range []string{"abom_coordination_lease", "abom_ingest_receipt"} {
-		if _, err := s.db.DB.Exec(`DROP TRIGGER IF EXISTS abom_revision ON ` + table); err != nil {
-			return fmt.Errorf("separating coordination from graph cache tracking: %w", err)
 		}
 	}
 	return nil

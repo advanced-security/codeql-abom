@@ -153,6 +153,21 @@ func insertRows(db execer, head string, rows [][]any, tail string, returned ...f
 	return nil
 }
 
+// execIn runs query, which ends in IN, once for each listLimit of values, after args, and reports how
+// many rows it changed.
+func execIn[T inMember](db execer, query string, args []any, values []T) (int, error) {
+	n := 0
+	for batch := range slices.Chunk(values, listLimit) {
+		list, listArgs := inValues(batch)
+		res, err := db.Exec(query+list, append(slices.Clone(args), listArgs...)...)
+		if err != nil {
+			return n, err
+		}
+		n += affectedRows(res)
+	}
+	return n, nil
+}
+
 // lastByKey keeps, of rows naming one key, the last in place of the first, as one upsert each would
 // leave them: PostgreSQL refuses a statement that names one row twice.
 func lastByKey[R any, K comparable](rows []R, key func(R) K) []R {
