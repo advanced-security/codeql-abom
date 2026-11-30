@@ -1,6 +1,7 @@
 package store
 
 import (
+	"slices"
 	"testing"
 )
 
@@ -101,5 +102,23 @@ func TestExpeditingSomethingNotQueuedReportsNothingMarked(t *testing.T) {
 	}
 	if n != 0 {
 		t.Errorf("marked %d items, want 0", n)
+	}
+}
+
+// A key is named once per queued reference, and a long list is sent in parts, so one row can be
+// named in two parts. Counted twice, the report says more will run next than will.
+func TestExpeditingCountsEachRowOnceHoweverOftenItIsNamed(t *testing.T) {
+	q, _ := newQueue(t)
+	if _, err := q.Enqueue([]Item{item("mine", 1)}); err != nil {
+		t.Fatalf("Enqueue: %v", err)
+	}
+
+	keys := slices.Repeat([]string{"mine"}, listLimit+1)
+	if n, err := q.Expedite(keys...); err != nil || n != 1 {
+		t.Errorf("Expedite naming one row %d times = %d, %v; want 1", len(keys), n, err)
+	}
+	refs := slices.Repeat([]NodeRef{{NodeKey: "mine"}}, listLimit+1)
+	if n, err := q.ExpediteRefs(refs); err != nil || n != 1 {
+		t.Errorf("ExpediteRefs naming one row %d times = %d, %v; want 1", len(refs), n, err)
 	}
 }

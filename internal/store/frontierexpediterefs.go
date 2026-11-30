@@ -22,6 +22,7 @@ func (q *Queue) ExpediteRefs(refs []NodeRef) (int, error) {
 		return 0, nil
 	}
 
+	refs = lastByKey(refs, func(ref NodeRef) NodeRef { return ref })
 	n, err := execIn(q.Store.db, `
 		UPDATE abom_frontier SET expedited_at = ?
 		WHERE status = '`+StatusPending+`' AND (node_key, ref) IN `, []any{q.now().Format(time.RFC3339Nano)}, refs)

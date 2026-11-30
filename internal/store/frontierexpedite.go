@@ -19,6 +19,7 @@ func (q *Queue) Expedite(nodeKeys ...string) (int, error) {
 	if len(nodeKeys) == 0 {
 		return 0, nil
 	}
+	nodeKeys = lastByKey(nodeKeys, func(key string) string { return key })
 	n, err := execIn(q.Store.db, `
 		UPDATE abom_frontier SET expedited_at = ?, awaiting_code_scanning = NULL,
 		       next_attempt_at = CASE WHEN awaiting_code_scanning IS NULL THEN next_attempt_at END
