@@ -39,7 +39,11 @@
                     @(Said(s) ?? s.Count.ToString("N0"))
                 </MudText>
                 @* style-check: on *@
-                <MudText Typo="Typo.caption" Class="mud-text-secondary">@s.Measures</MudText>
+                @* Unread, the totals a caption names are noughts too, so it waits for the figures. *@
+                @if (_summary is not null)
+                {
+                    <MudText Typo="Typo.caption" Class="mud-text-secondary">@s.Measures</MudText>
+                }
                 @if (s.Severity.Length > 0 && Said(s) is null)
                 {
                     <MudText Typo="Typo.caption" Class="mud-text-secondary d-block"

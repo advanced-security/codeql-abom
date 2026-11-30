@@ -64,5 +64,9 @@ public class HomeTests : AbomTestContext
 
         cut.WaitForElement("[data-abom-summary-unread]");
         Assert.All(cut.FindAll("[data-abom-count]"), c => Assert.Equal("not read", c.TextContent.Trim()));
+        // Nor do the captions beside them: "of 0 recorded" is a nought in other words.
+        var cards = cut.FindAll("[data-abom-entry]").Where(c => c.QuerySelector("[data-abom-count]") is not null).ToList();
+        Assert.Equal(5, cards.Count);
+        Assert.All(cards, card => Assert.DoesNotMatch(@"\d", card.TextContent));
     }
 }
