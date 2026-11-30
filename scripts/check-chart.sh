@@ -131,6 +131,12 @@ listener discovery | grep -qF -- '--allow=github.com,s3.us-east-1.amazonaws.com'
 render dotted-bucket --set objectStore.bucket=abom.state --set objectStore.region=eu-west-1
 listener qlaas-test | grep -qF -- '--allow=s3.eu-west-1.amazonaws.com' ||
 	note "a bucket named with a dot is not admitted at the region's S3 host"
+# A store at an endpoint of its own, and pools with nothing else to reach, need no proxy: a Deployment
+# without a container and a Service without a port are what Kubernetes refuses.
+render private --set objectStore.endpoint=https://s3.store.svc \
+	--set-json 'egressProxy.allow={"discovery":[],"qlaasTest":[],"qlaasRun":[]}'
+! grep -qF 'name: abom-egress-proxy' "$out" || note "the private profile renders an egress proxy with no listener"
+! grep -qF -- '-egress-proxy=' "$out" || note "the private profile tells a pool of a listener it has not got"
 # A node group set aside for analysis is tainted, so every Job tolerates it, and the control plane
 # keeps to its own.
 render placement --set 'placement.control.nodeSelector.abom\.github\.com/nodes=system' \
@@ -206,6 +212,6 @@ refuse "a collector read in the clear beyond the cluster" "does not match patter
 refuse "a lag objective no analysis could meet" "minimum: got 5, want 60" --set metrics.lagObjectiveSeconds=5
 
 if [ $fail -eq 0 ]; then
-	echo "check-chart: the chart lints, renders 11 profiles and refuses 16"
+	echo "check-chart: the chart lints, renders 12 profiles and refuses 16"
 fi
 exit $fail

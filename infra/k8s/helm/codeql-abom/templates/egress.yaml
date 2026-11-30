@@ -1,3 +1,4 @@
+{{- if include "abom.egressListeners" . }}
 # The one way out of a worker's pod: a listener for each pool, tunnelling to a host that pool names,
 # reached at a public address. It writes nothing and holds no credential, and NetworkPolicy admits each
 # pool's pods to its own listener alone.
@@ -74,3 +75,4 @@ spec:
     {{- end }}
     {{- end }}
     {{- end }}
+{{- end }}

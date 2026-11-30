@@ -37,6 +37,10 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 s3.{{ .region }}.amazonaws.com
 {{- end -}}
 {{- end -}}
+{{- /* Non-empty when any pool has a listener of the egress proxy: without one there is no proxy. */ -}}
+{{- define "abom.egressListeners" -}}
+{{- range $pool := fromYamlArray (include "abom.pools" .) }}{{ include "abom.egressAllow" (dict "pool" $pool "root" $) }}{{ end -}}
+{{- end -}}
 {{- /* The hosts every worker reaches directly rather than through its proxy, comma-separated: those
    named, and an object store at an endpoint of its own. */ -}}
 {{- define "abom.egressDirect" -}}
