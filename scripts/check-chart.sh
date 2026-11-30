@@ -122,6 +122,15 @@ render kind -f infra/tests/kind/values.yaml --set image.tag=dev-0123456789ab --s
 grep -qF -- '--worker-no-proxy=s3.abom-deps' "$out" || note "on kind a worker reaches its object store through the proxy"
 ! grep -qF -- '--test-worker-egress-proxy=' "$out" || note "on kind the test pool, with nothing to reach, is given a proxy"
 ! policy abom-worker-qlaas-test | grep -qF 'port: 3130' || note "on kind the test pool reaches a listener it has not got"
+# Without an endpoint of its own the store is S3, reached where the SDK addresses the bucket: at the
+# bucket's own host, or at the region's where path-style addressing is asked for or the bucket's name
+# cannot be a host label. Every listener admits that host, or no attestor reaches the store.
+render path-style --set objectStore.pathStyle=true
+listener discovery | grep -qF -- '--allow=github.com,s3.us-east-1.amazonaws.com' ||
+	note "with path-style addressing the listeners do not admit the region's S3 host"
+render dotted-bucket --set objectStore.bucket=abom.state --set objectStore.region=eu-west-1
+listener qlaas-test | grep -qF -- '--allow=s3.eu-west-1.amazonaws.com' ||
+	note "a bucket named with a dot is not admitted at the region's S3 host"
 # A node group set aside for analysis is tainted, so every Job tolerates it, and the control plane
 # keeps to its own.
 render placement --set 'placement.control.nodeSelector.abom\.github\.com/nodes=system' \
@@ -197,6 +206,6 @@ refuse "a collector read in the clear beyond the cluster" "does not match patter
 refuse "a lag objective no analysis could meet" "minimum: got 5, want 60" --set metrics.lagObjectiveSeconds=5
 
 if [ $fail -eq 0 ]; then
-	echo "check-chart: the chart lints, renders 9 profiles and refuses 16"
+	echo "check-chart: the chart lints, renders 11 profiles and refuses 16"
 fi
 exit $fail

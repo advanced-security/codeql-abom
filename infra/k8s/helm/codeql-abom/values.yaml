@@ -15,6 +15,8 @@ objectStore:
   region: us-east-1
   bucket: abom
   prefix: ""
+  # Path-style addressing, at the endpoint's or the region's host rather than the bucket's own. On S3 the
+  # listeners then admit the region's host, as they do for a bucket whose name has a dot.
   pathStyle: false
   # A Secret holding AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY; empty uses the SDK's own chain.
   secretName: ""

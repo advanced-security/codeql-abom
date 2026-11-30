@@ -28,7 +28,9 @@ runs as a native sidecar, so the chart needs Kubernetes 1.29 or later.
 A Job's pod reaches DNS and its own pool's listener of the proxy, and whatever
 `networkPolicy.workerEgress` adds, and nothing directly. An object store at an `objectStore.endpoint`
 of its own is reached directly, as are the hosts named in `egressProxy.direct`; on S3, every listener
-admits the bucket's own host and no other bucket's.
+admits the bucket's own host and no other bucket's. With `objectStore.pathStyle`, or a bucket whose
+name has a dot, S3 is reached at the region's host instead, which serves every bucket in the region:
+the listeners admit that host, and only each pool's credentials confine it to its own attempts.
 
 ## On kind
 

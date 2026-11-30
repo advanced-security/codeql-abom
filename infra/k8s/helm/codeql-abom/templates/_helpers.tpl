@@ -23,9 +23,19 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- $v := .root.Values -}}
 {{- $hosts := concat (index $v.egressProxy.allow .pool.key | default list) $v.egressProxy.everyPool -}}
 {{- if not $v.objectStore.endpoint -}}
-{{- $hosts = append $hosts (printf "%s.s3.%s.amazonaws.com" $v.objectStore.bucket $v.objectStore.region) -}}
+{{- $hosts = append $hosts (include "abom.s3Host" $v.objectStore) -}}
 {{- end -}}
 {{- join "," (uniq $hosts) -}}
+{{- end -}}
+{{- /* The host S3 is reached at for objectStore, as the AWS SDK addresses a bucket: its own host, or
+   the region's where path-style addressing is asked for or the bucket's name cannot be a host label,
+   such as one with a dot. The region's host serves every bucket in it. */ -}}
+{{- define "abom.s3Host" -}}
+{{- if and (not .pathStyle) (regexMatch "^[a-z0-9-]{3,63}$" .bucket) -}}
+{{ .bucket }}.s3.{{ .region }}.amazonaws.com
+{{- else -}}
+s3.{{ .region }}.amazonaws.com
+{{- end -}}
 {{- end -}}
 {{- /* The hosts every worker reaches directly rather than through its proxy, comma-separated: those
    named, and an object store at an endpoint of its own. */ -}}
