@@ -26,6 +26,7 @@
     else
     {
         <MudText Typo="Typo.body2" data-abom-binding-summary>@SuiteBindingText.Summary(_suites)</MudText>
+        <AbomAlert Problem="@_refusal" Class="mt-1" data-abom-binding-refusal />
         @foreach (var tier in Tiers.Where(t => BoundTo(t).Count == 0))
         {
             @* An empty binding is a legitimate instruction, so it is stated rather than corrected. *@
@@ -47,7 +48,11 @@
                                 <span class="abom-tier-name">@tier</span>
                             </HeaderTip>
                             <span class="abom-tier-why">@TierWhy(tier)</span>
-                            @if (TierOf(tier).HoldsRepositories)
+                            @if (_state is null)
+                            {
+                                <span class="abom-tier-count mud-text-secondary" data-abom-tier-unread="@tier">counts could not be read</span>
+                            }
+                            else if (TierOf(tier).HoldsRepositories)
                             {
                                 @* Own repositories are not dependencies, so counted apart. *@
                                 <span class="abom-tier-count" data-abom-tier-split="@tier">
@@ -105,13 +110,13 @@
                         @foreach (var tier in Tiers)
                         {
                             <td>
-                                <Tip Text="@BindHint(tier, suite)">
+                                <Guarded Operation="abom/configure" Context="denied" Tip="@BindHint(tier, suite)">
                                     <MudCheckBox T="bool" Dense="true" Size="Size.Small"
-                                                 Color="Color.Primary" Disabled="@_busy"
+                                                 Color="Color.Primary" Disabled="@(_busy || denied is not null)"
                                                  Value="@IsBound(tier, suite)"
                                                  aria-label="@($"{SuiteBindingText.Label(suite)} on the {tier} tier")"
                                                  ValueChanged="@(_ => ToggleSuite(tier, suite))" />
-                                </Tip>
+                                </Guarded>
                             </td>
                         }
                     </tr>
@@ -146,10 +151,11 @@
 </div>
 
 @code {
-    private DiscoveryState _state = new();
+    private DiscoveryState? _state;
     private SuiteBinding? _suites;
     private bool _loading = true;
     private bool _busy;
+    private ApiProblem? _refusal;
     private readonly HashSet<string> _openSuites = [];
 
     protected override async Task OnInitializedAsync()
@@ -166,7 +172,7 @@
     private bool IsBound(string tier, string suite) => BoundTo(tier).Contains(suite);
 
     private TierCount TierOf(string tier) =>
-        _state.Tiers.TryGetValue(tier, out var c) ? c : new TierCount();
+        _state?.Tiers.TryGetValue(tier, out var c) == true ? c : new TierCount();
 
     // Stated per column: the reader deciding what a tier deserves is looking at its column.
     private static string TierWhy(string tier) => tier switch
@@ -203,7 +209,8 @@
 
     private string BindHint(string tier, string suite) => IsBound(tier, suite)
         ? $"Stop running {SuiteBindingText.Label(suite)} on the {tier} tier. Results already recorded stay until that tier is re-analyzed."
-        : $"Run {SuiteBindingText.Label(suite)} on the {tier} tier from the next round. Its {TierOf(tier).Analyzed:N0} analyzed dependencies pick it up only when re-analyzed.";
+        : $"Run {SuiteBindingText.Label(suite)} on the {tier} tier from the next round. Its "
+          + (_state is null ? "" : $"{TierOf(tier).Analyzed:N0} ") + "analyzed dependencies pick it up only when re-analyzed.";
 
     private async Task ToggleSuite(string tier, string suite)
     {
@@ -215,7 +222,8 @@
             {
                 next.Add(suite);
             }
-            _suites = await Api.SetTierSuitesAsync(tier, next);
+            (var bound, _refusal) = await Api.SetTierSuitesAsync(tier, next);
+            _suites = bound ?? _suites;
         }
         finally
         {

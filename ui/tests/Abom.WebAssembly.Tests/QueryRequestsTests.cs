@@ -7,11 +7,6 @@ namespace Abom.WebAssembly.Tests;
 /// <summary>A request names what to catch and shows code on both sides; both are required.</summary>
 public class QueryRequestsTests : AbomTestContext
 {
-    private const string SignedIn = """{"authenticated":true,"login":"operator","accounts":[]}""";
-    private const string SignedOut = """{"authenticated":false,"login":"","accounts":[]}""";
-    // Read as an App: the login is the App's bot, and nobody at the page has signed in.
-    private const string ByApp = """{"authenticated":true,"login":"abom-has-ghas[bot]","identityBy":"app","readByApp":true,"accounts":[]}""";
-
     private const string None = """
         {"requests":[],"kinds":["","missed","false-alarm","both"],
          "statuses":["open","in-progress","done","declined"]}
@@ -25,10 +20,9 @@ public class QueryRequestsTests : AbomTestContext
          "kinds":["","missed","false-alarm","both"],"statuses":["open","in-progress","done","declined"]}
         """;
 
-    private IRenderedComponent<Shared.QueryRequests> Render(string list, string identity = SignedIn)
+    private IRenderedComponent<Shared.QueryRequests> Render(string list)
     {
         Answer("api/query-requests", list);
-        Answer("api/accounts", identity);
         Answer("api/queries", Catalog);
         var cut = Render<Shared.QueryRequests>();
         cut.WaitForAssertion(() => cut.Find("[data-abom-requests]"));
@@ -87,7 +81,6 @@ public class QueryRequestsTests : AbomTestContext
     public void AnOpenedRequestSaysWhereItStandsAndWhyAboveItsSteps()
     {
         Answer("api/query-requests", Targeted);
-        Answer("api/accounts", SignedIn);
         Answer("api/queries", Catalog);
 
         var cut = Render<Shared.QueryRequests>(p => p.Add(c => c.FocusRequest, 8L));
@@ -126,7 +119,6 @@ public class QueryRequestsTests : AbomTestContext
         Answer("api/query-requests/8/sessions", running);
         Answer("api/query-requests/8/asts", """{"asts":[]}""");
         Answer("api/query-requests", Targeted.Replace("\"state\":\"unfinished\"", "\"state\":\"working\""));
-        Answer("api/accounts", SignedIn);
         Answer("api/queries", Catalog);
         var cut = Render<Shared.QueryRequests>(p => p.Add(c => c.FocusRequest, 8L));
         cut.WaitForAssertion(() => cut.Find("[data-abom-session-stop]"));
@@ -209,7 +201,6 @@ public class QueryRequestsTests : AbomTestContext
     public void ARequestNamedOnArrivalOpensWithEachStepsEvidenceAndItsRun()
     {
         Answer("api/query-requests", Targeted.Replace("\"sourceRunId\":0", "\"sourceRunId\":4"));
-        Answer("api/accounts", SignedIn);
         Answer("api/queries", Catalog);
 
         var cut = Render<Shared.QueryRequests>(p => p.Add(c => c.FocusRequest, 8L));
@@ -290,7 +281,7 @@ public class QueryRequestsTests : AbomTestContext
     }
 
     [Fact]
-    public void SavingARequestSendsWhatWasWrittenAndWhoWroteIt()
+    public void SavingARequestSendsWhatWasWrittenAndNotWhoWroteIt()
     {
         var cut = Render(None);
         cut.Find("[data-abom-request-new]").Click();
@@ -305,38 +296,8 @@ public class QueryRequestsTests : AbomTestContext
         {
             var sent = Assert.Single(Sent, r => r.Method == "POST" && r.Url.Contains("api/query-requests"));
             Assert.Contains("\"nonCompliant\":\"runs-on: self-hosted\"", sent.Body);
-            Assert.Contains("\"requestedBy\":\"operator\"", sent.Body);
+            Assert.Contains("\"requestedBy\":\"\"", sent.Body);
         });
-    }
-
-    /// <summary>
-    /// Reading as an App, nobody at the page has signed in: a request or a session is the page's, and
-    /// crediting the App's own login with a person's choice would name an asker who asked nothing.
-    /// </summary>
-    [Fact]
-    public void ReadingAsAnAppNoActionIsCreditedToTheApp()
-    {
-        Answer("api/authoring/readiness", Ready);
-        Answer("api/query-requests/8/sessions", """{"sessions":[],"inFlight":[]}""");
-        Answer("api/query-requests/8/asts", """{"asts":[]}""");
-        var cut = Render(Targeted, ByApp);
-        cut.WaitForAssertion(() => Assert.False(cut.Find("[data-abom-request-agent]").HasAttribute("disabled")));
-        cut.Find("[data-abom-request-agent]").Click();
-        cut.Find("[data-abom-request-new]").Click();
-        Name(cut, "Self-hosted runner");
-        Write(cut, "description", "flag a self-hosted runner");
-        Write(cut, "compliant", "runs-on: ubuntu-latest");
-        Write(cut, "noncompliant", "runs-on: self-hosted");
-        cut.Find("[data-abom-request-save]").Click();
-
-        cut.WaitForAssertion(() =>
-        {
-            var filed = Assert.Single(Sent, r => r.Method == "POST" && r.Url.EndsWith("api/query-requests"));
-            Assert.Contains("\"requestedBy\":\"interface\"", filed.Body);
-            var started = Assert.Single(Sent, r => r.Method == "POST" && r.Url.EndsWith("api/query-requests/8/sessions"));
-            Assert.Contains("\"by\":\"interface\"", started.Body);
-        });
-        Assert.DoesNotContain(Sent, r => r.Body.Contains("[bot]"));
     }
 
     [Fact]
@@ -380,14 +341,6 @@ public class QueryRequestsTests : AbomTestContext
 
         cut.WaitForAssertion(() =>
             Assert.Single(Sent, r => r.Method == "PUT" && r.Url.EndsWith("api/query-requests/7")));
-    }
-
-    [Fact]
-    public void WithNoIdentityARequestCannotBeFiled()
-    {
-        var cut = Render(None, SignedOut);
-
-        Assert.True(cut.Find("[data-abom-request-new]").HasAttribute("disabled"));
     }
 
     /// <summary>
@@ -617,7 +570,7 @@ public class QueryRequestsTests : AbomTestContext
         cut.WaitForAssertion(() =>
         {
             Assert.Single(Sent, r => r.Method == "POST" && r.Url.EndsWith("api/query-requests/8/sessions")
-                && r.Body.Contains("\"by\":\"operator\""));
+                && !r.Body.Contains("\"by\""));
             var cell = cut.Find("[data-abom-request-outcome]").Closest("td")!;
             Assert.NotNull(cell.QuerySelector("[data-abom-request-working]"));
             Assert.Contains("Agent working: Query help", cell.TextContent);
@@ -698,5 +651,31 @@ public class QueryRequestsTests : AbomTestContext
         var cut = Render(One);
 
         Assert.Contains(cut.FindComponents<Shared.Tip>(), t => t.Instance.Text.StartsWith("Resubmit as new"));
+    }
+
+    // A list that could not be read is not an empty one: "no query request yet" over a refused
+    // read tells somebody to file what may already be filed, and loading for ever says nothing.
+    [Fact]
+    public void ARequestListThatCouldNotBeReadSaysSo()
+    {
+        Refuse("api/query-requests", System.Net.HttpStatusCode.InternalServerError, "the store is unavailable");
+        Answer("api/queries", """{"queries":[],"stages":[]}""");
+
+        var cut = Render<Shared.QueryRequests>();
+
+        cut.WaitForElement("[data-abom-requests-unread]");
+        Assert.Empty(cut.FindAll("[data-abom-requests-empty]"));
+    }
+
+    [Fact]
+    public void ACatalogThatCouldNotBeReadSaysSo()
+    {
+        Refuse("api/queries", System.Net.HttpStatusCode.InternalServerError, "the store is unavailable");
+
+        var cut = Render<Shared.QueryCatalogView>();
+
+        cut.WaitForElement("[data-abom-queries-unread]");
+        Assert.Empty(cut.FindAll("[data-abom-queries-empty]"));
+        Assert.Empty(cut.FindAll("[data-abom-queries-loading]"));
     }
 }

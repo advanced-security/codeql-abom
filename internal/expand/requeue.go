@@ -68,12 +68,17 @@ func (e *Expander) RequeueRepository(name string) (Selection, error) {
 
 // PutBack runs exactly the chosen rows again ahead of the ranking, having admission read each
 // repository again: what prompts it follows a fix, so a remembered refusal would refuse it in all but
-// name. It reports how many rows it moved ahead.
-func (e *Expander) PutBack(refs []store.NodeRef) (store.Resync, int, error) {
-	got, err := e.Store.ResyncRows(refs, func(repositories []string) {
-		for _, repository := range repositories {
+// name. hold, when given, names the rows no worker may claim until what decides them is read. It
+// reports how many rows it moved ahead.
+func (e *Expander) PutBack(refs []store.NodeRef, hold func(found store.Resync) store.ResyncHold) (store.Resync, int, error) {
+	got, err := e.Store.ResyncRows(refs, func(found store.Resync) store.ResyncHold {
+		for _, repository := range found.Repositories {
 			e.SourcePolicy.Invalidate(repository)
 		}
+		if hold == nil {
+			return store.ResyncHold{}
+		}
+		return hold(found)
 	})
 	if err != nil {
 		return got, 0, err

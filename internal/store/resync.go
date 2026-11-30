@@ -86,15 +86,25 @@ type Resync struct {
 	Owned        []string `json:"owned"`
 }
 
+// ResyncHold keeps the chosen rows of Repositories, named owner/repo, pending but out of every claim
+// until Until or until ReleaseResynced, because what decides them is read first. Its zero value
+// holds nothing.
+type ResyncHold struct {
+	Repositories []string
+	Until        time.Time
+}
+
 // ResyncRows puts back exactly the queue rows somebody chose, each as its state allows.
 //
 // Every other way to put work back is wider than the fix that prompts it: a tier, every
 // unavailable row, everything stale, or every reference of one repository. Nothing already known is
 // cleared, and no attempt is charged, for the reasons RequeueTier gives.
 //
-// beforeClaimable, when given, receives the chosen rows' repositories before any row is pending
-// again, since a worker may claim one the moment it is.
-func (s *Store) ResyncRows(refs []NodeRef, beforeClaimable func(repositories []string)) (Resync, error) {
+// beforeClaimable, when given, is told what the chosen rows were found as before any row is pending
+// again, since a worker may claim one the moment it is, and answers which repositories' rows to hold
+// out of claims until what decides them has been read. The hold is written with the rows, so no
+// claim falls between them.
+func (s *Store) ResyncRows(refs []NodeRef, beforeClaimable func(found Resync) ResyncHold) (Resync, error) {
 	out := Resync{Repositories: []string{}, Owned: []string{}}
 	chosen := slices.Clone(refs)
 	slices.SortFunc(chosen, func(a, b NodeRef) int {
@@ -157,17 +167,19 @@ func (s *Store) ResyncRows(refs []NodeRef, beforeClaimable func(repositories []s
 
 	out.Repositories = slices.Sorted(maps.Keys(repositories))
 	out.Owned = slices.Sorted(maps.Keys(owned))
+	var hold ResyncHold
 	if beforeClaimable != nil {
-		beforeClaimable(out.Repositories)
+		hold = beforeClaimable(out)
 	}
-	if out.Requeued, err = s.putBackChosen(back, retrying); err != nil {
+	if out.Requeued, err = s.putBackChosen(back, retrying, chosen, hold); err != nil {
 		return out, fmt.Errorf("resyncing chosen rows: %w", err)
 	}
 	return out, nil
 }
 
-// putBackChosen writes what ResyncRows read in one transaction and counts the rows put back.
-func (s *Store) putBackChosen(back map[string][]NodeRef, retrying []NodeRef) (requeued int, err error) {
+// putBackChosen writes what ResyncRows read in one transaction, hold included, and counts the rows
+// put back.
+func (s *Store) putBackChosen(back map[string][]NodeRef, retrying, chosen []NodeRef, hold ResyncHold) (requeued int, err error) {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return 0, err
@@ -199,7 +211,49 @@ func (s *Store) putBackChosen(back map[string][]NodeRef, retrying []NodeRef) (re
 		}
 		requeued += affectedRows(res)
 	}
+	if len(hold.Repositories) > 0 {
+		repositories := make([]string, len(hold.Repositories))
+		for i, r := range hold.Repositories {
+			repositories[i] = strings.ToLower(r)
+		}
+		names, nameArgs := inValues(repositories)
+		list, args := inValues(chosen)
+		if _, err := tx.Exec(`UPDATE abom_frontier SET next_attempt_at = ?
+			WHERE `+resyncHoldable+` AND LOWER(owner || '/' || repo) IN `+names+` AND (node_key, ref) IN `+list,
+			append(append([]any{hold.Until.UTC().Format(time.RFC3339Nano)}, nameArgs...), args...)...); err != nil {
+			return requeued, fmt.Errorf("holding chosen rows until what decides them is read: %w", err)
+		}
+	}
 	return requeued, tx.Commit()
+}
+
+// resyncHoldable is a row a resync holds, or held: pending, with a fresh budget and no code
+// scanning hold, which keeps its own ceiling. Only such a hold sets next_attempt_at on a row whose
+// attempts are zero, so it is also how a hold is found again.
+const resyncHoldable = `status = 'pending' AND attempts = 0 AND awaiting_code_scanning IS NULL`
+
+// HoldResynced renews the hold on chosen rows a resync held and nothing has claimed, until until:
+// a crawl paused past the ceiling must not start its pool on them before reading what decides them.
+func (q *Queue) HoldResynced(refs []NodeRef, until time.Time) (int, error) {
+	n, err := execIn(q.Store.db, `UPDATE abom_frontier SET next_attempt_at = ?
+		WHERE `+resyncHoldable+` AND next_attempt_at IS NOT NULL AND (node_key, ref) IN `,
+		[]any{until.UTC().Format(time.RFC3339Nano)}, lastByKey(refs, func(r NodeRef) NodeRef { return r }))
+	if err != nil {
+		return n, fmt.Errorf("renewing the hold on %d resynced rows: %w", len(refs), err)
+	}
+	return n, nil
+}
+
+// ReleaseResynced lets chosen rows a resync held be claimed, once what decides them has been read.
+// They keep the expedite the resync gave them.
+func (q *Queue) ReleaseResynced(refs []NodeRef) (int, error) {
+	n, err := execIn(q.Store.db, `UPDATE abom_frontier SET next_attempt_at = NULL
+		WHERE `+resyncHoldable+` AND next_attempt_at IS NOT NULL AND (node_key, ref) IN `,
+		nil, lastByKey(refs, func(r NodeRef) NodeRef { return r }))
+	if err != nil {
+		return n, fmt.Errorf("releasing %d resynced rows: %w", len(refs), err)
+	}
+	return n, nil
 }
 
 // UnavailableRow is one unavailable queue row, with what the store knows that bears on whether its

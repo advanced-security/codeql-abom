@@ -188,11 +188,7 @@ test.describe('the force-directed graph', () => {
             stretched.push(Math.abs(a.radius - b.radius));
         }
 
-        // Bounded where a re-orientation and a reshuffle actually part company, not at the
-        // tightest number seen: `plans/ui/graph-layout.md` records that the simulation starts
-        // unseeded, so how far it has converged when `settled` returns differs by machine — 4.3
-        // degrees on the retired corpus, under 15 on CI, above it locally. A reshuffle lands near
-        // 90, and that is the claim worth holding until the seed makes a tighter one honest.
+        // Bounded where a re-orientation and a reshuffle part company: the simulation is unseeded, so convergence varies by machine.
         expect(median(turned), `median angular shift ${median(turned).toFixed(1)} degrees`)
             .toBeLessThan(45);
         expect(median(stretched), 'radius is what the switch is meant to change')

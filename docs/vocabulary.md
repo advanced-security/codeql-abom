@@ -64,7 +64,8 @@ it, and the count of what has been read stays beside it as *coverage*. "N reposi
 a fact about how much has been looked at and claims nothing about who owns them; hiding it would
 make coverage unreadable, which is the same mistake in the other direction.
 
-**An absent claim is not a measured emptiness.** The strip reads "none declared", never "0".
+**An absent claim is not a measured emptiness.** The Dashboard reads "none", declared of every
+repository discovery started from, never "0".
 
 ## Boundaries
 
@@ -114,6 +115,10 @@ file paths. Reporting build-time work as though this organization ran it would o
 | **Not claimed** (queued) | Queued for a repository nothing owned reaches any more. The crawl does not analyze it and it holds no depth open, until a prune removes it |
 | **Waiting for code scanning** | A push to a repository you own, held until code scanning's own analysis of that commit is reported or its wait runs out, so its database and findings can be taken rather than built. Still unanalyzed, and counted as outstanding |
 | **Missing** (from a full listing) | A declared repository the last full listing of its account did not name. No longer yours, and nothing removed for it; what only it reached is what the prune offers. Only a full listing can say it, and only one can say nothing is missing |
+| **Stuck** | Failed eight times or more. Still retried, waiting longer each time up to a day, and no longer holding its depth open |
+| **Needs access** | GitHub refused to show the repository to ABOM; installing the App on its owner, or adding the repository to the installation, heals it |
+| **Reference gone** | The repository answered and holds no such tag or branch any more. A deleted repository reads as **needs access**: GitHub answers the same for one it will not show |
+| **Resync** | Put what you chose back ahead of the ranking: rows read again, and declared accounts listed again in full |
 
 A reader must be able to tell "we have not looked" from "there was nothing to look at", because
 only one of them is work somebody can do. Partial coverage is its own state, not a rounding of

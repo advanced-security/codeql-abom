@@ -6,7 +6,9 @@
 <div data-abom-query-runs>
     @if (_runs is null)
     {
-        <MudText Typo="Typo.caption" Class="mud-text-secondary">Reading its runs&hellip;</MudText>
+        <MudText Typo="Typo.caption" Class="mud-text-secondary" data-abom-query-runs-unread="@(_unread is null ? null : "")">
+            @(_unread is null ? "Reading its runs…" : $"Its runs could not be read: {_unread}")
+        </MudText>
     }
     else if (_runs.Count == 0)
     {
@@ -33,6 +35,7 @@
     [Parameter, EditorRequired] public CatalogQuery Query { get; set; } = new();
 
     private List<AnalysisRun>? _runs;
+    private string? _unread;
     private string? _loadedFor;
 
     // Re-read only when the row is a different version: the catalog re-renders on every beat.
@@ -45,7 +48,10 @@
         }
         _loadedFor = key;
         var all = await Api.GetAnalysisRunsAsync();
-        _runs = all.Where(r => r.Queries.Any(q =>
+        // Read again on the next beat rather than drawn as no runs.
+        _unread = all is null ? Api.LastError : null;
+        if (all is null) _loadedFor = null;
+        _runs = all?.Where(r => r.Queries.Any(q =>
             q.QueryId == Query.QueryId && q.QueryVersion == Query.QueryVersion)).ToList();
     }
 }

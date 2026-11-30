@@ -176,21 +176,17 @@ test.describe('the API answers what the interface asks of it', () => {
         expect(res.status(), 'unknown predicate is refused').toBe(400);
     });
 
-    test('the summary the strip renders is the summary the API reports', on('/inventory'), async ({ page, request, baseURL }) => {
+    test('the repositories the Dashboard counts are the ones the API reports', on('/'), async ({ page, request, baseURL }) => {
         const summary = await corpusSize(request, baseURL);
-        // Not the Dashboard: that surface hands over a scope and states nothing else, because a
-        // second, shorter coverage answer beside the entry points was read as the whole one.
-        await page.goto('/inventory');
+        await page.goto('/');
         await ready(page);
 
-        const strip = page.locator('.abom-coverage').first();
-        if (!(await strip.count())) test.skip(true, 'no coverage strip on this page');
-
-        const text = (await strip.innerText()).replace(/,/g, '');
-        // Whatever else the strip says, it must not invent a repository count.
+        // Whatever else the card says, it must not invent a repository count. Read once the summary
+        // has arrived: until then the card names no figure, which is not the figure being wrong.
+        const card = page.locator('[data-abom-entry="repositories"]');
         if (summary.seedRepos > 0) {
-            expect(text, 'the strip names the corpus figure the API reports')
-                .toContain(String(summary.seedRepos));
+            await expect.poll(async () => (await card.innerText()).replace(/,/g, ''),
+                { message: 'the card names the corpus figure the API reports' }).toContain(String(summary.seedRepos));
         }
     });
 });

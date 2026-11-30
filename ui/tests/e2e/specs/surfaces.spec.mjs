@@ -64,13 +64,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     });
 }
 
-// Four surfaces, one scope. The interface used to answer nine questions with nine pages, each
-// inventing its own scope, so an operator who narrowed on one could not carry that narrowing to
-// another. What is left is a Dashboard, an Inventory, an Explorer and Settings — and everything
-// that used to be a page is a unit, a tab or an action on one of them.
-//
-// bUnit owns the markup and this owns the wiring: whether a real browser, against the real server,
-// gets rows rather than a refusal, and whether what it says about them is true.
+// Four surfaces carrying one scope; bUnit owns the markup, and this checks a real browser against the real server.
 
 test.describe('four surfaces', () => {
     test('the navigation offers the surfaces and nothing else', on('/'), async ({ page }) => {
@@ -413,18 +407,6 @@ test.describe('a unit carries its own columns', () => {
 });
 
 test.describe('the Dashboard hands over a scope', () => {
-    // It used to report coverage in a strip beside its entry points, and that shorter second
-    // answer was read as the whole one. Coverage is Discovery's question.
-    test('the Dashboard states no coverage of its own', on('/'), async ({ page }) => {
-        await page.goto('/');
-        await ready(page);
-
-        await expect(
-            page.locator('.abom-coverage'),
-            'the landing page carries no coverage strip',
-        ).toHaveCount(0);
-    });
-
     test('every entry opens the Inventory already narrowed', on('/', '/inventory?unit=advisories'), async ({ page, request, baseURL }) => {
         const summary = await corpusSize(request, baseURL);
         test.skip(!summary.seedRepos, 'no corpus to scope');

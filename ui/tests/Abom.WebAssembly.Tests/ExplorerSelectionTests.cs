@@ -238,22 +238,4 @@ public sealed class ExplorerSelectionTests : AbomTestContext
         Assert.DoesNotContain("not in this view", page.Markup);
     }
 
-    private BunitJSModuleInterop StubGraphModule(Explorer.Counts? counts = null)
-    {
-        var module = JSInterop.SetupModule("./js/graph.js");
-        module.Setup<bool>("create", _ => true).SetResult(true);
-        module.Setup<Explorer.LoadResult>("loadFull", _ => true)
-              .SetResult(new Explorer.LoadResult(0, 0, [], false, 0));
-        module.Setup<Explorer.Counts>("applyFilters", _ => true)
-              .SetResult(counts ?? new Explorer.Counts(0, 0, 0, 0));
-        foreach (var call in new[]
-                 {
-                     "setPalette", "setAnimate", "setGroupBy", "setCollapsed", "setView",
-                     "setGeneration", "setSelection", "resize", "rebuildNodes", "fit", "focus",
-                 })
-        {
-            module.SetupVoid(call, _ => true).SetVoidResult();
-        }
-        return module;
-    }
 }

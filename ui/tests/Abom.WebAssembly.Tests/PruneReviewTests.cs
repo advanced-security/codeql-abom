@@ -6,11 +6,7 @@ using Xunit;
 namespace Abom.WebAssembly.Tests;
 
 /// <summary>
-/// Removing what is no longer owned is asked for, reviewed and then applied, in that order. It
-/// opened by itself on Settings with numbers from startup, and "Remove from view" then removed
-/// whatever the scope said when it was pressed, which can be far more than was shown: a review
-/// is read when it is opened, applied only as reviewed, and most of the graph is never removed
-/// unless that is said outright.
+/// Removing what is no longer owned is asked for, reviewed, and applied only as reviewed.
 /// </summary>
 public class PruneReviewTests : AbomTestContext
 {

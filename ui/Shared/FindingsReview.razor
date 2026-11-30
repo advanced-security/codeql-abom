@@ -19,10 +19,7 @@
     </MudTooltip>
 </div>
 
-@if (_refusal is { Length: > 0 })
-{
-    <MudAlert Severity="MudBlazor.Severity.Warning" Dense="true" Class="mb-3">@_refusal</MudAlert>
-}
+<AbomAlert Problem="@_refusal" OnRetry="RefreshAsync" Class="mb-3" data-abom-findings-refusal />
 @if (_unlinkedExcluded > 0)
 {
     <MudText Typo="Typo.caption" Class="mud-text-secondary d-block mb-2" data-abom-unlinked-findings>
@@ -69,9 +66,12 @@
             </NoRecordsContent>
             <PagerContent><MudDataGridPager T="FindingReview" /></PagerContent>
         </MudDataGrid>
-        <MudText Typo="Typo.caption" Class="mud-text-secondary d-block mt-2" data-abom-findings-total>
-            @_total.ToString("N0") matching findings. Severity, then reach.
-        </MudText>
+        @if (_refusal is null)
+        {
+            <MudText Typo="Typo.caption" Class="mud-text-secondary d-block mt-2" data-abom-findings-total>
+                @_total.ToString("N0") matching findings. Severity, then reach.
+            </MudText>
+        }
     </div>
     @if (_selectedId is not null)
     {
@@ -82,7 +82,7 @@
             }
             else if (_detailRefusal is { } error)
             {
-                <MudAlert Severity="MudBlazor.Severity.Warning" Dense="true">@error</MudAlert>
+                <AbomAlert Problem="@error" data-abom-finding-refusal />
                 <MudIconButton Icon="@Icons.Material.Outlined.Close" aria-label="Close finding details"
                                title="Close the finding details pane." OnClick="Close" />
             }
@@ -104,8 +104,8 @@
     private MudDataGrid<FindingReview>? _grid;
     private string _signature = "";
     private string _text = "";
-    private string? _refusal;
-    private string? _detailRefusal;
+    private ApiProblem? _refusal;
+    private ApiProblem? _detailRefusal;
     private int _total;
     private int _unlinkedExcluded;
     private long? _selectedId;

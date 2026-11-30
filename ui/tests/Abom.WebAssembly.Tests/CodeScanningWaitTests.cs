@@ -56,9 +56,7 @@ public class CodeScanningWaitTests : AbomTestContext
         Answer("api/views", """[{"name":"owned","title":"What you own","predicate":"scope=owned","builtin":true}]""");
         Answer("api/actions", """{"items":[],"total":0}""");
 
-        var page = Render<Pages.Inventory>();
-        page.WaitForAssertion(() => Assert.NotNull(page.Find("[data-abom-unit='coverage']")));
-        page.Find("[data-abom-unit='coverage']").Click();
+        var page = RenderInventory("coverage");
         page.WaitForAssertion(() => Assert.NotEmpty(page.FindAll("[data-abom-coverage-version]")));
 
         var chip = page.Find("[data-abom-coverage-state='waiting']");

@@ -9,10 +9,7 @@ using Xunit;
 namespace Abom.WebAssembly.Tests;
 
 /// <summary>
-/// One control for named scopes, on every page that builds a scope. Whether a page can open one is
-/// the server's answer for that page: the Inventory's chips used to read the node listing's refusal
-/// whatever unit was on screen, and on the crawled organization that offered 26 of 60 chips that
-/// the unit then refused on click.
+/// One control for named scopes on every page that builds one; whether a page can open one is the server's answer for that page.
 /// </summary>
 public sealed class NamedScopesTests : AbomTestContext
 {

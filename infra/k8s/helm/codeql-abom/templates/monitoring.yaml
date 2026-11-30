@@ -34,21 +34,21 @@ spec:
           labels: {severity: warning}
           annotations:
             summary: "{{`{{ $value }}`}} references are unavailable because the App cannot read them."
-            description: "Grant the App access to those repositories, then press Re-analyze unavailable in Settings, under How discovery runs."
+            description: "Grant the App access to those repositories, then resync them from Inventory > Coverage."
         - alert: ABOMCoverageStuck
           expr: sum by (namespace, service) (abom_frontier_rows{ {{- $own }}, state="stuck"}) > 0
           for: 30m
           labels: {severity: warning}
           annotations:
             summary: "{{`{{ $value }}`}} queue rows have failed past the attempt ceiling."
-            description: "Inventory > Coverage shows each one's cause."
+            description: "Inventory > Coverage shows each one's cause and lets you resync it."
         - alert: ABOMDeclaredAccountUnread
           expr: max by (namespace, service, account) (abom_account_unread{ {{- $own -}} }) == 1
           for: 2h
           labels: {severity: warning}
           annotations:
             summary: "Declared account {{`{{ $labels.account }}`}} was not read, or its last read failed."
-            description: "Discovery adds nothing from an account it cannot list; check the App is installed on it and can read it."
+            description: "Inventory, under Coverage, shows why and resyncs it; discovery adds nothing from an account it cannot list."
         - alert: ABOMUnavailableForAnUnclassifiedCause
           expr: time() - min by (namespace, service) (abom_frontier_unavailable_oldest_timestamp_seconds{ {{- $own }}, cause="other"}) > 86400
           labels: {severity: info}

@@ -60,8 +60,7 @@ public sealed class ExplorerLayoutTests : AbomTestContext
         var page = Render<Explorer>();
         page.Find("[data-abom-layout-toggle] input").Change(true);
 
-        var state = Assert.Single(page.FindAll("[data-abom-layout-state]"));
-        Assert.Contains("not installed", state.TextContent);
+        page.WaitForAssertion(() => Assert.Contains("not installed", Assert.Single(page.FindAll("[data-abom-layout-state]")).TextContent));
     }
 
     /// A partial layout is a partial claim, and "dot layout" over a picture the simulation drew a
@@ -79,30 +78,8 @@ public sealed class ExplorerLayoutTests : AbomTestContext
         var page = Render<Explorer>();
         page.Find("[data-abom-layout-toggle] input").Change(true);
 
-        var state = Assert.Single(page.FindAll("[data-abom-layout-state]"));
-        Assert.Contains("2 of 12 placed by the simulation", state.TextContent);
+        page.WaitForAssertion(() => Assert.Contains("2 of 12 placed by the simulation",
+            Assert.Single(page.FindAll("[data-abom-layout-state]")).TextContent));
     }
 
-    private void StubGraphModule(
-        Explorer.Counts? counts = null, Explorer.LayoutState? layout = null)
-    {
-        var module = JSInterop.SetupModule("./js/graph.js");
-        module.Setup<bool>("create", _ => true).SetResult(true);
-        module.Setup<Explorer.LoadResult>("loadFull", _ => true)
-              .SetResult(new Explorer.LoadResult(0, 0, [], false, 0));
-        module.Setup<Explorer.Counts>("applyFilters", _ => true)
-              .SetResult(counts ?? new Explorer.Counts(0, 0, 0, 0));
-        module.Setup<Explorer.LayoutState>("applyServerLayout", _ => true)
-              .SetResult(layout ?? new Explorer.LayoutState(false, "Force layout", 0, 0));
-        module.SetupVoid("clearServerLayout", _ => true).SetVoidResult();
-        module.SetupVoid("setPalette", _ => true).SetVoidResult();
-        module.SetupVoid("setAnimate", _ => true).SetVoidResult();
-        module.SetupVoid("setGroupBy", _ => true).SetVoidResult();
-        module.SetupVoid("setCollapsed", _ => true).SetVoidResult();
-        module.SetupVoid("setView", _ => true).SetVoidResult();
-        module.SetupVoid("setGeneration", _ => true).SetVoidResult();
-        module.SetupVoid("setSelection", _ => true).SetVoidResult();
-        module.SetupVoid("resize", _ => true).SetVoidResult();
-        module.SetupVoid("rebuildNodes", _ => true).SetVoidResult();
-    }
 }

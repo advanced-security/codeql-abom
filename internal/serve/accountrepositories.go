@@ -1,7 +1,6 @@
 package serve
 
 import (
-	"context"
 	"errors"
 	"net/http"
 	"strings"
@@ -48,13 +47,6 @@ func (s *Server) accountRepositories(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, owner+" is not a GitHub account name")
 		return
 	}
-	list := s.ListRepositories
-	if list == nil {
-		list = func(ctx context.Context, owner string, own bool) ([]ghauth.Repository, error) {
-			return ghauth.ListRepositories(ctx, ghauth.Exec, owner, own)
-		}
-	}
-
 	// The operator's own account is decided by the recorded verification, never by the request.
 	verified, _ := s.Store.Accounts()
 	own := verified.Login != "" && strings.EqualFold(verified.Login, owner)
@@ -66,7 +58,7 @@ func (s *Server) accountRepositories(w http.ResponseWriter, r *http.Request) {
 	}
 
 	out := AccountRepositories{Owner: owner, Repositories: []OfferedRepository{}}
-	repositories, err := list(r.Context(), owner, own)
+	repositories, err := s.ListRepositories(r.Context(), owner, own)
 	var problem *ghauth.Problem
 	switch {
 	case errors.As(err, &problem):

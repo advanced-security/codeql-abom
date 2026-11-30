@@ -122,7 +122,7 @@ func TestSourcePolicyRefusalsStayVisibleAtEveryDependencyDepth(t *testing.T) {
 func TestWhatIsPutBackRunsNextWithItsEligibilityReadAgain(t *testing.T) {
 	for name, putBack := range map[string]func(*testing.T, *harness) (back, expedited int){
 		"a resync": func(t *testing.T, h *harness) (int, int) {
-			got, expedited, err := h.expander.PutBack([]store.NodeRef{{NodeKey: "octo/mine"}})
+			got, expedited, err := h.expander.PutBack([]store.NodeRef{{NodeKey: "octo/mine"}}, nil)
 			if err != nil {
 				t.Fatalf("PutBack: %v", err)
 			}
@@ -191,7 +191,7 @@ func TestARowPutBackIsNeverClaimedOnItsRememberedEligibility(t *testing.T) {
 		}
 		readAtClaim = read.reads
 	}}
-	if got, _, err := h.expander.PutBack([]store.NodeRef{{NodeKey: "octo/mine"}}); err != nil || got.Requeued != 1 {
+	if got, _, err := h.expander.PutBack([]store.NodeRef{{NodeKey: "octo/mine"}}, nil); err != nil || got.Requeued != 1 {
 		t.Fatalf("PutBack: requeued=%d err=%v", got.Requeued, err)
 	}
 	if readAtClaim != 2 {
@@ -205,7 +205,7 @@ type claimOnResync struct {
 	claim func()
 }
 
-func (b claimOnResync) ResyncRows(refs []store.NodeRef, beforeClaimable func([]string)) (store.Resync, error) {
+func (b claimOnResync) ResyncRows(refs []store.NodeRef, beforeClaimable func(store.Resync) store.ResyncHold) (store.Resync, error) {
 	got, err := b.Backend.ResyncRows(refs, beforeClaimable)
 	b.claim()
 	return got, err

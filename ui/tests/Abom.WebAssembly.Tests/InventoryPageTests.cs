@@ -5,9 +5,7 @@ using Xunit;
 namespace Abom.WebAssembly.Tests;
 
 /// <summary>
-/// The grid used to fetch 500 rows and page inside them. On the real corpus that was 500 of 1,585,
-/// with nothing on screen saying so, and sorting by findings named a row holding 39 while the true
-/// answer held 50 — because the row holding 50 was never fetched.
+/// The grid pages and sorts on the server, so a sorted column answers about every row and not only those fetched.
 /// </summary>
 public class InventoryPageTests : AbomTestContext
 {

@@ -39,8 +39,7 @@
     private string Width(int count) =>
         Total == 0 ? "0%" : $"{100.0 * count / Total:0.##}%";
 
-    private string Color(string state) =>
-        Theme.Palette.Discovery.TryGetValue(state, out var c) ? c : Theme.Palette.Muted;
+    private string Color(string state) => Theme.DiscoveryColor(state);
 
     private string Breakdown =>
         Total == 0

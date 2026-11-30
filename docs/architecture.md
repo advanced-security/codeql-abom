@@ -609,8 +609,8 @@ advanced, conflict, covered, add, enable, blocked by an enforced configuration, 
 refuses, no Actions code, or a state saying it was not read or crawled. The Inventory, the API and
 `codeql-abom code-scanning status` all read it. The crawl's own listing queues what it names first
 and reads each repository's setup and protected branches beside the crawl, a request or more each
-that would otherwise hold a large organization's first analysis for hours; a repository an event
-names is read before it is claimed. Saving a declaration in Settings lists its accounts with
+that would otherwise hold a large organization's first analysis for hours; a repository an event or
+a resync names is read before it is claimed. Saving a declaration in Settings lists its accounts with
 the loop's options, so it queues each account as it is listed and leaves the readings to the same
 reader.
 
@@ -647,12 +647,21 @@ answers `defaultBranchRef: null`.
   whole instead (`enumerate.sweepWorthIt`), which costs less and still sees deletions; the saving
   starts at three pages. A full listing still comes round on its period, a day by default, whatever
   the sweeps found.
+- **A declaration saved since an account's last full listing has it listed whole**, on the next
+  discovery cycle whichever process saved it: a repository it newly includes need not have moved,
+  so no sweep would name it.
 - **A walk ordered by activity is unstable.** A push landing mid-walk reorders the pages still to
   come, so a sweep may see one repository twice and miss another; the next full listing repairs it.
 - **A GraphQL query is bounded, and the bounds bite quietly.** `first` is capped at 100, a query
   GitHub cannot answer in ten seconds is terminated and charged against the next hour, and
   secondary limits cap GraphQL at 2,000 points a minute, so separate budgets are not separate
   clients.
+
+**A read that fails is kept beside what it failed to read.** `abom_enumeration_failure` holds the
+last failure for an account, or for one repository in it, until a read of the same subject answers,
+so an account that could not be listed never reads as one holding nothing. Coverage lists every
+enabled declaration discovery has not listed, or that a complete membership list leaves out and so
+roots nothing, with why, and lists one again when chosen.
 
 **Listing an account does not probe its databases.** The crawler records and queues declared
 repositories without asking whether GitHub holds a CodeQL database for them. The explicit
@@ -675,19 +684,12 @@ went missing, kept across later listings, for as long as the declaration covers 
 it in any later listing, a sweep's included, makes it yours again with nothing to rebuild; a sweep
 that does not reach it, and a read that failed, record nothing. Its ledger and its repository row
 stay. What it alone reached is what no longer belongs, which the prune in Settings states and offers
-- **A declaration saved since an account's last full listing has it listed whole**, on the next
-  discovery cycle whichever process saved it: a repository it newly includes need not have moved,
-  so no sweep would name it.
 to take out of view — it is never removed inside an enumeration, which runs on a timer, because a
 listing can under-report without failing. A directly recorded repository no declared account covers is treated the same way: it is
 outside the closure, kept until somebody accepts the prune that says what removing it takes.
 
 The prune is asked for, never offered by itself. Settings reads what it would remove when somebody
 opens the review, and applying it names that review: the server reads the scope again and, if
-**A read that fails is kept beside what it failed to read.** `abom_enumeration_failure` holds the
-last failure for an account, or for one repository in it, until a read of the same subject answers,
-so an account that could not be listed never reads as one holding nothing.
-
 anything the review kept would now go, removes nothing and answers 409 with the removal as it now
 stands. The scope can shrink between the two — a listing that under-reports, or a `gh` check that
 cannot see an organization's membership, stops a repository counting as owned. A removal
@@ -823,12 +825,23 @@ is retried on the queue's backoff, doubling up to a day; at eight attempts a row
 still retried and no longer holding its depth open. A probe of an analyzed reference follows the
 same rule, so a failed probe leaves the analysis `done`. An unavailable reference is probed again
 with `git ls-remote` once a day, and at once when an installation that can grant access names its
-owner, and goes back when it answers; a server start puts back whatever is
-unavailable for a reason no longer terminal. `/metrics` exports unavailable rows by tier and
-cause, *access* or *absent* only where Git or a probe worded it, with each declared account's last
-read. Your retry, for all of them or for one named repository, puts a row back with a fresh attempt
-budget. A reference that names no
+owner, and goes back as a resync would when it answers; a server start puts back whatever is
+unavailable for a reason no longer terminal. Coverage names the cause, *needs access*
+or *reference gone*, only where Git or a probe worded it, and dates each failure and the next
+attempt or last probe; `/metrics` exports the same counts by tier and cause, with each declared
+account's last read. Your retry, for all of them, for one named repository, or for the
+rows chosen in Coverage, puts a row back with a fresh attempt budget. A reference that names no
 repository, such as one built from an expression, is never put back.
+
+**Coverage resyncs exactly what you choose.** Each chosen row — one dependency at one
+reference — goes back as its state allows: analyzed, nothing to analyze, unavailable or retrying
+rows return pending with a fresh budget; a queued row keeps its place; a running row finishes; a
+row waiting for code scanning keeps its hold. Every chosen row runs ahead of the ranking with its
+source eligibility read again. The next cycle reads each owned repository among them from GitHub,
+and lists each declared account chosen there whole, and until it has, no worker claims a chosen row
+those reads decide, for an hour at most: the fix behind a resync is as often to the declaration,
+the App or the token as to the repository. Nothing already known is cleared, and no other row
+moves — not even another reference of the same dependency.
 
 An owned repository whose tree holds no workflow and no action manifest, or that has no commit, is
 `nothing`: read in full, recorded at the commit it was read at, settled, and never counted as
@@ -1307,7 +1320,7 @@ assert an order between jobs that actually run in parallel.
 | HTTP API | The whole capability set. Without sign-in, reads answer loopback and anything that writes is guarded at the endpoint; with it, every request needs a session and a role |
 | Dashboard | Where to start: each entry opens the Inventory already narrowed to it |
 | CodeQL | The queries findings come from: requests, the catalog of versions and stages, runs and their results per repository and query, what those results would add to the alerts developers already see, and which suites each tier runs |
-| Inventory | Which things match, in tabs that are named views, reprojected by a unit switch. An action's row opens in place onto its versions. Repositories chosen here are what a run is asked over |
+| Inventory | Which things match, in tabs that are named views, reprojected by a unit switch. An action's row opens in place onto its versions. Repositories chosen here are what a run is asked over; the queue rows and declared accounts chosen in Coverage are what a resync puts back |
 | Details | One node, under the scope it was opened with: a figure of what runs it and what it runs, its versions, and what `uses:` it — one row per repository, reference and commit, from the walk reach takes |
 | Explorer | A force-directed graph over a scoped closure |
 | Settings | What the operator claims, and what discovery does: analysis is started and requeued here |

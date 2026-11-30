@@ -6,10 +6,7 @@ using Xunit;
 
 namespace Abom.WebAssembly.Tests;
 
-/// <summary>
-/// The Explorer reads its predicate from the address and, until now, wrote back only presentation.
-/// Change a rule filter, navigate away, come back: it was gone. These pin the round-trip closed.
-/// </summary>
+/// <summary>The Explorer writes its whole predicate back to the address, so a filter survives leaving and coming back.</summary>
 public class ExplorerAddressTests : AbomTestContext
 {
     [Fact]
@@ -217,10 +214,7 @@ public class ExplorerAddressTests : AbomTestContext
         Assert.Contains("edgeKinds=job-needs-job", CurrentQuery());
     }
 
-    /// <summary>
-    /// The breadcrumb back to where the reader came from used to survive only until they touched a
-    /// filter, because re-syncing the address wrote the predicate and the view and nothing else.
-    /// </summary>
+    /// <summary>The way back to where you came from survives the address being written again.</summary>
     [Fact]
     public void TheWayBackSurvivesASync()
     {
@@ -237,14 +231,7 @@ public class ExplorerAddressTests : AbomTestContext
         Assert.Contains("direction=in", query);
     }
 
-    /// <summary>
-    /// Only a selection and a view change used to reach the address, so narrowing by anything
-    /// else and then sharing the link handed over the unnarrowed graph.
-    /// </summary>
-    ///
-    /// The search box debounces, so the address is reached a beat after the keystroke. Driven
-    /// through <c>oninput</c> rather than <c>onchange</c> because that is the event MudBlazor
-    /// listens to once a debounce interval is set.
+    /// <summary>A shared link carries every narrowing; driven through <c>oninput</c>, which MudBlazor debounces.</summary>
     [Fact]
     public void ChangingAFilterReachesTheAddress()
     {
@@ -299,22 +286,4 @@ public class ExplorerAddressTests : AbomTestContext
                     && url.Contains("properties=business_id%3A3", StringComparison.Ordinal)));
     }
 
-    private BunitJSModuleInterop StubGraphModule()
-    {
-        var module = JSInterop.SetupModule("./js/graph.js");
-        module.Setup<bool>("create", _ => true).SetResult(true);
-        module.Setup<Explorer.LoadResult>("loadFull", _ => true)
-              .SetResult(new Explorer.LoadResult(0, 0, [], false, 0));
-        module.Setup<Explorer.Counts>("applyFilters", _ => true)
-              .SetResult(new Explorer.Counts(0, 0, 0, 0));
-        foreach (var name in new[]
-                 {
-                     "setPalette", "setAnimate", "setGroupBy", "setCollapsed", "setView",
-                     "setGeneration", "setSelection", "resize", "rebuildNodes",
-                 })
-        {
-            module.SetupVoid(name, _ => true).SetVoidResult();
-        }
-        return module;
-    }
 }

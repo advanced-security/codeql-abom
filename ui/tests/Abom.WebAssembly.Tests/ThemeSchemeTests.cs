@@ -35,4 +35,20 @@ public class ThemeSchemeTests : AbomTestContext
 
         Assert.True(Resolved(JSInterop.VerifyInvoke("abomTheme.applyResolved")));
     }
+
+    // A kind's color is drawn into the legend's markup, so only a hex color is ever kept, from storage or from a picker.
+    [Fact]
+    public async Task OnlyAHexColorIsKeptForAKind()
+    {
+        var theme = Services.GetRequiredService<ThemeService>();
+        var standard = theme.Palette.Kinds["action"];
+        JSInterop.Setup<string?>("abomTheme.load", "abom.kindColors")
+            .SetResult("l:action=red'/><script>alert(1)</script>;l:repo=#12abEF");
+
+        await theme.InitialiseAsync(systemPrefersDark: false);
+        Assert.Equal((standard, "#12abEF"), (theme.Palette.Kinds["action"], theme.Palette.Kinds["repo"]));
+
+        await theme.SetKindColorAsync("workflow", "url(javascript:alert(1))");
+        Assert.DoesNotContain("javascript", theme.Palette.Kinds["workflow"]);
+    }
 }

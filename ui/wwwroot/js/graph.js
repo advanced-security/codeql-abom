@@ -1,18 +1,16 @@
 /**
- * The WebGL dependency graph: lifecycle, filtering and selection.
+ * The WebGL dependency graph: lifecycle, filtering and selection. Topology, appearance and forces
+ * live in their own modules.
  *
- * Topology, appearance, and forces live in separate modules with their own tests.
+ * One renderer covers 3D and the 2D plane; one semantic force is active at a time so position has
+ * exactly one meaning.
  */
 
 import { instances } from './state.js';
-import {
-    seed, repoOf, orgOf, edgeClass, boundaryClass, groupOf, anchorKey, keyOf,
-    ungroupedName,
-} from './topology.js';
+import { seed, orgOf, boundaryClass, groupOf, keyOf } from './topology.js';
 import {
     nodeColor, edgeColor, faded, withAlpha, nodeRadius, isSelected, buildNodeObject, shapesUsable,
-    discoveryColor, coverageColor,
-    internalMaterialClass, SHA,
+    coverageColor, internalMaterialClass, SHA,
 } from './appearance.js';
 import { applyForces } from './forces.js';
 import { collapseGroups } from './collapse.js';
@@ -24,48 +22,36 @@ import {
     fitPositions, clusterBoxes, applyPositions, releaseAll, layoutSummary, refusalText,
 } from './serverlayout.js';
 
-// Re-exported so the pure decisions can be imported by name from one place, including by tests.
-export {
-    seed, repoOf, orgOf, edgeClass, boundaryClass, groupOf, anchorKey, keyOf,
-    faded, nodeRadius, isSelected, particleSpeed, collapseGroups, ungroupedName,
-    discoveryColor, coverageColor,
-};
+export { seed, repoOf, orgOf, edgeClass, boundaryClass, groupOf, anchorKey, keyOf, ungroupedName } from './topology.js';
+export { faded, nodeRadius, isSelected, discoveryColor, coverageColor } from './appearance.js';
 export { gravityForce, spreadFor } from './forces.js';
+export { particleSpeed } from './particles.js';
+export { collapseGroups } from './collapse.js';
 
-// One renderer covers 3D and the 2D plane; one semantic force is active at a time so position has
-// exactly one meaning.
+const degreeOf = links => {
+    const degree = new Map();
+    for (const e of links) {
+        degree.set(e.source, (degree.get(e.source) || 0) + 1);
+        degree.set(e.target, (degree.get(e.target) || 0) + 1);
+    }
+    return degree;
+};
 
+const rulesOf = nodes => [...new Set(nodes.flatMap(n => n.rules || []))].sort();
 
+/** Records an edge's class and reference styles on both ends so filtering is a set lookup. */
+function annotateEdge(e, s, t) {
+    e.cls = boundaryClass(e.boundary, s, t);
+    s.edgeClasses.add(e.cls);
+    t.edgeClasses.add(e.cls);
+    for (const ref of e.refs || []) {
+        const style = SHA.test(ref) ? 'sha' : 'tag';
+        s.refStyles.add(style);
+        t.refStyles.add(style);
+    }
+}
 
-
-
-
-
-
-
-
-
-
-
-
-
-// ---------------------------------------------------------------------------
-// Shapes
-// ---------------------------------------------------------------------------
-
-
-
-
-
-
-
-// ---------------------------------------------------------------------------
-// Data
-// ---------------------------------------------------------------------------
-
-/**
- * Fetches the whole corpus directly from the API to avoid copying megabytes through .NET WASM.
- */
+/** Fetches the whole corpus directly from the API to avoid copying megabytes through .NET WASM. */
 export async function loadFull(elementId, url, force) {
     const it = instances.get(elementId);
     if (!it) return null;
@@ -92,32 +78,13 @@ export async function loadFull(elementId, url, force) {
         for (const e of data.edges) {
             const s = byKey.get(e.source), t = byKey.get(e.target);
             if (!s || !t) continue;
-            // Classify once and record on both ends so relationship filtering is a set lookup.
-            e.cls = boundaryClass(e.boundary, s, t);
-            s.edgeClasses.add(e.cls);
-            t.edgeClasses.add(e.cls);
-            // Reference style is lexical and summarized onto both endpoint nodes for filters.
-            for (const ref of e.refs) {
-                const style = SHA.test(ref) ? 'sha' : 'tag';
-                s.refStyles.add(style);
-                t.refStyles.add(style);
-            }
+            annotateEdge(e, s, t);
             links.push(e);
         }
 
-        const degree = new Map();
-        for (const e of links) {
-            degree.set(e.source, (degree.get(e.source) || 0) + 1);
-            degree.set(e.target, (degree.get(e.target) || 0) + 1);
-        }
-        const rules = new Set();
-        for (const n of data.nodes) {
-            for (const r of n.rules || []) rules.add(r);
-        }
+        // Generation zero means unknown before the page asks.
         it.cache[url] = {
-            nodes: data.nodes, links, degree, rules: [...rules].sort(),
-            // Zero means generation unknown before the page asks.
-            generation: 0,
+            nodes: data.nodes, links, degree: degreeOf(links), rules: rulesOf(data.nodes), generation: 0,
         };
     }
 
@@ -150,11 +117,7 @@ const endpointKey = end => (end && typeof end === 'object' ? end.key : end);
 // Facts that can be shared by every relationship behind a merged line, or mixed.
 const EDGE_FACTS = ['kind', 'boundary', 'refStyle', 'advisoryRoute', 'findingRoute', 'ownedDepth'];
 
-/**
- * Drops the relationships a delta removed, and reports whether any are left to draw.
- *
- * A line stands for every relationship between its endpoints; per-line references refresh on full load.
- */
+/** Drops the relationships a delta removed; false when none are left to draw. A line stands for all of them. */
 function survivesRemoval(edge, gone) {
     if (!gone.size || !edge.keys || !edge.keys.length) return true;
     const left = edge.keys.filter(k => !gone.has(k));
@@ -196,12 +159,7 @@ function mergeEdgeFacts(edge, incoming) {
     if (mixed.size) edge.mixed = [...mixed];
 }
 
-/**
- * Folds newly discovered nodes and edges into a loaded corpus, in place.
- *
- * Kept separate from the fetch so the decisions it makes are testable: what counts as new, what
- * merely updates, and where an arrival is placed. Nothing here touches the renderer.
- */
+/** Folds new nodes and edges into a loaded corpus, in place; nothing here touches the renderer. */
 export function mergeInto(all, delta) {
     // Removals first: an arriving edge must not attach to a node this delta also takes away.
     const goneNodes = new Set(delta.removedNodes || []);
@@ -233,9 +191,8 @@ export function mergeInto(all, delta) {
 
         let edge = existing.get(linkKey(incoming));
         if (edge) {
-            // The same pair seen again carries more relationships, not a second line. A delta
-            // sends only what arrived, so replacing rather than adding would forget the ones
-            // already drawn and make their later removal match nothing.
+            // A delta sends only what arrived: replacing rather than adding would forget the
+            // relationships already drawn and make their later removal match nothing.
             edge.keys = union(edge.keys, incoming.keys);
             edge.refs = union(edge.refs, incoming.refs);
             edge.locked = union(edge.locked, incoming.locked);
@@ -247,17 +204,10 @@ export function mergeInto(all, delta) {
             all.links.push(edge);
             addedEdges++;
         }
-        edge.cls = boundaryClass(edge.boundary, s, t);
-        s.edgeClasses.add(edge.cls);
-        t.edgeClasses.add(edge.cls);
-        for (const ref of edge.refs || []) {
-            const style = SHA.test(ref) ? 'sha' : 'tag';
-            s.refStyles.add(style);
-            t.refStyles.add(style);
-        }
+        annotateEdge(edge, s, t);
     }
 
-    // Reach is recomputed wholesale, so every node's counts can move without the node changing.
+    // Reach is recomputed wholesale, so every node's counts can move.
     for (const m of delta.metrics || []) {
         const n = byKey.get(m.key);
         if (!n) continue;
@@ -269,48 +219,33 @@ export function mergeInto(all, delta) {
         // The server omits facets where a node holds none, so absent is empty rather than unchanged.
         n.facets = m.facets || [];
         n.rules = [...new Set(n.facets.map(x => x.rule))].sort();
-        // Coverage moves for the same reason reach does: a reference analyzed since the last
-        // delta changes the ratio without changing the node.
+        // Reach and coverage move without the node changing.
         if (m.refsInUse !== undefined) n.refsInUse = m.refsInUse;
         if (m.refsAnalyzed !== undefined) n.refsAnalyzed = m.refsAnalyzed;
     }
 
     placeArrivals(all, arrived);
 
-    const degree = new Map();
-    for (const e of all.links) {
-        degree.set(e.source, (degree.get(e.source) || 0) + 1);
-        degree.set(e.target, (degree.get(e.target) || 0) + 1);
-    }
-    all.degree = degree;
-    const rules = new Set();
-    for (const n of all.nodes) {
-        for (const r of n.rules || []) rules.add(r);
-    }
-    all.rules = [...rules].sort();
+    all.degree = degreeOf(all.links);
+    all.rules = rulesOf(all.nodes);
 
     return { nodes: arrived.length, edges: addedEdges };
 }
 
-/**
- * Places arrivals among the neighbors they arrived attached to.
- *
- * Left to the renderer's own seeding they would appear at a hash of their key, which is
- * somewhere arbitrary on the far side of the graph, and the reader would watch them fly across
- * the screen to reach the cluster they belong to.
- */
+const pushTo = (map, key, value) => {
+    if (!map.has(key)) map.set(key, []);
+    map.get(key).push(value);
+};
+
+/** Places arrivals among the neighbors they arrived attached to, so they do not fly in from a hash of their key. */
 export function placeArrivals(all, arrived) {
     if (!arrived.length) return;
     const byKey = new Map(all.nodes.map(n => [n.key, n]));
 
     const neighbors = new Map();
-    const note = (a, b) => {
-        if (!neighbors.has(a)) neighbors.set(a, []);
-        neighbors.get(a).push(b);
-    };
     for (const e of all.links) {
-        note(e.source, e.target);
-        note(e.target, e.source);
+        pushTo(neighbors, e.source, e.target);
+        pushTo(neighbors, e.target, e.source);
     }
 
     for (const n of arrived) {
@@ -329,21 +264,14 @@ export function placeArrivals(all, arrived) {
     }
 }
 
-/**
- * Fetches what changed and folds it in.
- *
- * A running expansion adds to the corpus continuously. Reloading the whole graph to see that
- * would re-seed every position and destroy the picture the reader is holding, so only the
- * difference is fetched and the layout is reheated rather than rebuilt.
- */
+/** Fetches what changed and folds it in, so the layout is reheated rather than re-seeded under the reader. */
 export async function mergeDelta(elementId, url) {
     const it = instances.get(elementId);
     if (!it || !it.all) return null;
 
     const res = await fetch(url);
     if (!res.ok) {
-        // Following runs unattended, so a merge that starts failing has to leave a trace where
-        // someone would look for it rather than only stopping.
+        // Following runs unattended, so a failing merge has to leave a trace.
         console.error(`abom: ${url} responded ${res.status}; the graph is no longer following`);
         throw new Error(`${url} responded ${res.status}`);
     }
@@ -356,8 +284,7 @@ export async function mergeDelta(elementId, url) {
     it.all.generation = delta.generation;
     it.degree = it.all.degree;
     it.adjacencies = null;
-    // The node set handed to the renderer has changed, so a repaint alone would leave the
-    // arrivals invisible however correct the filter result is.
+    // A repaint alone would leave the arrivals invisible.
     it.dirty = added.nodes > 0 || added.edges > 0;
     // A merge must never move the camera: the reader is mid-thought about what is on screen.
     it.keepView = true;
@@ -372,38 +299,27 @@ export async function mergeDelta(elementId, url) {
 }
 
 /**
- * Adjacency in one direction or both.
- *
- * Direction is the difference between "what does this pull in" and "who is waiting on this",
- * and they are different questions with different answers. Walking undirected answers neither:
- * a queued dependency has no outgoing edges at all, so an undirected hop shows only its callers
- * while implying it showed everything.
+ * Adjacency in one direction or both. "What does this pull in" and "who is waiting on this" are
+ * different questions: a queued dependency has no outgoing edges, so an undirected hop would show
+ * only its callers while implying it showed everything.
  */
 function adjacencyOf(it, direction = 'both') {
     it.adjacencies ??= {};
     if (it.adjacencies[direction]) return it.adjacencies[direction];
 
     const adj = new Map();
-    const link = (a, b) => {
-        if (!adj.has(a)) adj.set(a, []);
-        adj.get(a).push(b);
-    };
     for (const e of it.all.links) {
-        if (direction !== 'in') link(e.source, e.target);
-        if (direction !== 'out') link(e.target, e.source);
+        if (direction !== 'in') pushTo(adj, e.source, e.target);
+        if (direction !== 'out') pushTo(adj, e.target, e.source);
     }
     it.adjacencies[direction] = adj;
     return adj;
 }
 
 /**
- * The nodes a focus key names.
- *
- * A dependency the queue fetched at several references is split into `name@ref` nodes and has no
- * bare key; one fetched at a single reference keeps it. Both shapes are in the corpus, so a page
- * handing over an action name — Remediation's Explore link is the one that does — resolves for some
- * dependencies and finds nothing for exactly the widely-referenced ones it is most often about.
- * Returns empty when the key names nothing, which the caller has to say rather than draw.
+ * The nodes a focus key names. A dependency fetched at several references is split into `name@ref`
+ * nodes with no bare key, so a bare action name must resolve to all of them. Empty when the key
+ * names nothing, which the caller has to say rather than draw.
  */
 export function focusKeys(it, key) {
     if (!key || !it || !it.all) return [];
@@ -436,19 +352,8 @@ export function neighborhood(it, key, hops, direction) {
 }
 
 /**
- * Narrows the loaded graph.
- *
- * A selection's neighborhood is walked over the *whole* graph and the attribute filters are
- * then applied to the result. Walking only over already-filtered nodes would cut the path to
- * anything interesting and silently under-report reach.
- */
-/**
- * Whether every reference of a dependency has been analyzed.
- *
- * `analyzed` is true as soon as one reference has results, which is the right answer to "is
- * anything downstream of this known" and the wrong one to "has this been covered". The queue
- * analyzes a reference and the graph draws a name, so the counts are what tell 1 of 27 from 27
- * of 27. Zero references is nothing looked at, not everything covered.
+ * Whether every reference of a dependency has been analyzed. `analyzed` is true once one reference
+ * has results, so the counts tell 1 of 27 from 27 of 27; zero references is nothing looked at.
  */
 export function fullyAnalyzed(n) {
     if (n.refsInUse > 0) return (n.refsAnalyzed || 0) >= n.refsInUse;
@@ -457,13 +362,8 @@ export function fullyAnalyzed(n) {
 }
 
 /**
- * The nodes a filtered set depends on, so a relationship has both of its ends.
- *
- * An edge is drawn only when both ends survive, and a filter keeping a sixth of the nodes kept 39
- * of 7,552 relationships on the real corpus — a dependency graph with no dependencies in it.
- *
- * Outward only. What a shown node *uses* was worth 2,947 edges and what uses it 469, and the page
- * exists to answer "what do I depend on that something is wrong with" rather than who depends on me.
+ * The nodes a filtered set depends on, so a relationship has both of its ends: an edge is drawn
+ * only when both survive. Outward only, because the page asks what I depend on, not who depends on me.
  */
 export function withDependencies(visible, links, edgeClasses) {
     const context = new Set();
@@ -477,17 +377,11 @@ export function withDependencies(visible, links, edgeClasses) {
 /**
  * Which arrival-scope filters still apply, and whether failing one removes a node or greys it.
  *
- * None of them apply once the reader has named a node. Isolating asked for a neighbourhood of 23
- * nodes and 22 edges on the real corpus and drew **1 node and 0 edges**, because `has findings` was
- * applied on top and none of the neighbours had one — so the gesture that means "show me what this
- * touches" deleted everything it touches. Kinds, origins, search and rules are deliberate choices
- * about rendering and stay; these four decide which nodes are worth showing, which is the question
- * the reader has just answered.
+ * None apply once the reader has named a node, or `has findings` would delete the neighborhood
+ * the gesture asked for. Kinds, origins, search and rules are deliberate rendering choices and stay.
  *
- * `removes` is the boundaries-or-relationships trade, and grouping is what settles it. A boundary
- * drawn around only the nodes that matched claims the group is *only* those, so a grouped view has
- * to remove what it filters — and an edge needs both its ends, which is why removing cost 7,513 of
- * 7,552 relationships. Ungrouped there is no boundary making that claim, so nothing has to go.
+ * `removes` is settled by grouping: a boundary drawn around only the matched nodes claims the group
+ * is only those, so a grouped view has to remove what it filters. Ungrouped, nothing has to go.
  */
 export function scopeFilters(f, resolved = true) {
     if (f.selection && resolved) {
@@ -506,12 +400,9 @@ export function scopeFilters(f, resolved = true) {
 }
 
 /**
- * Whether a node answers the questions the arrival scope asks of it.
- *
- * Failing one is not always a reason to remove it. An edge needs both of its ends, so cutting the
- * nodes that do not answer takes the relationships with them -- `has findings` is on by default,
- * and left 39 of 7,552 edges on the real corpus, a view in which almost nothing could be followed
- * anywhere. Whether this removes or merely greys is `scope.removes`, which grouping decides.
+ * Whether a node answers the questions the arrival scope asks of it. Failing one is not always a
+ * reason to remove it: an edge needs both ends, so `scope.removes` (set by grouping) decides
+ * between removing and greying.
  */
 export function answersScope(node, scope) {
     if (scope.hasFindings && !node.findings) return false;
@@ -547,14 +438,18 @@ export function answersFindingTerms(node, f) {
 
 /**
  * Whether a node is of an origin asked for. Owned is the declaration's answer about its repository
- * rather than a provenance, so it is asked of its own field, and seed keeps every starting point
- * whether or not anyone declared it. Nothing asked narrows nothing.
+ * rather than a provenance, and seed keeps every starting point. Nothing asked narrows nothing.
  */
 export function answersOrigins(n, origins) {
     if (!origins || !origins.size) return true;
     return origins.has(n.origin || 'external') || (!!n.owned && origins.has('owned'));
 }
 
+/**
+ * Narrows the loaded graph. A selection's neighborhood is walked over the whole graph and the
+ * attribute filters applied to the result: walking only filtered nodes would cut the path to
+ * anything interesting and under-report reach.
+ */
 export function applyFilters(elementId, spec) {
     const it = instances.get(elementId);
     if (!it || !it.all) {
@@ -569,20 +464,15 @@ export function applyFilters(elementId, spec) {
         : null;
 
     const search = (f.search || '').toLowerCase();
-    // Explicit allow-lists: the panel always sends what is checked, so an empty list genuinely
-    // means "show none" rather than "no opinion".
+    // Explicit allow-lists: an empty list means "show none", not "no opinion".
     const kinds = new Set(f.kinds || []);
-    // Links saved before the classes were renamed still name the old keys; accepting both keeps
-    // an old address from silently emptying the graph.
-    const edgeClasses = new Set((f.edgeClasses || []).map(c =>
-        c === 'externalOrg' ? 'crossOwner' : c === 'sameOrg' ? 'sameOwner' : c));
+    const edgeClasses = new Set(f.edgeClasses || []);
     const origins = new Set(f.origins || []);
-    // A focus that named nothing has narrowed nothing, so the flags it would have suspended still
-    // apply: suspending them anyway draws the whole graph with its default filter switched off.
+    // A focus that named nothing has narrowed nothing, so the flags it would suspend still apply.
     const scope = scopeFilters(f, subjects.length > 0);
 
     const visible = new Set();
-    // What the reader asked for, as opposed to what is merely on screen so an edge has both ends.
+    // What the reader asked for, as opposed to what is on screen so an edge has both ends.
     const answers = new Set();
     for (const n of it.all.nodes) {
         if (reachable && !reachable.has(n.key)) continue;
@@ -597,8 +487,7 @@ export function applyFilters(elementId, spec) {
         if (answer) answers.add(n.key);
     }
 
-    // Drawn so a relationship has both ends, not because they matched what the reader asked for,
-    // so they are marked and dimmed rather than presented as answers.
+    // Context nodes exist so a relationship has both ends: marked and dimmed, not presented as answers.
     const context = f.dependencies === false
         ? new Set()
         : withDependencies(visible, it.all.links, edgeClasses);
@@ -606,9 +495,8 @@ export function applyFilters(elementId, spec) {
     for (const n of it.all.nodes) n.context = visible.has(n.key) && !answers.has(n.key);
 
     let edges = 0;
-    // force-graph holds copies of the links, so a flag written only onto the originals never
-    // reaches the renderer: `l.shown` stayed undefined and every edge drew regardless of what
-    // the filter said. The copies are keyed by their original so filtering cannot misalign them.
+    // force-graph holds copies of the links, so `shown` must be written to the copy too, keyed by
+    // its original so filtering cannot misalign them.
     for (const e of it.all.links) {
         e.shown = edgeClasses.has(e.cls) && visible.has(e.source) && visible.has(e.target);
         const copy = it.renderedFor && it.renderedFor.get(e);
@@ -616,27 +504,21 @@ export function applyFilters(elementId, spec) {
         if (e.shown) edges++;
     }
 
-    // Isolating replaces the selection with the node it was performed on: it is a different
-    // question from comparison, and keeping several marked inside one node's subgraph would
-    // mean nothing. A split dependency is one subject drawn as several nodes, so all of them are
-    // the selection.
+    // Isolating replaces the selection; a split dependency is one subject drawn as several nodes.
     it.selected = new Set(subjects);
     it.hopsOf = reachable;
     it.visible = visible;
     it.contextKeys = new Set([...visible].filter(k => !answers.has(k)));
     it.visibleSig = visibleSignature(visible);
     wake(it);
-    // Kept for the fold: a merged edge is classified only once the groups exist, so it has to be
-    // held to the same filter the edges it was merged from were.
+    // The fold classifies merged edges only once groups exist, so it needs the same filter.
     it.edgeClasses = edgeClasses;
-    // Isolating already removed the unrelated, so dimming on top of it would only mute what is
-    // left. Emphasis belongs to selection-without-narrowing.
+    // Isolating already removed the unrelated; emphasis belongs to selection-without-narrowing.
     it.emphasis = null;
 
-    // Anything hidden is left out of the simulation entirely. Keeping it in so that positions
-    // held still across a filter cost 3.4 frames per second on the full corpus: `nodeVisibility`
-    // only stops a node being drawn, while d3-force went on integrating all 9,811 of them every
-    // tick. Coordinates live on the nodes themselves, so returning to a wider filter is free.
+    // Hidden nodes stay out of the simulation: `nodeVisibility` only stops drawing, while d3-force
+    // would keep integrating all of them every tick. Coordinates live on the nodes, so widening
+    // the filter again is free.
     const decision = drawDecision(visible.size, it.drawApproved);
     if (!decision.draw) {
         withholdRender(it);
@@ -653,23 +535,16 @@ export function applyFilters(elementId, spec) {
             edgeTotal: shown.links.length, context: 0, withheld: decision.withheld,
         };
     }
-    // An edge needs both its ends, so a filter that keeps a sixth of the nodes keeps far less than
-    // a sixth of the relationships. The view has to be able to say so.
+    // An edge needs both ends, so the view has to say how many relationships a filter cost.
     return { nodes: visible.size, edges, hidden: total - visible.size, total,
         edgeTotal: it.all.links.length, context: it.contextKeys.size,
-        // What the ceiling held back. Zero is drawn; anything else is a picture nobody has seen.
         withheld: decision.withheld,
-        // Zero subjects for a named focus is a key this graph does not hold, which is a different
-        // answer from a neighborhood that happens to be empty.
+        // Zero subjects for a named focus is a key this graph does not hold, which differs from an
+        // empty neighborhood.
         focusFound: f.selection ? subjects.length : 0 };
 }
 
-/**
- * Empties the canvas rather than leaving the previous picture under a refusal.
- *
- * A stale graph beneath a panel saying the current one is too large reads as the current one, and
- * the reader would be interpreting a filter they have already moved on from.
- */
+/** Empties the canvas so a stale picture does not sit under a panel refusing the current one. */
 function withholdRender(it) {
     it.graph.graphData({ nodes: [], links: [] });
     it.accountless = 0;
@@ -680,12 +555,7 @@ function withholdRender(it) {
     it.regionSig = undefined;
 }
 
-/**
- * Accepts a graph past the ceiling, for this view until it is replaced.
- *
- * Deliberately not remembered across visits: the acceptance is of one picture a reader chose to
- * look at, not a standing preference for hairballs.
- */
+/** Accepts a graph past the ceiling for this view only; not remembered across visits. */
 export function approveLargeGraph(elementId, spec) {
     const it = instances.get(elementId);
     if (!it || it.drawApproved) return;
@@ -694,53 +564,34 @@ export function approveLargeGraph(elementId, spec) {
 }
 
 /**
- * The largest node set this view will draw without being told to.
- *
- * A force-directed picture stops carrying information well before it stops rendering. Past a few
- * hundred nodes the reader is looking at a hairball: boundaries interleave and are refused, labels
- * have nowhere to go, and no layout engine offered here produces a shape worth reading — `dot`
- * abandons 3,703 nodes outright. The useful question at that size is not "what does all of this
- * look like" but "what reaches this advisory", and the way to it is the filters.
+ * The largest node set drawn without being told to: past a few hundred nodes a force-directed
+ * picture is a hairball, boundaries are refused and labels have nowhere to go. The way to a useful
+ * view at that size is the filters.
  */
 export const DRAW_CEILING = 300;
 
 /**
- * Whether a node set is drawn, and how much is being withheld if not.
- *
- * A refusal rather than a warning: a caution printed over a drawn hairball is a note nobody reads
- * beside a picture they are already trying to interpret. The ceiling is inclusive, because a
- * reader who narrowed to exactly it asked for something the number promised them.
+ * Whether a node set is drawn, and how much is withheld if not. A refusal rather than a warning,
+ * and inclusive: a reader who narrowed to exactly the ceiling asked for what the number promised.
  */
 export function drawDecision(count, approved, ceiling = DRAW_CEILING) {
     if (approved || count <= ceiling) return { draw: true, withheld: 0 };
     return { draw: false, withheld: count };
 }
 
-/**
- * A cheap identity for the visible set, so an unchanged filter can be repainted.
- *
- * Order-independent and size-sensitive: two selections of the same size are routinely different
- * sets, and comparing counts alone would leave the simulation holding the previous one.
- */
+/** Order-independent identity of the visible set; two selections of one size are routinely different sets. */
 export function visibleSignature(visible) {
     let sum = 0;
     for (const key of visible) sum = (sum + seed(key) * 4294967296) % 9007199254740881;
     return `${visible.size}:${sum}`;
 }
 
-/**
- * Whether the node set has to be rebuilt rather than repainted.
- *
- * A fold is a function of the filtered nodes, the filtered edges and the grouping, and it is
- * built during a render. So a collapsed graph can never take the repaint path: doing so left
- * the previous fold on screen under the new grouping's name, and kept showing merged edges
- * whose underlying edges the filter had just removed.
- */
+/** Whether the node set has to be rebuilt rather than repainted; a fold is built during render, so a collapsed graph never repaints. */
 export function needsRender(it) {
     return !!it.dirty || !it.seeded || it.visibleSig !== it.renderedSig || !!it.collapsed;
 }
 
-/** Counts nodes without a recorded account without allocating an intermediate array. */
+/** Counts nodes without a recorded account. */
 export function accountlessNodeCount(nodes, by) {
     if (by !== 'owner') return 0;
     let count = 0;
@@ -762,44 +613,34 @@ export function simulationSet(it) {
 /** How long a settled view keeps drawing at full rate before it comes to rest. */
 export const REST_DELAY = 2000;
 
-/** Frames per second at rest. Enough for a particle to read as moving, not as a video. */
+/** Frames per second at rest: enough for a particle to read as moving. */
 export const REST_FPS = 6;
 
-// How far from the pointer a node still gets named, and how many carry a name unprompted. The
-// radius is what makes a dense patch readable by moving over it; the budget is what stops the
-// unprompted ones becoming the clutter they were meant to cure.
+// Pointer radius within which a node is named, and how many are named unprompted.
 const LABEL_RADIUS = 110;
 const LABEL_TOP = 10;
-// How many labels the halo names at once, and how many a selection may. Both are budgets against
-// the same failure: a column of boxes over the node the reader is trying to read.
+// Budgets against a column of boxes over the node the reader is trying to read.
 const LABEL_HALO_MAX = 5;
 const SELECTED_LABEL_MAX = 4;
 const HALO_MIN_ALPHA = 0.45;
 
-// Room left around the core when the camera frames it, in screen pixels: a boundary is drawn
-// outside its members and carries a name above that, and fitting the members alone clipped both.
+// Screen pixels left around the core when framing: a boundary and its name sit outside the members.
 const FIT_GUTTER = 28;
 
-// The narrowest and widest a boundary's gap may be, in screen pixels. Between them it is a share
-// of the cluster's own extent, so it reads the same at any zoom.
+// A boundary's gap in screen pixels: a share of the cluster's extent between these, so it reads the same at any zoom.
 const REGION_FLOOR = 7;
 const REGION_CEILING = 34;
 
-// How near the pointer a node has to be to be the one it is asking about. A node is drawn at half
-// a pixel, so "under the pointer" cannot mean what the renderer's hit test means — and a radius
-// tight enough to feel precise found nothing at most pixels, which read as the panel being stuck.
+// A node is drawn at half a pixel, so "under the pointer" cannot mean the renderer's hit test.
 const PICK_RADIUS = 44;
 
-// How far a press may travel and still be a click. Below a trackpad's own drift, above nothing.
+// How far a press may travel and still be a click: above a trackpad's own drift.
 const CLICK_SLOP = 5;
 
 /**
- * How much per-frame work a view can drop, given nothing has changed for a while.
- *
- * The layout stops itself, but the renderer and the label pass went on redrawing an identical
- * frame for ever. `still` stops both; `idle` keeps drawing a few times a second because
- * directional particles mark which way a dependency points, and that is worth keeping on a view
- * nobody is touching — they simply advance in steps rather than smoothly.
+ * How much per-frame work a view can drop once nothing has changed. `still` stops the renderer
+ * and the label pass; `idle` keeps a few frames a second because particles mark which way a
+ * dependency points.
  */
 export function restLevel(it, now) {
     if (!it.settledAt || it.dirty) return 'none';
@@ -807,12 +648,7 @@ export function restLevel(it, now) {
     return it.animate && it.selected && it.selected.size ? 'idle' : 'still';
 }
 
-/**
- * Brings the view back to full rate.
- *
- * Called from anything that changes what a frame would show: a filter, a merge, a hover, or the
- * camera moving. Cheap enough to call unconditionally.
- */
+/** Brings the view back to full rate; called by anything that changes what a frame shows. */
 export function wake(it) {
     if (!it) return;
     it.settledAt = 0;
@@ -823,11 +659,8 @@ export function wake(it) {
 }
 
 /**
- * Where the camera is, cheaply enough to compare every frame.
- *
- * Stillness is detected by comparing this rather than by listening for the controls' change
- * event: damping keeps that event firing long after the reader has stopped, so a view driven by
- * it never came to rest at all.
+ * Camera pose, cheap enough to compare every frame. Stillness is read from this rather than the
+ * controls' change event, which keeps firing under damping and would never let the view rest.
  */
 function cameraSignature(it) {
     const c = it.graph && it.graph.camera && it.graph.camera();
@@ -854,9 +687,8 @@ function render(it) {
     it.settledAt = 0;
     it.maxPriority = Math.max(1, ...nodes.map(n => n.priority || 0));
 
-    // The layout's natural span grows with the node count, so the seed radius has to as well.
-    // Seeding thousands of nodes into a small ball leaves the simulation pushing outward from a
-    // singularity, and it settles as a speck.
+    // The seed radius grows with the node count: thousands of nodes seeded into a small ball
+    // settle as a speck.
     const spread = Math.max(300, Math.sqrt(nodes.length) * 34);
     const box = it.el ? it.el.getBoundingClientRect() : null;
     const aspect = box && box.height > 0 ? box.width / box.height : 1;
@@ -868,13 +700,12 @@ function render(it) {
         }
     }
     it.spread = spread;
-    // Switching payloads or narrowing returns to nodes that already hold settled coordinates.
-    // Paying a full warmup again would shake a picture that is already correct.
+    // Nodes that already hold settled coordinates do not need a full warmup, which would shake a correct picture.
     it.settled = nodes.length > 0 && fresh < nodes.length * 0.2;
     applySettleBudget(it);
 
-    // force-graph rewrites link endpoints into object references, so it gets fresh copies and
-    // the loaded graph keeps its string keys for filtering.
+    // force-graph rewrites link endpoints into objects, so it gets copies and the loaded graph
+    // keeps its string keys.
     it.renderedFor = new Map();
     const copies = links.map(e => {
         const c = { ...e };
@@ -884,11 +715,10 @@ function render(it) {
     it.graph.graphData({ nodes, links: copies });
     it.seeded = true;
     it.dirty = false;
-    // A filter rebuilds the node set, so a node arriving without its pin would be handed back to
-    // the simulation under a layout the caption still calls stable. The frame is retaken with it,
-    // because the drawn set is what the canvas is sized for.
+    // A rebuilt node set must not hand a node back to the simulation without its layout pin; the
+    // frame is retaken because the drawn set is what the canvas is sized for.
     if (it.layout) applyLayoutFrame(it);
-    // A merge into a graph the reader is already reading must not move the camera under them.
+    // A merge into a graph the reader is reading must not move the camera.
     it.pendingFit = !it.keepView;
     it.keepView = false;
     applyForces(it);
@@ -896,16 +726,11 @@ function render(it) {
 }
 
 /**
- * Splits the layout between ticks that are computed and ticks that are drawn.
- *
- * d3 starts at alpha 1 and decays, so the earliest frames are the ones where nodes move
- * furthest. Rendering from tick zero therefore shows the reader the most violent part of the
- * settle and hides the calm part. With animation off, nearly all of it is computed before the
- * first frame is drawn.
+ * Splits the layout between computed and drawn ticks: the earliest d3 ticks are the most violent,
+ * so with animation off nearly all of them are computed before the first frame.
  */
 function applySettleBudget(it) {
     if (it.settled) {
-        // Coordinates carried over from a previous payload only need the newcomers placed.
         it.graph.warmupTicks(0).cooldownTicks(60);
     } else if (it.animate) {
         it.graph.warmupTicks(90).cooldownTicks(360);
@@ -914,39 +739,22 @@ function applySettleBudget(it) {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Rendering
-// ---------------------------------------------------------------------------
-
 const CAPTION_GUTTER = 64;
 
-// The shortest graph worth drawing. Below this the force layout has nowhere to separate anything
-// and the view reads as a smear rather than a structure.
+// Below this the force layout has nowhere to separate anything and the view reads as a smear.
 const MIN_GRAPH_HEIGHT = 360;
 
 /**
- * How tall the graph host should be, given where it sits in the window.
- *
- * `top` is viewport-relative, as `getBoundingClientRect()` reports it, and scroll position is
- * deliberately not an input: the host's distance from the bottom of the window is what decides how
- * much room it has, and that does not change because the document moved under it. Adding
- * `window.scrollY` here made the height shrink as the reader scrolled, collapsing a 700px graph to
- * its 360px floor on every resize after the first.
- *
- * A host scrolled above the top of the window is clamped to zero rather than allowed to go
- * negative, which would otherwise make it taller than the window it is being fitted to.
+ * How tall the graph host should be. `top` is viewport-relative, and scroll position is
+ * deliberately not an input: adding `window.scrollY` shrank the graph to its floor on every resize.
+ * A host scrolled above the window is clamped to zero.
  */
 export function graphHeight({ top, innerHeight, gutter = CAPTION_GUTTER, floor = MIN_GRAPH_HEIGHT }) {
     const below = innerHeight - Math.max(top, 0) - gutter;
     return Math.max(floor, Math.round(below));
 }
 
-/**
- * Whether the host's height should be rewritten for the room it now has.
- *
- * Resizing a WebGL canvas reallocates its drawing buffer, so doing it for every pixel of scroll
- * costs frames and visibly flickers. Only a difference a reader would notice is worth paying for.
- */
+/** Resizing a WebGL canvas reallocates its drawing buffer, so only a difference a reader would notice is worth it. */
 export function refitNeeded(current, desired, tolerance = 24) {
     return Math.abs(desired - current) >= tolerance;
 }
@@ -961,12 +769,7 @@ function fitHost(el) {
 
 const EDITABLE_TAGS = new Set(['INPUT', 'TEXTAREA', 'SELECT']);
 
-/**
- * Whether an Escape keypress is the reader asking to leave the graph's selection.
- *
- * Escape already means "close this" to a search box or an open menu. Acting on it there too
- * would throw away the surrounding context as a side effect of dismissing something small.
- */
+/** Whether an Escape keypress is the reader leaving the selection; a search box or open menu answers it itself. */
 export function escapesGraph(key, target, overlayOpen) {
     if (key !== 'Escape' || overlayOpen) return false;
     if (!target) return true;
@@ -989,6 +792,10 @@ export function create(elementId, use3d, dotNetRef) {
 
     fitHost(el);
     const box = el.getBoundingClientRect();
+    const live = fn => (...args) => {
+        const cur = instances.get(elementId);
+        if (cur) fn(cur, ...args);
+    };
 
     const graph = window.ForceGraph3D()(el)
         .backgroundColor('#00000000')
@@ -996,36 +803,28 @@ export function create(elementId, use3d, dotNetRef) {
         .height(Math.max(1, Math.round(box.height)))
         .numDimensions(use3d ? 3 : 2)
         .nodeId('key')
-        // Disabled deliberately: force-graph's tooltip is an HTML element positioned from its own
-        // hover events, and this view already draws labels on the canvas for hover AND selection.
-        // Running both put two labels for one node on screen, and the tooltip lingered on the
-        // last node it saw once a selection existed — it has no notion of ours.
+        // Blank on purpose: the canvas draws every label, and the renderer would write its own as HTML.
         .nodeLabel(() => '')
+        .linkLabel(() => '')
         .nodeVal(nodeRadius)
-        // Four segments is plenty for a sphere a few pixels across, and at thousands of nodes
-        // triangle count is what decides whether the view stays interactive.
+        // At thousands of nodes triangle count decides whether the view stays interactive.
         .nodeResolution(4)
         // Any width above zero replaces cheap lines with per-link tube geometry, which at ten
         // thousand links is the difference between interactive and not. Weight shows as opacity.
         .linkWidth(0)
         .linkOpacity(0.3)
         .enableNodeDrag(false)
-        // Medium resistance. The default lets a large graph overshoot and oscillate, which is
-        // what reads as wobble while it settles.
+        // The default overshoots and oscillates on a large graph, which reads as wobble.
         .d3VelocityDecay(0.55)
-        .onNodeHover(n => {
-            const cur = instances.get(elementId);
-            // Kept for the double-click test, which needs to know whether the gesture landed on
-            // empty space. What the panel and the labels describe is decided in `drawLabels`, by
-            // screen distance, because this fires on a sphere half a pixel across.
-            if (cur) cur.hovered = n ? n.key : '';
+        // Only the double-click test reads this: a node is drawn at half a pixel, so what the panel
+        // and labels describe is decided in `drawLabels` by screen distance.
+        .onNodeHover(live((cur, n) => {
+            cur.hovered = n ? n.key : '';
             wake(cur);
-        })
+        }))
         .warmupTicks(60)
         .cooldownTicks(400)
-        .onEngineStop(() => {
-            const cur = instances.get(elementId);
-            if (!cur) return;
+        .onEngineStop(live(cur => {
             if (cur.pendingFit) {
                 cur.pendingFit = false;
                 fitCore(cur);
@@ -1036,26 +835,21 @@ export function create(elementId, use3d, dotNetRef) {
                 paint(cur);
                 cur.graph.refresh();
             }
-            // The layout takes seconds to settle on a large graph, and until it does the canvas
-            // looks blank rather than busy. Only the simulation knows when it is done.
+            // Only the simulation knows when a large layout is done, and until then the canvas looks blank.
             if (dotNetRef) dotNetRef.invokeMethodAsync('OnLayoutSettled');
             cur.engineStopped = true;
-        });
+        }));
 
     const controls = graph.controls();
     if (controls) {
         controls.zoomSpeed = 2.4;
-        // In 2D the scene is a plane. Left free to rotate it can be tumbled edge-on, where it
-        // occupies no pixels and reads as a blank canvas.
+        // Free to rotate, the 2D plane can be tumbled edge-on, where it occupies no pixels.
         controls.noRotate = !use3d;
         if (controls.mouseButtons) {
             Object.assign(controls.mouseButtons, buttonMap(controls.mouseButtons, use3d));
         }
     }
-    // The library writes its own control hint and has no API for the text, so it does not know
-    // about the ones added here. A hint that lists some of the controls is worse than none.
-    // Measured before promising it: 51% of the canvas has nothing within the pick radius, so
-    // there is somewhere to double-click.
+    // The library's own hint cannot be extended, and one listing some of the controls is worse than none.
     const nav = el.querySelector('.scene-nav-info');
     if (nav) {
         nav.textContent = use3d
@@ -1068,18 +862,18 @@ export function create(elementId, use3d, dotNetRef) {
     labels.className = 'abom-graph-labels';
     el.appendChild(labels);
 
-    // Zoom on a real double-click rather than on two background clicks: the renderer reports a
-    // click per press, so a pair arrives as two independent "you clicked nothing" events with no
-    // way to tell them from a reader clicking twice to dismiss something. `hovered` is the
-    // renderer's own hit test, so an empty-space gesture is the one with nothing under it --
-    // double-clicking a node already isolates it and must keep doing so.
-    // A node is drawn at half a pixel, so the renderer reports empty space for a gesture aimed at
-    // one. `picked` is what the reader is pointing at.
-    const onDoubleClick = () => {
-        const cur = instances.get(elementId);
-        if (cur && !cur.hovered && !cur.picked) zoomBy(cur, 0.6);
+    // dispose() removes every one: a handler left behind acts again on the same gesture after a rebuild.
+    const listeners = [];
+    const listen = (target, type, fn, options) => {
+        target.addEventListener(type, fn, options);
+        listeners.push([target, type, fn]);
     };
-    el.addEventListener('dblclick', onDoubleClick);
+
+    // A real double-click rather than two background clicks, which the renderer reports as two
+    // independent "clicked nothing" events. Double-clicking a node already isolates it.
+    listen(el, 'dblclick', live(cur => {
+        if (!cur.hovered && !cur.picked) zoomBy(cur, 0.6);
+    }));
 
     const observer = new ResizeObserver(entries => {
         for (const e of entries) {
@@ -1091,18 +885,14 @@ export function create(elementId, use3d, dotNetRef) {
     });
     observer.observe(el);
 
-    const onResize = () => fitHost(el);
-    window.addEventListener('resize', onResize);
+    listen(window, 'resize', () => fitHost(el));
     requestAnimationFrame(() => fitHost(el));
 
-    // The height is the room below the host, and scrolling changes that. The graph opens part way
-    // down a page that scrolls, so it was sized for a position the reader leaves immediately --
-    // 360px, the floor, against the 536px it has once actually in view. Settled rather than live,
-    // because refitting mid-gesture reallocates the drawing buffer on every frame. Growing the
-    // host moves only what is below it, so its own top does not move and this converges in one
-    // step rather than chasing itself.
+    // The height is the room below the host, and scrolling changes that. Settled rather than live,
+    // because refitting mid-gesture reallocates the drawing buffer every frame; growing the host
+    // moves only what is below it, so this converges in one step.
     let settle = null;
-    const onScroll = () => {
+    listen(window, 'scroll', () => {
         clearTimeout(settle);
         settle = setTimeout(() => {
             if (!el.isConnected) return;
@@ -1110,94 +900,68 @@ export function create(elementId, use3d, dotNetRef) {
             const desired = graphHeight({ top: box.top, innerHeight: window.innerHeight });
             if (refitNeeded(box.height, desired)) fitHost(el);
         }, 150);
-    };
-    window.addEventListener('scroll', onScroll, { passive: true });
+    }, { passive: true });
 
-    // At rest the label loop returns without rescheduling and the renderer is paused, so nothing
-    // is polling the camera any more -- a drag moves a camera whose frame nobody draws, and the
-    // view reads as frozen. Hover cannot rescue it either, because force-graph raycasts inside
-    // the loop that was paused. A gesture on the canvas is the reader asking for it back.
-    const onWake = () => wake(instances.get(elementId));
-    el.addEventListener('wheel', onWake, { passive: true });
+    // At rest nothing polls the camera, and force-graph raycasts inside the paused loop, so hover
+    // cannot rescue it either: a gesture on the canvas is the reader asking for the view back.
+    listen(el, 'wheel', live(wake), { passive: true });
 
-    // Every gesture below resolves through `picked` -- the same nearest-node answer the ring, the
-    // labels and the metadata panel already use. The renderer's own hit test is not consulted,
-    // because a node is drawn at half a pixel: it reports empty space for a gesture aimed dead
-    // centre at one, which left right-click unreachable and made double-click depend on whether
-    // the two presses happened to agree. The ring is what the reader is aiming at, so the ring is
-    // what every gesture acts on.
-    const onPointerDown = event => {
-        const cur = instances.get(elementId);
-        if (!cur) return;
-        cur.pressedAt = { x: event.clientX, y: event.clientY };
+    // Every gesture resolves through `picked`, the nearest-node answer the ring, labels and panel
+    // already use. The renderer's hit test is not consulted: a node is drawn at half a pixel, so it
+    // reports empty space for a gesture aimed dead centre at one.
+    const at = event => ({ x: event.clientX, y: event.clientY });
+    listen(el, 'pointerdown', live((cur, event) => {
+        cur.pressedAt = at(event);
         wake(cur);
-    };
-    const onClick = event => {
-        const cur = instances.get(elementId);
-        if (!cur || !isClick(cur.pressedAt, { x: event.clientX, y: event.clientY }, CLICK_SLOP)) return;
+    }));
+    // Isolating is decided on release, not on the contextmenu press: right-drag is how the reader
+    // pans, so acting on the press would isolate a node every time they moved the view.
+    listen(el, 'pointerup', live((cur, event) => {
+        if (event.button !== 2 || !isClick(cur.pressedAt, at(event), CLICK_SLOP)) return;
+        if (cur.picked && dotNetRef) dotNetRef.invokeMethodAsync('OnNodeIsolated', cur.picked);
+    }));
+    listen(el, 'click', live((cur, event) => {
+        if (!isClick(cur.pressedAt, at(event), CLICK_SLOP)) return;
         if (cur.picked) {
             canvasClick(cur, cur.picked, event, dotNetRef);
             return;
         }
         if (dotNetRef) dotNetRef.invokeMethodAsync('OnGraphCleared');
-    };
-    // Isolating is decided on release, not here: this fires on the press, and right-drag is how
-    // the reader pans, so acting now would isolate a node every time they moved the view.
-    const onContextMenu = event => event.preventDefault();
-    const onPointerUp = event => {
-        const cur = instances.get(elementId);
-        if (!cur || event.button !== 2) return;
-        if (!isClick(cur.pressedAt, { x: event.clientX, y: event.clientY }, CLICK_SLOP)) return;
-        if (cur.picked && dotNetRef) dotNetRef.invokeMethodAsync('OnNodeIsolated', cur.picked);
-    };
-    el.addEventListener('pointerdown', onPointerDown);
-    el.addEventListener('pointerup', onPointerUp);
-    el.addEventListener('click', onClick);
-    el.addEventListener('contextmenu', onContextMenu);
+    }));
+    listen(el, 'contextmenu', event => event.preventDefault());
 
-    // The pointer is kept in host coordinates because labels are drawn on an overlay that shares
-    // them. Waking on every move is what makes the halo follow the reader; when they stop moving
-    // the events stop and the view settles again on its own.
-    const onPointerMove = event => {
-        const cur = instances.get(elementId);
-        if (!cur) return;
+    // The pointer is in host coordinates because labels are drawn on an overlay sharing them.
+    // Waking on every move is what makes the halo follow the reader.
+    listen(el, 'pointermove', live((cur, event) => {
         const r = el.getBoundingClientRect();
         cur.pointer = { x: event.clientX - r.left, y: event.clientY - r.top };
         wake(cur);
-    };
-    const onPointerLeave = () => {
-        const cur = instances.get(elementId);
-        if (!cur) return;
+    }));
+    listen(el, 'pointerleave', live(cur => {
         cur.pointer = null;
         wake(cur);
-    };
-    el.addEventListener('pointermove', onPointerMove);
-    el.addEventListener('pointerleave', onPointerLeave);
+    }));
 
-    // On document rather than the canvas: the WebGL surface never holds focus, so a listener
-    // bound to it would only fire after the reader had clicked it first.
-    const onKeyDown = event => {
+    // On document: the WebGL surface never holds focus, so a canvas listener would only fire after a click.
+    listen(document, 'keydown', event => {
         if (!escapesGraph(event.key, event.target, overlayOpen())) return;
         if (dotNetRef) dotNetRef.invokeMethodAsync('OnGraphCleared');
-    };
-    document.addEventListener('keydown', onKeyDown);
+    });
 
     const it = {
-        graph, observer, onResize, onScroll, onWake, onDoubleClick, onPointerMove, onPointerLeave,
-        onPointerDown, onPointerUp, onClick, onContextMenu,
-        onKeyDown, el, labels, use3d,
+        graph, observer, listeners, el, labels, use3d,
         dotNetRef,
-        cache: carried.cache, all: carried.all, adjacency: null,
+        cache: carried.cache, all: carried.all,
         degree: carried.all ? carried.all.degree : new Map(),
         selected: new Set(), hovered: '', picked: '', pressedAt: null,
         hopsOf: null, view: 'neighborhood', palette: null,
         emphasis: null,
         maxPriority: 1, pendingFit: false, running: true, seeded: false, visible: null,
-        subset: false, renderedFor: null, groupBy: 'owner', collapsed: false, accountless: 0,
+        renderedFor: null, groupBy: 'owner', collapsed: false, accountless: 0,
         id: elementId, particleTimer: null, particlePhase: 0,
         animate: previous ? previous.animate !== false : true,
-        // Proved at runtime rather than assumed: the graph library bundles its own THREE, so
-        // meshes built from the vendored copy have to be shown to actually render.
+        // Proved at runtime: the graph library bundles its own THREE, so meshes built from the
+        // vendored copy have to be shown to actually render.
         shapes: shapesUsable(),
     };
     instances.set(elementId, it);
@@ -1206,22 +970,16 @@ export function create(elementId, use3d, dotNetRef) {
 }
 
 /**
- * Labels are drawn on a 2D canvas over the WebGL surface rather than as sprites in the scene.
- *
- * Text stays crisp at any zoom, and only the handful of labels worth showing costs anything — a
- * sprite per node would put thousands of extra objects into a scene that has to stay
- * interactive.
+ * Labels are drawn on a 2D canvas over the WebGL surface rather than as scene sprites: text stays
+ * crisp at any zoom, and only the few labels worth showing cost anything.
  */
 /**
  * Which nodes carry text, and how much of it.
  *
  * `detail` is the node under the pointer and the selection: name plus where it lives. `name` is
- * everything near the pointer, so a dense patch becomes readable by moving over it, plus the
- * widest-reaching nodes so the view is never mute before the reader touches it.
- *
- * An unlabelled node is a rendering budget, never a judgement — which is also why reach a node
- * does not have cannot buy it a slot: `reachKnown` is false for anything ingested since the last
- * rebuild, and ranking it as zero would assert a measurement nobody made.
+ * everything near the pointer, plus the widest-reaching nodes so the view is never mute. A node
+ * with unmeasured reach (`reachKnown` false) cannot win a slot: ranking it as zero would assert a
+ * measurement nobody made.
  */
 export function labelTiers(nodes, { hovered, selected, pointer, radius = 0, top = 0, haloMax = 0, selectedMax = 0 } = {}) {
     const tiers = new Map();
@@ -1654,15 +1412,7 @@ export function regionShapes(projected, by, totals = new Map(), floor = REGION_F
 }
 
 /**
- * The one line that says what the boundaries are, and what is missing from them.
- *
- * The level used to be repeated on every boundary — seventeen copies of the word `owner` on a
- * 669px canvas, which is where the names got wide enough to stack into a column. `github` alone
- * still does not say whether it is an account or a business unit, and the control that decided it
- * is in a toolbar nobody is looking at, so the level is stated once, here.
- *
- * The refusal rides on the same line because a withheld boundary a reader cannot see is worse than
- * the boundary itself: the control claims to be grouping and the canvas shows less than there is.
+ * The one line that says what the boundaries are, once, and what is withheld from them.
  */
 export function regionCaption(groups, refused, by, unnamed = 0, accountless = 0) {
     const level = LEVEL_WORD[by] || by;
@@ -1960,13 +1710,7 @@ export function hoveredRegion(shapes, pointer) {
 
 /**
  * Where a boundary's name goes: inside it if it fits, otherwise outside with a line back to it,
- * and never off the canvas.
- *
- * Names used to be dropped outright on a collision, so in the crowded middle the regions that most
- * needed naming were the ones that went unnamed — and a name placed above a distant boundary is a
- * name whose region a reader cannot identify. Placement was then unaware of the canvas, which put
- * four of 24 names over its edge on the real corpus, `github` and `has-ghas` among them: the
- * largest account and the operator's own, drawn where neither could be read.
+ * and never off the canvas, so the crowded regions that most need a name still get one.
  */
 export function regionLabelSpot(hull, width, height, taken, canvas) {
     if (!hull || hull.length < 3) return null;
@@ -2198,12 +1942,7 @@ function fitCore(it, percentile) {
 }
 
 /**
- * Which mouse button does what.
- *
- * Trackball hardcodes the action per case and matches on the *button number*, so there is no way
- * to say "left pans" other than to swap the two buttons. A flat view has nothing to rotate, which
- * left the button a reader drags first doing nothing while the canvas hint promised it panned:
- * measured on a settled 2D view, a left drag moved the camera **0** units and a right drag 1,831.
+ * Which mouse button does what: a flat view has nothing to rotate, so left pans, which Trackball allows only by swapping buttons.
  */
 export function buttonMap(buttons, use3d) {
     return use3d ? { ...buttons } : { ...buttons, LEFT: buttons.RIGHT, RIGHT: buttons.LEFT };
@@ -2638,21 +2377,9 @@ export function dispose(elementId, keepEntry) {
     if (!it) return;
     it.running = false;
     clearInterval(it.particleTimer);
-    if (it.onResize) window.removeEventListener('resize', it.onResize);
-    if (it.onScroll) window.removeEventListener('scroll', it.onScroll);
-    if (it.onWake && it.el) it.el.removeEventListener('wheel', it.onWake);
-    // A rebuild binds a new one, and the Explorer rebuilds on every filter change: left behind,
-    // each surviving handler zooms again on the same gesture and the camera leaves the scene.
-    if (it.onDoubleClick && it.el) it.el.removeEventListener('dblclick', it.onDoubleClick);
-    if (it.el) {
-        if (it.onPointerMove) it.el.removeEventListener('pointermove', it.onPointerMove);
-        if (it.onPointerLeave) it.el.removeEventListener('pointerleave', it.onPointerLeave);
-        if (it.onPointerDown) it.el.removeEventListener('pointerdown', it.onPointerDown);
-        if (it.onPointerUp) it.el.removeEventListener('pointerup', it.onPointerUp);
-        if (it.onClick) it.el.removeEventListener('click', it.onClick);
-        if (it.onContextMenu) it.el.removeEventListener('contextmenu', it.onContextMenu);
+    for (const [target, type, listener] of it.listeners || []) {
+        target.removeEventListener(type, listener);
     }
-    if (it.onKeyDown) document.removeEventListener('keydown', it.onKeyDown);
     try { it.observer && it.observer.disconnect(); } catch { /* already gone */ }
     try { it.graph._destructor && it.graph._destructor(); } catch { /* already gone */ }
     const el = document.getElementById(elementId);

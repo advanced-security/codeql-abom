@@ -19,6 +19,7 @@ public sealed class AbomAlertTests : AbomTestContext
     [Theory]
     [InlineData("declaration-refused", 403)]
     [InlineData("declaration-refused-by-role", 403)]
+    [InlineData("account-not-listable", 409)]
     [InlineData("scope-undecided", 409)]
     public void ADeclarationRefusedLeadsToTheDeclaration(string code, int status)
     {

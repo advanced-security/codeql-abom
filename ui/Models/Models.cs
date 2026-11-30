@@ -168,6 +168,26 @@ public sealed record RequeueResult
     public DiscoveryState State { get; init; } = new();
 }
 
+/// <summary>What resyncing chosen Coverage rows and accounts did, counted by the state each row was in.</summary>
+public sealed record ResyncResult
+{
+    public int Requeued { get; init; }
+    public int Queued { get; init; }
+    public int Waiting { get; init; }
+    public int Running { get; init; }
+    public int NamesNoRepository { get; init; }
+    public int NotFound { get; init; }
+    public int Expedited { get; init; }
+
+    /// <summary>Owned repositories the next cycle reads again before analyzing them.</summary>
+    public IReadOnlyList<string> Reread { get; init; } = [];
+
+    /// <summary>Accounts the next cycle lists again in full.</summary>
+    public IReadOnlyList<string> Relisted { get; init; } = [];
+
+    public DiscoveryState State { get; init; } = new();
+}
+
 public sealed record GraphVersion
 {
     public long Generation { get; init; }
@@ -266,6 +286,18 @@ public sealed record FrontierItem
 
     /// <summary>How many repositories' locks select this commit in total.</summary>
     public int LockedByCount { get; init; }
+
+    /// <summary>When a retry last failed or an unavailable row was settled; empty when not recorded.</summary>
+    public string LastAttemptAt { get; init; } = string.Empty;
+
+    /// <summary>When an unavailable row's reference was last probed; empty when it never was.</summary>
+    public string ProbedAt { get; init; } = string.Empty;
+
+    /// <summary>Failed at least as often as the server's attempt ceiling: still retried, no longer holding its depth open.</summary>
+    public bool Stuck { get; init; }
+
+    /// <summary>"access" or "absent" when Git or a probe said why an unavailable row could not be read; empty otherwise.</summary>
+    public string Cause { get; init; } = string.Empty;
 
     /// <summary>UI state that distinguishes fresh queued work from retries.</summary>
     public string State => Status switch
@@ -1434,6 +1466,20 @@ public sealed record EnumerationMarks
     /// <summary>Repositories that judgement could not decide, because their values did not arrive
     /// whole. Neither taken in nor let go.</summary>
     public int PropertiesUnjudged { get; init; }
+
+    /// <summary>
+    /// The last reads of this account, and of repositories in it, that did not answer. Empty says
+    /// none is on record, which is not the same as having been listed: <see cref="ListedAt"/> says that.
+    /// </summary>
+    public IReadOnlyList<EnumerationFailure> Failures { get; init; } = [];
+}
+
+/// <summary>A read of an account (or of <c>owner/name</c> in it) that did not answer, and why.</summary>
+public sealed record EnumerationFailure
+{
+    public string Subject { get; init; } = string.Empty;
+    public string FailedAt { get; init; } = string.Empty;
+    public string Reason { get; init; } = string.Empty;
 }
 
 /// <summary>A declared repository a full listing did not name, and since when.</summary>
@@ -1604,18 +1650,6 @@ public sealed record LiveSize
     public int Nodes { get; init; }
     public int Edges { get; init; }
 }
-
-/// <summary>A removal that did not happen because its preview no longer holds, with the removal as
-/// it now stands to review in its place.</summary>
-public sealed record PruneConflict
-{
-    /// <summary>Why nothing was removed, as the problem's detail.</summary>
-    public string Detail { get; init; } = string.Empty;
-    public PruneView View { get; init; } = new();
-}
-
-/// <summary>What asking for a removal came to: applied, or refused with what would go now.</summary>
-public sealed record PruneOutcome(PruneView? Applied, PruneConflict? Changed);
 
 public sealed record PruneRemoval
 {

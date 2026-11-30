@@ -15,25 +15,6 @@ import (
 	"github.com/advanced-security/codeql-abom/internal/store"
 )
 
-func post(t *testing.T, srv *Server, path string) *httptest.ResponseRecorder {
-	t.Helper()
-	rec := httptest.NewRecorder()
-	req := localRequest(http.MethodPost, path, nil)
-	srv.Handler().ServeHTTP(rec, req)
-	return rec
-}
-
-func put(t *testing.T, srv *Server, path, body string) *httptest.ResponseRecorder {
-	t.Helper()
-	rec := httptest.NewRecorder()
-	req := localRequest(http.MethodPut, path, strings.NewReader(body))
-	// Changing what discovery will crawl is a control operation, so it carries what one needs.
-	req.Host = "127.0.0.1:8080"
-	req.Header.Set(controlHeader, "1")
-	srv.Handler().ServeHTTP(rec, req)
-	return rec
-}
-
 type identityView struct {
 	Authenticated bool            `json:"authenticated"`
 	Login         string          `json:"login"`
@@ -110,7 +91,7 @@ func TestAccountsCannotBeDeclaredOverHTTP(t *testing.T) {
 		name string
 		rec  *httptest.ResponseRecorder
 	}{
-		{"declaring", put(t, srv, "/api/owned-orgs", `["microsoft"]`)},
+		{"declaring", control(t, srv, http.MethodPut, "/api/owned-orgs", `["microsoft"]`)},
 		{"reading", get(t, srv, "/api/owned-orgs")},
 	} {
 		if tc.rec.Code != http.StatusNotFound {
@@ -200,7 +181,7 @@ func TestPinningTotalsCarryBothHalvesOfTheSplit(t *testing.T) {
 	}
 
 	// The split counts what the operator has declared theirs; the halves must still sum to the whole.
-	if rec := put(t, srv, "/api/owned-scope",
+	if rec := control(t, srv, http.MethodPut, "/api/owned-scope",
 		`[{"owner":"octo-org","kind":"organization","enabled":true}]`); rec.Code != http.StatusOK {
 		t.Fatalf("declaring: status %d: %s", rec.Code, rec.Body.String())
 	}
@@ -334,6 +315,60 @@ func TestRefreshingChecksTheRoleBehindEachDeclaration(t *testing.T) {
 	}
 	if after, _ := s.OwnedScope(); len(after) != len(before) || len(after[1].Includes) != 3 {
 		t.Errorf("the check changed the declaration: %+v", after)
+	}
+}
+
+// A member's declaration is judged by the store on what GitHub says of each repository it newly
+// includes, read before the write as the picker reads before offering, so the API refuses what the
+// page would never offer. What is already declared is not read again, and a read that fails offers
+// nothing, saying it could not be read.
+func TestADeclarationIsJudgedOnTheRoleGitHubReportsForWhatItNewlyIncludes(t *testing.T) {
+	srv, _ := newServer(t)
+	srv.Verify = verifies(
+		ghauth.Account{Owner: "member-org", Kind: "organization", Role: "member", SecurityManager: "no"},
+	)
+	var asked []string
+	srv.ReadRepositoryRole = func(_ context.Context, owner, repo, login string) (string, error) {
+		asked = append(asked, owner+"/"+repo)
+		switch repo {
+		case "maintained":
+			return "maintain", nil
+		case "written":
+			return "write", nil
+		}
+		return "", errors.New("gh cannot read octocat's role on member-org/" + repo)
+	}
+	if rec := control(t, srv, http.MethodPost, "/api/accounts/refresh", ""); rec.Code != http.StatusOK {
+		t.Fatalf("refresh: %d %s", rec.Code, rec.Body)
+	}
+	declare := func(body string) *httptest.ResponseRecorder {
+		asked = nil
+		return control(t, srv, http.MethodPut, "/api/owned-scope", body)
+	}
+
+	for name, c := range map[string]struct{ body, reason string }{
+		"the organization, whole": {`[{"owner":"member-org","kind":"organization","enabled":true}]`,
+			"repositories they administer or maintain"},
+		"a repository the member only writes to": {`[{"owner":"member-org","kind":"organization","enabled":true,` +
+			`"includesOnly":true,"includes":["written"]}]`, "member-org/written"},
+		"a repository whose role could not be read": {`[{"owner":"member-org","kind":"organization","enabled":true,` +
+			`"includesOnly":true,"includes":["hidden"]}]`, "could not be read"},
+	} {
+		if rec := declare(c.body); rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "declaration-refused-by-role") ||
+			!strings.Contains(rec.Body.String(), c.reason) {
+			t.Errorf("%s: %d %s, want it refused naming %q", name, rec.Code, rec.Body, c.reason)
+		}
+	}
+
+	maintained := `[{"owner":"member-org","kind":"organization","enabled":true,"includesOnly":true,"includes":["maintained"]}]`
+	if rec := declare(maintained); rec.Code != http.StatusOK {
+		t.Fatalf("a maintained repository: %d %s", rec.Code, rec.Body)
+	}
+	if strings.Join(asked, ",") != "member-org/maintained" {
+		t.Errorf("read %v before the write, want each repository it newly includes", asked)
+	}
+	if rec := declare(maintained); rec.Code != http.StatusOK || len(asked) != 0 {
+		t.Errorf("saved again: %d, read %v; want it kept without reading what is already declared", rec.Code, asked)
 	}
 }
 

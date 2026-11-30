@@ -251,6 +251,8 @@ public class SeverityEverywhereTests : AbomTestContext
     [Fact]
     public void TheOwnedFindingsCountSaysAtWhatSeverity()
     {
+        // Confirmed, or what is yours is not counted at all.
+        Answer("api/owned-scope/decision", """{"state":"signed","reason":""}""");
         Answer("api/summary", """
             {"ownedRepos":3,"ownedFindings":4,"findings":9,"rules":2,
              "ownedSeverity":{"critical":1,"high":0,"medium":2,"low":0,"unknown":1}}

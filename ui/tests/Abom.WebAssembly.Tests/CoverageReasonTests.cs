@@ -29,9 +29,7 @@ public class CoverageReasonTests : AbomTestContext
 
     private IRenderedComponent<Pages.Inventory> Coverage()
     {
-        var page = Render<Pages.Inventory>();
-        page.WaitForAssertion(() => Assert.NotNull(page.Find("[data-abom-unit='coverage']")));
-        page.Find("[data-abom-unit='coverage']").Click();
+        var page = RenderInventory("coverage");
         page.WaitForAssertion(() => Assert.NotEmpty(page.FindAll("[data-abom-coverage-version]")));
         return page;
     }
