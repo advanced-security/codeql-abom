@@ -1,6 +1,7 @@
 package store
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"net/url"
@@ -45,6 +46,8 @@ func openTestStore(t *testing.T, path string, opts Options) (*Store, error) {
 		}
 		return Open(path, opts)
 	}
+	// Beside the path, as SQLite would put it, so a reopened target keeps its key.
+	opts.AuthzDir = cmp.Or(opts.AuthzDir, DefaultAuthzDir(path))
 	if prior, ok := postgresTestTargets.Load(path); ok {
 		return openPostgres(prior.(string), opts)
 	}
