@@ -350,7 +350,7 @@ refusal.
 
 ## Built, with refinements nobody has ranked
 
-These **eighteen** plans describe workstreams that are **built and carrying real data**, and each
+These **seventeen** plans describe workstreams that are **built and carrying real data**, and each
 keeps a short list of refinements. They are not ranked because none of them is the next thing to
 build; they are the backlog a workstream leaves behind, and a reader asking "what next" should not
 have to read past them. They are listed because a plan in neither the ranking nor *Deferred* is
@@ -364,7 +364,6 @@ measurement makes it urgent.
 
 | Plan | What its refinements are about |
 | --- | --- |
-| [api/access.md](api/access.md) | a role removed within its window on a real organization, controls beyond Settings → Accounts offered disabled, and who may read the record |
 | [api/advisories.md](api/advisories.md) | refresh cadence and what an age ceiling should cost |
 | [api/query-simulation.md](api/query-simulation.md) | checking a comparison once a pack is live, which waits with pack promotion; separating what a pack adds from what a CodeQL upgrade alone raises; enablement from the audit |
 | [api/query-suites.md](api/query-suites.md) | suite staleness, and streaming result sets out of BQRS; query identity is the catalog's, which [`docs/architecture.md`](../docs/architecture.md#what-produces-the-data) describes |
