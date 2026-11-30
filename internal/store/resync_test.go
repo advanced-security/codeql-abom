@@ -163,7 +163,7 @@ func TestResyncingPutsBackOnlyTheChosenRowsAsTheirStateAllows(t *testing.T) {
 		{NodeKey: "${{ inputs.x }}/setup"}, {NodeKey: "other/flaky", Ref: "v1"}, {NodeKey: "other/queued"},
 		{NodeKey: "octo/held"}, {NodeKey: "other/busy"}, {NodeKey: "octo/gone"},
 	}
-	got, err := s.ResyncRows(chosen)
+	got, err := s.ResyncRows(chosen, nil)
 	if err != nil {
 		t.Fatalf("ResyncRows: %v", err)
 	}

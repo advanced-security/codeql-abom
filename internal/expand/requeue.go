@@ -70,12 +70,13 @@ func (e *Expander) RequeueRepository(name string) (Selection, error) {
 // repository again: what prompts it follows a fix, so a remembered refusal would refuse it in all but
 // name. It reports how many rows it moved ahead.
 func (e *Expander) PutBack(refs []store.NodeRef) (store.Resync, int, error) {
-	got, err := e.Store.ResyncRows(refs)
+	got, err := e.Store.ResyncRows(refs, func(repositories []string) {
+		for _, repository := range repositories {
+			e.SourcePolicy.Invalidate(repository)
+		}
+	})
 	if err != nil {
 		return got, 0, err
-	}
-	for _, repository := range got.Repositories {
-		e.SourcePolicy.Invalidate(repository)
 	}
 	expedited, err := e.Queue.ExpediteRefs(refs)
 	if err != nil {

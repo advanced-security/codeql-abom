@@ -91,7 +91,10 @@ type Resync struct {
 // Every other way to put work back is wider than the fix that prompts it: a tier, every
 // unavailable row, everything stale, or every reference of one repository. Nothing already known is
 // cleared, and no attempt is charged, for the reasons RequeueTier gives.
-func (s *Store) ResyncRows(refs []NodeRef) (Resync, error) {
+//
+// beforeClaimable, when given, receives the chosen rows' repositories before any row is pending
+// again, since a worker may claim one the moment it is.
+func (s *Store) ResyncRows(refs []NodeRef, beforeClaimable func(repositories []string)) (Resync, error) {
 	out := Resync{Repositories: []string{}, Owned: []string{}}
 	chosen := slices.Clone(refs)
 	slices.SortFunc(chosen, func(a, b NodeRef) int {
@@ -152,11 +155,14 @@ func (s *Store) ResyncRows(refs []NodeRef) (Resync, error) {
 		}
 	}
 
+	out.Repositories = slices.Sorted(maps.Keys(repositories))
+	out.Owned = slices.Sorted(maps.Keys(owned))
+	if beforeClaimable != nil {
+		beforeClaimable(out.Repositories)
+	}
 	if out.Requeued, err = s.putBackChosen(back, retrying); err != nil {
 		return out, fmt.Errorf("resyncing chosen rows: %w", err)
 	}
-	out.Repositories = slices.Sorted(maps.Keys(repositories))
-	out.Owned = slices.Sorted(maps.Keys(owned))
 	return out, nil
 }
 

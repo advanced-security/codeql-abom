@@ -292,7 +292,7 @@ func TestEveryWayBackIntoTheQueueNamesWhatBeganTheSpell(t *testing.T) {
 
 	chosen := row("octo/d", "octo", "d", StatusDone, 3, "")
 	before = time.Now().UTC()
-	if _, err := s.ResyncRows([]NodeRef{{NodeKey: chosen.NodeKey}}); err != nil {
+	if _, err := s.ResyncRows([]NodeRef{{NodeKey: chosen.NodeKey}}, nil); err != nil {
 		t.Fatal(err)
 	}
 	expect("resyncing chosen rows", ViaResync, chosen)

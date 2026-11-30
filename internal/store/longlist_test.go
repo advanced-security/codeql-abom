@@ -81,7 +81,7 @@ func TestNamingMoreThanAStatementCanBindIsAnswered(t *testing.T) {
 	if err != nil || len(owned) != len(names) {
 		t.Errorf("OwnedAmong naming %d answered %d owned, %v; want every one", len(names), len(owned), err)
 	}
-	if got, err := s.ResyncRows(refs); err != nil || got.NotFound != len(refs) {
+	if got, err := s.ResyncRows(refs, nil); err != nil || got.NotFound != len(refs) {
 		t.Errorf("ResyncRows naming %d answered %+v, %v; want each not found", len(refs), got.NotFound, err)
 	}
 	if _, err := q.ExpediteRefs(refs); err != nil {

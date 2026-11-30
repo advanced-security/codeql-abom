@@ -172,6 +172,45 @@ func TestWhatIsPutBackRunsNextWithItsEligibilityReadAgain(t *testing.T) {
 	}
 }
 
+// A worker can claim a row the moment it is pending again. Were its repository's eligibility still
+// remembered then, the claim would refuse it for the reason that was just fixed.
+func TestARowPutBackIsNeverClaimedOnItsRememberedEligibility(t *testing.T) {
+	h := newHarness(t)
+	settledRow(t, h, "octo", "mine")
+	read := &countingSourceReader{}
+	policy := &sourcepolicy.Policy{Read: read, Owned: func(string) (bool, error) { return false, nil }}
+	h.expander.SourcePolicy = policy
+	if err := policy.Check(context.Background(), "octo/mine"); err != nil {
+		t.Fatal(err)
+	}
+
+	var readAtClaim int
+	h.expander.Store = claimOnResync{Backend: h.expander.Store, claim: func() {
+		if err := policy.Check(context.Background(), "octo/mine"); err != nil {
+			t.Fatal(err)
+		}
+		readAtClaim = read.reads
+	}}
+	if got, _, err := h.expander.PutBack([]store.NodeRef{{NodeKey: "octo/mine"}}); err != nil || got.Requeued != 1 {
+		t.Fatalf("PutBack: requeued=%d err=%v", got.Requeued, err)
+	}
+	if readAtClaim != 2 {
+		t.Errorf("a claim as the row came back read eligibility %d times, want 2: it used the remembered answer", readAtClaim)
+	}
+}
+
+// claimOnResync claims, as a worker would, as soon as the chosen rows are pending again.
+type claimOnResync struct {
+	store.Backend
+	claim func()
+}
+
+func (b claimOnResync) ResyncRows(refs []store.NodeRef, beforeClaimable func([]string)) (store.Resync, error) {
+	got, err := b.Backend.ResyncRows(refs, beforeClaimable)
+	b.claim()
+	return got, err
+}
+
 // expeditedRows counts the rows marked to run ahead of the ranking.
 func expeditedRows(t *testing.T, h *harness) int {
 	t.Helper()
