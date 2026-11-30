@@ -100,10 +100,18 @@ const retiredWords = [
     ],
 ];
 
-function checkVocabulary(file, text, off) {
+/** The one who chooses a version or converts a result is the reader, so the text says "you". */
+const readerWords = [
+    [
+        /\b(a person|somebody|someone) (choose|chooses|chose|convert|converts|converted)\b/i,
+        'calls the reader "a person" or "somebody"; say "you"',
+    ],
+];
+
+function checkVocabulary(file, text, off, words = retiredWords) {
     text.split('\n').forEach((line, i) => {
         if (off.has(i + 1)) return;
-        for (const [re, message] of retiredWords) {
+        for (const [re, message] of words) {
             if (re.test(line)) report(file, i + 1, message);
         }
     });
@@ -208,6 +216,7 @@ for (const dir of ['Pages', 'Shared', 'Layout', 'Services', 'wwwroot/css']) {
         const off = suppressed(text);
 
         checkMachineText(file, text, off);
+        checkVocabulary(file, text, off, readerWords);
         if (path.endsWith('.cs')) continue;
 
         checkColors(file, text, off);

@@ -82,11 +82,10 @@
                     <MudProgressLinear Indeterminate="true" />
                 </div>
             }
-            else if (_problem is { Length: > 0 } problem)
+            else if (_problem is { } problem)
             {
-                <MudAlert Dense="true" Variant="Variant.Outlined"
-                          Severity="@(_fault ? MudBlazor.Severity.Error : MudBlazor.Severity.Warning)"
-                          data-abom-figure-problem="@(_fault ? "fault" : "refused")">@problem</MudAlert>
+                @* A 5xx or no answer is a server that cannot draw, which is not yours to fix. *@
+                <AbomAlert Problem="@problem" data-abom-figure-problem="@(problem.Status is 0 or >= 500 ? "fault" : "refused")" />
             }
             else if (_figure is { Svg.Length: > 0 } figure)
             {
@@ -115,8 +114,7 @@
     [Parameter] public EventCallback<bool> ExpandedChanged { get; set; }
 
     private NodeFigure? _figure;
-    private string? _problem;
-    private bool _fault;
+    private ApiProblem? _problem;
     private bool _loading = true;
     private (string Key, string Predicate)? _loaded;
 
@@ -131,7 +129,7 @@
         if (_loaded == (Key, Predicate)) return;
         _loaded = (Key, Predicate);
         _loading = true;
-        (_figure, _problem, _fault) = await Api.GetNodeFigureAsync(Key, Predicate);
+        (_figure, _problem) = await Api.GetNodeFigureAsync(Key, Predicate);
         _loading = false;
     }
 

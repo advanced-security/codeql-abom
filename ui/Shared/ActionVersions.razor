@@ -18,10 +18,9 @@
         <MudSpacer />
         @ChildContent
     </div>
-    @if (_refusal is { Length: > 0 })
+    @if (_refusal is not null)
     {
-        <MudAlert Dense="true" Severity="MudBlazor.Severity.Info" Variant="Variant.Outlined"
-                  data-abom-versions-refusal>@_refusal</MudAlert>
+        <AbomAlert Problem="@_refusal" data-abom-versions-refusal />
     }
     else if (_page is null)
     {
@@ -184,7 +183,7 @@
                     {
                         <li data-abom-version-advisory="@a.GhsaId">
                             <span class="abom-advisory-head">
-                                <MudLink Href="@a.Url" Target="_blank" Typo="Typo.caption" Class="abom-rule"
+                                <MudLink Href="@QueryHelpHtml.SafeUrl(a.Url)" Target="_blank" Typo="Typo.caption" Class="abom-rule"
                                          title="@($"Open advisory {a.GhsaId} in a new tab.")">@a.GhsaId</MudLink>
                                 <SeverityChip Severity="@a.Severity" />
                                 @foreach (var r in a.Ranges)
@@ -232,7 +231,7 @@
     private int Rows => Compact ? PanelRows : 10;
 
     private NodeVersionsPage? _page;
-    private string? _refusal;
+    private ApiProblem? _refusal;
     private string? _asked;
     private bool _announce;
 

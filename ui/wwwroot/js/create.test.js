@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { instances } from './state.js';
 
 // Everything in graph.test.js is a pure function, which left the one entry point the page
 // actually calls untested: a stray edit put an undefined variable in create() and every check in
@@ -82,6 +83,29 @@ const { create, dispose } = await import('./graph.js');
 
 test('the graph can actually be created', () => {
     assert.equal(create('abom-graph', true, fakeDotNet()), true);
+});
+
+test('a view that has come to rest is woken by the reader touching it', () => {
+    create('abom-graph', true, fakeDotNet());
+    const it = instances.get('abom-graph');
+    for (const gesture of ['pointerdown', 'wheel']) {
+        it.resting = 'still';
+        delete env.registered.resumeAnimation;
+        const listener = env.elementListeners.find(([type]) => type === gesture)?.[1];
+        assert.ok(listener, `create() never listens for ${gesture}`);
+        listener({ clientX: 10, clientY: 10 });
+        assert.equal(it.resting, 'none', `${gesture} left the view at rest`);
+        assert.deepEqual(env.registered.resumeAnimation, [], `${gesture} never resumed the renderer`);
+    }
+});
+
+// The renderer writes its default node and link tooltips as HTML; the canvas labels are the only ones, so both stay blank.
+test('the renderer is given no tooltip to write as HTML', () => {
+    create('abom-graph', true, fakeDotNet());
+
+    const hostile = { key: 'k', name: '<img src=x onerror=alert(1)>' };
+    assert.equal(env.registered.nodeLabel?.[0](hostile), '');
+    assert.equal(env.registered.linkLabel?.[0](hostile), '');
 });
 
 // Driven through the listeners the view binds itself, because the renderer's own click callbacks

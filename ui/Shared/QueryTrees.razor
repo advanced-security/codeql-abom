@@ -4,7 +4,11 @@
 
 @* A query's trees, by a session or by ABOM, read on its catalog row. *@
 <div class="mt-2" data-abom-query-trees>
-    @if (_trees is null)
+    @if (_trees is null && _unread is not null)
+    {
+        <MudText Typo="Typo.caption" Class="mud-text-secondary" data-abom-query-trees-unread>The printed trees could not be read: @_unread</MudText>
+    }
+    else if (_trees is null)
     {
         <MudProgressLinear Indeterminate="true" />
     }
@@ -25,6 +29,11 @@
     [Parameter, EditorRequired] public CatalogQuery Query { get; set; } = new();
 
     private IReadOnlyList<AuthoringAst>? _trees;
+    private string? _unread;
 
-    protected override async Task OnParametersSetAsync() => _trees = await Api.GetQueryAstsAsync(Query.QueryId);
+    protected override async Task OnParametersSetAsync()
+    {
+        _trees = await Api.GetQueryAstsAsync(Query.QueryId);
+        _unread = _trees is null ? Api.LastError : null;
+    }
 }

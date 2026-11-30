@@ -94,7 +94,9 @@
                 @if (Offerable.Count == 0)
                 {
                     <MudText Typo="Typo.caption" Class="pa-2 mud-text-secondary d-block">
-                        @(_terms.Count == 0
+                        @(_terms is null
+                            ? "The filters could not be read."
+                            : _terms.Count == 0
                             ? "No filters are available."
                             : !_terms.Any(t => t.Surfaces.Contains(Surface))
                                 ? "This view applies no filters."
@@ -178,10 +180,7 @@
                 }
                 else
                 {
-                    @* One stage for every term that has values, and one for those that do not:
-                       the box searches the list where there is one and is the whole entry where
-                       there is not. It used to be the only way in, which made a rule filter a
-                       memory test against names like `actions/missing-workflow-permissions`. *@
+                    @* Searches the list where a term has values, and is the whole entry where it has none. *@
                     <div class="abom-picker-search pa-2" data-abom-value-search data-abom-value-entry>
                         <MudTextField T="string" Value="@_valueQuery"
                                       ValueChanged="@OnValueQueryChanged"
@@ -234,7 +233,13 @@
                             </div>
                         </MudMenuItem>
                     }
-                    @if (!_loadingValues && _values.Count > 0 && OfferableValues.Count == 0)
+                    @if (!_loadingValues && _valuesUnread)
+                    {
+                        <MudText Typo="Typo.caption" Class="pa-2 mud-text-secondary d-block" data-abom-value-unread>
+                            Its values could not be read. Type one to filter by it.
+                        </MudText>
+                    }
+                    else if (!_loadingValues && _values.Count > 0 && OfferableValues.Count == 0)
                     {
                         <MudText Typo="Typo.caption" Class="pa-2 mud-text-secondary d-block"
                                  data-abom-value-none>
@@ -264,7 +269,8 @@
     [Parameter]
     public EventCallback Changed { get; set; }
 
-    private IReadOnlyList<FilterTerm> _terms = [];
+    // Null when the catalog could not be read, which is not a catalog offering nothing.
+    private IReadOnlyList<FilterTerm>? _terms = [];
     private FilterTerm? _term;
     private string? _refused;
     private string _termQuery = string.Empty;
@@ -276,6 +282,7 @@
 
     /// The values this term can take in this corpus, read when the term is chosen.
     private IReadOnlyList<FilterValue> _values = [];
+    private bool _valuesUnread;
     private int _uncovered;
     private bool _loadingValues;
 
@@ -292,7 +299,7 @@
         // reading of the scope rather than a memory of it.
         Scope.Changed += Redraw;
         _terms = await Api.GetFilterTermsAsync();
-        _valueCounts = await Api.GetFilterValueCountsAsync();
+        _valueCounts = await Api.GetFilterValueCountsAsync() ?? new Dictionary<string, int>(StringComparer.Ordinal);
         await ReadUnvalued();
     }
 
@@ -328,7 +335,7 @@
 
     /// Terms this surface applies, minus the ones already set, narrowed by what was typed.
     private IReadOnlyList<FilterTerm> Offerable =>
-        [.. _terms
+        [.. (_terms ?? [])
             .Where(t => t.Surfaces.Contains(Surface))
             .Where(t => !Current.ContainsKey(t.Name))
             .Where(t => _termQuery.Length == 0
@@ -351,7 +358,7 @@
 
     /// What is set, paired with the term that describes it, in catalog order.
     private IEnumerable<(FilterTerm Term, string Value)> Applied =>
-        _terms.Where(t => Current.ContainsKey(t.Name))
+        (_terms ?? []).Where(t => Current.ContainsKey(t.Name))
               .Select(t => (t, string.Join(", ", Current[t.Name].Select(v => DisplayValue(t.Name, v)))));
 
     private static string DisplayValue(string term, string value) =>
@@ -432,8 +439,9 @@
         _loadingValues = true;
         StateHasChanged();
         var set = await Api.GetFilterValuesAsync(term.ValuesFrom);
-        _values = set.Values;
-        _uncovered = set.Uncovered;
+        _valuesUnread = set is null;
+        _values = set?.Values ?? [];
+        _uncovered = set?.Uncovered ?? 0;
         _loadingValues = false;
         StateHasChanged();
     }

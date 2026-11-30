@@ -19,13 +19,11 @@
          data-abom-crawl-state="@(_error is not null ? "unknown" : _state.Available ? _state.Status.State : "unavailable")">
         @if (_state.Available)
         {
-        <MudTooltip Text="@ToggleHint">
-            <span>
-                <MudIconButton Icon="@ToggleIcon" Color="@ToggleColor" Size="Size.Small"
-                               Disabled="@(_busy || IsPausing)" OnClick="Toggle"
-                               aria-label="@ToggleHint" data-abom-crawl-toggle />
-            </span>
-        </MudTooltip>
+        <Guarded Operation="abom/discovery-control" Tip="@ToggleHint" Placement="Placement.Bottom" Context="denied">
+            <MudIconButton Icon="@ToggleIcon" Color="@ToggleColor" Size="Size.Small"
+                           Disabled="@(_busy || IsPausing || denied is not null)" OnClick="Toggle"
+                           aria-label="@(denied ?? ToggleHint)" data-abom-crawl-toggle />
+        </Guarded>
         }
         else
         {
@@ -168,10 +166,9 @@
 
     private async Task Load()
     {
-        _state = await Api.GetDiscoveryAsync();
-        // A read that failed returns an empty result rather than throwing, so the transport's own
-        // account is the only thing separating "no crawl here" from "could not ask".
-        _error = Api.LastError;
+        var state = await Api.GetDiscoveryAsync();
+        _error = state is null ? Api.LastError : null;
+        _state = state ?? _state;
         _loaded = true;
         ApplyFollow();
         StateHasChanged();
@@ -182,15 +179,10 @@
         _busy = true;
         try
         {
-            _state = await Api.SetDiscoveryAsync(!IsRunning);
-            _error = null;
-        }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException
-                                       or InvalidOperationException)
-        {
-            // A refused control request must say so: the button otherwise appears to work and the
-            // loop never starts. Anything else is a defect and propagates.
-            _error = ex.Message;
+            // A refusal must say so: the button otherwise appears to work and the loop never starts.
+            var (state, refusal) = await Api.SetDiscoveryAsync(!IsRunning);
+            _state = state ?? _state;
+            _error = refusal?.Detail;
         }
         finally
         {

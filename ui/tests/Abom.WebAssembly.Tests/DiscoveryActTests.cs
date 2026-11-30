@@ -119,7 +119,7 @@ public sealed class DiscoveryActTests : AbomTestContext
             Assert.Contains(Sent, r => r.Method == "POST"
                 && r.Url.Contains("api/discovery/retry-unavailable", StringComparison.Ordinal));
             Assert.Contains("37 put back", cut.Markup);
-            Assert.Contains("3 name no repository", cut.Markup);
+            Assert.Contains("3 naming no repository", cut.Markup);
         });
     }
 
@@ -132,5 +132,52 @@ public sealed class DiscoveryActTests : AbomTestContext
 
         cut.WaitForAssertion(() =>
             Assert.True(cut.Find("[data-abom-retry-unavailable]").HasAttribute("disabled")));
+    }
+
+    private const string UnsignedDecision = """
+        {"state":"unsigned","reason":"no recorded decision shows that saving it was allowed","digest":"","decidedAt":"","decidedBy":""}
+        """;
+
+    // The crawl has nothing outstanding because nothing is yours yet, not because nothing was found.
+    [Fact]
+    public void TheCrawlSaysItWaitsOnTheDeclarationRatherThanThatNothingWasEnumerated()
+    {
+        Answer("api/owned-scope/decision", UnsignedDecision);
+        Answer("api/discovery/objective", """
+            {"progress":[],"working":0,"hasOutstanding":false,"maxDepth":5,
+             "recent":[],"totals":{"cycles":0,"millis":0,"fetches":0,"builds":0,
+                                   "evaluations":0,"probes":0,"analyzed":0,"discovered":0}}
+            """);
+        Serve(DiscoveryStateBuilder.NeverStarted(), """[{"owner":"has-ghas","kind":"organization","enabled":true}]""");
+
+        var cut = Render<Shared.DiscoveryControls>();
+
+        cut.WaitForAssertion(() => Assert.Contains("not confirmed", cut.Find("[data-abom-objective-empty]").TextContent));
+        Assert.DoesNotContain("Nothing has been enumerated yet", cut.Markup);
+        cut.WaitForAssertion(() => Assert.Contains("not confirmed", cut.Find("[data-abom-enumeration]").TextContent));
+        Assert.DoesNotContain("enumerated under it", cut.Find("[data-abom-enumeration]").TextContent);
+    }
+
+    // Re-analyzing what you own has nothing to act on until the declaration is confirmed, so the
+    // button says so and is refused with the reason, rather than offering to re-analyze none.
+    [Fact]
+    public void ReanalyzingWhatYouOwnWaitsOnTheDeclaration()
+    {
+        Answer("api/owned-scope/decision", UnsignedDecision);
+        Answer("api/discovery/suites", """
+            {"available":[],"verified":true,"tiers":{"owned":[],"direct":[],"transitive":[]},"counts":{}}
+            """);
+        Serve(DiscoveryStateBuilder.Drained(), """[{"owner":"has-ghas","kind":"organization","enabled":true}]""");
+
+        var cut = Render<Shared.DiscoveryControls>();
+
+        cut.WaitForAssertion(() =>
+        {
+            var owned = cut.FindAll(".abom-requeue-tier").Single(b => b.TextContent.Trim().StartsWith("owned"));
+            Assert.Equal("owned (not confirmed)", owned.TextContent.Trim());
+            Assert.True(owned.HasAttribute("disabled"));
+            Assert.Contains("not confirmed", owned.Closest("[data-abom-tip]")!.GetAttribute("data-abom-tip"));
+        });
+        Assert.DoesNotContain("owned (0)", cut.Markup);
     }
 }

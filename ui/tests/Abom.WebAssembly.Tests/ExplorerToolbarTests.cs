@@ -20,13 +20,12 @@ namespace Abom.WebAssembly.Tests;
 public sealed class ExplorerToolbarTests : AbomTestContext
 {
     public ExplorerToolbarTests() => ArriveWithAScope();
-    /// Every term the graph applies reaches the reader through one control, including the twelve
-    /// that previously had none.
+    /// Every term the graph applies reaches the reader through one control.
     [Fact]
     public void TheExplorerOffersTheSharedPicker()
     {
         Answer("api/owned-scope", "[{\"owner\":\"octo-org\"}]");
-        StubGraphModule();
+        StubGraphModule(new Explorer.Counts(12, 4, 0, 12));
 
         var page = Render<Explorer>();
 
@@ -41,14 +40,11 @@ public sealed class ExplorerToolbarTests : AbomTestContext
     public void NoTermKeepsAControlOfItsOwnBesideThePicker()
     {
         Answer("api/owned-scope", "[{\"owner\":\"octo-org\"}]");
-        StubGraphModule();
+        StubGraphModule(new Explorer.Counts(12, 4, 0, 12));
 
         var page = Render<Explorer>();
 
-        // The search box and the reach floor were the two filter terms with fields of their own.
-        // Asserted by component rather than by CSS class, which `Hops` shares and legitimately
-        // keeps: it is presentation, not a term.
-        Assert.Empty(page.FindAll(".abom-filter-wide"));
+        // The search box and the reach floor were the two terms with fields of their own.
         Assert.Empty(page.FindComponents<MudBlazor.MudNumericField<int?>>());
     }
 
@@ -60,7 +56,7 @@ public sealed class ExplorerToolbarTests : AbomTestContext
     public void ScopeIsAFilterTermRatherThanAToggleBank()
     {
         Answer("api/owned-scope", "[{\"owner\":\"octo-org\"}]");
-        StubGraphModule();
+        StubGraphModule(new Explorer.Counts(12, 4, 0, 12));
 
         var page = Render<Explorer>();
 
@@ -88,7 +84,7 @@ public sealed class ExplorerToolbarTests : AbomTestContext
     public void ATermThatSelectsEverythingIsNotWrittenAsAFilter()
     {
         Answer("api/owned-scope", "[{\"owner\":\"octo-org\"}]");
-        StubGraphModule();
+        StubGraphModule(new Explorer.Counts(12, 4, 0, 12));
         ArriveWithAScope("scope=owned");
 
         var page = Render<Explorer>();
@@ -131,7 +127,7 @@ public sealed class ExplorerToolbarTests : AbomTestContext
     public void TheViewIsACompactChoiceThatKeepsItsMeanings()
     {
         Answer("api/owned-scope", "[{\"owner\":\"octo-org\"}]");
-        StubGraphModule();
+        StubGraphModule(new Explorer.Counts(12, 4, 0, 12));
 
         var page = Render<Explorer>();
 
@@ -145,27 +141,4 @@ public sealed class ExplorerToolbarTests : AbomTestContext
             meaning => Assert.False(string.IsNullOrWhiteSpace(meaning)));
     }
 
-    private void StubGraphModule()
-    {
-        var module = JSInterop.SetupModule("./js/graph.js");
-        module.Setup<bool>("create", _ => true).SetResult(true);
-        module.Setup<Explorer.LoadResult>("loadFull", _ => true)
-              .SetResult(new Explorer.LoadResult(0, 0, [], false, 0));
-        module.Setup<Explorer.Counts>("applyFilters", _ => true)
-              .SetResult(new Explorer.Counts(12, 4, 0, 12));
-        module.Setup<Explorer.Counts>("approveLargeGraph", _ => true)
-              .SetResult(new Explorer.Counts(12, 4, 0, 12));
-        module.Setup<Explorer.LayoutState>("applyServerLayout", _ => true)
-              .SetResult(new Explorer.LayoutState(false, "Force layout", 0, 0));
-        module.SetupVoid("clearServerLayout", _ => true).SetVoidResult();
-        module.SetupVoid("setPalette", _ => true).SetVoidResult();
-        module.SetupVoid("setAnimate", _ => true).SetVoidResult();
-        module.SetupVoid("setGroupBy", _ => true).SetVoidResult();
-        module.SetupVoid("setCollapsed", _ => true).SetVoidResult();
-        module.SetupVoid("setView", _ => true).SetVoidResult();
-        module.SetupVoid("setGeneration", _ => true).SetVoidResult();
-        module.SetupVoid("setSelection", _ => true).SetVoidResult();
-        module.SetupVoid("resize", _ => true).SetVoidResult();
-        module.SetupVoid("rebuildNodes", _ => true).SetVoidResult();
-    }
 }
