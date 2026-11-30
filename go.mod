@@ -14,7 +14,7 @@ require (
 	github.com/coreos/go-oidc/v3 v3.21.0
 	github.com/github/actions-lockfile/go v0.0.6
 	github.com/github/copilot-sdk/go v1.0.14
-	github.com/go-jose/go-jose/v4 v4.1.4
+	github.com/go-jose/go-jose/v4 v4.1.9
 	github.com/lib/pq v1.10.9
 	github.com/mattn/go-sqlite3 v1.14.50
 	github.com/spdx/tools-golang v0.5.7
