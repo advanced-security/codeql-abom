@@ -11,6 +11,8 @@ import (
 	"os/exec"
 	"strings"
 	"time"
+
+	"github.com/advanced-security/codeql-abom/internal/loopback"
 )
 
 // Provider answers, for the fictional repositories alone, the reads ABOM makes of GitHub: Git's
@@ -40,7 +42,7 @@ func (p *Provider) Handler() http.Handler {
 		answer(w, http.StatusNotFound, "Not Found: the ABOM demo provider does not simulate this")
 	})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !loopbackName(r.Host) || !loopbackPeer(r.RemoteAddr) {
+		if !loopback.Is(r.Host) || !loopback.Is(r.RemoteAddr) {
 			answer(w, http.StatusForbidden, "the ABOM demo provider answers only on loopback")
 			return
 		}
@@ -161,26 +163,4 @@ func answer(w http.ResponseWriter, status int, message string) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(map[string]string{"message": message})
-}
-
-func loopbackName(host string) bool {
-	name := host
-	if h, _, err := net.SplitHostPort(host); err == nil {
-		name = h
-	}
-	name = strings.Trim(name, "[]")
-	if strings.EqualFold(name, "localhost") {
-		return true
-	}
-	ip := net.ParseIP(name)
-	return ip != nil && ip.IsLoopback()
-}
-
-func loopbackPeer(addr string) bool {
-	host, _, err := net.SplitHostPort(addr)
-	if err != nil {
-		return false
-	}
-	ip := net.ParseIP(host)
-	return ip != nil && ip.IsLoopback()
 }

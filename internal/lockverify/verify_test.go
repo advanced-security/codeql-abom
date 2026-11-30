@@ -242,12 +242,13 @@ func TestThePinnedToolReadsALockItGenerated(t *testing.T) {
 
 // With an App the tool reads GitHub as the installation on the repository's owner, and finds no
 // person's credential to fall back on; a token that cannot be minted is the outcome, and the tool
-// does not run. Without one, it reads as the operator's gh session, as before.
+// does not run. Without one, it reads as your gh session, and never with the server's credentials.
 func TestWithAnAppTheToolReadsAsTheInstallationAndNeverAsThePerson(t *testing.T) {
 	t.Setenv("GH_TOKEN", "ghp_a_persons_token")
 	t.Setenv("GITHUB_TOKEN", "ghp_a_persons_token")
+	t.Setenv("PGPASSWORD", "the-servers-database")
 	gh, calls := fakeGh(t, `{"cli_version":"v0.0.2","valid":true,"findings":[]}`, 0,
-		`echo "env GH_TOKEN=$GH_TOKEN GITHUB_TOKEN=$GITHUB_TOKEN" >> '`+"${CALLS}"+`'`)
+		`echo "env GH_TOKEN=$GH_TOKEN GITHUB_TOKEN=$GITHUB_TOKEN PGPASSWORD=$PGPASSWORD" >> '`+"${CALLS}"+`'`)
 	_ = os.Remove(calls)
 	script, _ := os.ReadFile(gh)
 	_ = os.WriteFile(gh, []byte(strings.ReplaceAll(string(script), "${CALLS}", calls)), 0o755)
@@ -261,7 +262,7 @@ func TestWithAnAppTheToolReadsAsTheInstallationAndNeverAsThePerson(t *testing.T)
 		t.Fatalf("outcome %s: %s", got.Outcome, got.Error)
 	}
 	seen, _ := os.ReadFile(calls)
-	if !strings.Contains(string(seen), "GH_TOKEN=ghs_installation_has-ghas GITHUB_TOKEN=\n") ||
+	if !strings.Contains(string(seen), "GH_TOKEN=ghs_installation_has-ghas GITHUB_TOKEN= PGPASSWORD=\n") ||
 		strings.Contains(string(seen), "ghp_a_persons_token") || len(asked) != 1 || asked[0] != "has-ghas" {
 		t.Errorf("the tool ran with %q after minting for %v; want the installation's token alone", seen, asked)
 	}
@@ -282,7 +283,8 @@ func TestWithAnAppTheToolReadsAsTheInstallationAndNeverAsThePerson(t *testing.T)
 	if got := r.Verify(context.Background(), "has-ghas", aTree(t), ModeNetwork); got.Outcome != OutcomePassed {
 		t.Fatalf("without an App: outcome %s: %s", got.Outcome, got.Error)
 	}
-	if seen, _ := os.ReadFile(calls); !strings.Contains(string(seen), "GH_TOKEN=ghp_a_persons_token") {
-		t.Errorf("without an App the tool ran with %q; want the operator's environment", seen)
+	if seen, _ := os.ReadFile(calls); !strings.Contains(string(seen), "GH_TOKEN=ghp_a_persons_token") ||
+		strings.Contains(string(seen), "the-servers-database") {
+		t.Errorf("without an App the tool ran with %q; want your gh credential and none of the server's", seen)
 	}
 }
