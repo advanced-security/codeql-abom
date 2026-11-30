@@ -13,11 +13,17 @@ var GitHubTokens = []string{
 }
 
 // named carry a credential without their names saying so: the database, its password file, the
-// decision key, the tracing exporter's headers, and the relay channel that reads every delivery.
+// decision key, and the relay channel that reads every delivery.
 var named = []string{
-	"DATABASE_URL", "ABOM_DB", "ABOM_READ_REPLICA", "ABOM_AUTHZ_KMS_KEY", "PGPASSFILE",
-	"OTEL_EXPORTER_OTLP_HEADERS", "ABOM_EVENTS_RELAY",
+	"DATABASE_URL", "ABOM_DB", "ABOM_READ_REPLICA", "ABOM_AUTHZ_KMS_KEY", "PGPASSFILE", "ABOM_EVENTS_RELAY",
 }
+
+// otlp is where an OTLP exporter reads its settings, each for every signal or one, such as
+// OTEL_EXPORTER_OTLP_HEADERS and OTEL_EXPORTER_OTLP_TRACES_HEADERS; otlpSecrets are those settings that
+// carry a collector's credentials, or lead to one: its headers, and its client key's file.
+const otlp = "OTEL_EXPORTER_OTLP_"
+
+var otlpSecrets = []string{"HEADERS", "CLIENT_KEY"}
 
 // parts mark a name that carries, or leads to, a credential, whatever else it is called.
 var parts = []string{"TOKEN", "SECRET", "PASSWORD", "PASSWD", "CREDENTIAL", "PRIVATE_KEY", "ASKPASS", "AUTH"}
@@ -26,7 +32,9 @@ var parts = []string{"TOKEN", "SECRET", "PASSWORD", "PASSWD", "CREDENTIAL", "PRI
 func Credential(name string) bool {
 	upper := strings.ToUpper(name)
 	return strings.HasPrefix(upper, "AWS_") || slices.Contains(named, upper) ||
-		slices.ContainsFunc(parts, func(p string) bool { return strings.Contains(upper, p) })
+		slices.ContainsFunc(parts, func(p string) bool { return strings.Contains(upper, p) }) ||
+		(strings.HasPrefix(upper, otlp) &&
+			slices.ContainsFunc(otlpSecrets, func(s string) bool { return strings.HasSuffix(upper, "_"+s) }))
 }
 
 // Without is env less every credential, except the variables keep names.
