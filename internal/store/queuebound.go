@@ -1,7 +1,5 @@
 package store
 
-import "encoding/json"
-
 // QueueBound keeps a queue read to the repositories the crawl claims inside, which is the owned
 // closure. The zero value admits every row.
 type QueueBound struct {
@@ -20,8 +18,7 @@ func (b QueueBound) Admits(qualifier string) (string, []any) {
 	if !b.bounded {
 		return "true", nil
 	}
-	// A list of strings always encodes.
-	list, _ := json.Marshal(b.names)
+	list, args := inList(b.names)
 	return `LOWER(COALESCE(` + qualifier + `owner, '') || '/' || COALESCE(` + qualifier +
-		`repo, '')) IN (SELECT LOWER(value) FROM json_each(?))`, []any{string(list)}
+		`repo, '')) IN ` + list, args
 }

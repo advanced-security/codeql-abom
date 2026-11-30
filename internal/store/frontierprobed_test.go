@@ -1,4 +1,4 @@
-package frontier
+package store
 
 import (
 	"testing"
@@ -104,7 +104,7 @@ func TestNeverProbedRowsAreOfferedBeforeAlreadyProbedOnes(t *testing.T) {
 		}
 	}
 	// The valuable one has been probed; the humble one never has.
-	if _, err := sqliteDB(t, q).Exec(
+	if _, err := q.Store.db.Exec(
 		`UPDATE abom_frontier SET score = 100 WHERE node_key = 'actions/valuable'`); err != nil {
 		t.Fatalf("scoring: %v", err)
 	}
@@ -127,8 +127,8 @@ func TestNeverProbedRowsAreOfferedBeforeAlreadyProbedOnes(t *testing.T) {
 	}
 }
 
-// And once probed, it is not due again until the TTL has passed — or every cycle would re-probe
-// the whole corpus, which is the 800-of-1,997 treadmill this plan exists to avoid.
+// And once probed, it is not due again until the TTL has passed, or every cycle would re-probe the
+// whole corpus.
 func TestAJustProbedRowIsNotDueAgain(t *testing.T) {
 	q := probeQueue(t)
 	enqueueOne(t, q, "actions/checkout", "v4")
@@ -191,7 +191,7 @@ func enqueueOne(t *testing.T, q *Queue, key, ref string) {
 func freshness(t *testing.T, q *Queue, key, ref string) (analyzed, checked string) {
 	t.Helper()
 	var a, c any
-	if err := sqliteDB(t, q).QueryRow(
+	if err := q.Store.db.QueryRow(
 		`SELECT analyzed_at, checked_at FROM abom_frontier WHERE node_key = ? AND ref = ?`,
 		key, ref).Scan(&a, &c); err != nil {
 		t.Fatalf("reading freshness of %s@%s: %v", key, ref, err)

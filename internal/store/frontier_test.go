@@ -53,7 +53,7 @@ func TestTheQueueSeparatesUntriedWorkFromRetries(t *testing.T) {
 	queueRow(t, s, "fresh", "pending", 0)
 	queueRow(t, s, "failed-once", "pending", 2)
 
-	queued, err := s.FrontierSnapshot(FrontierQueued, 100)
+	queued, err := s.FrontierSnapshot(FrontierQueued, 100, DefaultStuckAfter, uncaused)
 	if err != nil {
 		t.Fatalf("FrontierSnapshot(queued): %v", err)
 	}
@@ -61,7 +61,7 @@ func TestTheQueueSeparatesUntriedWorkFromRetries(t *testing.T) {
 		t.Errorf("queued = %+v, want only the dependency nothing has been spent on", queued)
 	}
 
-	retrying, err := s.FrontierSnapshot(FrontierRetrying, 100)
+	retrying, err := s.FrontierSnapshot(FrontierRetrying, 100, DefaultStuckAfter, uncaused)
 	if err != nil {
 		t.Fatalf("FrontierSnapshot(retrying): %v", err)
 	}
@@ -102,7 +102,7 @@ func TestTheQueueCarriesTheTimesAViewNeeds(t *testing.T) {
 		t.Fatalf("recording a claim: %v", err)
 	}
 
-	items, err := s.FrontierSnapshot("running", 10)
+	items, err := s.FrontierSnapshot("running", 10, DefaultStuckAfter, uncaused)
 	if err != nil {
 		t.Fatalf("FrontierSnapshot: %v", err)
 	}
@@ -128,7 +128,7 @@ func TestTheQueueCanSelectDependenciesNamedByAnAdvisory(t *testing.T) {
 		t.Fatalf("AddAdvisories: %v", err)
 	}
 
-	named, err := s.FrontierSnapshot(FrontierAdvisories, 100)
+	named, err := s.FrontierSnapshot(FrontierAdvisories, 100, DefaultStuckAfter, uncaused)
 	if err != nil {
 		t.Fatalf("FrontierSnapshot(advisories): %v", err)
 	}
@@ -167,7 +167,7 @@ func TestAWithdrawnAdvisoryStopsFlaggingItsDependency(t *testing.T) {
 		t.Fatalf("AddAdvisories: %v", err)
 	}
 
-	named, err := s.FrontierSnapshot(FrontierAdvisories, 100)
+	named, err := s.FrontierSnapshot(FrontierAdvisories, 100, DefaultStuckAfter, uncaused)
 	if err != nil {
 		t.Fatalf("FrontierSnapshot(advisories): %v", err)
 	}
@@ -196,7 +196,7 @@ func TestTheQueueSeparatesWorkHeldForCodeScanning(t *testing.T) {
 	if counts[FrontierQueued] != 1 || counts[FrontierRetrying] != 0 || counts[FrontierWaiting] != 2 {
 		t.Errorf("counts = %v, want one queued, none retrying and two waiting", counts)
 	}
-	waiting, err := s.FrontierSnapshot(FrontierWaiting, 100)
+	waiting, err := s.FrontierSnapshot(FrontierWaiting, 100, DefaultStuckAfter, uncaused)
 	if err != nil {
 		t.Fatalf("FrontierSnapshot(waiting): %v", err)
 	}
@@ -204,7 +204,7 @@ func TestTheQueueSeparatesWorkHeldForCodeScanning(t *testing.T) {
 		t.Errorf("waiting = %+v, want both held rows with the commit and the ceiling they wait on", waiting)
 	}
 	for _, state := range []string{FrontierQueued, FrontierRetrying} {
-		items, err := s.FrontierSnapshot(state, 100)
+		items, err := s.FrontierSnapshot(state, 100, DefaultStuckAfter, uncaused)
 		if err != nil {
 			t.Fatalf("FrontierSnapshot(%s): %v", state, err)
 		}

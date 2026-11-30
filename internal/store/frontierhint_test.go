@@ -1,4 +1,4 @@
-package frontier
+package store
 
 import (
 	"database/sql"
@@ -26,7 +26,7 @@ func reviewed(t *testing.T, q *Queue, it Item, moved bool) {
 func hintOf(t *testing.T, q *Queue, key string) sql.NullBool {
 	t.Helper()
 	var got sql.NullBool
-	if err := sqliteDB(t, q).QueryRow(
+	if err := q.Store.db.QueryRow(
 		`SELECT dependencies_moved FROM abom_frontier WHERE node_key = ?`, key).Scan(&got); err != nil {
 		t.Fatalf("reading %s: %v", key, err)
 	}
@@ -101,7 +101,7 @@ func TestTheHintLastsUntilTheRowSettles(t *testing.T) {
 		"unavailable": func(k Key) error { return q.Unavailable(k, "gone") },
 		"nothing":     func(k Key) error { return q.Nothing(k, "v1", "new", "no workflows") },
 	} {
-		if err := q.MarkStale(it.Key(), "newer"); err != nil {
+		if err := q.MarkStale(it.Key(), "newer", Cause{Via: ViaSweep}); err != nil {
 			t.Fatal(err)
 		}
 		reviewed(t, q, it, true)
@@ -117,7 +117,7 @@ func TestTheHintLastsUntilTheRowSettles(t *testing.T) {
 	if h := hintOf(t, q, "a/pushed"); h.Valid {
 		t.Errorf("a settled row took a hint: %+v", h)
 	}
-	if err := q.MarkStale(it.Key(), "newest"); err != nil {
+	if err := q.MarkStale(it.Key(), "newest", Cause{Via: ViaSweep}); err != nil {
 		t.Fatal(err)
 	}
 	if h := hintOf(t, q, "a/pushed"); h.Valid {
@@ -133,7 +133,7 @@ func TestAMoveOfARowNeverReadIsNotARefresh(t *testing.T) {
 	if err := q.Unavailable(it.Key(), "the branch was deleted"); err != nil {
 		t.Fatal(err)
 	}
-	if err := q.MarkStale(it.Key(), "back"); err != nil {
+	if err := q.MarkStale(it.Key(), "back", Cause{Via: ViaSweep}); err != nil {
 		t.Fatal(err)
 	}
 

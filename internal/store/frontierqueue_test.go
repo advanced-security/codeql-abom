@@ -1,35 +1,15 @@
-package frontier
+package store
 
 import (
-	"database/sql"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/advanced-security/codeql-abom/internal/store"
 )
 
-func newQueue(t *testing.T) (*Queue, *store.Store) {
+func newQueue(t *testing.T) (*Queue, *Store) {
 	t.Helper()
-	s, err := store.Open(filepath.Join(t.TempDir(), "abom.db"), store.Options{BulkLoad: true})
-	if err != nil {
-		t.Fatalf("store.Open: %v", err)
-	}
-	t.Cleanup(func() { s.Close() })
-	if err := s.Migrate(); err != nil {
-		t.Fatalf("Migrate: %v", err)
-	}
-	return &Queue{Store: s, MaxDepth: 5}, s
-}
-
-func sqliteDB(t *testing.T, q *Queue) *sql.DB {
-	t.Helper()
-	s, ok := q.Store.(*store.Store)
-	if !ok {
-		t.Fatal("this fixture requires SQLite")
-	}
-	return s.DB().DB
+	s := newTestStore(t)
+	return &Queue{Store: s, FrontierOptions: FrontierOptions{MaxDepth: 5}}, s
 }
 
 // item mirrors what SeedFrontier produces: a key, and the account and repository it addresses.
@@ -70,7 +50,7 @@ func TestEnqueueDoesNotResetCompletedItems(t *testing.T) {
 	if _, err := q.Enqueue([]Item{item("a", 1)}); err != nil {
 		t.Fatalf("Enqueue: %v", err)
 	}
-	if err := q.Complete(Of("a"), Resolution{Ref: HeadRef, SHA: "sha-a"}); err != nil {
+	if err := q.Complete(Key{NodeKey: "a"}, Resolution{Ref: HeadRef, SHA: "sha-a"}); err != nil {
 		t.Fatalf("Complete: %v", err)
 	}
 	if _, err := q.Enqueue([]Item{item("a", 2)}); err != nil {
@@ -154,7 +134,7 @@ func TestRescoreReflectsNewlyLearnedCommonality(t *testing.T) {
 	if first, _ := q.Claim(1); first[0].NodeKey != "a" {
 		t.Fatalf("expected a first, got %q", first[0].NodeKey)
 	}
-	if err := q.Release(Of("a")); err != nil {
+	if err := q.Release(Key{NodeKey: "a"}); err != nil {
 		t.Fatalf("Release: %v", err)
 	}
 
@@ -216,7 +196,7 @@ func TestFailSchedulesRetryWithBackoff(t *testing.T) {
 	if _, err := q.Claim(1); err != nil {
 		t.Fatalf("Claim: %v", err)
 	}
-	if err := q.Fail(Of("a"), "network exploded"); err != nil {
+	if err := q.Fail(Key{NodeKey: "a"}, "network exploded"); err != nil {
 		t.Fatalf("Fail: %v", err)
 	}
 
@@ -245,7 +225,7 @@ func TestUnavailableIsNotRetried(t *testing.T) {
 	if _, err := q.Claim(1); err != nil {
 		t.Fatalf("Claim: %v", err)
 	}
-	if err := q.Unavailable(Of("a"), "no .github directory"); err != nil {
+	if err := q.Unavailable(Key{NodeKey: "a"}, "no .github directory"); err != nil {
 		t.Fatalf("Unavailable: %v", err)
 	}
 
@@ -316,7 +296,7 @@ func TestMutableRefBecomesDueForRecheck(t *testing.T) {
 	if _, err := q.Enqueue([]Item{item("actions/checkout", 1)}); err != nil {
 		t.Fatalf("Enqueue: %v", err)
 	}
-	if err := q.Complete(Of("actions/checkout"), Resolution{Ref: HeadRef, SHA: "old-sha"}); err != nil {
+	if err := q.Complete(Key{NodeKey: "actions/checkout"}, Resolution{Ref: HeadRef, SHA: "old-sha"}); err != nil {
 		t.Fatalf("Complete: %v", err)
 	}
 
@@ -343,7 +323,7 @@ func TestImmutableRefIsNeverRechecked(t *testing.T) {
 	if _, err := q.Enqueue([]Item{item("actions/checkout", 1)}); err != nil {
 		t.Fatalf("Enqueue: %v", err)
 	}
-	if err := q.Complete(Of("actions/checkout"), Resolution{Ref: "abc123", SHA: "abc123"}); err != nil {
+	if err := q.Complete(Key{NodeKey: "actions/checkout"}, Resolution{Ref: "abc123", SHA: "abc123"}); err != nil {
 		t.Fatalf("Complete: %v", err)
 	}
 
@@ -370,7 +350,7 @@ func TestACommitRefIsNeverRecheckedEvenWhenItsCheckoutNamedAnotherCommit(t *test
 	if _, err := q.Enqueue([]Item{it}); err != nil {
 		t.Fatalf("Enqueue: %v", err)
 	}
-	if err := q.Complete(At("haskell-actions/setup", tagObject),
+	if err := q.Complete(Key{NodeKey: "haskell-actions/setup", Ref: tagObject},
 		Resolution{Ref: tagObject, SHA: peeled}); err != nil {
 		t.Fatalf("Complete: %v", err)
 	}
@@ -392,12 +372,12 @@ func TestTouchDefersWithoutReanalyzing(t *testing.T) {
 	if _, err := q.Enqueue([]Item{item("a", 1)}); err != nil {
 		t.Fatalf("Enqueue: %v", err)
 	}
-	if err := q.Complete(Of("a"), Resolution{Ref: HeadRef, SHA: "sha1"}); err != nil {
+	if err := q.Complete(Key{NodeKey: "a"}, Resolution{Ref: HeadRef, SHA: "sha1"}); err != nil {
 		t.Fatalf("Complete: %v", err)
 	}
 
 	q.Now = func() time.Time { return time.Now().UTC().Add(48 * time.Hour) }
-	if err := q.Touch(Of("a")); err != nil {
+	if err := q.Touch(Key{NodeKey: "a"}); err != nil {
 		t.Fatalf("Touch: %v", err)
 	}
 
@@ -419,13 +399,13 @@ func TestStaleRefRequeuesBehindUnanalyzedWorkHoweverCommon(t *testing.T) {
 	if _, err := q.Enqueue([]Item{item("actions/checkout", 1), item("obscure/action", 1)}); err != nil {
 		t.Fatalf("Enqueue: %v", err)
 	}
-	if err := q.Complete(Of("actions/checkout"), Resolution{Ref: HeadRef, SHA: "old-sha"}); err != nil {
+	if err := q.Complete(Key{NodeKey: "actions/checkout"}, Resolution{Ref: HeadRef, SHA: "old-sha"}); err != nil {
 		t.Fatalf("Complete: %v", err)
 	}
 	seedCommonality(t, s, "actions/checkout", 3000, 200)
 	seedCommonality(t, s, "obscure/action", 1, 1)
 
-	if err := q.MarkStale(Of("actions/checkout"), "new-sha"); err != nil {
+	if err := q.MarkStale(Key{NodeKey: "actions/checkout"}, "new-sha", Cause{Via: ViaSweep}); err != nil {
 		t.Fatalf("MarkStale: %v", err)
 	}
 	if err := q.Rescore(); err != nil {
@@ -449,10 +429,10 @@ func TestMarkStaleKeepsTheAnalyzedSHA(t *testing.T) {
 	if _, err := q.Enqueue([]Item{item("a", 1)}); err != nil {
 		t.Fatalf("Enqueue: %v", err)
 	}
-	if err := q.Complete(Of("a"), Resolution{Ref: HeadRef, SHA: "old-sha"}); err != nil {
+	if err := q.Complete(Key{NodeKey: "a"}, Resolution{Ref: HeadRef, SHA: "old-sha"}); err != nil {
 		t.Fatalf("Complete: %v", err)
 	}
-	if err := q.MarkStale(Of("a"), "new-sha"); err != nil {
+	if err := q.MarkStale(Key{NodeKey: "a"}, "new-sha", Cause{Via: ViaSweep}); err != nil {
 		t.Fatalf("MarkStale: %v", err)
 	}
 
@@ -478,7 +458,7 @@ func TestReanalysisCountsUp(t *testing.T) {
 		t.Fatalf("Enqueue: %v", err)
 	}
 	for _, sha := range []string{"sha1", "sha2", "sha3"} {
-		if err := q.Complete(Of("a"), Resolution{Ref: HeadRef, SHA: sha}); err != nil {
+		if err := q.Complete(Key{NodeKey: "a"}, Resolution{Ref: HeadRef, SHA: sha}); err != nil {
 			t.Fatalf("Complete: %v", err)
 		}
 	}
@@ -561,26 +541,6 @@ func TestCommonalityStillOutranksYieldPreference(t *testing.T) {
 
 	if len(claimed) != 2 || claimed[0].NodeKey != "actions/checkout" {
 		t.Errorf("claim order = %+v, want the widely depended-on action first", claimed)
-	}
-}
-
-// The weight is configurable so the preference can be tuned or switched off entirely.
-func TestContainerWeightIsConfigurable(t *testing.T) {
-	q, s := newQueue(t)
-	q.ContainerWeight = 1 // no preference
-	if _, err := q.Enqueue([]Item{item("octo/shared", 1), item("octo/plain", 1)}); err != nil {
-		t.Fatalf("Enqueue: %v", err)
-	}
-	seedCommonalityOfKind(t, s, "octo/shared", "reusable_workflow", 5, 5)
-	seedCommonalityOfKind(t, s, "octo/plain", "action", 8, 8)
-
-	if err := q.Rescore(); err != nil {
-		t.Fatalf("Rescore: %v", err)
-	}
-	claimed, _ := q.Claim(2)
-
-	if len(claimed) != 2 || claimed[0].NodeKey != "octo/plain" {
-		t.Errorf("claim order = %+v, want commonality alone to decide", claimed)
 	}
 }
 
@@ -703,7 +663,7 @@ func TestNextAttemptAtReportsWorkWaitingInBackoff(t *testing.T) {
 	if _, err := q.Claim(1); err != nil {
 		t.Fatalf("Claim: %v", err)
 	}
-	if err := q.Fail(Of("a"), "network exploded"); err != nil {
+	if err := q.Fail(Key{NodeKey: "a"}, "network exploded"); err != nil {
 		t.Fatalf("Fail: %v", err)
 	}
 
@@ -724,7 +684,7 @@ func TestNextAttemptAtReportsNothingWhenTheQueueIsDrained(t *testing.T) {
 	if _, err := q.Enqueue([]Item{item("a", 1)}); err != nil {
 		t.Fatalf("Enqueue: %v", err)
 	}
-	if err := q.Complete(Of("a"), Resolution{Ref: HeadRef, SHA: "sha-a"}); err != nil {
+	if err := q.Complete(Key{NodeKey: "a"}, Resolution{Ref: HeadRef, SHA: "sha-a"}); err != nil {
 		t.Fatalf("Complete: %v", err)
 	}
 
@@ -795,7 +755,7 @@ func TestAReferenceRejectedOnArrivalIsStillDated(t *testing.T) {
 	}
 }
 
-func seedCommonality(t *testing.T, s *store.Store, nodeKey string, workflows, repos int) {
+func seedCommonality(t *testing.T, s *Store, nodeKey string, workflows, repos int) {
 	t.Helper()
 	seedCommonalityOfKind(t, s, nodeKey, "action", workflows, repos)
 }
@@ -803,11 +763,11 @@ func seedCommonality(t *testing.T, s *store.Store, nodeKey string, workflows, re
 // seedCommonalityOfKind records commonality for a node of a given kind, which is what decides
 // whether analyzing it can yield anything.
 func seedCommonalityOfKind(
-	t *testing.T, s *store.Store, nodeKey, kind string, workflows, repos int,
+	t *testing.T, s *Store, nodeKey, kind string, workflows, repos int,
 ) {
 	t.Helper()
-	w := store.NewWriter(s, 0)
-	if err := w.AddNode(store.Node{Key: nodeKey, Kind: kind, IsExternal: true}); err != nil {
+	w := NewWriter(s, 0)
+	if err := w.AddNode(Node{Key: nodeKey, Kind: kind, IsExternal: true}); err != nil {
 		t.Fatalf("AddNode: %v", err)
 	}
 	if err := w.Flush(); err != nil {

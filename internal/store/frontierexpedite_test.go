@@ -1,4 +1,4 @@
-package frontier
+package store
 
 import (
 	"testing"
@@ -76,12 +76,12 @@ func TestCompletingAnItemSpendsItsExpediting(t *testing.T) {
 	if _, err := q.Claim(1); err != nil {
 		t.Fatalf("Claim: %v", err)
 	}
-	if err := q.Complete(Of("mine"), Resolution{Ref: "HEAD", SHA: "sha"}); err != nil {
+	if err := q.Complete(Key{NodeKey: "mine"}, Resolution{Ref: "HEAD", SHA: "sha"}); err != nil {
 		t.Fatalf("Complete: %v", err)
 	}
 
 	var marked int
-	if err := sqliteDB(t, q).QueryRow(
+	if err := q.Store.db.QueryRow(
 		`SELECT COUNT(*) FROM abom_frontier WHERE expedited_at IS NOT NULL`).Scan(&marked); err != nil {
 		t.Fatalf("reading expedited_at: %v", err)
 	}

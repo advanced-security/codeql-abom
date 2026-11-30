@@ -1,4 +1,4 @@
-package frontier
+package store
 
 import (
 	"testing"
@@ -24,11 +24,11 @@ func moved(t *testing.T, q *Queue, key string, depth int, analyzedAt string) Ite
 	if err := q.Complete(it.Key(), Resolution{Ref: "v1", SHA: "old"}); err != nil {
 		t.Fatalf("Complete %s: %v", key, err)
 	}
-	if _, err := sqliteDB(t, q).Exec(
+	if _, err := q.Store.db.Exec(
 		`UPDATE abom_frontier SET analyzed_at = ? WHERE node_key = ?`, analyzedAt, key); err != nil {
 		t.Fatalf("dating %s: %v", key, err)
 	}
-	if err := q.MarkStale(it.Key(), "new"); err != nil {
+	if err := q.MarkStale(it.Key(), "new", Cause{Via: ViaSweep}); err != nil {
 		t.Fatalf("MarkStale %s: %v", key, err)
 	}
 	return it
@@ -67,7 +67,7 @@ func TestTheStalestMovedReferenceIsRefreshedFirst(t *testing.T) {
 	q, _ := newQueue(t)
 	moved(t, q, "a/recent", 1, "2026-06-01T00:00:00Z")
 	moved(t, q, "b/stale", 2, "2026-01-01T00:00:00Z")
-	if _, err := sqliteDB(t, q).Exec(
+	if _, err := q.Store.db.Exec(
 		`UPDATE abom_frontier SET score = 1000 WHERE node_key = 'a/recent'`); err != nil {
 		t.Fatalf("scoring: %v", err)
 	}
@@ -100,7 +100,7 @@ func TestACommitBeingReobservedGoesWithTheFirstStage(t *testing.T) {
 	if err := q.Complete(it.Key(), Resolution{Ref: "v1", SHA: "c1"}); err != nil {
 		t.Fatalf("Complete: %v", err)
 	}
-	if _, err := sqliteDB(t, q).Exec(`UPDATE abom_frontier SET status = 'pending',
+	if _, err := q.Store.db.Exec(`UPDATE abom_frontier SET status = 'pending',
 		requeued_for = 'reobserve' WHERE node_key = 'a/reobserved'`); err != nil {
 		t.Fatalf("putting back: %v", err)
 	}
@@ -128,7 +128,7 @@ func TestSettlingForgetsWhyARowWasRequeued(t *testing.T) {
 			if err := settle(q, it.Key()); err != nil {
 				t.Fatalf("settling: %v", err)
 			}
-			if _, err := sqliteDB(t, q).Exec(
+			if _, err := q.Store.db.Exec(
 				`UPDATE abom_frontier SET status = 'pending' WHERE node_key = 'a/moved'`); err != nil {
 				t.Fatalf("requeueing: %v", err)
 			}
@@ -163,7 +163,7 @@ func TestAReleasedRefreshIsStillARefresh(t *testing.T) {
 func TestAStuckRefreshIsCountedOnceAsStuck(t *testing.T) {
 	q, _ := newQueue(t)
 	moved(t, q, "a/moved", 1, "2026-01-01T00:00:00Z")
-	if _, err := sqliteDB(t, q).Exec(`UPDATE abom_frontier SET attempts = ?
+	if _, err := q.Store.db.Exec(`UPDATE abom_frontier SET attempts = ?
 		WHERE node_key = 'a/moved'`, q.StuckAfterAttempts()); err != nil {
 		t.Fatal(err)
 	}
@@ -296,7 +296,7 @@ func TestTheStagesSayWhatTheNextClaimTakes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Stages: %v", err)
 	}
-	want := Stages{Next: StageCurrent, Current: 1, Explore: 1, Refresh: 1, Unreached: 1}
+	want := QueueStages{Next: StageCurrent, Current: 1, Explore: 1, Refresh: 1, Unreached: 1}
 	if got != want {
 		t.Errorf("Stages = %+v, want %+v", got, want)
 	}

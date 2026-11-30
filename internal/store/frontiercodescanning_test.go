@@ -1,4 +1,4 @@
-package frontier
+package store
 
 import (
 	"slices"
@@ -18,7 +18,7 @@ func heldQueue(t *testing.T) (*Queue, Key, *time.Time) {
 	return q, Key{NodeKey: "octo/app"}, &now
 }
 
-func claimed(t *testing.T, q *Queue) []string {
+func claimedNow(t *testing.T, q *Queue) []string {
 	t.Helper()
 	items, err := q.Claim(10)
 	if err != nil {
@@ -31,10 +31,10 @@ func claimed(t *testing.T, q *Queue) []string {
 	return out
 }
 
-func held(t *testing.T, q *Queue, k Key) string {
+func heldCommit(t *testing.T, q *Queue, k Key) string {
 	t.Helper()
 	var commit *string
-	if err := sqliteDB(t, q).QueryRow(`SELECT awaiting_code_scanning FROM abom_frontier
+	if err := q.Store.db.QueryRow(`SELECT awaiting_code_scanning FROM abom_frontier
 		WHERE node_key = ? AND ref = ?`, k.NodeKey, k.Ref).Scan(&commit); err != nil {
 		t.Fatalf("reading the hold on %s: %v", k.NodeKey, err)
 	}
@@ -52,7 +52,7 @@ func TestARowHeldForCodeScanningIsClaimedOnlyOnceItsCommitIsAnalyzed(t *testing.
 	if err != nil || !ok {
 		t.Fatalf("AwaitCodeScanning = %v, %v; want the pending row held", ok, err)
 	}
-	if got := claimed(t, q); len(got) != 0 {
+	if got := claimedNow(t, q); len(got) != 0 {
 		t.Fatalf("claimed %v while it was held", got)
 	}
 	next, pending, err := q.NextAttemptAt()
@@ -68,7 +68,7 @@ func TestARowHeldForCodeScanningIsClaimedOnlyOnceItsCommitIsAnalyzed(t *testing.
 	if err != nil || !slices.Equal(released, []Key{k}) {
 		t.Fatalf("the analysis of its commit released %v (%v), want %v", released, err, k)
 	}
-	if got := claimed(t, q); !slices.Equal(got, []string{"octo/app"}) {
+	if got := claimedNow(t, q); !slices.Equal(got, []string{"octo/app"}) {
 		t.Errorf("claimed %v once released, want octo/app", got)
 	}
 }
@@ -82,10 +82,10 @@ func TestARowHeldPastItsCeilingIsClaimedAndNoLongerHeld(t *testing.T) {
 	}
 	*now = now.Add(11 * time.Minute)
 
-	if got := claimed(t, q); !slices.Equal(got, []string{"octo/app"}) {
+	if got := claimedNow(t, q); !slices.Equal(got, []string{"octo/app"}) {
 		t.Fatalf("claimed %v past the ceiling, want octo/app", got)
 	}
-	if got := held(t, q, k); got != "" {
+	if got := heldCommit(t, q, k); got != "" {
 		t.Errorf("a claimed row is still held for %q", got)
 	}
 }
@@ -100,7 +100,7 @@ func TestOnlyAPendingRowIsHeld(t *testing.T) {
 	if err != nil || ok {
 		t.Errorf("AwaitCodeScanning on a done row = %v, %v; want nothing held", ok, err)
 	}
-	if got := held(t, q, k); got != "" {
+	if got := heldCommit(t, q, k); got != "" {
 		t.Errorf("a done row is held for %q", got)
 	}
 }
@@ -116,10 +116,10 @@ func TestEveryHoldOfARepositoryCanBeReleased(t *testing.T) {
 	if err != nil || !slices.Equal(released, []Key{k}) {
 		t.Fatalf("released %v (%v), want %v", released, err, k)
 	}
-	if got := held(t, q, k); got != "" {
+	if got := heldCommit(t, q, k); got != "" {
 		t.Errorf("the row is still held for %q", got)
 	}
-	if got := claimed(t, q); !slices.Equal(got, []string{"octo/app"}) {
+	if got := claimedNow(t, q); !slices.Equal(got, []string{"octo/app"}) {
 		t.Errorf("claimed %v once released, want octo/app", got)
 	}
 }
@@ -161,10 +161,10 @@ func TestARepositoryAskedForByNameIsNoLongerHeld(t *testing.T) {
 	if _, err := q.Expedite("octo/app", "octo/lib"); err != nil {
 		t.Fatalf("Expedite: %v", err)
 	}
-	if got := held(t, q, k); got != "" {
+	if got := heldCommit(t, q, k); got != "" {
 		t.Errorf("a repository asked for by name is still held for %q", got)
 	}
-	if got := claimed(t, q); !slices.Equal(got, []string{"octo/app"}) {
+	if got := claimedNow(t, q); !slices.Equal(got, []string{"octo/app"}) {
 		t.Errorf("claimed %v, want octo/app now and octo/lib after its backoff", got)
 	}
 }
