@@ -317,8 +317,9 @@ func (e *Proxy) inspect(w http.ResponseWriter, host, target string) {
 	conn := tls.Server(raw, &tls.Config{
 		Certificates: []tls.Certificate{*leaf}, NextProtos: []string{"http/1.1"}, MinVersion: tls.VersionTLS12,
 	})
+	// A clone: a transport writes the protocols it offers into its configuration.
 	upstream := &http.Transport{Proxy: nil, ForceAttemptHTTP2: true, TLSHandshakeTimeout: 15 * time.Second,
-		DialContext: e.dial, TLSClientConfig: e.upstream}
+		DialContext: e.dial, TLSClientConfig: e.upstream.Clone()}
 	defer upstream.CloseIdleConnections()
 	reader := bufio.NewReader(conn)
 	for {

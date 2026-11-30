@@ -208,9 +208,10 @@ func TestEgressAnswersInTheProtocolTheClientSpoke(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	shared := &tls.Config{RootCAs: certPool(upstream.Certificate()), ServerName: "example.com"}
 	proxy := egressProxy(t, &Proxy{
 		Inspect: map[string][]string{"localhost": {"/copilot_internal/"}}, Authority: authority, port: port,
-		upstream: &tls.Config{RootCAs: certPool(upstream.Certificate()), ServerName: "example.com"},
+		upstream: shared,
 	})
 	trusted := x509.NewCertPool()
 	trusted.AppendCertsFromPEM(authority.CertPEM())
@@ -224,6 +225,11 @@ func TestEgressAnswersInTheProtocolTheClientSpoke(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusOK || resp.Proto != "HTTP/1.1" {
 		t.Fatalf("answered %d over %s, want 200 over HTTP/1.1", resp.StatusCode, resp.Proto)
+	}
+	// Every inspected connection has a transport of its own, and each would write its protocols
+	// into a configuration they shared, racing whichever connection is open beside it.
+	if len(shared.NextProtos) != 0 {
+		t.Errorf("the proxy's upstream configuration now offers %v; a connection changed what every one shares", shared.NextProtos)
 	}
 }
 
