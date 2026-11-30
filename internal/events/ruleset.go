@@ -40,12 +40,10 @@ type rulesetEvent struct {
 	Changes map[string]json.RawMessage `json:"changes"`
 }
 
-// organizationRuleset re-reads the protected branches of the owned repositories a ruleset can
-// apply to. Only branch protection can move, so one branch read each replaces the whole listing,
-// which also read every repository's setup and the listing's pages.
-//
-// The set is a superset of GitHub's whenever it cannot be exact: a read too many costs one request,
-// and one too few leaves what a repository protects wrong until the next listing.
+// organizationRuleset re-reads the protected branches of the owned repositories a ruleset can apply
+// to: only branch protection can move, so one branch read each replaces the whole listing. The set
+// is a superset of GitHub's whenever it cannot be exact, since a read too many costs one request and
+// one too few leaves what a repository protects wrong until the next listing.
 func (p *Processor) organizationRuleset(ctx context.Context, d store.EventDelivery, e rulesetEvent,
 	org string) (outcome, error) {
 	what := fmt.Sprintf("%s %s across organization %s", d.Event, e.Action, org)
@@ -153,16 +151,7 @@ func carries(recorded []store.PropertyValue, include, exclude []propertyTarget) 
 	if len(include) > 0 && !slices.ContainsFunc(include, func(t propertyTarget) bool { return matches(t, true) }) {
 		return false
 	}
-	return len(exclude) == 0 || !allOf(exclude, func(t propertyTarget) bool { return matches(t, false) })
-}
-
-func allOf[T any](items []T, ok func(T) bool) bool {
-	for _, it := range items {
-		if !ok(it) {
-			return false
-		}
-	}
-	return true
+	return len(exclude) == 0 || slices.ContainsFunc(exclude, func(t propertyTarget) bool { return !matches(t, false) })
 }
 
 // ownedIn is the owned repositories of one organization, in name order.

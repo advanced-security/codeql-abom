@@ -21,15 +21,7 @@ func setupEvidence(c SetupClass) string {
 	case SetupUnreadable:
 		return "GitHub refused the read: " + c.Unreadable
 	case SetupNotRead:
-		switch {
-		case c.SetupReadAt == "":
-			return "default setup has not been read yet"
-		case !c.ActionsCode && !c.CodeKnown:
-			return "no listing has said yet whether it holds Actions code"
-		case c.ConfigurationsUnread != "":
-			return "the account's code security configurations could not be read: " + c.ConfigurationsUnread
-		}
-		return "the account's code security configurations have not been read"
+		return notReadEvidence(c)
 	case SetupCovered:
 		return "default setup analyzes " + languages
 	case SetupNoActionsCode:
@@ -49,15 +41,27 @@ func setupEvidence(c SetupClass) string {
 		return "default setup analyzes " + strings.Join(unwritable(c.Languages), ", ") +
 			", which GitHub's write refuses, so actions cannot be added without removing it"
 	case SetupAdd:
+		text := "default setup analyzes " + orNone(languages, "nothing") + " without actions"
 		if c.AttachmentStatus == "enforced" {
-			return "default setup analyzes " + orNone(languages, "nothing") + " without actions, under the enforced configuration " +
-				c.ConfigurationName + ", which adding a language keeps enforced"
+			text += ", under the enforced configuration " + c.ConfigurationName + ", which adding a language keeps enforced"
 		}
-		return "default setup analyzes " + orNone(languages, "nothing") + " without actions"
+		return text
 	case SetupEnable:
 		return "default setup is off; GitHub would analyze " + languages
 	}
 	return "default setup reported state " + orNone(c.State, "none")
+}
+
+func notReadEvidence(c SetupClass) string {
+	switch {
+	case c.SetupReadAt == "":
+		return "default setup has not been read yet"
+	case !c.ActionsCode && !c.CodeKnown:
+		return "no listing has said yet whether it holds Actions code"
+	case c.ConfigurationsUnread != "":
+		return "the account's code security configurations could not be read: " + c.ConfigurationsUnread
+	}
+	return "the account's code security configurations have not been read"
 }
 
 func advancedEvidence(c SetupClass) string {

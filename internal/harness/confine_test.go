@@ -638,9 +638,14 @@ func TestAPlainQlmcpCallIsCorrectedRatherThanRefused(t *testing.T) {
 			t.Errorf("%s was allowed: %+v", name, v)
 		}
 	}
-	// Which database a run reads is never assumed, and running the query against its test database
-	// is what the test tools are for, so the refusal says both. A null or blank database names none
-	// either, and gets the same answer rather than a complaint about its type.
+	theDatabaseARunNamesIsNeverAssumed(t, b, db, printAST)
+}
+
+// theDatabaseARunNamesIsNeverAssumed: which database a run reads is never assumed, and running the query
+// against its test database is what the test tools are for, so the refusal says both. A null or blank
+// database names none either, and gets the same answer rather than a complaint about its type.
+func theDatabaseARunNamesIsNeverAssumed(t *testing.T, b Bounds, db string, printAST func(map[string]any) map[string]any) {
+	t.Helper()
 	for name, database := range map[string]any{"absent": nil, "null": "null", "empty": "", "blank": "  "} {
 		args := printAST(map[string]any{"database": nil})
 		if name != "absent" {

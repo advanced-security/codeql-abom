@@ -12,20 +12,11 @@ import (
 	"time"
 )
 
-// Lock serializes CodeQL invocations across every process on the machine.
-//
-// CodeQL keeps one compilation and dependency cache per machine, shared by every invocation. Two
-// evaluations running against it at once can return wrong answers to both, which is a far worse
-// outcome than being slow: the pipeline may fetch four repositories at a time, but only one of
-// them may be inside CodeQL.
-//
-// Two halves, because neither is sufficient. The mutex serializes this process's own workers,
-// which is the common case. The file lock serializes against a second abom process, and is
-// released by the kernel if that process dies, which a lock file created with O_EXCL would not
-// be.
-//
-// It does not make `make ql` or the CodeQL MCP server cooperate: they take no lock. Those stay a
-// documented rule, and this covers what the pipeline itself controls.
+// Lock serializes CodeQL invocations across every process on the machine: CodeQL keeps one shared
+// compilation and dependency cache, and two evaluations against it can both return wrong answers.
+// The mutex serializes this process's workers; the file lock serializes a second abom process and,
+// unlike an O_EXCL file, is released by the kernel if that process dies. `make ql` and the CodeQL
+// MCP server take no lock; that stays a documented rule.
 type Lock struct {
 	// Path names the lock file. Empty means no cross-process locking, which is what unit tests
 	// and one-shot commands want.

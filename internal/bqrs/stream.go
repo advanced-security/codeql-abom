@@ -17,16 +17,16 @@ type RowFunc func(Row) error
 // is what makes a monorepo emitting hundreds of thousands of edges survivable.
 func StreamSelect(r io.Reader, fn RowFunc) (int, error) {
 	dec := json.NewDecoder(r)
-	if err := expectDelim(dec, '{'); err != nil {
+	if err := ExpectDelim(dec, '{'); err != nil {
 		return 0, err
 	}
 	for dec.More() {
-		key, err := readKey(dec)
+		key, err := ReadKey(dec)
 		if err != nil {
 			return 0, err
 		}
 		if key != SelectSetName {
-			if err := skipValue(dec); err != nil {
+			if err := SkipValue(dec); err != nil {
 				return 0, err
 			}
 			continue
@@ -37,13 +37,13 @@ func StreamSelect(r io.Reader, fn RowFunc) (int, error) {
 }
 
 func streamResultSet(dec *json.Decoder, fn RowFunc) (int, error) {
-	if err := expectDelim(dec, '{'); err != nil {
+	if err := ExpectDelim(dec, '{'); err != nil {
 		return 0, err
 	}
 	var set ResultSet
 	count := 0
 	for dec.More() {
-		key, err := readKey(dec)
+		key, err := ReadKey(dec)
 		if err != nil {
 			return count, err
 		}
@@ -52,7 +52,7 @@ func streamResultSet(dec *json.Decoder, fn RowFunc) (int, error) {
 			return count, err
 		}
 	}
-	if err := expectDelim(dec, '}'); err != nil {
+	if err := ExpectDelim(dec, '}'); err != nil {
 		return count, err
 	}
 	return count, nil
@@ -70,7 +70,7 @@ func streamResultSetField(
 	case "tuples":
 		return streamTuples(dec, *set, count, fn)
 	default:
-		if err := skipValue(dec); err != nil {
+		if err := SkipValue(dec); err != nil {
 			return count, err
 		}
 		return count, nil
@@ -81,7 +81,7 @@ func streamTuples(dec *json.Decoder, set ResultSet, count int, fn RowFunc) (int,
 	if len(set.Columns) == 0 {
 		return count, errors.New(`bqrs "tuples" appeared before "columns"`)
 	}
-	if err := expectDelim(dec, '['); err != nil {
+	if err := ExpectDelim(dec, '['); err != nil {
 		return count, err
 	}
 	for dec.More() {
@@ -94,13 +94,14 @@ func streamTuples(dec *json.Decoder, set ResultSet, count int, fn RowFunc) (int,
 		}
 		count++
 	}
-	if err := expectDelim(dec, ']'); err != nil {
+	if err := ExpectDelim(dec, ']'); err != nil {
 		return count, err
 	}
 	return count, nil
 }
 
-func readKey(dec *json.Decoder) (string, error) {
+// ReadKey reads the next token, which must be an object key; sarifin shares it.
+func ReadKey(dec *json.Decoder) (string, error) {
 	tok, err := dec.Token()
 	if err != nil {
 		return "", err
@@ -112,7 +113,8 @@ func readKey(dec *json.Decoder) (string, error) {
 	return key, nil
 }
 
-func expectDelim(dec *json.Decoder, want rune) error {
+// ExpectDelim reads the next token, which must be the delimiter want.
+func ExpectDelim(dec *json.Decoder, want rune) error {
 	tok, err := dec.Token()
 	if err != nil {
 		return err
@@ -124,7 +126,8 @@ func expectDelim(dec *json.Decoder, want rune) error {
 	return nil
 }
 
-func skipValue(dec *json.Decoder) error {
+// SkipValue discards the next JSON value.
+func SkipValue(dec *json.Decoder) error {
 	var discard json.RawMessage
 	return dec.Decode(&discard)
 }

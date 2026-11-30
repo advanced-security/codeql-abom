@@ -591,19 +591,10 @@ func (s *Store) AdvanceQueryStage(queryID, version, stage, by, cli string) error
 // what is on disk when the round resolves. Deploying says *this query* should run from now on,
 // and the version that answers is whatever the pack holds then.
 func (s *Store) DeployedQueryIDs() ([]string, error) {
-	rows, err := s.db.Query(
-		`SELECT DISTINCT query_id FROM abom_query_stage WHERE stage = ? ORDER BY query_id`,
-		StageDeploy)
-	if err != nil {
-		return nil, fmt.Errorf("reading deployed queries: %w", err)
-	}
-	return collectRows(rows, func(rows *sql.Rows) (string, error) {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return "", fmt.Errorf("scanning a deployed query: %w", err)
-		}
-		return id, nil
-	})
+	return queryAll(s, "reading deployed queries", func(r *sql.Rows) (id string, err error) {
+		err = r.Scan(&id)
+		return id, err
+	}, `SELECT DISTINCT query_id FROM abom_query_stage WHERE stage = ? ORDER BY query_id`, StageDeploy)
 }
 
 // sourceOfPack reads where a query came from out of the pack that supplied it.

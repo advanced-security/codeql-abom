@@ -87,38 +87,34 @@ func (s *Store) RecordRefResolution(r RefResolution) error {
 // Measured sources only. The most specific tag wins, because `4.2.2` is a version and `4.%2A.%2A`
 // is a range: a commit carrying v4, v4.2 and v4.2.2 should be submitted as the last of those.
 func (s *Store) SemverForSHA(owner, repo, sha string) (string, bool, error) {
-	var tag string
-	err := s.db.QueryRow(`
+	return s.resolution(fmt.Sprintf("resolving a version for %s/%s@%s", owner, repo, sha), `
 		SELECT tag FROM abom_ref_resolution
 		 WHERE LOWER(owner) = LOWER(?) AND LOWER(repo) = LOWER(?)
 		   AND commit_sha = LOWER(?) AND source IN ('crawl','tags-api')
 		 ORDER BY LENGTH(tag) - LENGTH(REPLACE(tag, '.', '')) DESC, LENGTH(tag) DESC, tag DESC
-		 LIMIT 1`, owner, repo, sha).Scan(&tag)
-	if err == sql.ErrNoRows {
-		return "", false, nil
-	}
-	if err != nil {
-		return "", false, fmt.Errorf("resolving a version for %s/%s@%s: %w", owner, repo, sha, err)
-	}
-	return tag, true, nil
+		 LIMIT 1`, owner, repo, sha)
 }
 
 // SHAForTag reports where a tag points now, which is the newest reading of it.
 func (s *Store) SHAForTag(owner, repo, tag string) (string, bool, error) {
-	var sha string
-	err := s.db.QueryRow(`
+	return s.resolution(fmt.Sprintf("resolving a commit for %s/%s@%s", owner, repo, tag), `
 		SELECT commit_sha FROM abom_ref_resolution
 		 WHERE LOWER(owner) = LOWER(?) AND LOWER(repo) = LOWER(?) AND tag = ?
 		   AND source IN ('crawl','tags-api')
 		 ORDER BY resolved_at DESC, row_id DESC
-		 LIMIT 1`, owner, repo, tag).Scan(&sha)
-	if err == sql.ErrNoRows {
+		 LIMIT 1`, owner, repo, tag)
+}
+
+// resolution reads the one string a lookup names, and whether the lookup named any.
+func (s *Store) resolution(what, query string, args ...any) (string, bool, error) {
+	var found string
+	switch err := s.db.QueryRow(query, args...).Scan(&found); {
+	case err == sql.ErrNoRows:
 		return "", false, nil
+	case err != nil:
+		return "", false, fmt.Errorf("%s: %w", what, err)
 	}
-	if err != nil {
-		return "", false, fmt.Errorf("resolving a commit for %s/%s@%s: %w", owner, repo, tag, err)
-	}
-	return sha, true, nil
+	return found, true, nil
 }
 
 // BackfillRefResolutions recovers what the crawl already resolved and never wrote down.

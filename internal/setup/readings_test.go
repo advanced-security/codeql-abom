@@ -2,9 +2,9 @@ package setup
 
 import (
 	"context"
+	"maps"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/advanced-security/codeql-abom/internal/catalog"
 	"github.com/advanced-security/codeql-abom/internal/store"
@@ -16,17 +16,10 @@ func TestReadingsCountEveryClassAndSayWhatPutEachRepositoryThere(t *testing.T) {
 		"octo/covered": {State: "configured", Languages: []string{"actions", "python"}},
 		"octo/enable":  {State: "not-configured", Languages: []string{"actions"}},
 	} {
-		r := Reader{Store: s, Catalog: &fakeCatalog{setup: setup}, Now: func() time.Time { return readAt }}
-		if err := r.Read(context.Background(), repo); err != nil {
-			t.Fatal(err)
-		}
+		read(t, newReader(s, &fakeCatalog{setup: setup}), repo)
 	}
-	if _, err := s.DB().Exec(`INSERT INTO abom_frontier (node_key, ref, depth, status, enqueued_at)
-	                           VALUES ('octo/enable', '', 0, 'done', '2026-10-05T00:00:00Z')`); err != nil {
-		t.Fatal(err)
-	}
-	if err := (Reader{Store: s, Catalog: &fakeCatalog{}, Now: func() time.Time { return readAt }}).
-		ReadConfigurations(context.Background(), "octo"); err != nil {
+	crawled(t, s, "octo/enable")
+	if err := newReader(s, &fakeCatalog{}).ReadConfigurations(context.Background(), "octo"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -34,7 +27,7 @@ func TestReadingsCountEveryClassAndSayWhatPutEachRepositoryThere(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Counts[store.SetupCovered] != 1 || got.Counts[store.SetupEnable] != 1 || got.Counts[store.SetupNotRead] != 1 {
+	if !maps.Equal(got.Counts, map[string]int{store.SetupCovered: 1, store.SetupEnable: 1, store.SetupNotRead: 1}) {
 		t.Errorf("counts %v, want one covered, one enable, one not read", got.Counts)
 	}
 	if got.Declared != 3 || got.Read != 2 || got.OldestRead == "" {

@@ -64,10 +64,7 @@ func batchFixture(t *testing.T, held map[string]catalog.DefaultSetup) (*store.St
 	yes, no := true, false
 	facts := []store.ListedFacts{}
 	for _, name := range names {
-		if _, err := s.DB().Exec(`INSERT INTO abom_frontier (node_key, ref, depth, status, enqueued_at)
-		                           VALUES (?, '', 0, 'done', '2026-10-05T00:00:00Z')`, name); err != nil {
-			t.Fatal(err)
-		}
+		crawled(t, s, name)
 		facts = append(facts, store.ListedFacts{Repository: name, HasWorkflows: &yes, HasActionsDir: &no, HasRootAction: &no})
 	}
 	if err := s.RecordListedFacts(facts, readAt); err != nil {
@@ -75,11 +72,9 @@ func batchFixture(t *testing.T, held map[string]catalog.DefaultSetup) (*store.St
 	}
 	cat := &setups{held: held}
 	cat.actions = catalog.ActionsPermissions{Enabled: true, AllowedActions: "all"}
-	r := Reader{Store: s, Catalog: cat, Now: func() time.Time { return readAt }}
+	r := newReader(s, cat)
 	for _, name := range names {
-		if err := r.Read(context.Background(), name); err != nil {
-			t.Fatal(err)
-		}
+		read(t, r, name)
 	}
 	p, err := Preview(s, PreviewRequest{CreatedBy: "test"}, func(string) bool { return true }, readAt)
 	if err != nil {
@@ -107,6 +102,14 @@ func runner(s *store.Store, cat *setups, patch *fakePatch) *Runner {
 			clock = clock.Add(d)
 			return nil
 		}}
+}
+
+// finish runs the batch to the end the runner reaches, failing on an error rather than a stop.
+func finish(t *testing.T, r *Runner, batch int64) {
+	t.Helper()
+	if err := r.Run(context.Background(), batch); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
 }
 
 func steps(t *testing.T, s *store.Store, batch int64, repository string) []string {
@@ -143,9 +146,7 @@ func TestABatchWritesEachApprovedRowAndReadsItBack(t *testing.T) {
 	patch := &fakePatch{answer: accepted, applied: func(repository string, body PatchBody) {
 		cat.set(repository, catalog.DefaultSetup{State: "configured", Languages: body.Languages})
 	}}
-	if err := runner(s, cat, patch).Run(context.Background(), batch); err != nil {
-		t.Fatalf("Run: %v", err)
-	}
+	finish(t, runner(s, cat, patch), batch)
 	if !slices.Equal(patch.writes, []string{"octo/add", "octo/enable"}) {
 		t.Errorf("wrote %v, want each approved row once", patch.writes)
 	}
@@ -169,9 +170,7 @@ func TestAWriteThatLostALanguageStopsTheBatch(t *testing.T) {
 	}}
 	r := runner(s, cat, patch)
 	r.InFlight = 1
-	if err := r.Run(context.Background(), batch); err != nil {
-		t.Fatalf("Run: %v", err)
-	}
+	finish(t, r, batch)
 	b := batchState(t, s, batch)
 	if b.State != store.SetupBatchStopped || !strings.Contains(b.Reason, "python") {
 		t.Errorf("batch is %s (%q), want stopped naming the lost language", b.State, b.Reason)
@@ -187,9 +186,7 @@ func TestARowThatChangedSinceItsPreviewIsSkippedUnwritten(t *testing.T) {
 	})
 	cat.set("octo/app", catalog.DefaultSetup{State: "configured", Languages: []string{"python", "go"}})
 	patch := &fakePatch{answer: accepted}
-	if err := runner(s, cat, patch).Run(context.Background(), batch); err != nil {
-		t.Fatal(err)
-	}
+	finish(t, runner(s, cat, patch), batch)
 	if len(patch.writes) != 0 {
 		t.Errorf("wrote %v", patch.writes)
 	}
@@ -206,9 +203,7 @@ func TestARepositoryOutsideTheTargetsIsRefusedAndRecorded(t *testing.T) {
 	patch := &fakePatch{answer: func(repository string) (PatchResult, error) {
 		return PatchResult{}, &ErrNotATarget{Repository: repository}
 	}}
-	if err := runner(s, cat, patch).Run(context.Background(), batch); err != nil {
-		t.Fatal(err)
-	}
+	finish(t, runner(s, cat, patch), batch)
 	if got := steps(t, s, batch, "octo/app"); !slices.Equal(got, []string{store.SetupStepRefused}) {
 		t.Errorf("ledger %v, want refused", got)
 	}
@@ -223,9 +218,7 @@ func TestFailuresInARowPauseTheBatch(t *testing.T) {
 	patch := &fakePatch{answer: func(string) (PatchResult, error) {
 		return PatchResult{Status: http.StatusUnprocessableEntity, Message: "Repository is not in a valid state"}, nil
 	}}
-	if err := runner(s, cat, patch).Run(context.Background(), batch); err != nil {
-		t.Fatal(err)
-	}
+	finish(t, runner(s, cat, patch), batch)
 	b := batchState(t, s, batch)
 	if b.State != store.SetupBatchPaused || len(patch.writes) != 2 {
 		t.Errorf("batch %s (%q) after %d writes, want paused after 2", b.State, b.Reason, len(patch.writes))
@@ -242,9 +235,7 @@ func TestAConflictWaitsAndIsGivenUpAfterTwo(t *testing.T) {
 	}}
 	r := runner(s, cat, patch)
 	r.BreakAfter = 5
-	if err := r.Run(context.Background(), batch); err != nil {
-		t.Fatal(err)
-	}
+	finish(t, r, batch)
 	want := []string{store.SetupStepDeferred, store.SetupStepDeferred, store.SetupStepFailed}
 	if got := steps(t, s, batch, "octo/app"); !slices.Equal(got, want) || len(patch.writes) != 3 {
 		t.Errorf("ledger %v after %d writes, want %v", got, len(patch.writes), want)
@@ -256,16 +247,12 @@ func TestTheInFlightCeilingHoldsTheNextWriteUntilOneIsReadBack(t *testing.T) {
 		"octo/a": {State: "not-configured", Languages: []string{"actions"}},
 		"octo/b": {State: "not-configured", Languages: []string{"actions"}},
 	})
-	var order []string
 	patch := &fakePatch{answer: accepted, applied: func(repository string, body PatchBody) {
-		order = append(order, "wrote "+repository)
 		cat.set(repository, catalog.DefaultSetup{State: "configured", Languages: body.Languages})
 	}}
 	r := runner(s, cat, patch)
 	r.InFlight = 1
-	if err := r.Run(context.Background(), batch); err != nil {
-		t.Fatal(err)
-	}
+	finish(t, r, batch)
 	ledger, _ := s.SetupLedger("", batch)
 	var seq []string
 	for _, w := range ledger {

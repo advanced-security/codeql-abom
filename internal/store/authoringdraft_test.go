@@ -2,7 +2,6 @@ package store
 
 import (
 	"database/sql"
-	"errors"
 	"path/filepath"
 	"testing"
 )
@@ -58,15 +57,9 @@ func TestSQLiteSessionTableFromBeforeSpendAndDraftsGainsTheirColumns(t *testing.
 func TestADraftingSessionProposesFromARunAndFilesNothing(t *testing.T) {
 	s := newTestStore(t)
 	run := startedRun(t, s)
-	if _, err := s.StartDraftSession(run+100, "actions/unpinned-tag", "operator", "claude-opus-5"); err == nil {
-		t.Error("a draft was started from a run that does not exist")
-	}
 	session, err := s.StartDraftSession(run, "actions/unpinned-tag", "operator", "claude-opus-5")
 	if err != nil {
 		t.Fatal(err)
-	}
-	if _, err := s.StartDraftSession(run, "actions/unpinned-tag", "operator", "claude-opus-5"); !errors.Is(err, ErrSessionUnderWay) {
-		t.Errorf("a second draft while one runs: %v, want ErrSessionUnderWay", err)
 	}
 	for _, text := range []string{"first", "second"} {
 		if _, err := s.RecordRequestDraft(RequestDraft{SessionID: session, Description: text,

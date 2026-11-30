@@ -6,9 +6,8 @@ import (
 	"time"
 )
 
-// Pacing that cannot be seen cannot be tuned. A crawl that spent half its time waiting and one
-// that never waited look identical from the outside, and only one of them is evidence the rate is
-// set wrong.
+// A crawl that spent half its time waiting and one that never waited look identical from outside,
+// and only one is evidence the rate is set wrong.
 func TestWaitingIsCountedAndTimed(t *testing.T) {
 	l := NewLimiter(3600) // one per second
 	var slept time.Duration
@@ -36,18 +35,21 @@ func TestWaitingIsCountedAndTimed(t *testing.T) {
 	}
 }
 
+// A nil limiter is the "no pacing configured" case and must not need a guard at every call site.
 func TestALimiterNobodyWaitedOnReportsNothing(t *testing.T) {
-	l := NewLimiter(0)
-	if err := l.Wait(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if waits, total := l.Waited(); waits != 0 || total != 0 {
-		t.Errorf("an unlimited limiter holds nobody; got %d waits over %s", waits, total)
+	var absent *Limiter
+	for name, l := range map[string]*Limiter{"unlimited": NewLimiter(0), "nil": absent} {
+		if err := l.Wait(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if waits, total := l.Waited(); waits != 0 || total != 0 {
+			t.Errorf("%s limiter holds nobody; got %d waits over %s", name, waits, total)
+		}
+		l.SetPerHour(10) // must not panic on nil
 	}
 }
 
-// The rate has to move while the crawl runs, because the budget it should follow is only known
-// after the first answer comes back.
+// The budget to follow is only known after the first answer, so the rate moves while the crawl runs.
 func TestTheRateCanBeChangedWhileRunning(t *testing.T) {
 	l := NewLimiter(0)
 	if got := l.Interval(); got != 0 {
@@ -59,17 +61,8 @@ func TestTheRateCanBeChangedWhileRunning(t *testing.T) {
 		t.Errorf("3600 an hour is one a second; got %s", got)
 	}
 
-	// Back to unlimited, because a budget that recovered must not leave the crawl throttled.
 	l.SetPerHour(0)
 	if got := l.Interval(); got != 0 {
 		t.Errorf("zero is unlimited; got %s", got)
 	}
-}
-
-func TestANilLimiterStillReportsNothing(t *testing.T) {
-	var l *Limiter
-	if waits, total := l.Waited(); waits != 0 || total != 0 {
-		t.Errorf("a limiter that does not exist held nobody; got %d over %s", waits, total)
-	}
-	l.SetPerHour(10) // must not panic
 }

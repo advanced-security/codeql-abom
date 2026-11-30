@@ -429,13 +429,18 @@ func (v *subgraphWalk) result() (Subgraph, error) {
 		sort.Strings(e.Refs)
 		out.Edges = append(out.Edges, *e)
 	}
-	sort.Slice(out.Edges, func(i, j int) bool {
-		if out.Edges[i].Source != out.Edges[j].Source {
-			return out.Edges[i].Source < out.Edges[j].Source
-		}
-		return out.Edges[i].Target < out.Edges[j].Target
-	})
+	sortEdges(out.Edges)
 	return out, nil
+}
+
+// sortEdges orders edges by source, then target.
+func sortEdges(edges []SubgraphEdge) {
+	sort.Slice(edges, func(i, j int) bool {
+		if edges[i].Source != edges[j].Source {
+			return edges[i].Source < edges[j].Source
+		}
+		return edges[i].Target < edges[j].Target
+	})
 }
 
 func (v *subgraphWalk) node(id int64) (SubgraphNode, error) {

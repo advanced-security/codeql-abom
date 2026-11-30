@@ -22,6 +22,9 @@ ABOM_SERVE_FLAGS ?=
 GOTOOLCHAIN := go1.26.0
 export GOTOOLCHAIN
 
+# The linters' versions, which CI and the agent install from the same file.
+include .github/actions/setup-verify-tools/versions
+
 BIN      := bin/codeql-abom
 # Repository Go source only: a killed go test leaves unformatted cgo output under $(ABOM_TMP).
 GO_FILES := $(shell find . \( -path ./ui -o -path '$(patsubst $(CURDIR)/%,./%,$(abspath $(ABOM_TMP)))' \) -prune -o -name '*.go' -print)
@@ -33,15 +36,29 @@ LDFLAGS := -X main.codeqlVersion=$(CODEQL_VERSION) $(if $(ABOM_VERSION),-X main.
 # What every platform's archive shares: the published interface, its notices and its SDK.
 ABOM_RELEASE ?= $(ABOM_TMP)/release
 
-.PHONY: backend-test bench build check-corrupt corpus check-release-version check-versions clean demo demo-check demo-login \
-	demo-reset download e2e e2e-corpus e2e-corpus-run e2e-run test-postgres test-sqlite \
+.PHONY: backend-test bench build check check-corrupt corpus check-release-version check-versions clean demo demo-check demo-login \
+	demo-reset download e2e e2e-corpus e2e-corpus-run e2e-run go-test test-postgres test-sqlite \
 	fmt itest js lint logs package pins publish ql \
-	quality release-archive release-ui restart script-test security-test selfcheck serve start status stop style test ui \
-	ui-test verify vet
+	quality release-archive release-ui restart script-test security-test selfcheck serve shellcheck start status stop style \
+	test ui ui-test verify vet workflows
 
 .DEFAULT_GOAL := build
 
-verify: check-corrupt check-versions check-release-version pins fmt vet lint test script-test js style ql ui ui-test e2e
+## verify: every check, as the groups scripts/verify.groups names run side by side, each logging under
+## $(ABOM_TMP)/verify; what defines verified. ABOM_VERIFY_JOBS=1 runs one group at a time. CI runs the
+## same targets as jobs.
+verify:
+	@ABOM_VERIFY_LOGS="$(ABOM_TMP)/verify" scripts/verify.sh $(shell sed -n '/^[a-z]/p' scripts/verify.groups)
+
+## check: what the diff against main touched, chosen by scripts/check-changed.py and run as verify
+## runs; between changes, never what calls work done.
+check:
+	@ABOM_TMP="$(ABOM_TMP)" python3 scripts/check-changed.py
+
+## go-test: the Go tests of ABOM_GO_PACKAGES, without the race detector; `make check` names them.
+go-test:
+	@mkdir -p "$(ABOM_TMP)/gotest"
+	@TMPDIR="$(ABOM_TMP)/gotest" go test -count=1 -timeout=20m $(ABOM_GO_PACKAGES)
 
 ## bench: time the store read paths against a real corpus.
 ABOM_BENCH_DB ?= $(ABOM_TMP)/bench.db
@@ -60,13 +77,8 @@ download:
 
 ## check-corrupt: catch a duplicated package clause.
 check-corrupt:
-	@fail=0; \
-	for f in $(GO_FILES); do \
-		n=$$(grep -c '^package ' "$$f"); \
-		if [ "$$n" -gt 1 ]; then echo "CORRUPT: $$f has $$n package clauses"; fail=1; fi; \
-	done; \
-	if [ $$fail -ne 0 ]; then exit 1; fi; \
-	echo "corruption: none"
+	@awk '/^package /{n[FILENAME]++} END{for (f in n) if (n[f] > 1) {print "CORRUPT: " f " has " n[f] " package clauses"; bad=1}; exit bad}' \
+		$(GO_FILES) && echo "corruption: none"
 
 clean:
 	@rm -rf bin dist
@@ -218,6 +230,17 @@ pins:
 		echo "gh actions-lock is not installed: gh extension install github/gh-actions-lock"; exit 1; \
 	fi
 	@gh actions-lock --verify-local --no-fix --no-interactive
+
+## workflows: actionlint, with shellcheck, over the workflows here.
+workflows:
+	@ACTIONLINT_VERSION=$(ACTIONLINT_VERSION) scripts/check-workflows.sh
+
+## shellcheck: the repository's own shell scripts, as actionlint checks the workflows' steps.
+shellcheck:
+	@if ! command -v shellcheck >/dev/null 2>&1; then \
+		echo "shellcheck is not installed: brew install shellcheck, or apt-get install shellcheck"; exit 1; \
+	fi
+	@shellcheck -x scripts/*.sh scripts/release/*.sh && echo "shellcheck: clean"
 
 ## publish: build the interface into $(ABOM_UI). Separate from `ui`, which only typechecks it.
 publish:
@@ -381,8 +404,9 @@ ui:
 
 ## ui-test: component behavior; layout stays in browser tests.
 ui-test:
+	@# Quiet, except that a failure is named: under load the log is the only place to find which.
 	@dotnet test ui/tests/Abom.WebAssembly.Tests/Abom.WebAssembly.Tests.csproj \
-		--nologo -v quiet && echo "ui-test: ok"
+		--nologo -v quiet --logger "console;verbosity=minimal" && echo "ui-test: ok"
 
 vet:
 	@go vet ./... && echo "vet: ok"

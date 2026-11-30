@@ -150,7 +150,7 @@ jobs:
       - name: Build - List the spec files
         id: specs
         run: |
-          names=$(cd ui/tests/e2e/specs && ls -1 ./*.spec.mjs | xargs -n1 basename)
+          names=$(cd ui/tests/e2e/specs && find . -maxdepth 1 -name '*.spec.mjs' -exec basename {} \; | sort)
           if [ -z "$names" ]; then
             echo "no spec files under ui/tests/e2e/specs"; exit 1
           fi
@@ -191,7 +191,8 @@ jobs:
   suite:
     name: Interface - Browser suite (${{ matrix.spec }})
     needs: build
-    runs-on: ubuntu-26.04
+    # A larger runner where the repository names one in ABOM_LARGE_RUNNER; the standard one otherwise.
+    runs-on: ${{ vars.ABOM_LARGE_RUNNER || 'ubuntu-26.04' }}
 
     strategy:
       # Every shard reports. "Which spec files are broken" is the question a split suite exists to

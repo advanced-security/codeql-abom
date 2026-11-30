@@ -5,11 +5,17 @@ import (
 	"database/sql"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/advanced-security/codeql-abom/internal/store"
 )
+
+// build replays the fixtures into dbPath, saying nothing.
+func build(dbPath, fixtures, queries string, without map[string]bool) error {
+	return Build(Options{Database: dbPath, Fixtures: fixtures, Queries: queries, Without: without})
+}
 
 // The corpus exists to make before/after claims about real rows possible at all, so what it must
 // contain is not "some data" but the specific shapes the ranked work needs. Each assertion below
@@ -360,17 +366,12 @@ func TestTheCorpusDeclaresAnOrganizationByProperty(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var acme *store.DeclaredAccount
-	for i := range declared {
-		if declared[i].Owner == "acme-corp" {
-			acme = &declared[i]
-		}
-	}
-	if acme == nil || !acme.IncludesOnly || len(acme.Properties) != 3 {
-		t.Fatalf("acme-corp declared as %+v, want three property scopes", acme)
+	i := slices.IndexFunc(declared, func(a store.DeclaredAccount) bool { return a.Owner == "acme-corp" })
+	if i < 0 || !declared[i].IncludesOnly || len(declared[i].Properties) != 3 {
+		t.Fatalf("acme-corp declared as %+v, want three property scopes", declared)
 	}
 	var held, defaults, honored int
-	for _, c := range acme.Properties {
+	for _, c := range declared[i].Properties {
 		switch {
 		case c.Held:
 			held++
@@ -386,6 +387,11 @@ func TestTheCorpusDeclaresAnOrganizationByProperty(t *testing.T) {
 	if held != 1 || defaults != 1 || honored != 1 {
 		t.Errorf("%d held, %d naming a default, %d otherwise; want one of each", held, defaults, honored)
 	}
+	checkAcmeCorpIsStillOwned(t, s)
+}
+
+func checkAcmeCorpIsStillOwned(t *testing.T, s *store.Store) {
+	t.Helper()
 	// The scopes cover every acme-corp repository between them, so no owned figure moves.
 	for _, repo := range []string{"acme-corp/payments", "acme-corp/shared-ci", "acme-corp/storefront"} {
 		if owned, err := s.RepositoryIsOwned(repo); err != nil || !owned {

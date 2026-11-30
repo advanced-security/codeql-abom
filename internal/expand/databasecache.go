@@ -10,19 +10,11 @@ import (
 	"github.com/advanced-security/codeql-abom/internal/store"
 )
 
-// DatabaseCache retains the CodeQL databases a crawl builds, so a query can be run across a
-// corpus that already exists instead of extracting one repository at a time.
-//
-// Identity is the repository, commit, checkout filter and analysis mode -- the tuple
-// store.DatabaseIdentity names and abom_query_run hashes. The filter is part of it because a
-// commit alone does not name a tree, and the mode because one rule id means different things in
-// the two shapes.
-//
-// This owns the disk and the store owns the index. They are written in that order, so an
-// interrupted round leaves a directory nothing refers to, which a sweep can reclaim -- rather
-// than a row naming a directory that was never promoted, which is a hit that cannot be served.
-//
-// A nil *DatabaseCache is a disabled cache, and every method tolerates one.
+// DatabaseCache retains the CodeQL databases a crawl builds, so a query can run across a corpus
+// that already exists. Identity is store.DatabaseIdentity (repository, commit, checkout filter,
+// analysis mode). The disk is written before the store's index, so an interrupted round leaves an
+// unreferenced directory a sweep can reclaim, never a row naming a directory that was never
+// promoted. A nil *DatabaseCache is a disabled cache, and every method tolerates one.
 type DatabaseCache struct {
 	// Dir holds the cache, outside WorkDir so databases outlive the round that built them.
 	Dir string
@@ -93,14 +85,10 @@ func BuiltBy(db string) string {
 	return ""
 }
 
-// Retain promotes a staged build to the identity it was built for, returning the database in
-// place and what it occupies.
-//
-// The rename is within one filesystem and so is atomic: a reader finds a complete database or
-// none. A build at an identity that already holds one replaces it, matching the store's upsert
-// so the row and the directory cannot describe different databases. Serializing two builds of
-// one identity is the checkout hold's job one level down, which is where they are already
-// serialized by the commit they share.
+// Retain promotes a staged build to the identity it was built for, returning the database in place
+// and what it occupies. The rename is atomic within one filesystem, so a reader finds a complete
+// database or none; a build at an identity that already holds one replaces it, matching the store's
+// upsert so the row and the directory cannot describe different databases.
 func (c *DatabaseCache) Retain(
 	staged string, id store.DatabaseIdentity,
 ) (string, int64, error) {
@@ -236,10 +224,8 @@ func (c *DatabaseCache) contains(path string) bool {
 	return rel != "." && !strings.HasPrefix(rel, "..")
 }
 
-// splitRepository separates owner/repo, refusing anything that is not exactly that.
-//
-// The name arrives from somebody else's workflow file. Refused rather than rewritten, because a
-// rewritten name is a different repository.
+// splitRepository separates owner/repo, refusing (not rewriting: a rewritten name is a different
+// repository) anything that is not exactly that, as the name arrives from somebody else's workflow.
 func splitRepository(full string) (string, string, bool) {
 	owner, repo, ok := strings.Cut(full, "/")
 	if !ok || owner == "" || repo == "" || strings.Contains(repo, "/") {

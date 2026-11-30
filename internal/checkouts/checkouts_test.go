@@ -33,51 +33,45 @@ func names(t *testing.T, dir string) []string {
 	return out
 }
 
-// A checkout is a working copy of a repository the corpus no longer reaches. It costs disk and
-// nothing reads it, and the graph rows for it are already gone.
-func TestACheckoutOfARepositoryOutsideTheClosureIsFound(t *testing.T) {
-	dir := workDir(t, "octo_app", "stranger_thing")
-
-	got, err := Stale(dir, []string{"stranger/thing"})
+func staleNames(t *testing.T, dir string, repositories ...string) []string {
+	t.Helper()
+	got, err := Stale(dir, repositories)
 	if err != nil {
 		t.Fatalf("Stale: %v", err)
 	}
-	if len(got) != 1 || filepath.Base(got[0]) != "stranger_thing" {
-		t.Errorf("Stale = %v, want the one checkout outside the closure", got)
+	var out []string
+	for _, p := range got {
+		out = append(out, filepath.Base(p))
+	}
+	return out
+}
+
+func TestStaleFindsOnlyTheCheckoutsOfTheNamedRepository(t *testing.T) {
+	for name, c := range map[string]struct {
+		dirs  []string
+		repos []string
+		want  []string
+	}{
+		"a checkout outside the closure": {
+			[]string{"octo_app", "stranger_thing"}, []string{"stranger/thing"}, []string{"stranger_thing"}},
+		// Every reference is a separate tree, so none may be left behind.
+		"every reference of a repository goes together": {
+			[]string{"stranger_thing", "stranger_thing@v4", "stranger_thing@refs-heads-main"},
+			[]string{"stranger/thing"},
+			[]string{"stranger_thing", "stranger_thing@refs-heads-main", "stranger_thing@v4"}},
+		// A prefix match would take `stranger/thing-extra`'s tree for `stranger/thing`'s.
+		"a name that extends another is not taken for it": {
+			[]string{"stranger_thing_extra", "stranger_thingy"}, []string{"stranger/thing"}, nil},
+		// Removing every checkout on the strength of an empty list is the most destructive answer.
+		"an empty list names nothing": {[]string{"octo_app", "stranger_thing"}, nil, nil},
+	} {
+		if got := staleNames(t, workDir(t, c.dirs...), c.repos...); !slices.Equal(got, c.want) {
+			t.Errorf("%s: Stale = %v, want %v", name, got, c.want)
+		}
 	}
 }
 
-// Every reference of a repository is a separate tree, so removing the repository removes all of
-// them rather than whichever one happened to be named.
-func TestEveryReferenceOfTheSameRepositoryGoesTogether(t *testing.T) {
-	dir := workDir(t, "stranger_thing", "stranger_thing@v4", "stranger_thing@refs-heads-main")
-
-	got, err := Stale(dir, []string{"stranger/thing"})
-	if err != nil {
-		t.Fatalf("Stale: %v", err)
-	}
-	if len(got) != 3 {
-		t.Errorf("Stale found %d of the repository's 3 trees: %v", len(got), got)
-	}
-}
-
-// The directory name joins owner and repository with an underscore, and a repository name may
-// itself contain one. Matching on a prefix alone would take `stranger/thing-extra`'s tree for
-// `stranger/thing`'s and delete a working copy the closure still reaches.
-func TestARepositoryWhoseNameExtendsAnotherIsNotTakenForIt(t *testing.T) {
-	dir := workDir(t, "stranger_thing_extra", "stranger_thingy")
-
-	got, err := Stale(dir, []string{"stranger/thing"})
-	if err != nil {
-		t.Fatalf("Stale: %v", err)
-	}
-	if len(got) != 0 {
-		t.Errorf("Stale = %v, want nothing: neither directory is that repository's", got)
-	}
-}
-
-// ABOM only ever creates directories here. Anything else was put there by somebody else, and a
-// cleanup that removes what it did not create is a cleanup nobody can leave running.
+// A cleanup that removes what ABOM did not create is a cleanup nobody can leave running.
 func TestWhatABOMDidNotCreateIsLeftAlone(t *testing.T) {
 	dir := workDir(t)
 	if err := os.WriteFile(filepath.Join(dir, "stranger_thing"), []byte("not ours"), 0o644); err != nil {
@@ -87,16 +81,11 @@ func TestWhatABOMDidNotCreateIsLeftAlone(t *testing.T) {
 		t.Skipf("symlinks unavailable: %v", err)
 	}
 
-	got, err := Stale(dir, []string{"stranger/thing"})
-	if err != nil {
-		t.Fatalf("Stale: %v", err)
-	}
-	if len(got) != 0 {
+	if got := staleNames(t, dir, "stranger/thing"); len(got) != 0 {
 		t.Errorf("Stale = %v, want nothing: a file and a symlink are not checkouts", got)
 	}
 }
 
-// Removal reports what it did, and leaves everything it was not asked about.
 func TestRemovingTakesOnlyWhatItWasGiven(t *testing.T) {
 	dir := workDir(t, "octo_app", "stranger_thing", "stranger_thing@v4")
 
@@ -116,13 +105,11 @@ func TestRemovingTakesOnlyWhatItWasGiven(t *testing.T) {
 	}
 }
 
-// The paths come from a caller, and a caller is where a mistake gets in. Nothing outside the work
-// directory is removed however it is named, because the one thing this must never do is delete
-// somebody's source tree.
+// The paths come from a caller, and a caller is where a mistake gets in: nothing outside the work
+// directory is removed however it is named.
 func TestNothingOutsideTheWorkDirectoryIsRemoved(t *testing.T) {
 	dir := workDir(t, "octo_app")
-	outside := t.TempDir()
-	victim := filepath.Join(outside, "precious")
+	victim := filepath.Join(t.TempDir(), "precious")
 	if err := os.MkdirAll(victim, 0o755); err != nil {
 		t.Fatalf("creating the victim: %v", err)
 	}
@@ -139,28 +126,9 @@ func TestNothingOutsideTheWorkDirectoryIsRemoved(t *testing.T) {
 	}
 }
 
-// Nothing declared reaches nothing, and removing every checkout on the strength of an empty list
-// is the most destructive thing this could do. The graph prune refuses the same way.
-func TestAnEmptyListRemovesNothing(t *testing.T) {
-	dir := workDir(t, "octo_app", "stranger_thing")
-
-	got, err := Stale(dir, nil)
-	if err != nil {
-		t.Fatalf("Stale: %v", err)
-	}
-	if len(got) != 0 {
-		t.Errorf("Stale = %v, want nothing when no repository was named", got)
-	}
-}
-
-// A work directory that was never created is not an error: it is a server that has not fetched
-// anything yet, which is the state every install starts in.
+// A work directory never created is a server that has not fetched anything yet, not a fault.
 func TestAWorkDirectoryThatDoesNotExistYetIsNotAFault(t *testing.T) {
-	got, err := Stale(filepath.Join(t.TempDir(), "never-made"), []string{"stranger/thing"})
-	if err != nil {
-		t.Errorf("Stale: %v", err)
-	}
-	if len(got) != 0 {
+	if got := staleNames(t, filepath.Join(t.TempDir(), "never-made"), "stranger/thing"); len(got) != 0 {
 		t.Errorf("Stale = %v, want nothing", got)
 	}
 }

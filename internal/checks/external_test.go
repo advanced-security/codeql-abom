@@ -187,11 +187,7 @@ func TestCheck3ComparesEachResolvedReferenceWithWhereItPointsNow(t *testing.T) {
 	}
 	reasons := skipped(external)
 	for _, want := range []string{"unread", "cannot move", "resolved no commit"} {
-		found := false
-		for reason := range reasons {
-			found = found || strings.Contains(reason, want)
-		}
-		if !found {
+		if !slices.ContainsFunc(slices.Collect(maps.Keys(reasons)), func(r string) bool { return strings.Contains(r, want) }) {
 			t.Errorf("the external stratum skipped %v, want a reason saying %q", reasons, want)
 		}
 	}
@@ -200,8 +196,7 @@ func TestCheck3ComparesEachResolvedReferenceWithWhereItPointsNow(t *testing.T) {
 		t.Errorf("the owned stratum reads %+v, want octo/lib@v1 compared and agreeing", owned)
 	}
 	for _, q := range gh.asked() {
-		if strings.HasPrefix(q, "vendor/pinned@") || strings.HasPrefix(q, "vendor/fresh@") ||
-			strings.HasPrefix(q, "vendor/tagpin@") {
+		if repo, _, _ := strings.Cut(q, "@"); slices.Contains([]string{"vendor/pinned", "vendor/fresh", "vendor/tagpin"}, repo) {
 			t.Errorf("asked GitHub about %s, which has no claim that can be compared", q)
 		}
 	}

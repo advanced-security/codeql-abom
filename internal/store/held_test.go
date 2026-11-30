@@ -1,6 +1,7 @@
 package store
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -115,7 +116,7 @@ func TestAHeldMemberKeepsItsCountsItsListAndItsEvaluationAndStoresNoFinding(t *t
 		t.Fatal(err)
 	}
 	m := memberNamed(t, run, "octo/app")
-	if !m.Counted || m.Results != 2 || m.ByQuery["actions/unpinned-tag"] != 1 {
+	if !m.Counted || !slices.Equal([]int{m.Results, m.ByQuery["actions/unpinned-tag"]}, []int{2, 1}) {
 		t.Errorf("the member reads counted=%v %d %v, want what the run counted",
 			m.Counted, m.Results, m.ByQuery)
 	}
@@ -128,8 +129,9 @@ func TestAHeldMemberKeepsItsCountsItsListAndItsEvaluationAndStoresNoFinding(t *t
 		t.Fatalf("the member lists %+v, want the 2 held results, marked as held", listed)
 	}
 	first := listed.Findings[0]
-	if first.RuleID != "actions/unpinned-tag" || first.FilePath != ".github/workflows/ci.yml" ||
-		first.StartLine != 12 || first.StartColumn != 15 || first.Message != "Unpinned 3rd party Action" {
+	if !slices.Equal([]string{first.RuleID, first.FilePath, first.Message},
+		[]string{"actions/unpinned-tag", ".github/workflows/ci.yml", "Unpinned 3rd party Action"}) ||
+		!slices.Equal([]int{first.StartLine, first.StartColumn}, []int{12, 15}) {
 		t.Errorf("the first held result reads %+v", first)
 	}
 	if first.FindingRowID != 0 {

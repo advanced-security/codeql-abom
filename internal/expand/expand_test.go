@@ -18,13 +18,9 @@ import (
 	"github.com/advanced-security/codeql-abom/internal/work"
 )
 
-// fixtureEdges is real `codeql bqrs decode --format=json` output. Regenerate with:
-//
-//	.github/skills/regenerate-abom-fixtures/scripts/regen-edges-fixture.sh
-//
-// Hand-written BQRS is not a substitute. Edge identity includes source location, so invented
-// tuples that share a line silently collapse into one edge and hide whatever is under test.
-const fixtureEdges = "testdata/abom-edges.json"
+// fixtureEdges is real `codeql bqrs decode` output; the regenerate-abom-fixtures skill rebuilds it. Edge
+// identity includes source location, so invented tuples sharing a line silently collapse into one edge.
+const fixtureEdges = "../../testdata/abom-edges.json"
 
 var errTransient = errors.New("connection reset")
 

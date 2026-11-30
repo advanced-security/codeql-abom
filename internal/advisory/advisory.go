@@ -1,11 +1,8 @@
 // Package advisory reads GitHub Security Advisories for the actions ecosystem.
 //
-// Advisories enrich the graph; they do not adjudicate it. An advisory is recorded as what it
-// is — an external statement attributed to a GHSA identifier, exactly as a CodeQL result is
-// attributed to a rule id. ABOM does not derive a vulnerable/not-vulnerable verdict of its own
-// from one, because deciding whether a particular use is affected is what `actions/*` queries
-// are for. What ABOM adds is reach: which repositories depend on the affected action, and with
-// which references, so a human can judge.
+// Advisories enrich the graph; they do not adjudicate it. Each is recorded as an external statement
+// attributed to its GHSA identifier, and ABOM derives no vulnerable/not-vulnerable verdict from one:
+// what it adds is reach, so a human can judge which dependents are affected and with which references.
 package advisory
 
 import (
@@ -27,7 +24,7 @@ type Advisory struct {
 	CVSSv4      string
 	// EPSSPercentage is the modeled probability of exploitation in the next 30 days, and
 	// EPSSPercentile its rank among all scored vulnerabilities. Both are absent for recent
-	// advisories, which is meaningful: no model output yet, not a score of zero.
+	// advisories: no model output yet, not a score of zero.
 	EPSSPercentage float64
 	EPSSPercentile float64
 	HasEPSS        bool
@@ -39,10 +36,8 @@ type Advisory struct {
 	Packages    []Package
 }
 
-// Package is one affected package and the range the advisory covers.
-//
-// Names are repository-scoped: an advisory naming github/codeql-action covers every action in
-// that repository, including subpath actions such as github/codeql-action/init.
+// Package is one affected package and the range the advisory covers. Names are repository-scoped:
+// an advisory naming github/codeql-action covers its subpath actions such as github/codeql-action/init.
 type Package struct {
 	Ecosystem string
 	Name      string
@@ -92,10 +87,7 @@ type wire struct {
 	} `json:"vulnerabilities"`
 }
 
-// Parse decodes an advisories response.
-//
-// Decoding streams so that a full page never has to be held twice, matching how the rest of the
-// pipeline reads results.
+// Parse decodes an advisories response, streaming so a full page is never held twice.
 func Parse(r io.Reader) ([]Advisory, error) {
 	dec := json.NewDecoder(r)
 

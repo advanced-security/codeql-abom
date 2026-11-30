@@ -313,8 +313,9 @@ type Spline struct {
 	Arrow      *Point
 }
 
-// versionTimeout bounds asking Graphviz its version, which answers at once when it is installed.
-const versionTimeout = 5 * time.Second
+// versionTimeout bounds asking Graphviz its version generously, since one that times out on a busy
+// machine reads as Graphviz missing.
+const versionTimeout = 30 * time.Second
 
 // Version reports the installed Graphviz version, as `dot -V` states it.
 func Version(ctx context.Context) (string, error) {

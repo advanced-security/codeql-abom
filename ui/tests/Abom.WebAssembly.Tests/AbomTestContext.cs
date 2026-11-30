@@ -18,6 +18,9 @@ public abstract class AbomTestContext : BunitContext
 {
     private readonly StubHandler _handler = new();
 
+    // A wait returns as soon as it holds, so the ceiling costs a passing test nothing.
+    static AbomTestContext() => DefaultWaitTimeout = TimeSpan.FromSeconds(10);
+
     protected AbomTestContext()
     {
         // MudBlazor reaches for the DOM on almost every component. Loose returns defaults rather

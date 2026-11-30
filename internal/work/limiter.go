@@ -7,30 +7,19 @@ import (
 	"time"
 )
 
-// Limiter paces outbound requests across workers.
-//
-// A run spanning tens of thousands of repositories makes far more requests than any single
-// session, so throughput has to be capped independently of worker count: raising concurrency
-// should shorten queueing, not increase the rate a host sees.
-//
-// Requests are spaced evenly rather than issued in bursts, because a steady rate is what
-// remains within a host's tolerance over hours.
+// Limiter paces outbound requests across workers, evenly spaced, independently of worker count:
+// concurrency should shorten queueing, not raise the rate a host sees over hours.
 type Limiter struct {
-	// sleep is overridable in tests.
 	sleep func(context.Context, time.Duration) error
 	now   func() time.Time
 
 	waits  atomic.Int64
 	waited atomic.Int64
 
-	mu sync.Mutex
-	// interval is guarded because the rate follows a budget that is only known once an answer
-	// has come back.
-	interval time.Duration
-	// burst is how many requests may go at once before the spacing applies; one is even spacing.
-	burst int
-	// next is the earliest time the following request may be issued.
-	next time.Time
+	mu       sync.Mutex
+	interval time.Duration // guarded because the rate follows a budget only known once an answer has come back
+	burst    int           // requests that may go at once before the spacing applies; one is even spacing
+	next     time.Time     // earliest time the following request may be issued
 }
 
 // NewLimiter caps requests to perHour. Zero or less means unlimited.
@@ -67,16 +56,14 @@ func (l *Limiter) Wait(ctx context.Context) error {
 	if wait <= 0 {
 		return nil
 	}
-	// Counted before the sleep: the caller was held whether or not the wait ran to completion.
+	// Counted before the sleep: the caller was held even if the wait is cut short.
 	l.waits.Add(1)
 	l.waited.Add(int64(wait))
 	return l.sleep(ctx, wait)
 }
 
-// SetPerHour changes the pace while the crawl runs. Zero or less means unlimited.
-//
-// Mutable because the budget worth following is only reported by the answers themselves, and a
-// budget that recovered must be able to lift a throttle it caused.
+// SetPerHour changes the pace while the crawl runs, so a recovered budget can lift a throttle it caused.
+// Zero or less means unlimited.
 func (l *Limiter) SetPerHour(perHour int) {
 	if l == nil {
 		return
@@ -126,10 +113,7 @@ func (l *Limiter) Interval() time.Duration {
 	return l.interval
 }
 
-// Waited reports how many callers were held, and for how long in total.
-//
-// A crawl that waited and one that did not are different evidence about whether the rate is set
-// correctly, and absorbing the difference silently loses the only signal there is.
+// Waited reports how many callers were held, and for how long in total: the only signal of whether the rate is set right.
 func (l *Limiter) Waited() (int, time.Duration) {
 	if l == nil {
 		return 0, 0

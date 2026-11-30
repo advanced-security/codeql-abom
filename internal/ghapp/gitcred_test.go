@@ -18,14 +18,9 @@ import (
 
 func pkt(s string) string { return fmt.Sprintf("%04x%s", len(s)+4, s) }
 
-// Git authenticates as x-access-token with no token in argv or a URL, and none reaches the operator's credential store.
-func TestGitAuthenticatesWithoutATokenInArgvOrURL(t *testing.T) {
-	gitPath, err := exec.LookPath("git")
-	if err != nil {
-		t.Skip("git is not installed")
-	}
-	const token = "ghs_installationTOKEN0123456789abcdef"
-	const sha = "0123456789abcdef0123456789abcdef01234567"
+// gitServer answers a git advertisement for has-ghas/widgets only to x-access-token with token, and reports each credential it was shown.
+func gitServer(t *testing.T, token, sha string) (*httptest.Server, chan string) {
+	t.Helper()
 	seen := make(chan string, 4)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		user, pass, ok := r.BasicAuth()
@@ -48,6 +43,34 @@ func TestGitAuthenticatesWithoutATokenInArgvOrURL(t *testing.T) {
 			pkt(sha+" HEAD\x00symref=HEAD:refs/heads/main\n")+pkt(sha+" refs/heads/main\n")+"0000")
 	}))
 	t.Cleanup(srv.Close)
+	return srv, seen
+}
+
+// gitEnv confines git to home and the global config, with no prompt and no askpass.
+func gitEnv(home, global string) []string {
+	return append(os.Environ(), "HOME="+home, "XDG_CONFIG_HOME="+home, "GIT_CONFIG_GLOBAL="+global,
+		"GIT_CONFIG_NOSYSTEM=1", "GIT_TERMINAL_PROMPT=0", "GCM_INTERACTIVE=never", "GIT_ASKPASS=")
+}
+
+// lsRemote runs git ls-remote of remote with args and extra environment, confined to home and global.
+func lsRemote(gitPath, remote, home, global string, args, env []string) (stdout, stderr string, err error) {
+	cmd := exec.Command(gitPath, append(append([]string{}, args...), "ls-remote", remote)...)
+	cmd.Env = append(gitEnv(home, global), env...)
+	var out, errs bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &errs
+	err = cmd.Run()
+	return out.String(), errs.String(), err
+}
+
+// Git authenticates as x-access-token with no token in argv or a URL, and none reaches the operator's credential store.
+func TestGitAuthenticatesWithoutATokenInArgvOrURL(t *testing.T) {
+	gitPath, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("git is not installed")
+	}
+	const token = "ghs_installationTOKEN0123456789abcdef"
+	const sha = "0123456789abcdef0123456789abcdef01234567"
+	srv, seen := gitServer(t, token, sha)
 
 	home := t.TempDir()
 	stored := filepath.Join(home, "stored-credentials")
@@ -63,32 +86,19 @@ func TestGitAuthenticatesWithoutATokenInArgvOrURL(t *testing.T) {
 		t.Fatalf("GitCredentials = %+v, want arguments and environment", auth)
 	}
 	remote := srv.URL + "/has-ghas/widgets.git"
-	args := append(append([]string{}, auth.Args...), "ls-remote", remote)
-	for _, a := range args {
-		if strings.Contains(a, token) {
-			t.Errorf("the token is in argv: %q", a)
-		}
-	}
-	if strings.Contains(remote, token) || strings.Contains(remote, "@") {
-		t.Errorf("the remote URL carries a credential: %s", remote)
-	}
+	noCredentialIn(t, token, remote, auth.Args)
 
-	cmd := exec.Command(gitPath, args...)
-	cmd.Env = append(os.Environ(), "HOME="+home, "XDG_CONFIG_HOME="+home, "GIT_CONFIG_GLOBAL="+global,
-		"GIT_CONFIG_NOSYSTEM=1", "GIT_TERMINAL_PROMPT=0", "GCM_INTERACTIVE=never", "GIT_ASKPASS=")
-	cmd.Env = append(cmd.Env, auth.Env...)
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	if err := cmd.Run(); err != nil {
-		t.Fatalf("git ls-remote: %v\n%s", err, stderr.String())
+	stdout, stderr, err := lsRemote(gitPath, remote, home, global, auth.Args, auth.Env)
+	if err != nil {
+		t.Fatalf("git ls-remote: %v\n%s", err, stderr)
 	}
-	if !strings.Contains(stdout.String(), sha+"\trefs/heads/main") {
-		t.Errorf("ls-remote answered %q", stdout.String())
+	if !strings.Contains(stdout, sha+"\trefs/heads/main") {
+		t.Errorf("ls-remote answered %q", stdout)
 	}
 	if got := <-seen; got != "x-access-token:"+token {
 		t.Errorf("git authenticated as %q, want x-access-token and the installation token", got)
 	}
-	if strings.Contains(stderr.String(), token) || strings.Contains(stdout.String(), token) {
+	if strings.Contains(stderr, token) || strings.Contains(stdout, token) {
 		t.Error("git printed the token")
 	}
 	if data, err := os.ReadFile(stored); err == nil && strings.Contains(string(data), token) ||
@@ -105,15 +115,25 @@ func TestGitAuthenticatesWithoutATokenInArgvOrURL(t *testing.T) {
 	if len(none.Env) != 0 || slices.ContainsFunc(none.Args, func(a string) bool { return strings.Contains(a, "!f()") }) {
 		t.Errorf("no token still configured a helper: %+v", none)
 	}
-	anonymous := exec.Command(gitPath, append(append([]string{}, none.Args...), "ls-remote", remote)...)
-	anonymous.Env = append(os.Environ(), "HOME="+home, "XDG_CONFIG_HOME="+home, "GIT_CONFIG_GLOBAL="+global,
-		"GIT_CONFIG_NOSYSTEM=1", "GIT_TERMINAL_PROMPT=0", "GCM_INTERACTIVE=never", "GIT_ASKPASS=")
-	if out, err := anonymous.CombinedOutput(); err == nil {
-		t.Errorf("an uninstalled owner's private repository was read: %s", out)
+	if out, errs, err := lsRemote(gitPath, remote, home, global, none.Args, nil); err == nil {
+		t.Errorf("an uninstalled owner's private repository was read: %s", out+errs)
 	}
 	select {
 	case got := <-seen:
 		t.Errorf("git presented %q for an owner the App is not installed on", got)
 	default:
+	}
+}
+
+// noCredentialIn fails if the token is in any argument of the command or the remote URL carries a credential.
+func noCredentialIn(t *testing.T, token, remote string, args []string) {
+	t.Helper()
+	for _, a := range append(append([]string{}, args...), "ls-remote", remote) {
+		if strings.Contains(a, token) {
+			t.Errorf("the token is in argv: %q", a)
+		}
+	}
+	if strings.Contains(remote, token) || strings.Contains(remote, "@") {
+		t.Errorf("the remote URL carries a credential: %s", remote)
 	}
 }

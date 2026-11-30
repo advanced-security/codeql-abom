@@ -22,11 +22,9 @@ type fakeSource struct {
 	failOn    string
 	lookups   int32
 	listErr   error
-	listCall  int32
 }
 
 func (f *fakeSource) ListAll(context.Context, string) (catalog.Listing, error) {
-	atomic.AddInt32(&f.listCall, 1)
 	out := make([]catalog.Repository, 0, len(f.repos))
 	for _, r := range f.repos {
 		out = append(out, catalog.Repository{FullName: r, HasWorkflows: f.workflows[r]})
@@ -59,9 +57,33 @@ func newStore(t *testing.T) *store.Store {
 	return s
 }
 
-func TestDiscoverRecordsCatalog(t *testing.T) {
+// serveGitHub answers the three reads an actions discovery makes, counting GraphQL listings and database probes.
+func serveGitHub(t *testing.T, graphql, repos, databases string) (d Discoverer, s *store.Store, listings, probes *atomic.Int32) {
+	t.Helper()
+	listings, probes = new(atomic.Int32), new(atomic.Int32)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/graphql":
+			listings.Add(1)
+			fmt.Fprint(w, graphql)
+		case r.URL.Path == "/orgs/octo-org/repos":
+			fmt.Fprint(w, repos)
+		case strings.HasSuffix(r.URL.Path, "/code-scanning/codeql/databases"):
+			probes.Add(1)
+			fmt.Fprint(w, databases)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+	s = newStore(t)
+	return Discoverer{Source: catalog.New(server.URL, "", server.Client()), Store: s, Language: "actions"}, s, listings, probes
+}
+
+// Repositories without a database are recorded, not discarded, and each is probed once.
+func TestDiscoverRecordsEveryProbedRepository(t *testing.T) {
 	src := &fakeSource{
-		repos:  []string{"octo-org/a", "octo-org/b", "octo-org/c"},
+		repos:  []string{"octo-org/a", "octo-org/b", "octo-org/c", "octo-org/d"},
 		withDB: map[string]string{"octo-org/a": "commit-a", "octo-org/c": "commit-c"},
 	}
 	s := newStore(t)
@@ -71,10 +93,9 @@ func TestDiscoverRecordsCatalog(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
-	if stats.Processed != 3 {
-		t.Errorf("Processed = %d, want 3", stats.Processed)
+	if stats.Processed != 4 || src.lookups != 4 {
+		t.Errorf("Processed = %d after %d lookups, want 4 of each", stats.Processed, src.lookups)
 	}
-
 	repos, err := s.CatalogRepositories("actions")
 	if err != nil {
 		t.Fatalf("CatalogRepositories: %v", err)
@@ -82,57 +103,16 @@ func TestDiscoverRecordsCatalog(t *testing.T) {
 	if len(repos) != 2 || repos[0] != "octo-org/a" || repos[1] != "octo-org/c" {
 		t.Errorf("catalog = %v, want [octo-org/a octo-org/c]", repos)
 	}
-}
-
-// Repositories without a database are recorded, not discarded.
-func TestCoverageCountsRepositoriesWithoutDatabases(t *testing.T) {
-	src := &fakeSource{
-		repos:  []string{"octo-org/a", "octo-org/b", "octo-org/c", "octo-org/d"},
-		withDB: map[string]string{"octo-org/a": "commit-a"},
-	}
-	s := newStore(t)
-	d := &Discoverer{Source: src, Store: s, Language: "actions", Concurrency: 2}
-
-	if _, err := d.Run(context.Background(), "octo-org"); err != nil {
-		t.Fatalf("Run: %v", err)
-	}
-
-	withDB, total, err := s.CatalogCoverage("actions")
-	if err != nil {
-		t.Fatalf("CatalogCoverage: %v", err)
-	}
-	if withDB != 1 || total != 4 {
-		t.Errorf("coverage = %d/%d, want 1/4", withDB, total)
+	if withDB, total, err := s.CatalogCoverage("actions"); err != nil || withDB != 2 || total != 4 {
+		t.Errorf("coverage = %d/%d (%v), want 2/4", withDB, total, err)
 	}
 }
 
-func TestDiscoverIsIdempotent(t *testing.T) {
+// A newly enabled repository must be picked up, a rebuilt database must update the commit, and
+// rediscovery must not duplicate what it already holds.
+func TestRediscoveryUpdatesCommitWithoutDuplicates(t *testing.T) {
 	src := &fakeSource{
 		repos:  []string{"octo-org/a", "octo-org/b"},
-		withDB: map[string]string{"octo-org/a": "commit-a"},
-	}
-	s := newStore(t)
-	d := &Discoverer{Source: src, Store: s, Language: "actions"}
-
-	for i := 0; i < 2; i++ {
-		if _, err := d.Run(context.Background(), "octo-org"); err != nil {
-			t.Fatalf("run %d: %v", i, err)
-		}
-	}
-
-	_, total, err := s.CatalogCoverage("actions")
-	if err != nil {
-		t.Fatalf("CatalogCoverage: %v", err)
-	}
-	if total != 2 {
-		t.Errorf("total = %d after two runs, want 2", total)
-	}
-}
-
-// A newly enabled repository must be picked up, and a rebuilt database must update the commit.
-func TestRediscoveryUpdatesCommit(t *testing.T) {
-	src := &fakeSource{
-		repos:  []string{"octo-org/a"},
 		withDB: map[string]string{"octo-org/a": "commit-1"},
 	}
 	s := newStore(t)
@@ -147,11 +127,11 @@ func TestRediscoveryUpdatesCommit(t *testing.T) {
 	}
 
 	commit, ok, err := s.CatalogCommit("octo-org/a", "actions")
-	if err != nil {
-		t.Fatalf("CatalogCommit: %v", err)
+	if err != nil || !ok || commit != "commit-2" {
+		t.Errorf("commit = %q (found=%v, %v), want commit-2", commit, ok, err)
 	}
-	if !ok || commit != "commit-2" {
-		t.Errorf("commit = %q (found=%v), want commit-2", commit, ok)
+	if _, total, _ := s.CatalogCoverage("actions"); total != 2 {
+		t.Errorf("total = %d after two runs, want 2", total)
 	}
 }
 
@@ -179,51 +159,17 @@ func TestDiscoverContinuesPastFailures(t *testing.T) {
 	}
 }
 
-func TestEveryRepositoryIsProbedOnce(t *testing.T) {
-	src := &fakeSource{repos: make([]string, 25), withDB: map[string]string{}}
-	for i := range src.repos {
-		src.repos[i] = fmt.Sprintf("octo-org/r%d", i)
-	}
-	s := newStore(t)
-	d := &Discoverer{Source: src, Store: s, Language: "actions", Concurrency: 5}
-
-	if _, err := d.Run(context.Background(), "octo-org"); err != nil {
-		t.Fatalf("Run: %v", err)
-	}
-	if got := atomic.LoadInt32(&src.lookups); got != 25 {
-		t.Errorf("made %d lookups, want 25", got)
-	}
-}
-
 func TestActionsDiscoveryLeavesRepositoriesWithoutWorkflowFilesUnprobed(t *testing.T) {
-	var probes, listings atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		switch {
-		case request.URL.Path == "/graphql":
-			listings.Add(1)
-			fmt.Fprint(writer, `{"data":{"rateLimit":{"cost":1,"remaining":4999,"limit":5000},
-				"repositoryOwner":{"repositories":{"pageInfo":{"hasNextPage":false},"nodes":[
-				{"nameWithOwner":"octo-org/workflows","defaultBranchRef":{"name":"main"},
-				 "workflowTree":{"__typename":"Tree","entries":[{"name":"build.yml","type":"blob"}]}},
-				{"nameWithOwner":"octo-org/absent","defaultBranchRef":{"name":"main"},"workflowTree":null},
-				{"nameWithOwner":"octo-org/docs","defaultBranchRef":{"name":"main"},
-				 "workflowTree":{"__typename":"Tree","entries":[{"name":"README.md","type":"blob"}]}}
-				]}}}}`)
-		case request.URL.Path == "/orgs/octo-org/repos":
-			fmt.Fprint(writer, `[{"full_name":"octo-org/workflows"},
-				{"full_name":"octo-org/absent"},{"full_name":"octo-org/docs"}]`)
-		case strings.HasSuffix(request.URL.Path, "/code-scanning/codeql/databases"):
-			probes.Add(1)
-			fmt.Fprint(writer, `[{"language":"actions","commit_oid":"measured-commit"}]`)
-		default:
-			http.NotFound(writer, request)
-		}
-	}))
-	defer server.Close()
-	storage := newStore(t)
-	discovery := Discoverer{
-		Source: catalog.New(server.URL, "", server.Client()), Store: storage, Language: "actions",
-	}
+	discovery, storage, listings, probes := serveGitHub(t,
+		`{"data":{"rateLimit":{"cost":1,"remaining":4999,"limit":5000},
+			"repositoryOwner":{"repositories":{"pageInfo":{"hasNextPage":false},"nodes":[
+			{"nameWithOwner":"octo-org/workflows","defaultBranchRef":{"name":"main"},
+			 "workflowTree":{"__typename":"Tree","entries":[{"name":"build.yml","type":"blob"}]}},
+			{"nameWithOwner":"octo-org/absent","defaultBranchRef":{"name":"main"},"workflowTree":null},
+			{"nameWithOwner":"octo-org/docs","defaultBranchRef":{"name":"main"},
+			 "workflowTree":{"__typename":"Tree","entries":[{"name":"README.md","type":"blob"}]}}
+			]}}}}`,
+		`[]`, `[{"language":"actions","commit_oid":"measured-commit"}]`)
 	stats, err := discovery.Run(context.Background(), "octo-org")
 	if err != nil {
 		t.Fatal(err)
@@ -243,43 +189,39 @@ func TestActionsDiscoveryLeavesRepositoriesWithoutWorkflowFilesUnprobed(t *testi
 	}
 }
 
-func TestMissingLanguageIsRejected(t *testing.T) {
-	d := &Discoverer{Source: &fakeSource{}, Store: newStore(t)}
-	if _, err := d.RunRepositories(context.Background(), []string{"o/r"}); err == nil {
-		t.Error("expected an error when Language is empty")
+func TestRESTFallbackDoesNotInventWorkflowAbsence(t *testing.T) {
+	discovery, storage, _, probes := serveGitHub(t, `{"errors":[{"message":"GraphQL is unavailable"}]}`,
+		`[{"full_name":"octo-org/first"},{"full_name":"octo-org/second"}]`, `[]`)
+	stats, err := discovery.Run(context.Background(), "octo-org")
+	if err != nil {
+		t.Fatal(err)
+	}
+	withDatabase, total, err := storage.CatalogCoverage("actions")
+	if err != nil || stats.Skipped != 0 || stats.Processed != 2 || probes.Load() != 2 || withDatabase != 0 || total != 2 {
+		t.Fatalf("stats=%+v probes=%d catalog=%d/%d error=%v", stats, probes.Load(), withDatabase, total, err)
 	}
 }
 
-func TestProbeCostTracksWorkflowCandidatesNotOrganizationSize(t *testing.T) {
-	noWorkflows := false
-	source := &fakeSource{repos: make([]string, 20000), workflows: make(map[string]*bool, 19999)}
-	for index := range source.repos {
-		repository := fmt.Sprintf("octo/r%d", index)
-		source.repos[index] = repository
-		if index > 0 {
-			source.workflows[repository] = &noWorkflows
+// Workflow evidence narrows Actions probes only: other languages probe a repository without workflow files.
+func TestOnlyActionsDiscoveryUsesWorkflowEvidence(t *testing.T) {
+	for _, tc := range []struct {
+		language          string
+		skipped, lookedUp int
+	}{{"actions", 2, 1}, {"javascript", 0, 3}} {
+		noWorkflows := false
+		source := &fakeSource{
+			repos:     []string{"octo/r0", "octo/r1", "octo/r2"},
+			workflows: map[string]*bool{"octo/r1": &noWorkflows, "octo/r2": &noWorkflows},
 		}
-	}
-	discovery := Discoverer{Source: source, Store: newStore(t), Language: "actions"}
-	stats, err := discovery.Run(context.Background(), "octo")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if stats.Skipped != 19999 || stats.Processed != 1 || stats.Failed != 0 || source.lookups != 1 {
-		t.Fatalf("stats = %+v, probes = %d; want 19999 unprobed and one measured", stats, source.lookups)
-	}
-}
-
-func TestOtherLanguagesDoNotUseActionsWorkflowEvidence(t *testing.T) {
-	noWorkflows := false
-	source := &fakeSource{repos: []string{"octo/library"}, workflows: map[string]*bool{"octo/library": &noWorkflows}}
-	discovery := Discoverer{Source: source, Store: newStore(t), Language: "javascript"}
-	stats, err := discovery.Run(context.Background(), "octo")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if stats.Skipped != 0 || stats.Processed != 1 || stats.Failed != 0 || source.lookups != 1 {
-		t.Fatalf("stats = %+v, probes = %d; want one probe", stats, source.lookups)
+		discovery := Discoverer{Source: source, Store: newStore(t), Language: tc.language}
+		stats, err := discovery.Run(context.Background(), "octo")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if stats.Skipped != tc.skipped || stats.Failed != 0 || int(source.lookups) != tc.lookedUp {
+			t.Errorf("%s: stats = %+v, probes = %d; want %d unprobed and %d probes",
+				tc.language, stats, source.lookups, tc.skipped, tc.lookedUp)
+		}
 	}
 }
 
@@ -302,38 +244,12 @@ func TestSkippingAProbeKeepsEarlierDatabaseEvidence(t *testing.T) {
 	}
 }
 
-func TestRESTFallbackDoesNotInventWorkflowAbsence(t *testing.T) {
-	var probes atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		switch {
-		case request.URL.Path == "/graphql":
-			fmt.Fprint(writer, `{"errors":[{"message":"GraphQL is unavailable"}]}`)
-		case request.URL.Path == "/orgs/octo/repos":
-			fmt.Fprint(writer, `[{"full_name":"octo/first"},{"full_name":"octo/second"}]`)
-		case strings.HasSuffix(request.URL.Path, "/code-scanning/codeql/databases"):
-			probes.Add(1)
-			fmt.Fprint(writer, `[]`)
-		default:
-			http.NotFound(writer, request)
-		}
-	}))
-	defer server.Close()
-	storage := newStore(t)
-	discovery := Discoverer{Source: catalog.New(server.URL, "", server.Client()), Store: storage, Language: "actions"}
-	stats, err := discovery.Run(context.Background(), "octo")
-	if err != nil {
-		t.Fatal(err)
+func TestDiscoveryRefusesAMissingLanguageAndReturnsAnEnumerationFailure(t *testing.T) {
+	d := &Discoverer{Source: &fakeSource{}, Store: newStore(t)}
+	if _, err := d.RunRepositories(context.Background(), []string{"o/r"}); err == nil {
+		t.Error("expected an error when Language is empty")
 	}
-	withDatabase, total, err := storage.CatalogCoverage("actions")
-	if err != nil || stats.Skipped != 0 || stats.Processed != 2 || probes.Load() != 2 || withDatabase != 0 || total != 2 {
-		t.Fatalf("stats=%+v probes=%d catalog=%d/%d error=%v", stats, probes.Load(), withDatabase, total, err)
-	}
-}
-
-func TestEnumerationFailureIsReturned(t *testing.T) {
-	src := &fakeSource{listErr: errors.New("org not found")}
-	d := &Discoverer{Source: src, Store: newStore(t), Language: "actions"}
-
+	d = &Discoverer{Source: &fakeSource{listErr: errors.New("org not found")}, Store: newStore(t), Language: "actions"}
 	if _, err := d.Run(context.Background(), "octo-org"); err == nil {
 		t.Error("expected the enumeration error to propagate")
 	}

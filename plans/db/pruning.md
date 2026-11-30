@@ -1,20 +1,19 @@
 # What no longer belongs is removed, provably
 
-**Status:** Built. Removal is a tombstone the delta reports, reads go through views that cannot be
-opted out of, a run that names something removed brings it back, and a separate compaction reclaims
-the space behind an epoch that reloads clients.
+**Status:** Built, except whether tombstones ever expire on their own.
 
 ## Why this exists
 
 Dependency relationships change. A `uses:` line is deleted, a repository is archived, a tag stops
 being referenced, an account is un-declared. The graph tables are append-only and a delta cursor is
-a row-id watermark, so without a removal mechanism a client is never told that something
+a position in the change feed, so without a removal mechanism a client is never told that something
 disappeared and holds it for ever.
 
 Each cause is a different predicate over the same removal — a `uses:` line no current analysis
 produces, a repository nothing can be fetched for again, an account no longer anyone's, a reference
 no longer named anywhere. Writing them as one interface is what keeps this from being a one-off
-cleanup script.
+cleanup script. [`docs/architecture.md`](../../docs/architecture.md#two-structural-properties) says
+how removal behaves.
 
 ## Pending
 

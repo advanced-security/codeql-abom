@@ -17,54 +17,37 @@ func testClient(t *testing.T, srv *httptest.Server, allowed ...string) *Client {
 	return c
 }
 
-// The guard has to exist in code rather than in an operator's memory. A submission cannot be
+// The guard has to exist in code rather than in an operator's memory: a submission cannot be
 // withdrawn, and being asked to run a plan is not authorization to write to a third party's
-// repository — that inference is what put a fabricated dependency on a live repository.
-func TestSubmitRefusesARepositoryThatIsNotAnApprovedTarget(t *testing.T) {
-	var called bool
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		called = true
-	}))
-	defer srv.Close()
-
-	c := testClient(t, srv, "advanced-security/codeql-abom-test1")
-	m := meta()
-	m.Repository = "advanced-security/some-production-repo"
-
-	_, err := c.Submit(context.Background(), m, Build(m, nil))
-	if err == nil {
-		t.Fatal("submitting to an unapproved repository succeeded")
+// repository. The path check is defense in depth behind Build — a manifest naming a path GitHub
+// analyzes would replace GitHub's own findings for that file.
+func TestSubmitRefusesWhatItMustNotWriteWithoutReachingGitHub(t *testing.T) {
+	claimsAWorkflow := func(snap *Snapshot) {
+		snap.Manifests["ci"] = Manifest{Name: "ci", File: ManifestFile{SourceLocation: ".github/workflows/ci.yml"}}
 	}
-	if !strings.Contains(err.Error(), "not an approved") {
-		t.Errorf("error = %v, want it to name the allow-list", err)
-	}
-	if called {
-		t.Error("the request reached the server despite the guard")
-	}
-}
+	for name, c := range map[string]struct {
+		repository string
+		mutate     func(*Snapshot)
+		want       string
+	}{
+		"a repository outside the allow-list": {"advanced-security/some-production-repo", func(*Snapshot) {}, "not an approved"},
+		"a path GitHub analyzes":              {"advanced-security/codeql-abom-test1", claimsAWorkflow, ".github/workflows/ci.yml"},
+	} {
+		var called bool
+		srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { called = true }))
+		m := meta()
+		m.Repository = c.repository
+		snap := Build(m, nil)
+		c.mutate(&snap)
 
-// Defense in depth behind Build: if a manifest ever names a path GitHub analyzes, the submission
-// stops being additive and starts replacing GitHub's own findings for that file.
-func TestSubmitRefusesToClaimAPathGitHubAnalyzes(t *testing.T) {
-	var called bool
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		called = true
-	}))
-	defer srv.Close()
-
-	c := testClient(t, srv, "advanced-security/codeql-abom-test1")
-	m := meta()
-	snap := Build(m, nil)
-	snap.Manifests["ci"] = Manifest{
-		Name: "ci",
-		File: ManifestFile{SourceLocation: ".github/workflows/ci.yml"},
-	}
-
-	if _, err := c.Submit(context.Background(), m, snap); err == nil {
-		t.Fatal("submitting a snapshot that claims a workflow succeeded")
-	}
-	if called {
-		t.Error("the request reached the server despite the guard")
+		_, err := testClient(t, srv, "advanced-security/codeql-abom-test1").Submit(context.Background(), m, snap)
+		srv.Close()
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: error = %v, want a refusal naming %q", name, err, c.want)
+		}
+		if called {
+			t.Errorf("%s: the request reached the server despite the guard", name)
+		}
 	}
 }
 
@@ -94,5 +77,19 @@ func TestSubmitPostsTheSnapshotToTheDependencyGraphEndpoint(t *testing.T) {
 	}
 	if res.Result != "SUCCESS" {
 		t.Errorf("result = %q, want SUCCESS", res.Result)
+	}
+}
+
+// A snapshot GitHub does not accept must surface as an error, never as a submission that happened.
+func TestSubmitSurfacesAnUnacceptedSnapshotAsAnError(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, `{"message":"Validation Failed"}`, http.StatusUnprocessableEntity)
+	}))
+	defer srv.Close()
+
+	m := meta()
+	if _, err := testClient(t, srv, m.Repository).Submit(context.Background(), m, Build(m, nil)); err == nil ||
+		!strings.Contains(err.Error(), "snapshot rejected") {
+		t.Errorf("error = %v, want snapshot rejected", err)
 	}
 }

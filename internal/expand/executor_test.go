@@ -1048,12 +1048,17 @@ func TestAMemberListsTheFindingsItsEvaluationReported(t *testing.T) {
 	if err := e.Run(context.Background(), id); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
+	list := func(repo, rule string, limit int) store.MemberFindings {
+		t.Helper()
+		got, err := s.RunFindings(id, repo, rule, limit)
+		if err != nil {
+			t.Fatalf("RunFindings(%s, %q, %d): %v", repo, rule, limit, err)
+		}
+		return got
+	}
 
 	for _, repo := range []string{"octo-app", "octo-tool"} {
-		all, err := s.RunFindings(id, repo, "", 100)
-		if err != nil {
-			t.Fatalf("RunFindings(%s): %v", repo, err)
-		}
+		all := list(repo, "", 100)
 		if !all.Evaluated || len(all.Findings) != 2 || all.Truncated {
 			t.Errorf("%s lists %+v, want the 2 results its SARIF reported", repo, all)
 		}
@@ -1073,30 +1078,15 @@ func TestAMemberListsTheFindingsItsEvaluationReported(t *testing.T) {
 		}
 	}
 
-	one, err := s.RunFindings(id, "octo-app", "actions/unpinned-tag", 100)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(one.Findings) != 1 || one.Findings[0].RuleID != "actions/unpinned-tag" {
+	if one := list("octo-app", "actions/unpinned-tag", 100); len(one.Findings) != 1 || one.Findings[0].RuleID != "actions/unpinned-tag" {
 		t.Errorf("narrowed to one query, octo-app lists %+v", one.Findings)
 	}
-
-	absent, err := s.RunFindings(id, "octo/absent", "", 100)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if absent.Evaluated || absent.Findings == nil || len(absent.Findings) != 0 {
+	if absent := list("octo/absent", "", 100); absent.Evaluated || absent.Findings == nil || len(absent.Findings) != 0 {
 		t.Errorf("a member nothing ran against lists %+v, want not evaluated and none", absent)
 	}
-
-	capped, err := s.RunFindings(id, "octo-app", "", 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(capped.Findings) != 1 || !capped.Truncated {
+	if capped := list("octo-app", "", 1); len(capped.Findings) != 1 || !capped.Truncated {
 		t.Errorf("a listing capped at one reads %+v, want one and truncated", capped)
 	}
-
 	if _, err := s.RunFindings(id, "octo/elsewhere", "", 100); !errors.Is(err, store.ErrNoRunMember) {
 		t.Errorf("a repository the run does not cover answered %v", err)
 	}

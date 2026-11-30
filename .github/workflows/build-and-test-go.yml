@@ -14,9 +14,11 @@ on:
       # Fixtures are test input. Without them a regenerated fixture changes what every test
       # asserts and nothing re-runs to say so.
       - '**/testdata/**'
+      # The checks job lints every workflow and the actions they use.
       - 'scripts/**'
-      - '.github/workflows/build-and-test-go.yml'
-      - '.github/workflows/test-go.yml'
+      - '.github/actionlint.yaml'
+      - '.github/actions/**'
+      - '.github/workflows/**'
       - 'go.mod'
       - 'go.sum'
       - 'Makefile'
@@ -26,8 +28,9 @@ on:
       - '**/*.go'
       - '**/testdata/**'
       - 'scripts/**'
-      - '.github/workflows/build-and-test-go.yml'
-      - '.github/workflows/test-go.yml'
+      - '.github/actionlint.yaml'
+      - '.github/actions/**'
+      - '.github/workflows/**'
       - 'go.mod'
       - 'go.sum'
       - 'Makefile'
@@ -36,6 +39,8 @@ permissions:
   contents: read
 
 jobs:
+  # ABOM_LARGE_RUNNER, a repository variable naming a larger runner's label, runs the two test jobs
+  # on it; unset, every job runs on the standard runner, as a fork does.
   # Each of these is test-go.yml, the job a release tests its tree with, so a release runs nothing
   # that a pull request has not already run.
   checks:
@@ -46,7 +51,7 @@ jobs:
     with:
       # check-corrupt first, because a duplicated package clause reads as a syntax error
       # everywhere else and sends the reader looking in the wrong place.
-      targets: check-corrupt fmt vet script-test build
+      targets: check-corrupt fmt vet script-test build workflows shellcheck check-versions check-release-version
       cache: true
 
   sqlite:
@@ -57,6 +62,7 @@ jobs:
     with:
       targets: test-sqlite
       cache: true
+      runner: ${{ vars.ABOM_LARGE_RUNNER }}
 
   postgres:
     name: Build and Test - Go (PostgreSQL)
@@ -68,6 +74,7 @@ jobs:
       # in containers, and fails rather than skips without a daemon. Ubuntu runners have one.
       targets: test-postgres
       cache: true
+      runner: ${{ vars.ABOM_LARGE_RUNNER }}
 
   # One name to require in branch protection, whichever jobs the run is split into.
   build-and-test-go:
@@ -86,7 +93,7 @@ jobs:
           {
             echo "## Go"
             echo ""
-            echo "- Checks (corrupted writes, gofmt, vet, scripts, build): $CHECKS"
+            echo "- Checks (corrupted writes, gofmt, vet, scripts, build, workflows, shellcheck, versions): $CHECKS"
             echo "- \`go test ./... -race\` with the store on SQLite: $SQLITE"
             echo "- Replica routing on a PostgreSQL physical standby, and the store suite on PostgreSQL: $POSTGRES"
           } >> "$GITHUB_STEP_SUMMARY"

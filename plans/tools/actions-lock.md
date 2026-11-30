@@ -10,7 +10,7 @@ ABOM should use those rather than build a competing pinning tool. An action can 
 version reference while the workflow lock selects an immutable commit. A full-version tag is still
 mutable; the locked commit, not the spelling of the tag, supplies that execution identity.
 
-The generated [actions.lock](../../.github/workflows/actions.lock) records schema `v0.0.2` and is
+The generated [actions.lock](../../.github/workflows/actions.lock) records schema `v0.0.3` and is
 what decides what runs. Every `uses:` in `.github/workflows` carries the tag the lock keys on, and
 the runner resolves it through the lock to the recorded commit, so a tag its owner repoints does
 not change what executes. Enforcement is not inferred: a ref the lock does not account for is
@@ -25,11 +25,15 @@ locks during analysis is built, and [described with the rest of the system](../.
 
 ## Compatibility baseline
 
-The inspected combination is CLI `v0.1.6`, its Go parser dependency `v0.0.4`, and emitted lock schema
-`v0.0.2`. Dependabot's source recognizes that schema and invokes the CLI to update tracked locks.
-The shared parser's development branch also describes `v0.0.3`; that does not make the newer schema
-supported by the installed CLI or deployed consumers. Pin tested releases and record a compatibility
-matrix rather than following `main` or treating CLI and schema versions as the same thing.
+The inspected combination is CLI `v0.5.1`, the Go parser `v0.0.6` it and ABOM both build with, and
+lock schema `v0.0.3`, which every CLI release since `v0.2.0` writes. The parser reads `v0.0.1`
+through `v0.0.3`. Dependabot's `github_actions` ecosystem accepts `v0.0.2` and `v0.0.3`, always
+writes `v0.0.3`, and runs CLI `v0.4.1` from its own image, so a Dependabot update moves a lock to the
+newest schema whatever the pinned CLI writes. Pin tested releases and record a compatibility matrix
+rather than following `main` or treating CLI and schema versions as the same thing.
+
+Moving the pin is the [upgrade-gh-actions-lock](../../.github/skills/upgrade-gh-actions-lock/SKILL.md)
+skill: one composite action holds the audited commit for every workflow that reads the lockfile.
 
 The CLI is a technical preview. This repository's recorded enforcement evidence does not establish
 deployment availability on other hosts, nested-pin enforcement or native update behavior. Those
@@ -46,9 +50,8 @@ a workflow trigger.
 
 ## Pending
 
-1. **Record which platforms the pinned toolchain supports, and who moves it.** The version is
-   pinned in three places; what is not written down is the platform matrix that combination is
-   known good on, or how a schema bump reaches us. Coordinate upgrades with Dependabot
+1. **Record which platforms the pinned toolchain supports.** What is not written down is the
+   platform matrix the combination above is known good on. Coordinate upgrades with Dependabot
    compatibility rather than automatically accepting newer schema output.
 2. **Measure native execution semantics.** On an explicitly approved target with benign actions,
    test onboarded and unonboarded workflows, missing entries, a moved tag with an older locked SHA,
@@ -93,9 +96,9 @@ flowchart LR
 ```
 
 A pull request cannot fail for a reason outside its own commit, so upstream re-verification is
-scheduled rather than attached to review. In `v0.1.6`, `runVerifyLocal` can migrate local
-references unless `--no-fix` is set, even though the mode is offline; `--json` selects output only
-and does not prevent writes. Always specify no-fix.
+scheduled rather than attached to review. `--verify-local` writes nothing in `v0.5.1`, and local
+references migrate only with `--migrate-local-actions` and never under `--no-fix`; `--json` selects
+output only and does not prevent writes. Always specify no-fix, because the default mode writes.
 
 ## The constraints that must not be broken
 
@@ -126,9 +129,9 @@ comparison belongs to [dependency-graph-crosscheck.md](../api/dependency-graph-c
 
 ## Sources and attribution
 
-GitHub provides the [native CLI](https://github.com/github/gh-actions-lock/blob/v0.1.6/README.md),
-its [no-fix verification behavior](https://github.com/github/gh-actions-lock/blob/v0.1.6/cmd/gh-actions-lock/verify.go)
-and [shared parser](https://github.com/github/actions-lockfile/blob/go/v0.0.4/README.md).
+GitHub provides the [native CLI](https://github.com/github/gh-actions-lock/blob/v0.5.1/README.md),
+its [no-fix verification behavior](https://github.com/github/gh-actions-lock/blob/v0.5.1/cmd/gh-actions-lock/verify.go)
+and [shared parser](https://github.com/github/actions-lockfile/blob/go/v0.0.6/README.md).
 The [release guidance](https://github.com/github/gh-actions-lock/blob/main/RELEASING.md) identifies
 Dependabot coordination; its [CLI engine](https://github.com/dependabot/dependabot-core/blob/main/github_actions/lib/dependabot/github_actions/lockfile/cli_engine.rb)
 is source evidence for updates, not a hosted-rollout guarantee. Resolve moving source links to

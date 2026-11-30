@@ -101,25 +101,7 @@ func (c *Checker) liveCommits(ctx context.Context, s store.Backend) ([]store.Che
 	}
 
 	compare := func(name string, idx []int, population int) store.CheckPart {
-		p := store.CheckPart{Part: name, Population: &population}
-		skips := map[string]int{}
-		for _, i := range idx {
-			o := outcomes[i]
-			for reason, n := range o.skipped {
-				skips[reason] += n
-			}
-			switch {
-			case !o.compared:
-			case o.disagreement != nil:
-				p.Compared++
-				p.Disagreements = append(p.Disagreements, *o.disagreement)
-			default:
-				p.Compared++
-				p.Agreed = append(p.Agreed, store.CheckSubject{Subject: owned[i], Reading: readingLive})
-			}
-		}
-		skip(&p, skips)
-		return p
+		return livePart(name, population, idx, owned, outcomes)
 	}
 	reread := compare("4a open disagreements, read again", d.reread, len(open))
 	withdrawn(&reread, gone, "settled: it is no longer owned, so nothing claims it")
@@ -127,6 +109,29 @@ func (c *Checker) liveCommits(ctx context.Context, s store.Backend) ([]store.Che
 	bounded(&random)
 	return []store.CheckPart{reread,
 		compare("4b owned repositories that changed most recently", d.recent, len(cands)), random}, nil
+}
+
+// livePart tallies the compared repositories among idx into one part of check 4.
+func livePart(name string, population int, idx []int, owned []string, outcomes map[int]liveOutcome) store.CheckPart {
+	p := store.CheckPart{Part: name, Population: &population}
+	skips := map[string]int{}
+	for _, i := range idx {
+		o := outcomes[i]
+		for reason, n := range o.skipped {
+			skips[reason] += n
+		}
+		switch {
+		case !o.compared:
+		case o.disagreement != nil:
+			p.Compared++
+			p.Disagreements = append(p.Disagreements, *o.disagreement)
+		default:
+			p.Compared++
+			p.Agreed = append(p.Agreed, store.CheckSubject{Subject: owned[i], Reading: readingLive})
+		}
+	}
+	skip(&p, skips)
+	return p
 }
 
 // abomSide reads what ABOM holds of one owned repository's live commits.
