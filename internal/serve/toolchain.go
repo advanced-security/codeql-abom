@@ -2,7 +2,6 @@ package serve
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -59,9 +58,6 @@ func (s *Server) authoringReadiness(w http.ResponseWriter, r *http.Request) {
 
 // setTool names the executable a tool runs, checked before it is kept.
 func (s *Server) setTool(w http.ResponseWriter, r *http.Request) {
-	if !s.allowControl(w, r) {
-		return
-	}
 	if s.Toolchain == nil {
 		writeError(w, http.StatusConflict, "this server cannot change the tools it runs")
 		return
@@ -70,16 +66,16 @@ func (s *Server) setTool(w http.ResponseWriter, r *http.Request) {
 		Path string `json:"path"`
 		By   string `json:"by"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeError(w, http.StatusBadRequest, "the request body is not the expected JSON")
+	if !decodeBody(w, r, &body, "the request body is not the expected JSON") {
 		return
 	}
+	body.By = s.actor(r)
 	switch err := s.Toolchain.SetTool(r.Context(), r.PathValue("tool"), body.Path, body.By); {
 	case errors.Is(err, toolchain.ErrUnusable):
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	case err != nil:
-		writeError(w, http.StatusInternalServerError, err.Error())
+		writeJSON(w, nil, err)
 		return
 	}
 	s.authoringReadiness(w, r)

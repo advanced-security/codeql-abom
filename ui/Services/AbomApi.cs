@@ -250,7 +250,7 @@ public sealed class AbomApi(HttpClient http, TutorialService? tutorial = null)
         string? reason = null;
         try
         {
-            reason = (await response.Content.ReadFromJsonAsync<ApiError>(Json, ct))?.Error;
+            reason = (await response.Content.ReadFromJsonAsync<ApiError>(Json, ct))?.Detail;
         }
         catch (Exception ex) when (ex is JsonException or NotSupportedException)
         {
@@ -413,8 +413,8 @@ public sealed class AbomApi(HttpClient http, TutorialService? tutorial = null)
         // not recorded. Neither is the server being unavailable, nor an empty log.
         if (response.StatusCode is System.Net.HttpStatusCode.BadRequest or System.Net.HttpStatusCode.NotFound)
         {
-            var problem = await response.Content.ReadFromJsonAsync<Dictionary<string, string>>(Json, ct);
-            throw new AuditFilterException(problem?.GetValueOrDefault("error") ?? "The audit filters were rejected.");
+            var problem = await response.Content.ReadFromJsonAsync<ApiError>(Json, ct);
+            throw new AuditFilterException(problem?.Detail is { Length: > 0 } reason ? reason : "The audit filters were rejected.");
         }
         response.EnsureSuccessStatusCode();
         return await response.Content.ReadFromJsonAsync<AuthoringEventPage>(Json, ct)
@@ -492,7 +492,7 @@ public sealed class AbomApi(HttpClient http, TutorialService? tutorial = null)
                 return (await response.Content.ReadFromJsonAsync<T>(Json, ct), null);
             }
             var refusal = await response.Content.ReadFromJsonAsync<ApiError>(Json, ct);
-            return (default, refusal?.Error ?? $"the server refused {refused} ({(int)response.StatusCode})");
+            return (default, refusal?.Detail ?? $"the server refused {refused} ({(int)response.StatusCode})");
         }
         catch (Exception ex) when (ex is HttpRequestException or JsonException or TaskCanceledException)
         {
@@ -636,7 +636,7 @@ public sealed class AbomApi(HttpClient http, TutorialService? tutorial = null)
             if (!response.IsSuccessStatusCode)
             {
                 var refusal = await response.Content.ReadFromJsonAsync<ApiError>(Json, ct);
-                LastError = refusal?.Error ?? $"the server refused it ({(int)response.StatusCode})";
+                LastError = refusal?.Detail ?? $"the server refused it ({(int)response.StatusCode})";
                 return null;
             }
             LastError = null;
@@ -711,7 +711,7 @@ public sealed class AbomApi(HttpClient http, TutorialService? tutorial = null)
                 return (await response.Content.ReadFromJsonAsync<T>(Json, ct), null);
             }
             var refusal = await response.Content.ReadFromJsonAsync<ApiError>(Json, ct);
-            return (default, refusal?.Error ?? $"the server refused {refused} ({(int)response.StatusCode})");
+            return (default, refusal?.Detail ?? $"the server refused {refused} ({(int)response.StatusCode})");
         }
         catch (Exception ex) when (ex is HttpRequestException or JsonException or TaskCanceledException)
         {
@@ -749,7 +749,7 @@ public sealed class AbomApi(HttpClient http, TutorialService? tutorial = null)
             }
             var error = await response.Content.ReadFromJsonAsync<ApiError>(Json, ct);
             var fault = (int)response.StatusCode >= 500;
-            return (null, error?.Error ?? $"the figure could not be drawn ({(int)response.StatusCode})", fault);
+            return (null, error?.Detail ?? $"the figure could not be drawn ({(int)response.StatusCode})", fault);
         }
         catch (Exception ex) when (ex is HttpRequestException or JsonException or TaskCanceledException)
         {
@@ -792,14 +792,18 @@ public sealed class AbomApi(HttpClient http, TutorialService? tutorial = null)
         };
         request.Headers.Add("X-Abom-Control", "1");
         using var response = await http.SendAsync(request, ct);
-        if (response.StatusCode == System.Net.HttpStatusCode.BadRequest)
+        // Every refusal says why: a declaration your role cannot make, or one nothing could decide.
+        if (!response.IsSuccessStatusCode)
         {
             throw new HttpRequestException(await RefusalReasonAsync(response, ct), null, response.StatusCode);
         }
-        response.EnsureSuccessStatusCode();
         return await response.Content.ReadFromJsonAsync<IReadOnlyList<DeclaredAccount>>(Json, ct)
                ?? [];
     }
+
+    /// <summary>Whether the declaration on record is one a signed decision allowed; null when it could not be read, which says nothing either way.</summary>
+    public Task<ScopeDecision?> ReadScopeDecisionAsync(CancellationToken ct = default) =>
+        GetAsync<ScopeDecision>("api/owned-scope/decision", ct);
 
     // The server's sentence for a refusal, or the status where the body carries none.
     private static async Task<string> RefusalReasonAsync(HttpResponseMessage response, CancellationToken ct)
@@ -808,7 +812,7 @@ public sealed class AbomApi(HttpClient http, TutorialService? tutorial = null)
         var body = await response.Content.ReadAsStringAsync(ct);
         try
         {
-            return JsonSerializer.Deserialize<ApiError>(body, Json)?.Error is { Length: > 0 } reason ? reason : fallback;
+            return JsonSerializer.Deserialize<ApiError>(body, Json)?.Detail is { Length: > 0 } reason ? reason : fallback;
         }
         catch (JsonException)
         {

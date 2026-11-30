@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"testing"
 
 	viewspec "github.com/advanced-security/codeql-abom/internal/view"
@@ -12,7 +13,7 @@ import (
 func propertyFixture(t *testing.T) *Store {
 	t.Helper()
 	s := matchFixture(t)
-	if err := s.SetOwnedScope([]DeclaredAccount{
+	if err := s.DeclareOwnedScope(context.Background(), []DeclaredAccount{
 		{Owner: "octo-org", Kind: AccountOrganization, Enabled: true},
 	}, DeclaredByCLI); err != nil {
 		t.Fatal(err)

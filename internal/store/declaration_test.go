@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"testing"
 	"time"
 )
@@ -12,10 +13,10 @@ import (
 func TestADeclarationRecordsHowItArrived(t *testing.T) {
 	s := newTestStore(t)
 
-	if err := s.SetOwnedScope([]DeclaredAccount{
+	if err := s.DeclareOwnedScope(context.Background(), []DeclaredAccount{
 		{Owner: "acme", Kind: AccountOrganization, Enabled: true},
 	}, DeclaredByInterface); err != nil {
-		t.Fatalf("SetOwnedScope: %v", err)
+		t.Fatalf("DeclareOwnedScope: %v", err)
 	}
 
 	got := readScope(t, s)
@@ -30,15 +31,15 @@ func TestTheCommandLineAndTheInterfaceAreDistinguishable(t *testing.T) {
 	s := newTestStore(t)
 	account := []DeclaredAccount{{Owner: "acme", Kind: AccountOrganization, Enabled: true}}
 
-	if err := s.SetOwnedScope(account, DeclaredByCLI); err != nil {
-		t.Fatalf("SetOwnedScope: %v", err)
+	if err := s.DeclareOwnedScope(context.Background(), account, DeclaredByCLI); err != nil {
+		t.Fatalf("DeclareOwnedScope: %v", err)
 	}
 	if got := readScope(t, s)[0].DeclaredBy; got != DeclaredByCLI {
 		t.Fatalf("DeclaredBy = %q, want %q", got, DeclaredByCLI)
 	}
 
-	if err := s.SetOwnedScope(account, DeclaredByInterface); err != nil {
-		t.Fatalf("SetOwnedScope: %v", err)
+	if err := s.DeclareOwnedScope(context.Background(), account, DeclaredByInterface); err != nil {
+		t.Fatalf("DeclareOwnedScope: %v", err)
 	}
 	if got := readScope(t, s)[0].DeclaredBy; got != DeclaredByInterface {
 		t.Errorf("DeclaredBy = %q, want the later write to own the row", got)
@@ -51,10 +52,10 @@ func TestTheCommandLineAndTheInterfaceAreDistinguishable(t *testing.T) {
 func TestAClientCannotAssertItsOwnProvenance(t *testing.T) {
 	s := newTestStore(t)
 
-	if err := s.SetOwnedScope([]DeclaredAccount{
+	if err := s.DeclareOwnedScope(context.Background(), []DeclaredAccount{
 		{Owner: "acme", Kind: AccountOrganization, Enabled: true, DeclaredBy: DeclaredByCLI},
 	}, DeclaredByInterface); err != nil {
-		t.Fatalf("SetOwnedScope: %v", err)
+		t.Fatalf("DeclareOwnedScope: %v", err)
 	}
 
 	if got := readScope(t, s)[0].DeclaredBy; got != DeclaredByInterface {

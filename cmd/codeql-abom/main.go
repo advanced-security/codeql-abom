@@ -41,6 +41,7 @@ var subcommands = []subcommand{
 	{"code-scanning", runCodeScanning, "Show each owned repository's Actions code scanning setup and its class."},
 	{"verify-lock", runVerifyLock, "Run GitHub's no-fix lock verification of one repository's current commit."},
 	{"check", runCheck, "Compare what ABOM claims with independent readings, on copies of the database."},
+	{"audit", runAudit, "Verify the signed authorization log offline, or rotate the key decisions are signed with."},
 	{"app", runApp, "Create, check, install and relay the read-only GitHub App ABOM can read as."},
 	{"selfcheck", runSelfcheck, "Analyze a source tree with a CodeQL suite as a smoke test."},
 	{"version", runVersion, "Print which build this is and the CodeQL version it was made for."},

@@ -856,6 +856,8 @@ var addedColumns = []struct{ table, column, decl string }{
 	// Nullable, and rows written before it stay NULL. Defaulting them to a source would invent the
 	// provenance the column exists to establish.
 	{"abom_owned_scope", "declared_by", "TEXT"},
+	// NULL for every row written before declarations were signed, which is exactly what it says.
+	{"abom_owned_scope", "decision_digest", "TEXT"},
 	{"abom_property_schema", "value_type", "TEXT"},
 	{"abom_enumeration_state", "properties_judged_at", "TEXT"},
 	{"abom_enumeration_state", "properties_unjudged", "INTEGER"},

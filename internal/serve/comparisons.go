@@ -2,11 +2,9 @@ package serve
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
-	"strconv"
 
 	"github.com/advanced-security/codeql-abom/internal/store"
 )
@@ -30,21 +28,17 @@ const refusedNoAlertReader = "this server cannot read code scanning alerts, so i
 // Guarded like a write: it records what it read, and it spends the operator's GitHub budget. It
 // reads GitHub and never writes to it.
 func (s *Server) startComparison(w http.ResponseWriter, r *http.Request) {
-	if !s.allowControl(w, r) {
-		return
-	}
-	runID, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "a run is named by a number")
+	runID, ok := pathID(w, r, "a run")
+	if !ok {
 		return
 	}
 	var body struct {
 		By string `json:"by"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeError(w, http.StatusBadRequest, "the request body is not the expected JSON")
+	if !decodeBody(w, r, &body, "the request body is not the expected JSON") {
 		return
 	}
+	body.By = s.actor(r)
 	if _, err := s.Store.AnalysisRun(runID); err != nil {
 		writeError(w, http.StatusNotFound, err.Error())
 		return
@@ -82,9 +76,8 @@ func (s *Server) startComparison(w http.ResponseWriter, r *http.Request) {
 
 // comparisons lists a run's comparisons, newest first and without members.
 func (s *Server) comparisons(w http.ResponseWriter, r *http.Request) {
-	runID, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "a run is named by a number")
+	runID, ok := pathID(w, r, "a run")
+	if !ok {
 		return
 	}
 	if _, err := s.Store.AnalysisRun(runID); err != nil {
@@ -93,7 +86,7 @@ func (s *Server) comparisons(w http.ResponseWriter, r *http.Request) {
 	}
 	list, err := s.Store.ComparisonsOf(runID)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		writeJSON(w, nil, err)
 		return
 	}
 	writeJSON(w, map[string]any{"comparisons": list}, nil)
@@ -102,9 +95,8 @@ func (s *Server) comparisons(w http.ResponseWriter, r *http.Request) {
 // comparison reads one comparison with every member, which is where a reader sees what was not
 // compared and why.
 func (s *Server) comparison(w http.ResponseWriter, r *http.Request) {
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "a comparison is named by a number")
+	id, ok := pathID(w, r, "a comparison")
+	if !ok {
 		return
 	}
 	s.writeComparison(w, id)
@@ -117,7 +109,7 @@ func (s *Server) writeComparison(w http.ResponseWriter, id int64) {
 		writeError(w, http.StatusNotFound, err.Error())
 		return
 	case err != nil:
-		writeError(w, http.StatusInternalServerError, err.Error())
+		writeJSON(w, nil, err)
 		return
 	}
 	writeJSON(w, c, nil)
@@ -125,9 +117,8 @@ func (s *Server) writeComparison(w http.ResponseWriter, id int64) {
 
 // comparisonResults lists what one repository's results were against the alerts.
 func (s *Server) comparisonResults(w http.ResponseWriter, r *http.Request) {
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "a comparison is named by a number")
+	id, ok := pathID(w, r, "a comparison")
+	if !ok {
 		return
 	}
 	repository := r.URL.Query().Get("repository")
@@ -141,7 +132,7 @@ func (s *Server) comparisonResults(w http.ResponseWriter, r *http.Request) {
 	}
 	results, err := s.Store.ComparisonResults(id, repository)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		writeJSON(w, nil, err)
 		return
 	}
 	writeJSON(w, map[string]any{"repository": repository, "results": results}, nil)

@@ -225,10 +225,33 @@ func (b batch) key() string {
 	return b.full() + "@" + b.ref
 }
 
+// scopeNotDecided is a round refused because the declaration on record does not verify: every tier
+// is read from ownership, so working on would analyze your repositories as somebody
+// else's dependencies.
+type scopeNotDecided struct{ Verdict store.ScopeVerdict }
+
+func (e *scopeNotDecided) Error() string {
+	return "the declared scope is not confirmed, so nothing is claimed: " + e.Verdict.Reason
+}
+
+func (e *Expander) scopeDecided() error {
+	verdict, err := e.Store.ScopeVerdict()
+	if err != nil {
+		return err
+	}
+	if verdict.Undecided() {
+		return &scopeNotDecided{Verdict: verdict}
+	}
+	return nil
+}
+
 // Run claims a round of work, analyzes it, and enqueues what it discovers.
 func (e *Expander) Run(ctx context.Context, opts Options) (Stats, error) {
 	if opts.WorkDir == "" {
 		return Stats{}, fmt.Errorf("expand: WorkDir is required")
+	}
+	if err := e.scopeDecided(); err != nil {
+		return Stats{}, err
 	}
 
 	e.trimBetweenRounds()

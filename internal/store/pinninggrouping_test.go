@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"testing"
 
 	viewspec "github.com/advanced-security/codeql-abom/internal/view"
@@ -14,10 +15,10 @@ func pinningGroupingFixture(t *testing.T) *Store {
 	t.Helper()
 	s := subgraphFixture(t)
 
-	if err := s.SetOwnedScope([]DeclaredAccount{
+	if err := s.DeclareOwnedScope(context.Background(), []DeclaredAccount{
 		{Owner: "octo-org", Kind: AccountOrganization, Enabled: true},
 	}, DeclaredByCLI); err != nil {
-		t.Fatalf("SetOwnedScope: %v", err)
+		t.Fatalf("DeclareOwnedScope: %v", err)
 	}
 	// tool holds two pinnable references, app holds one.
 	for repo, group := range map[string]string{"octo-org/tool": "3", "octo-org/app": "7"} {

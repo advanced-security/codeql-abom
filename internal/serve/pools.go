@@ -2,7 +2,6 @@ package serve
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -157,12 +156,8 @@ type poolRateRequest struct {
 // setPoolRate sets or clears one pool's rate. Guarded like every other write, and refused for a
 // pool nothing in this build draws on, where a rate would limit nothing while reading as a limit.
 func (s *Server) setPoolRate(w http.ResponseWriter, r *http.Request) {
-	if !s.allowControl(w, r) {
-		return
-	}
 	var req poolRateRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "expected {pool, unit, perHour, burst}")
+	if !decodeBody(w, r, &req, "expected {pool, unit, perHour, burst}") {
 		return
 	}
 	kind, ok := poolKind(req.Pool, req.Unit)

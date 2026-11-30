@@ -24,7 +24,7 @@ import (
 // declaration has to be enumerated for the corpus to be about the operator's own work.
 func TestEnumeratingADeclaredAccountBringsItsRepositoriesIn(t *testing.T) {
 	srv, st := newServer(t)
-	declare(t, st, "advanced-security")
+	declareOwners(t, st, "advanced-security")
 	srv.Enumerate = fakeEnumerator(map[string][]string{
 		"advanced-security": {"advanced-security/one", "advanced-security/two"},
 	})
@@ -45,7 +45,7 @@ func TestEnumeratingADeclaredAccountBringsItsRepositoriesIn(t *testing.T) {
 // their report and a root of nobody's. Enumerating the account that owns it is new information.
 func TestEnumerationPromotesARepositoryThatArrivedAsADependency(t *testing.T) {
 	srv, st := newServer(t)
-	declare(t, st, "advanced-security")
+	declareOwners(t, st, "advanced-security")
 	if _, err := st.InsertUpstreamRepository("advanced-security/dismiss-alerts"); err != nil {
 		t.Fatalf("InsertUpstreamRepository: %v", err)
 	}
@@ -68,10 +68,10 @@ func TestEnumerationPromotesARepositoryThatArrivedAsADependency(t *testing.T) {
 // on it would crawl repositories the operator deliberately left switched off.
 func TestADisabledDeclarationIsNotEnumerated(t *testing.T) {
 	srv, st := newServer(t)
-	if err := st.SetOwnedScope([]store.DeclaredAccount{
+	if err := st.DeclareOwnedScope(context.Background(), []store.DeclaredAccount{
 		{Owner: "advanced-security", Kind: "organization", Enabled: false},
 	}, store.DeclaredByInterface); err != nil {
-		t.Fatalf("SetOwnedScope: %v", err)
+		t.Fatalf("DeclareOwnedScope: %v", err)
 	}
 	srv.Enumerate = fakeEnumerator(map[string][]string{
 		"advanced-security": {"advanced-security/one"},
@@ -92,7 +92,7 @@ func TestADisabledDeclarationIsNotEnumerated(t *testing.T) {
 // independent calls, and reporting nothing because the last one failed loses the rest.
 func TestOneFailingAccountDoesNotDiscardTheOthers(t *testing.T) {
 	srv, st := newServer(t)
-	declare(t, st, "advanced-security", "data-douser")
+	declareOwners(t, st, "advanced-security", "data-douser")
 	srv.Enumerate = func(_ context.Context, account string, _ catalog.Marks) (catalog.Listing, error) {
 		if account == "data-douser" {
 			return catalog.Listing{}, errors.New("rate limited")
@@ -118,7 +118,7 @@ func TestOneFailingAccountDoesNotDiscardTheOthers(t *testing.T) {
 // declared a name that is not theirs, or is empty.
 func TestAnAccountThatHoldsNothingIsReported(t *testing.T) {
 	srv, st := newServer(t)
-	declare(t, st, "advanced-security")
+	declareOwners(t, st, "advanced-security")
 	srv.Enumerate = fakeEnumerator(map[string][]string{"advanced-security": {}})
 
 	var report EnumerationReport
@@ -148,7 +148,7 @@ func TestEnumerationIsControlGuarded(t *testing.T) {
 // one.
 func TestWithoutAnEnumeratorTheServerSaysSo(t *testing.T) {
 	srv, st := newServer(t)
-	declare(t, st, "advanced-security")
+	declareOwners(t, st, "advanced-security")
 
 	rec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, controlRequest("/api/owned-scope/enumerate"))
@@ -163,7 +163,7 @@ func TestWithoutAnEnumeratorTheServerSaysSo(t *testing.T) {
 // which reads exactly like having none at all.
 func TestEnumerationQueuesWhatItFound(t *testing.T) {
 	srv, st := newServer(t)
-	declare(t, st, "advanced-security")
+	declareOwners(t, st, "advanced-security")
 	srv.Enumerate = fakeEnumerator(map[string][]string{
 		"advanced-security": {"advanced-security/one", "advanced-security/two"},
 	})
@@ -182,7 +182,7 @@ func TestEnumerationQueuesWhatItFound(t *testing.T) {
 // enumeration and miss everything this one found.
 func TestQueueingFollowsRecording(t *testing.T) {
 	srv, st := newServer(t)
-	declare(t, st, "advanced-security")
+	declareOwners(t, st, "advanced-security")
 	srv.Enumerate = fakeEnumerator(map[string][]string{
 		"advanced-security": {"advanced-security/one"},
 	})
@@ -204,7 +204,7 @@ func TestQueueingFollowsRecording(t *testing.T) {
 // recorded either way, so the failure is about analysis and not about the declaration.
 func TestAFailedQueueIsReportedWithoutLosingTheEnumeration(t *testing.T) {
 	srv, st := newServer(t)
-	declare(t, st, "advanced-security")
+	declareOwners(t, st, "advanced-security")
 	srv.Enumerate = fakeEnumerator(map[string][]string{
 		"advanced-security": {"advanced-security/one"},
 	})
@@ -225,7 +225,7 @@ func TestAFailedQueueIsReportedWithoutLosingTheEnumeration(t *testing.T) {
 // person pressing it records is what the loop records on its period.
 func TestEnumeratingFromTheInterfaceAsksWhatEachRepositoryProtects(t *testing.T) {
 	srv, st := newServer(t)
-	declare(t, st, "advanced-security")
+	declareOwners(t, st, "advanced-security")
 	srv.Enumerate = fakeEnumerator(map[string][]string{
 		"advanced-security": {"advanced-security/one"},
 	})
@@ -263,15 +263,15 @@ func fakeEnumerator(byAccount map[string][]string) enumerate.Read {
 	}
 }
 
-func declare(t *testing.T, st *store.Store, owners ...string) {
+func declareOwners(t *testing.T, st *store.Store, owners ...string) {
 	t.Helper()
 	var accounts []store.DeclaredAccount
 	for _, o := range owners {
 		accounts = append(accounts, store.DeclaredAccount{
 			Owner: o, Kind: "organization", Enabled: true})
 	}
-	if err := st.SetOwnedScope(accounts, store.DeclaredByInterface); err != nil {
-		t.Fatalf("SetOwnedScope: %v", err)
+	if err := st.DeclareOwnedScope(context.Background(), accounts, store.DeclaredByInterface); err != nil {
+		t.Fatalf("DeclareOwnedScope: %v", err)
 	}
 }
 

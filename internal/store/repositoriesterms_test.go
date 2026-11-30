@@ -1,6 +1,9 @@
 package store
 
-import "testing"
+import (
+	"context"
+	"testing"
+)
 
 func TestRepositoriesFindFindingsByRepositoryAndOrderByWorstSeverity(t *testing.T) {
 	s := advisoryStore(t)
@@ -53,7 +56,7 @@ func TestRepositoriesScopeOwnedKeepsOnlyTheDeclaration(t *testing.T) {
 	s := advisoryStore(t)
 	seedDependency(t, s, "octo-org/a", "actions/checkout", "v4", 1)
 	seedDependency(t, s, "other-org/b", "actions/checkout", "v4", 1)
-	if err := s.SetOwnedScope([]DeclaredAccount{{Owner: "octo-org", Kind: AccountOrganization,
+	if err := s.DeclareOwnedScope(context.Background(), []DeclaredAccount{{Owner: "octo-org", Kind: AccountOrganization,
 		Enabled: true}}, DeclaredByCLI); err != nil {
 		t.Fatal(err)
 	}

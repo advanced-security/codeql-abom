@@ -1,6 +1,7 @@
 package graph
 
 import (
+	"context"
 	"testing"
 
 	"github.com/advanced-security/codeql-abom/internal/store"
@@ -112,8 +113,8 @@ func declareOwned(t *testing.T, s *store.Store, owners ...string) {
 			Owner: o, Kind: store.AccountOrganization, Enabled: true,
 		})
 	}
-	if err := s.SetOwnedScope(accounts, store.DeclaredByCLI); err != nil {
-		t.Fatalf("SetOwnedScope: %v", err)
+	if err := s.DeclareOwnedScope(context.Background(), accounts, store.DeclaredByCLI); err != nil {
+		t.Fatalf("DeclareOwnedScope: %v", err)
 	}
 }
 

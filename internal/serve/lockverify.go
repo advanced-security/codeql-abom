@@ -12,9 +12,6 @@ import (
 // verifyLock runs GitHub's lock verification of one repository's current commit, because
 // somebody asked. The only path that runs the tool: no read ever does.
 func (s *Server) verifyLock(w http.ResponseWriter, r *http.Request) {
-	if !s.allowControl(w, r) {
-		return
-	}
 	if s.VerifyLock == nil {
 		writeError(w, http.StatusServiceUnavailable, "lock verification is not available on this server")
 		return

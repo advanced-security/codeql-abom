@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"strings"
 	"testing"
 )
@@ -60,10 +61,10 @@ func TestARowNamesEveryRepositoryUsingThatVersion(t *testing.T) {
 // one the operator can change; the rest are context.
 func TestARowSeparatesTheRepositoriesTheOperatorOwns(t *testing.T) {
 	s := newTestStore(t)
-	if err := s.SetOwnedScope([]DeclaredAccount{
+	if err := s.DeclareOwnedScope(context.Background(), []DeclaredAccount{
 		{Owner: "octo", Kind: AccountOrganization, Enabled: true},
 	}, DeclaredByCLI); err != nil {
-		t.Fatalf("SetOwnedScope: %v", err)
+		t.Fatalf("DeclareOwnedScope: %v", err)
 	}
 	seedUsers(t, s, "v4", "octo/app", "stranger/app")
 

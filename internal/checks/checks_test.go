@@ -30,7 +30,7 @@ func fixture(t *testing.T) *store.Store {
 	if err := s.Migrate(); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetOwnedScope([]store.DeclaredAccount{
+	if err := s.DeclareOwnedScope(context.Background(), []store.DeclaredAccount{
 		{Owner: "octo", Kind: store.AccountOrganization, Enabled: true},
 	}, store.DeclaredByCLI); err != nil {
 		t.Fatal(err)

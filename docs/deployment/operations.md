@@ -73,14 +73,31 @@ sqlite3 .abom/db/abom.db '.backup .abom/backups/abom-before-change.db'
 sqlite3 .abom/backups/abom-before-change.db 'PRAGMA integrity_check;'
 ```
 
-Use the configured database path, not necessarily this default. Keep backups outside any tree you
-intend to remove and protect them as sensitive repository evidence. `integrity_check` tests SQLite
+Use the configured database path, not necessarily this default. Back up the decision key directory
+with it, `authz/` beside the database or wherever `ABOM_AUTHZ_DIR` names: no command makes a new key
+beside a log another key signed, so a database without its key decides nothing more. Keep backups
+outside any tree you intend to remove and protect them as sensitive repository evidence. `integrity_check` tests SQLite
 integrity; it does not prove that external work artifacts or custom queries were backed up.
 
 There is no supported ABOM backup/restore command yet. Do not replace a live store or assume a
 file copy resets connected clients' graph cursors. The [backup/restore plan](../../plans/db/backup-and-restore.md)
 owns the missing restore safeguards and epoch handling; a complete operational recovery guarantee
 is not available merely because SQLite can produce a snapshot.
+
+## The authorization log
+
+Every decision ABOM makes, a refusal as much as an allow, is signed and appended to its
+authorization log. To check the whole log offline, every signature against the trust bundle and the
+chain from the first entry:
+
+```bash
+bin/codeql-abom audit verify --db .abom/db/abom.db
+```
+
+It stops at the first entry that fails and trusts nothing after it. To sign with a new key, stop the
+server and run `codeql-abom audit rotate-key` with the same options: the old key is retired at the
+log's head and stays trusted for 7 days (`--overlap`) for what is presented now. With
+`ABOM_AUTHZ_KMS_KEY` set, rotate by naming a new KMS key there and restarting instead.
 
 ## Checkout updates and removal
 
@@ -89,6 +106,17 @@ changing a working checkout, stop its server and preserve its state. Follow
 [source setup](source.md) again for changed toolchain pins or query dependencies, then rebuild.
 Startup migrations are not a promise that an older executable can read the resulting database.
 Do not delete evidence to make an update appear successful.
+
+An update can change what you see, and what a script that drives the API sees. Three such changes
+arrive together:
+
+- A declaration made before declarations were signed names no decision, so discovery does not act
+  on it until it is confirmed: press **Confirm** in Settings, or run the same `codeql-abom own`
+  command again.
+- A refusal is an `application/problem+json` document, its reason in `detail` and its kind in
+  `code`, where it was `{"error": …}`.
+- The GitHub identity the server verified is recorded as who acted, and a `by`, `requestedBy` or
+  `grantedBy` the request carries is ignored.
 
 `make clean` removes `bin/` and `dist/`; it does not remove `.abom/`. To retire an installation,
 stop it first, preserve any evidence or queries you need, then explicitly remove only that

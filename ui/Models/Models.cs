@@ -675,10 +675,11 @@ public sealed record RepositoriesPage : IPage<RepositorySummary>
     public int Total { get; init; }
 }
 
-/// <summary>A refusal the server states deliberately, carried back by name.</summary>
+/// <summary>A refusal the server states deliberately: an RFC 9457 problem, whose detail is its reason in a sentence.</summary>
 public sealed record ApiError
 {
-    public string Error { get; init; } = string.Empty;
+    /// <summary>Null where the refusal gives no reason, so its status is said instead.</summary>
+    public string? Detail { get; init; }
 }
 
 public sealed record ActionSummary
@@ -1524,7 +1525,8 @@ public sealed record LiveSize
 /// it now stands to review in its place.</summary>
 public sealed record PruneConflict
 {
-    public string Error { get; init; } = string.Empty;
+    /// <summary>Why nothing was removed, as the problem's detail.</summary>
+    public string Detail { get; init; } = string.Empty;
     public PruneView View { get; init; } = new();
 }
 
@@ -2974,4 +2976,19 @@ public sealed record InstanceInfo
     public string Repositories { get; init; } = "";
 
     public bool IsDemo => Mode == "demo";
+}
+
+/// <summary>
+/// Whether the declaration on record is one a signed decision allowed, as it now reads. Only a
+/// <c>signed</c> one drives discovery; <c>unsigned</c> names no decision, and <c>unverified</c>
+/// names one that does not hold, the reason saying which.
+/// </summary>
+public sealed record ScopeDecision
+{
+    public string State { get; init; } = string.Empty;
+    public string Reason { get; init; } = string.Empty;
+    public string DecidedAt { get; init; } = string.Empty;
+    public string DecidedBy { get; init; } = string.Empty;
+    /// <summary>The GitHub login whose roles the declaration was judged against.</summary>
+    public string JudgedAs { get; init; } = string.Empty;
 }

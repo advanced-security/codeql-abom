@@ -46,32 +46,6 @@ func TestPreviewDoesNotSubmit(t *testing.T) {
 	}
 }
 
-// The submit path writes to somebody else's repository and cannot be undone, so it carries the
-// same control-header requirement as the other mutating endpoints rather than being reachable by
-// a stray cross-site form post.
-func TestSubmitRequiresTheControlHeader(t *testing.T) {
-	var submitted bool
-	s := &Server{
-		SnapshotSubmit: func(string) (SnapshotResult, error) {
-			submitted = true
-			return SnapshotResult{}, nil
-		},
-	}
-
-	rec := httptest.NewRecorder()
-	req := localRequest(http.MethodPost,
-		"/api/repositories/advanced-security/codeql-abom-test1/snapshot/submit", nil)
-
-	s.Handler().ServeHTTP(rec, req)
-
-	if rec.Code == http.StatusOK {
-		t.Fatal("submit succeeded without the control header")
-	}
-	if submitted {
-		t.Fatal("the handler ran without the control header")
-	}
-}
-
 // A refusal has to say which repository and why, because the alternative is an operator retrying
 // against a production repository until something works.
 //
@@ -80,6 +54,7 @@ func TestSubmitRequiresTheControlHeader(t *testing.T) {
 // type did not, so the running server answered 500 and this test still passed.
 func TestSubmitReportsWhyATargetWasRefused(t *testing.T) {
 	s := &Server{
+		Store:              newStore(t),
 		AllowRemoteControl: true,
 		SnapshotSubmit: func(repo string) (SnapshotResult, error) {
 			return SnapshotResult{}, &submit.ErrNotApproved{Repository: repo}
@@ -107,6 +82,7 @@ func TestSubmitReportsWhyATargetWasRefused(t *testing.T) {
 // the test above gives.
 func TestSubmitSaysWhichCommitsMustBeAnalyzedAgainBeforeItWillWrite(t *testing.T) {
 	s := &Server{
+		Store:              newStore(t),
 		AllowRemoteControl: true,
 		SnapshotSubmit: func(repo string) (SnapshotResult, error) {
 			return SnapshotResult{}, &store.UnobservedClosureError{

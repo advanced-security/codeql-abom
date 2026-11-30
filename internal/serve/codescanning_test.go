@@ -1,9 +1,9 @@
 package serve
 
 import (
+	"context"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -30,7 +30,7 @@ type readingsBody struct {
 
 func TestCodeScanningReadingsListEveryClassWithItsEvidence(t *testing.T) {
 	srv, s := newServer(t)
-	if err := s.SetOwnedScope([]store.DeclaredAccount{
+	if err := s.DeclareOwnedScope(context.Background(), []store.DeclaredAccount{
 		{Owner: "octo", Kind: store.AccountOrganization, Enabled: true},
 	}, store.DeclaredByCLI); err != nil {
 		t.Fatal(err)
@@ -47,8 +47,13 @@ func TestCodeScanningReadingsListEveryClassWithItsEvidence(t *testing.T) {
 	}
 
 	got := decode[readingsBody](t, get(t, srv, "/api/code-scanning/readings"))
-	if got.Counts[store.SetupCovered] != 1 || got.Counts[store.SetupNotRead] != 1 || got.Declared != 2 || got.Read != 1 {
-		t.Errorf("readings %+v", got)
+	for name, counts := range map[string][2]int{
+		"covered": {got.Counts[store.SetupCovered], 1}, "not read": {got.Counts[store.SetupNotRead], 1},
+		"declared": {got.Declared, 2}, "read": {got.Read, 1},
+	} {
+		if counts[0] != counts[1] {
+			t.Errorf("%s = %d, want %d", name, counts[0], counts[1])
+		}
 	}
 	if len(got.Items) != 2 {
 		t.Fatalf("listed %d repositories, want 2", len(got.Items))
@@ -78,7 +83,7 @@ func TestCodeScanningReadingsListEveryClassWithItsEvidence(t *testing.T) {
 func writesServer(t *testing.T) (*Server, *store.Store) {
 	t.Helper()
 	srv, s := newServer(t)
-	if err := s.SetOwnedScope([]store.DeclaredAccount{
+	if err := s.DeclareOwnedScope(context.Background(), []store.DeclaredAccount{
 		{Owner: "octo", Kind: store.AccountOrganization, Enabled: true},
 	}, store.DeclaredByCLI); err != nil {
 		t.Fatal(err)
@@ -97,7 +102,7 @@ func TestAPreviewIsTheViewsRepositoriesAndChangesNothing(t *testing.T) {
 	if err := s.SaveView(store.SavedView{Name: "just-app", Predicate: "q=octo%2Fapp", CreatedBy: store.DeclaredByCLI}); err != nil {
 		t.Fatal(err)
 	}
-	rec := control(t, srv, "/api/code-scanning/previews", `{"view":"just-app","exclude":[]}`)
+	rec := control(t, srv, http.MethodPost, "/api/code-scanning/previews", `{"view":"just-app","exclude":[]}`)
 	if strings.Contains(rec.Body.String(), `"rows"`) {
 		t.Errorf("a preview answered with its rows, %s; at organization scale that is every repository", rec.Body.String())
 	}
@@ -124,7 +129,7 @@ func TestAPreviewIsTheViewsRepositoriesAndChangesNothing(t *testing.T) {
 	if rec := get(t, srv, fmt.Sprintf("/api/code-scanning/previews/%d/rows", got.ID+1)); rec.Code != http.StatusNotFound {
 		t.Errorf("the rows of a preview that does not exist answered %d, want 404", rec.Code)
 	}
-	if rec := control(t, srv, "/api/code-scanning/previews", `{"view":"nowhere"}`); rec.Code != http.StatusBadRequest {
+	if rec := control(t, srv, http.MethodPost, "/api/code-scanning/previews", `{"view":"nowhere"}`); rec.Code != http.StatusBadRequest {
 		t.Errorf("an unknown view answered %d, want 400", rec.Code)
 	}
 	if rec := get(t, srv, "/api/code-scanning/previews"); rec.Code != http.StatusOK {
@@ -134,15 +139,10 @@ func TestAPreviewIsTheViewsRepositoriesAndChangesNothing(t *testing.T) {
 
 func TestWritingIsControlledAndRefusedWhereTheServerWritesNothing(t *testing.T) {
 	srv, _ := writesServer(t)
-	rec := httptest.NewRecorder()
-	srv.Handler().ServeHTTP(rec, localRequest(http.MethodPost, "/api/code-scanning/previews", strings.NewReader(`{}`)))
-	if rec.Code != http.StatusForbidden {
-		t.Errorf("a preview without the control header answered %d, want 403", rec.Code)
-	}
 	created := decode[struct {
 		ID int64 `json:"id"`
-	}](t, control(t, srv, "/api/code-scanning/previews", `{}`))
-	if rec := control(t, srv, fmt.Sprintf("/api/code-scanning/previews/%d/approve", created.ID), ``); rec.Code != http.StatusConflict ||
+	}](t, control(t, srv, http.MethodPost, "/api/code-scanning/previews", `{}`))
+	if rec := control(t, srv, http.MethodPost, fmt.Sprintf("/api/code-scanning/previews/%d/approve", created.ID), ``); rec.Code != http.StatusConflict ||
 		!strings.Contains(rec.Body.String(), "--enable-targets") {
 		t.Errorf("approving on a server that writes nothing answered %d %s", rec.Code, rec.Body.String())
 	}
@@ -165,8 +165,8 @@ func TestAServerReadingAsAnAppSaysItWritesNothingAndOffersNoFlag(t *testing.T) {
 	srv.IdentityBy = IdentityByApp
 	created := decode[struct {
 		ID int64 `json:"id"`
-	}](t, control(t, srv, "/api/code-scanning/previews", `{}`))
-	rec := control(t, srv, fmt.Sprintf("/api/code-scanning/previews/%d/approve", created.ID), ``)
+	}](t, control(t, srv, http.MethodPost, "/api/code-scanning/previews", `{}`))
+	rec := control(t, srv, http.MethodPost, fmt.Sprintf("/api/code-scanning/previews/%d/approve", created.ID), ``)
 	if rec.Code != http.StatusConflict || strings.Contains(rec.Body.String(), "--enable") ||
 		!strings.Contains(rec.Body.String(), "App") {
 		t.Errorf("approving as an App answered %d %s, want a refusal naming the App and no flag", rec.Code, rec.Body.String())

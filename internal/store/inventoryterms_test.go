@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"slices"
 	"testing"
 )
@@ -16,7 +17,7 @@ func TestInventoryScopeOwnedKeepsOnlyWhatTheDeclarationHolds(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := s.SetOwnedScope([]DeclaredAccount{{Owner: "vendor", Kind: AccountOrganization,
+	if err := s.DeclareOwnedScope(context.Background(), []DeclaredAccount{{Owner: "vendor", Kind: AccountOrganization,
 		Enabled: true, IncludesOnly: true, Includes: []string{"action-a", "action-b"}}},
 		DeclaredByCLI); err != nil {
 		t.Fatal(err)

@@ -1,6 +1,9 @@
 package store
 
-import "testing"
+import (
+	"context"
+	"testing"
+)
 
 // Verification marks rows; it must never remove them. A reader has to be able to see the whole
 // corpus and their part of it at the same time.
@@ -12,10 +15,10 @@ func TestOwnedSplitLeavesTheUndividedTotalIntact(t *testing.T) {
 		t.Fatalf("PinningTotals: %v", err)
 	}
 
-	if err := s.SetOwnedScope([]DeclaredAccount{
+	if err := s.DeclareOwnedScope(context.Background(), []DeclaredAccount{
 		{Owner: "octo-org", Kind: AccountOrganization, Enabled: true},
 	}, DeclaredByCLI); err != nil {
-		t.Fatalf("SetOwnedScope: %v", err)
+		t.Fatalf("DeclareOwnedScope: %v", err)
 	}
 	after, err := s.PinningTotals(PinningFilter{})
 	if err != nil {
@@ -32,10 +35,10 @@ func TestOwnedSplitLeavesTheUndividedTotalIntact(t *testing.T) {
 // does not support.
 func TestOwnedSplitReconcilesToTheTotal(t *testing.T) {
 	s := subgraphFixture(t)
-	if err := s.SetOwnedScope([]DeclaredAccount{
+	if err := s.DeclareOwnedScope(context.Background(), []DeclaredAccount{
 		{Owner: "octo-org", Kind: AccountOrganization, Enabled: true},
 	}, DeclaredByCLI); err != nil {
-		t.Fatalf("SetOwnedScope: %v", err)
+		t.Fatalf("DeclareOwnedScope: %v", err)
 	}
 
 	total, err := s.PinningTotals(PinningFilter{})
@@ -55,10 +58,10 @@ func TestOwnedSplitReconcilesToTheTotal(t *testing.T) {
 // Rows carry the mark so a reader can sort and scan by it.
 func TestPinningRowsAreMarkedOwned(t *testing.T) {
 	s := subgraphFixture(t)
-	if err := s.SetOwnedScope([]DeclaredAccount{
+	if err := s.DeclareOwnedScope(context.Background(), []DeclaredAccount{
 		{Owner: "octo-org", Kind: AccountOrganization, Enabled: true},
 	}, DeclaredByCLI); err != nil {
-		t.Fatalf("SetOwnedScope: %v", err)
+		t.Fatalf("DeclareOwnedScope: %v", err)
 	}
 
 	rows, err := s.PinningLevel(PinningByOwner, "", PinningFilter{}, 0)
@@ -110,9 +113,9 @@ func TestNoVerifiedIdentityMarksNothing(t *testing.T) {
 // counting the account whole reported every reference under it as yours.
 func TestTheOwnedSplitDividesAnAccountByTheRepositoriesDeclared(t *testing.T) {
 	s := subgraphFixture(t)
-	if err := s.SetOwnedScope([]DeclaredAccount{{Owner: "octo-org", Kind: AccountOrganization,
+	if err := s.DeclareOwnedScope(context.Background(), []DeclaredAccount{{Owner: "octo-org", Kind: AccountOrganization,
 		Enabled: true, IncludesOnly: true, Includes: []string{"tool"}}}, DeclaredByCLI); err != nil {
-		t.Fatalf("SetOwnedScope: %v", err)
+		t.Fatalf("DeclareOwnedScope: %v", err)
 	}
 
 	total, err := s.PinningTotals(PinningFilter{})

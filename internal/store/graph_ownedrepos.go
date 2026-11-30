@@ -31,7 +31,7 @@ func (s *Store) attachOwnedRepositories(nodes []GraphNode, opts FullGraphOptions
 		                WHERE LOWER(f.node_key) = LOWER(r.repository_full_name)
 		                  AND f.status = 'done')
 		  FROM repository r
-		 WHERE ` + OwnedRepositoryFilter + `
+		 WHERE ` + ownedRepositoryFilter + `
 		 ORDER BY r.repository_full_name`)
 	if err != nil {
 		return nodes, fmt.Errorf("reading declared repositories: %w", err)

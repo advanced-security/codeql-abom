@@ -26,7 +26,7 @@ func codeScanningDB(t *testing.T) string {
 	if err := s.Migrate(); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetOwnedScope([]store.DeclaredAccount{
+	if err := s.DeclareOwnedScope(context.Background(), []store.DeclaredAccount{
 		{Owner: "octo", Kind: store.AccountOrganization, Enabled: true},
 	}, store.DeclaredByCLI); err != nil {
 		t.Fatal(err)
@@ -114,8 +114,11 @@ func TestTheWriteCommandsReadWhatTheServerSends(t *testing.T) {
 	if err := s.ReplaceSecurityConfigurations("octo", at, nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	srv := &serve.Server{Store: s, CodeScanningWrites: &setup.Service{Store: s, Targets: []string{"octo/unread"},
-		Runner: &setup.Runner{Store: s}, Login: func(context.Context) (string, error) { return "data-douser", nil }}}
+	srv := &serve.Server{
+		Store: s,
+		CodeScanningWrites: &setup.Service{Store: s, Targets: []string{"octo/unread"},
+			Runner: &setup.Runner{Store: s}, Login: func(context.Context) (string, error) { return "data-douser", nil }},
+	}
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
 
@@ -149,5 +152,22 @@ func TestTheWriteCommandsReadWhatTheServerSends(t *testing.T) {
 	if ledger := cli("ledger", "--server", ts.URL, "--batch", "1"); !strings.Contains(ledger, "octo/unread sent 202") ||
 		!strings.Contains(ledger, "1 step") {
 		t.Errorf("ledger says:\n%s", ledger)
+	}
+}
+
+// A refusal reaches whoever ran the command in the server's own words, not as a bare status.
+func TestACommandSaysWhyTheServerRefusedIt(t *testing.T) {
+	db := codeScanningDB(t)
+	s, err := store.Open(db, store.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	srv := httptest.NewServer((&serve.Server{Store: s}).Handler())
+	defer srv.Close()
+
+	_, err = callServer(context.Background(), "GET", srv.URL+"/api/code-scanning/ledger?nonsense=1", nil)
+	if err == nil || !strings.Contains(err.Error(), "nonsense") {
+		t.Errorf("callServer = %v; want the server's reason, naming the parameter it refused", err)
 	}
 }

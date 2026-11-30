@@ -1,12 +1,15 @@
 package store
 
-import "testing"
+import (
+	"context"
+	"testing"
+)
 
 // declaringApp is the subgraph fixture with only octo-org/app declared.
 func declaringApp(t *testing.T) *Store {
 	t.Helper()
 	s := subgraphFixture(t)
-	if err := s.SetOwnedScope([]DeclaredAccount{{Owner: "octo-org", Kind: AccountOrganization,
+	if err := s.DeclareOwnedScope(context.Background(), []DeclaredAccount{{Owner: "octo-org", Kind: AccountOrganization,
 		Enabled: true, IncludesOnly: true, Includes: []string{"app"}}}, DeclaredByCLI); err != nil {
 		t.Fatal(err)
 	}

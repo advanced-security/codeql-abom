@@ -2,10 +2,8 @@ package serve
 
 import (
 	"encoding/json"
-	"io"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -13,50 +11,6 @@ import (
 	"github.com/advanced-security/codeql-abom/internal/graph"
 	"github.com/advanced-security/codeql-abom/internal/store"
 )
-
-func localRequest(method, target string, body io.Reader) *http.Request {
-	r := httptest.NewRequest(method, target, body)
-	// httptest's implicit example.com Host does not represent a local ABOM client.
-	if strings.HasPrefix(target, "/") {
-		r.Host = "127.0.0.1:8080"
-	}
-	return r
-}
-
-func newServer(t *testing.T) (*Server, *store.Store) {
-	t.Helper()
-	s, err := store.Open(filepath.Join(t.TempDir(), "abom.db"), store.Options{BulkLoad: true})
-	if err != nil {
-		t.Fatalf("store.Open: %v", err)
-	}
-	t.Cleanup(func() { s.Close() })
-	if err := s.Migrate(); err != nil {
-		t.Fatalf("Migrate: %v", err)
-	}
-	return &Server{Store: s}, s
-}
-
-func get(t *testing.T, srv *Server, path string) *httptest.ResponseRecorder {
-	t.Helper()
-	rec := httptest.NewRecorder()
-	srv.Handler().ServeHTTP(rec, localRequest(http.MethodGet, path, nil))
-	return rec
-}
-
-func decode[T any](t *testing.T, rec *httptest.ResponseRecorder) T {
-	t.Helper()
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
-	}
-	if ct := rec.Header().Get("Content-Type"); ct != "application/json" {
-		t.Errorf("Content-Type = %q", ct)
-	}
-	var out T
-	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
-		t.Fatalf("decoding %s: %v", rec.Body.String(), err)
-	}
-	return out
-}
 
 // seedGraph gives the server something to answer with: one repository using one action.
 func seedGraph(t *testing.T, s *store.Store) {
@@ -141,7 +95,7 @@ func TestGraphEndpointRequiresAFocus(t *testing.T) {
 	}
 	var body map[string]string
 	json.Unmarshal(rec.Body.Bytes(), &body)
-	if body["error"] == "" {
+	if body["detail"] == "" {
 		t.Error("no error message returned")
 	}
 }

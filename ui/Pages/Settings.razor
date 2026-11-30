@@ -32,7 +32,23 @@
 }
 else
 {
-    <MudText Typo="Typo.subtitle2" Class="mb-1">Accounts you own</MudText>
+    <MudText Typo="Typo.subtitle2" Class="mb-1" id="declared-accounts">Accounts you own</MudText>
+    @* Said first: until it is confirmed, discovery does not act on anything below. *@
+    @if (!Dirty && _decision is not null)
+    {
+        <DeclarationState Decision="_decision">
+            <div class="d-flex gap-2 mt-1">
+                <MudTooltip Text="Decide the declaration as it stands, under the same rules as saving it, and sign that decision.">
+                    <MudButton Size="Size.Small" Variant="Variant.Outlined" Disabled="_saving"
+                               OnClick="Confirm" data-abom-confirm-scope>Confirm</MudButton>
+                </MudTooltip>
+            </div>
+            @if (_confirmError is not null)
+            {
+                <MudText Typo="Typo.body2" Class="abom-unconfirmed mt-1" data-abom-confirm-error>@_confirmError</MudText>
+            }
+        </DeclarationState>
+    }
     @* gh is asked before the reader is: the first screen lists what could be declared rather than
        asking for a name the page could have looked up. *@
     <div class="d-flex flex-wrap align-center gap-3 mb-3" data-abom-identity>
@@ -1260,6 +1276,30 @@ else
             _ = CheckOnArrival();
         }
         _candidates = await Api.GetOwnerCandidatesAsync();
+        _decision = await Api.ReadScopeDecisionAsync();
+    }
+
+    private ScopeDecision? _decision;
+    private string? _confirmError;
+
+    // Signs the declaration on record as it stands, under the same rules as saving it.
+    private async Task Confirm()
+    {
+        _saving = true;
+        _confirmError = null;
+        try
+        {
+            await Api.SetOwnedScopeAsync(Accounts.Declared ?? []);
+        }
+        catch (HttpRequestException e)
+        {
+            _confirmError = "The declaration was not confirmed: " + e.Message;
+        }
+        finally
+        {
+            _saving = false;
+        }
+        _decision = await Api.ReadScopeDecisionAsync();
     }
 
     private void SeedDraft()
@@ -1599,6 +1639,7 @@ else
             await Accounts.ReloadScopeAsync();
             SeedDraft();
             _saved = true;
+            _decision = await Api.ReadScopeDecisionAsync();
         }
         catch (HttpRequestException e)
         {

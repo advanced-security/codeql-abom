@@ -165,6 +165,47 @@ func (s *Server) writeAuditGuide(w http.ResponseWriter, r *http.Request, meta st
 		"3. Use the recorded CodeQL CLI and tool arguments to prepare an equivalent manual operation. Inspect refusals first; this guide neither authorizes nor executes those operations.\n" +
 		"4. Compare each measured test result, failure stage and missing/unexpected count. A tool return or model message is not proof of a passing test.\n\n")
 	g.printf("## Session and limits\n\nPurpose: %s. Current recorded state: %s. Started by: %s.\n\n", md(meta.Purpose), md(meta.State), md(meta.StartedBy))
+	g.session(meta)
+	g.printf("\n## Required inputs\n\nThese are identities or references, not recovered source. Availability and missing-input notes are retained verbatim. Pack dependencies, help and expected results without recorded identities must be obtained and verified independently.\n\n" +
+		"| Input / reference | Recorded digest or value | Evidence |\n| --- | --- | --- |\n")
+	// A compact index is bounded independently of the number of events. Every
+	// step below still carries its own full input observations.
+	index := auditGuideIndex{seen: map[string]bool{}}
+	if err := s.walkSnapshot(r.Context(), f, page, func(e store.AuthoringEvent) error { return index.observe(g, e) }); err != nil {
+		return
+	}
+	if len(index.seen) == 0 {
+		g.printf("| Required query, fixtures, expectations and dependencies | No input identities recorded | See the original request |\n")
+	}
+	if index.additional {
+		g.printf("\nThe compact index shows 48 distinct references. Additional input observations remain with their steps below; they are not omitted from this guide.\n")
+	}
+	g.printf("\n## Measured test iterations\n\n")
+	g.iterations(index.iterations)
+	if index.moreIterations {
+		g.printf("\nThis compact index shows the first 48 matching iterations. Every iteration, including the remainder, is retained with its step below.\n")
+	}
+	g.printf("\n## Recorded steps and test iterations\n\nAll matching events follow the selected order. Append IDs establish sequence; ordinary hook observations are not guessed tool-call pairs. Refused operations are evidence to inspect, not instructions to repeat.\n\n")
+	count := 0
+	err := s.walkSnapshot(r.Context(), f, page, func(e store.AuthoringEvent) error {
+		count++
+		g.event(e, count)
+		return g.err
+	})
+	if err != nil || g.err != nil || r.Context().Err() != nil || count != page.Total {
+		return
+	}
+	terms := r.URL.Query()
+	terms.Del("download")
+	terms.Del("cursor")
+	terms.Set("session", strconv.FormatInt(meta.RowID, 10))
+	terms.Set("through", strconv.FormatInt(page.Through, 10))
+	g.printf("## Technical evidence appendix\n\n[Download the full filtered JSONL snapshot](/api/authoring-events/export?%s). Each event link above retains access to the complete sanitized envelope and its policy. No new source archive is included.\n\n", terms.Encode())
+	g.printf("<!-- audit-complete: through=%d events=%d -->\n", page.Through, count)
+}
+
+// session writes the policy the cutoff left in force, and what the session relates to.
+func (g *auditGuide) session(meta store.AuditSession) {
 	var latest *store.AuthoringEvent
 	for i := range meta.Policies {
 		if meta.Policies[i].Capture.Policy != nil && (latest == nil || meta.Policies[i].RowID > latest.RowID) {
@@ -190,67 +231,19 @@ func (s *Server) writeAuditGuide(w http.ResponseWriter, r *http.Request, meta st
 		}
 		g.printf("\n")
 	}
-	g.printf("\n## Required inputs\n\nThese are identities or references, not recovered source. Availability and missing-input notes are retained verbatim. Pack dependencies, help and expected results without recorded identities must be obtained and verified independently.\n\n" +
-		"| Input / reference | Recorded digest or value | Evidence |\n| --- | --- | --- |\n")
-	// A compact index is bounded independently of the number of events. Every
-	// step below still carries its own full input observations.
-	index := auditGuideIndex{seen: map[string]bool{}}
-	if page.Through > 0 {
-		err := s.Store.WalkAudit(f, func(e store.AuthoringEvent) error {
-			if err := r.Context().Err(); err != nil {
-				return err
-			}
-			return index.observe(g, e)
-		})
-		if err != nil {
-			return
-		}
-	}
-	if len(index.seen) == 0 {
-		g.printf("| Required query, fixtures, expectations and dependencies | No input identities recorded | See the original request |\n")
-	}
-	if index.additional {
-		g.printf("\nThe compact index shows 48 distinct references. Additional input observations remain with their steps below; they are not omitted from this guide.\n")
-	}
-	g.printf("\n## Measured test iterations\n\n")
-	if len(index.iterations) == 0 {
+}
+
+func (g *auditGuide) iterations(events []store.AuthoringEvent) {
+	if len(events) == 0 {
 		g.printf("No measured test iteration matches these filters. Tool-return events and model messages are not substitutes.\n")
-	} else {
-		g.printf("| Evidence | Outcome | Compared tests | Query version | CodeQL CLI |\n| --- | --- | --- | --- | --- |\n")
-		for _, e := range index.iterations {
-			test := e.Capture.Test
-			g.printf("| [Event #%d](/codeql?tab=audit&session=%d&event=%d) | %s | %d of %d passed | %s | %s |\n",
-				e.RowID, e.SessionID, e.RowID, guideTestOutcome(test), test.Total-test.Failed, test.Total, guideCode(test.QueryVersion), guideCode(test.CLIVersion))
-		}
-	}
-	if index.moreIterations {
-		g.printf("\nThis compact index shows the first 48 matching iterations. Every iteration, including the remainder, is retained with its step below.\n")
-	}
-	g.printf("\n## Recorded steps and test iterations\n\nAll matching events follow the selected order. Append IDs establish sequence; ordinary hook observations are not guessed tool-call pairs. Refused operations are evidence to inspect, not instructions to repeat.\n\n")
-	count := 0
-	if page.Through > 0 {
-		err := s.Store.WalkAudit(f, func(e store.AuthoringEvent) error {
-			if err := r.Context().Err(); err != nil {
-				return err
-			}
-			count++
-			g.event(e, count)
-			return g.err
-		})
-		if err != nil {
-			return
-		}
-	}
-	if g.err != nil || r.Context().Err() != nil || count != page.Total {
 		return
 	}
-	terms := r.URL.Query()
-	terms.Del("download")
-	terms.Del("cursor")
-	terms.Set("session", strconv.FormatInt(meta.RowID, 10))
-	terms.Set("through", strconv.FormatInt(page.Through, 10))
-	g.printf("## Technical evidence appendix\n\n[Download the full filtered JSONL snapshot](/api/authoring-events/export?%s). Each event link above retains access to the complete sanitized envelope and its policy. No new source archive is included.\n\n", terms.Encode())
-	g.printf("<!-- audit-complete: through=%d events=%d -->\n", page.Through, count)
+	g.printf("| Evidence | Outcome | Compared tests | Query version | CodeQL CLI |\n| --- | --- | --- | --- | --- |\n")
+	for _, e := range events {
+		test := e.Capture.Test
+		g.printf("| [Event #%d](/codeql?tab=audit&session=%d&event=%d) | %s | %d of %d passed | %s | %s |\n",
+			e.RowID, e.SessionID, e.RowID, guideTestOutcome(test), test.Total-test.Failed, test.Total, guideCode(test.QueryVersion), guideCode(test.CLIVersion))
+	}
 }
 
 func (g *auditGuide) event(e store.AuthoringEvent, number int) {

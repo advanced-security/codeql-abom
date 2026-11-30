@@ -22,7 +22,7 @@ func readUnits(t *testing.T, srv *Server, query string) propertiesView {
 func withUnits(t *testing.T) (*Server, *store.Store) {
 	t.Helper()
 	srv, st := newServer(t)
-	declare(t, st, "has-ghas")
+	declareOwners(t, st, "has-ghas")
 	srv.GroupProperty = "business_id"
 	for repo, unit := range map[string]string{
 		"has-ghas/a": "3", "has-ghas/b": "3", "has-ghas/c": "1",

@@ -105,9 +105,6 @@ func TestPrintingIsRefusedWhereTheTreeWouldNotDescribeTheFixtures(t *testing.T) 
 	if code, _ := printTree(t, s, version, "operator", false); code != http.StatusForbidden {
 		t.Errorf("printing from another origin answered %d, want 403", code)
 	}
-	if code, _ := printTree(t, s, version, " ", true); code != http.StatusBadRequest {
-		t.Errorf("printing for nobody answered %d, want 400", code)
-	}
 	if code, _ := printTree(t, s, "not-this-version", "operator", true); code != http.StatusConflict {
 		t.Errorf("printing a version not on disk answered %d, want 409", code)
 	}

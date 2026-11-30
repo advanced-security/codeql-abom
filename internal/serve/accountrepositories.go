@@ -43,9 +43,6 @@ func offered(repositories []ghauth.Repository, whole bool) []OfferedRepository {
 // and naming private repositories that token can see, which no GET or other origin may cause.
 // Nothing is written; what the reader picks is only stored by saving the declaration.
 func (s *Server) accountRepositories(w http.ResponseWriter, r *http.Request) {
-	if !s.allowControl(w, r) {
-		return
-	}
 	owner := r.PathValue("owner")
 	if !ghauth.IsAccountName(owner) {
 		writeError(w, http.StatusBadRequest, owner+" is not a GitHub account name")

@@ -1,6 +1,7 @@
 package expand
 
 import (
+	"context"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -62,8 +63,8 @@ func (h *seedHarness) declare(repoFullName string) {
 	declared = append(declared, store.DeclaredAccount{
 		Owner: owner, Kind: store.AccountOrganization, Enabled: true,
 	})
-	if err := h.store.SetOwnedScope(declared, store.DeclaredByCLI); err != nil {
-		h.t.Fatalf("SetOwnedScope: %v", err)
+	if err := h.store.DeclareOwnedScope(context.Background(), declared, store.DeclaredByCLI); err != nil {
+		h.t.Fatalf("DeclareOwnedScope: %v", err)
 	}
 }
 

@@ -1,6 +1,9 @@
 package store
 
-import "testing"
+import (
+	"context"
+	"testing"
+)
 
 // The owned tier holds repositories and dependencies, but their analyzed counts answer different
 // questions and must not be collapsed.
@@ -75,10 +78,10 @@ func TestOnlyTheOwnedTierHoldsRepositories(t *testing.T) {
 
 func declareOwner(t *testing.T, s *Store, owner string) {
 	t.Helper()
-	if err := s.SetOwnedScope([]DeclaredAccount{
+	if err := s.DeclareOwnedScope(context.Background(), []DeclaredAccount{
 		{Owner: owner, Kind: AccountOrganization, Enabled: true},
 	}, DeclaredByCLI); err != nil {
-		t.Fatalf("SetOwnedScope: %v", err)
+		t.Fatalf("DeclareOwnedScope: %v", err)
 	}
 }
 

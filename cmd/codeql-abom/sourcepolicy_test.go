@@ -19,7 +19,7 @@ import (
 )
 
 func TestRemoteContentCannotBypassPrivateSourceOwnership(t *testing.T) {
-	s := gateStore(t)
+	s := openStore(t)
 	var downloads int
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -69,8 +69,8 @@ func TestRemoteContentCannotBypassPrivateSourceOwnership(t *testing.T) {
 }
 
 func TestExpansionRefusesDisabledPrivateSourcesBeforeInvokingGit(t *testing.T) {
-	s := gateStore(t)
-	if err := s.SetOwnedScope([]store.DeclaredAccount{
+	s := openStore(t)
+	if err := s.DeclareOwnedScope(context.Background(), []store.DeclaredAccount{
 		{Owner: "acme", Kind: store.AccountOrganization, Enabled: true},
 	}, store.DeclaredByCLI); err != nil {
 		t.Fatal(err)
@@ -105,8 +105,8 @@ func TestExpansionRefusesDisabledPrivateSourcesBeforeInvokingGit(t *testing.T) {
 }
 
 func TestSecurityEventsRefreshSourcePolicyEvenWithDatabaseReuseDisabled(t *testing.T) {
-	s := gateStore(t)
-	if err := s.SetOwnedScope([]store.DeclaredAccount{
+	s := openStore(t)
+	if err := s.DeclareOwnedScope(context.Background(), []store.DeclaredAccount{
 		{Owner: "acme", Kind: store.AccountOrganization, Enabled: true},
 	}, store.DeclaredByCLI); err != nil {
 		t.Fatal(err)
@@ -160,7 +160,7 @@ func TestSecurityEventsRefreshSourcePolicyEvenWithDatabaseReuseDisabled(t *testi
 func TestThePolicyAndGitFetchCannotReferToDifferentGitHubHosts(t *testing.T) {
 	t.Setenv("GITHUB_TOKEN", "test-token")
 	t.Setenv("GITHUB_API_URL", "https://github.example/api/v3")
-	e, cache, closeRunner, err := newExpander(gateStore(t), nil, expandAllConfig{}, io.Discard)
+	e, cache, closeRunner, err := newExpander(openStore(t), nil, expandAllConfig{}, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -211,7 +211,7 @@ func (s *Store) OrderedRepositories() ([]NamedRepository, error) {
 
 func (s *Store) RepositoryMembership() ([]RepositoryMember, error) {
 	rows, err := s.db.Query(`SELECT r.row_id, r.repository_full_name, COALESCE(r.origin, ''), ` +
-		OwnedRepositoryFilter + ` FROM repository r`)
+		ownedRepositoryFilter + ` FROM repository r`)
 	if err != nil {
 		return nil, fmt.Errorf("naming repositories: %w", err)
 	}
@@ -302,7 +302,7 @@ func (s *Store) SeedDependencies() ([]Item, error) {
 		FROM abom_edge_regular e
 		JOIN abom_node_live n ON n.row_id = e.dst_node_row_id
 		JOIN repository r ON r.row_id = e.repository_row_id
-		WHERE ` + OwnedRepositoryFilter + ` AND ` + dependencyTarget + `
+		WHERE ` + ownedRepositoryFilter + ` AND ` + dependencyTarget + `
 		GROUP BY n.node_key, n.owner, n.repo, n.path, COALESCE(e.ref_value, '')
 		ORDER BY n.node_key, COALESCE(e.ref_value, '')`)
 	if err != nil {

@@ -1,6 +1,9 @@
 package store
 
-import "testing"
+import (
+	"context"
+	"testing"
+)
 
 // takenLane is a findings lane whose unpinned-tag rule code scanning's analysis answered, under the
 // pack release and CodeQL that analysis ran, and whose other rule ABOM evaluated.
@@ -58,9 +61,9 @@ func TestARuleTakenFromCodeScanningIsTracedToWhatProducedIt(t *testing.T) {
 // An expansion runs for weeks, so a database from before rules kept their producer gains it in place.
 func TestSQLiteUpgradedDatabaseTracesATakenRule(t *testing.T) {
 	s := migratedLegacyStore(t)
-	if err := s.SetOwnedScope([]DeclaredAccount{{Owner: "octo-org", Kind: AccountOrganization, Enabled: true}},
+	if err := s.DeclareOwnedScope(context.Background(), []DeclaredAccount{{Owner: "octo-org", Kind: AccountOrganization, Enabled: true}},
 		DeclaredByCLI); err != nil {
-		t.Fatalf("SetOwnedScope: %v", err)
+		t.Fatalf("DeclareOwnedScope: %v", err)
 	}
 	if _, err := s.InsertOwnedRepository("octo-org/app"); err != nil {
 		t.Fatalf("InsertOwnedRepository: %v", err)

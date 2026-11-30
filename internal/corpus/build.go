@@ -7,6 +7,7 @@
 package corpus
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -72,7 +73,7 @@ func Build(o Options) error {
 		return fmt.Errorf("no fixtures under %q; run scripts/regenerate-corpus-fixtures.sh", fixtures)
 	}
 
-	if err := s.SetOwnedScope(declaredAccounts(repos), store.DeclaredByCLI); err != nil {
+	if err := s.DeclareOwnedScope(context.Background(), declaredAccounts(repos), store.DeclaredByCLI); err != nil {
 		return fmt.Errorf("declaring the fixture accounts: %w", err)
 	}
 	if err := ingestFixtureRepositories(s, fixtures, repos, without); err != nil {

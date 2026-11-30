@@ -1,8 +1,10 @@
 package serve
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/advanced-security/codeql-abom/internal/store"
@@ -70,7 +72,7 @@ func TestCompactingIsASeparateCallFromMarking(t *testing.T) {
 		t.Fatal("nothing was marked, so compaction has nothing to prove")
 	}
 
-	if rec := postControl(t, srv, "/api/prune/compact"); rec.Code != http.StatusOK {
+	if rec := control(t, srv, http.MethodPost, "/api/prune/compact", ""); rec.Code != http.StatusOK {
 		t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
 	}
 
@@ -103,7 +105,7 @@ func TestPruningRefusesWhenNothingIsDeclared(t *testing.T) {
 	srv, s := newServer(t)
 	seedGraph(t, s)
 
-	rec := postControl(t, srv, "/api/prune/apply")
+	rec := control(t, srv, http.MethodPost, "/api/prune/apply", "")
 
 	if rec.Code == http.StatusOK {
 		t.Error("pruning an undeclared corpus must not succeed; it would remove everything")
@@ -202,13 +204,30 @@ func TestAskingWhatAPruneCostsBeforeAnythingIsEnumerated(t *testing.T) {
 	}
 }
 
+// Declared and listed, but not confirmed: the closure is empty because nothing counts as yours yet,
+// and saying nothing was enumerated denies the listing Settings shows beside it.
+func TestAPruneUnderAnUnconfirmedDeclarationSaysWhyItsClosureIsEmpty(t *testing.T) {
+	srv, s := newServer(t)
+	declareOcto(t, s)
+	if _, err := s.DB().Exec(`UPDATE abom_owned_scope SET decision_digest = NULL`); err != nil {
+		t.Fatal(err)
+	}
+
+	got := decode[PruneView](t, get(t, srv, "/api/prune"))
+
+	if !strings.Contains(got.Unavailable, "not confirmed") || strings.Contains(got.Unavailable, "enumerated") ||
+		strings.Contains(got.Unavailable, "closure") {
+		t.Errorf("unavailable = %q; want it to say the declaration is not confirmed", got.Unavailable)
+	}
+}
+
 // The destructive half keeps refusing outright: there is nothing to say no to on a read, and
 // everything to say no to on a write that would tombstone the whole corpus.
 func TestPruningRefusesAgainstAnEmptyClosure(t *testing.T) {
 	srv, s := newServer(t)
 	declareOcto(t, s)
 
-	if rec := postControl(t, srv, "/api/prune/apply"); rec.Code == http.StatusOK {
+	if rec := control(t, srv, http.MethodPost, "/api/prune/apply", ""); rec.Code == http.StatusOK {
 		t.Fatalf("applying a prune against an empty closure was allowed: %s", rec.Body.String())
 	}
 }
@@ -234,19 +253,12 @@ func queuedFor(t *testing.T, s *store.Store, owner, repo string) int {
 	return n
 }
 
-func postControl(t *testing.T, srv *Server, path string) *httptest.ResponseRecorder {
-	t.Helper()
-	rec := httptest.NewRecorder()
-	srv.Handler().ServeHTTP(rec, controlRequest(path))
-	return rec
-}
-
 func declareOcto(t *testing.T, s *store.Store) {
 	t.Helper()
-	if err := s.SetOwnedScope([]store.DeclaredAccount{
+	if err := s.DeclareOwnedScope(context.Background(), []store.DeclaredAccount{
 		{Owner: "octo-org", Kind: store.AccountOrganization, Enabled: true},
 	}, store.DeclaredByCLI); err != nil {
-		t.Fatalf("SetOwnedScope: %v", err)
+		t.Fatalf("DeclareOwnedScope: %v", err)
 	}
 }
 

@@ -144,18 +144,6 @@ func TestADeletedRequestLeavesTheListAndTheRestStay(t *testing.T) {
 	}
 }
 
-func TestDeletingARequestIsAControlAct(t *testing.T) {
-	s, _ := newServer(t)
-	w := httptest.NewRecorder()
-	s.saveQueryRequest(w, httptest.NewRequest("POST", "/api/query-requests", bytes.NewBufferString(aRequestBody)))
-	if w := deleteRequest(s, "1", false); w.Code != http.StatusForbidden {
-		t.Errorf("a delete without the control header answered %d, want 403", w.Code)
-	}
-	if got := readRequests(t, s).Requests; len(got) != 1 {
-		t.Errorf("a refused delete removed the request: %+v", got)
-	}
-}
-
 func TestARequestASessionIsWorkingCannotBeDeleted(t *testing.T) {
 	s, st := newServer(t)
 	w := httptest.NewRecorder()

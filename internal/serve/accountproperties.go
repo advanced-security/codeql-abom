@@ -48,9 +48,6 @@ type AccountProperties struct {
 // A control for the same reasons as the repository listing: it spends the operator's token, and
 // what it names is what that token may see. Nothing is written.
 func (s *Server) accountProperties(w http.ResponseWriter, r *http.Request) {
-	if !s.allowControl(w, r) {
-		return
-	}
 	owner := r.PathValue("owner")
 	if !ghauth.IsAccountName(owner) {
 		writeError(w, http.StatusBadRequest, owner+" is not a GitHub account name")

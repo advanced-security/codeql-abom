@@ -112,10 +112,10 @@ func bomCommandDB(t *testing.T) string {
 	if err != nil {
 		t.Fatalf("UpsertRepository: %v", err)
 	}
-	if err := s.SetOwnedScope([]store.DeclaredAccount{
+	if err := s.DeclareOwnedScope(context.Background(), []store.DeclaredAccount{
 		{Owner: "octo-org", Kind: store.AccountOrganization, Enabled: true},
 	}, store.DeclaredByCLI); err != nil {
-		t.Fatalf("SetOwnedScope: %v", err)
+		t.Fatalf("DeclareOwnedScope: %v", err)
 	}
 
 	w := store.NewWriter(s, 0)
