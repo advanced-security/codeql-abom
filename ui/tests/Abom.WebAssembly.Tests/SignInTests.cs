@@ -217,6 +217,23 @@ public class SignInTests : AbomTestContext
         bar.WaitForAssertion(() => Assert.Equal("viewer", bar.Find("[data-abom-account-bar-role]").TextContent.Trim()));
     }
 
+    // A read-only tutorial holds back every change to data. Signing out changes none, so it is never held.
+    [Fact]
+    public async Task SigningOutIsPossibleDuringATutorial()
+    {
+        SignedInAs("operator");
+        RespondWrite("auth/logout", HttpStatusCode.NoContent, "");
+        var tutorial = Services.GetRequiredService<TutorialService>();
+        await tutorial.InitializeAsync();
+        await tutorial.StartAsync("orientation");
+        Assert.True(tutorial.IsReadOnly);
+
+        var (_, problem) = await Services.GetRequiredService<AbomApi>().SignOutAsync(Xunit.TestContext.Current.CancellationToken);
+
+        Assert.Null(problem);
+        Assert.Contains(Sent, r => r.Method == "POST" && r.Url.EndsWith("auth/logout", StringComparison.Ordinal));
+    }
+
     // Asked who you are after signing out, ABOM would answer that you must sign in, and the
     // interface would go straight back to the provider.
     [Fact]
