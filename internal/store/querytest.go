@@ -94,11 +94,13 @@ func scanQueryTest(row interface{ Scan(...any) error }) (QueryTest, error) {
 	return t, err
 }
 
-// RecordQueryTest stores what the CLI said about a version, replacing any earlier answer the same
-// CodeQL gave.
+// RecordQueryTest stores what the CLI said about a version, replacing an earlier answer the same
+// CodeQL gave and never a later one.
 //
 // Replacing rather than appending: this is the current state of one version, and a version's
-// tests can only be passing or failing now. What changed over time is in the ledger of runs.
+// tests can only be passing or failing now. What changed over time is in the ledger of runs. A
+// worker's report can arrive after the tests were run again, so a run older than the one standing
+// is kept in its session's record and changes nothing here.
 func (s *Store) RecordQueryTest(t QueryTest) error {
 	return recordQueryTest(s.db, t)
 }
@@ -140,7 +142,8 @@ ON CONFLICT(query_id, query_version, cli_version) DO UPDATE SET
   detail = excluded.detail, ran_at = excluded.ran_at,
   failure_stage = excluded.failure_stage, test_digest = excluded.test_digest,
   fixtures_digest = excluded.fixtures_digest, missing = excluded.missing,
-  unexpected = excluded.unexpected, marked_fixtures = excluded.marked_fixtures`,
+  unexpected = excluded.unexpected, marked_fixtures = excluded.marked_fixtures
+WHERE excluded.ran_at >= abom_query_test.ran_at`,
 		t.QueryID, t.QueryVersion, t.CLIVersion, t.Passed, t.Total, t.Failed, t.Detail,
 		ranAt, nullable(t.FailureStage), nullable(t.TestDigest),
 		nullable(t.FixturesDigest), t.Missing, t.Unexpected, marked)

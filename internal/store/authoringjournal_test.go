@@ -91,6 +91,55 @@ func TestAReportIsReplayedOnceInOrderAndWhole(t *testing.T) {
 	}
 }
 
+// A worker's report can arrive after the tests it ran were run again here, an expected result changed
+// since. The report is kept whole, its run among what the session did, but the newer result stands as
+// the version's current one; a run as new as the one standing replaces it, as a second run in the same
+// second does.
+func TestAReportedTestRunNeverReplacesANewerOne(t *testing.T) {
+	s := newTestStore(t)
+	request, err := s.SaveQueryRequest(QueryRequest{Description: "report a tag pin", Compliant: "a",
+		NonCompliant: "b", Kind: RequestMissed, RequestedBy: "operator"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err := s.StartAuthoringSession(request, "operator", "claude-opus-5")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ran := func(passed bool, digest, at string) QueryTest {
+		r := QueryTest{QueryID: "acme/pin", QueryVersion: "v1", CLIVersion: "2.27.6", Passed: passed, Total: 2,
+			TestDigest: digest, RanAt: at}
+		if !passed {
+			r.Failed, r.FailureStage = 1, "RESULT"
+		}
+		return r
+	}
+	if err := s.RecordQueryTest(ran(true, "after", "2026-11-26T12:05:00Z")); err != nil {
+		t.Fatal(err)
+	}
+	late := ran(false, "before", "2026-11-26T12:02:00Z")
+	if _, err := s.IngestAuthoringReport(session, AuthoringReport{Seq: 1, Digest: "d1", Entries: []AuthoringEntry{
+		eventEntry(session, "view"),
+		{Kind: EntryTarget, Target: &TargetDecision{QueryID: "acme/pin", Rationale: "none fits"}},
+		{Kind: EntryTest, Test: &late},
+	}}); err != nil {
+		t.Fatalf("a report carrying an older run was refused: %v", err)
+	}
+	if n := countEvents(t, s, session); n != 1 {
+		t.Errorf("the report left %d events, want it kept whole", n)
+	}
+	current, _, err := s.QueryTestFor("acme/pin", "v1", "2.27.6")
+	if err != nil || !current.Passed || current.TestDigest != "after" || current.RanAt != "2026-11-26T12:05:00Z" {
+		t.Errorf("the version's result is %+v (%v); want the newer run to stand", current, err)
+	}
+	if err := s.RecordQueryTest(ran(false, "again", "2026-11-26T12:05:00Z")); err != nil {
+		t.Fatal(err)
+	}
+	if current, _, err = s.QueryTestFor("acme/pin", "v1", "2.27.6"); err != nil || current.TestDigest != "again" {
+		t.Errorf("a run as new as the one standing left %+v (%v); want it to replace it", current, err)
+	}
+}
+
 // What a report says happened is kept against the session that reported it, whatever session an
 // entry names: a worker writes nowhere else, and links nothing it reports to another session's record.
 func TestAReportWritesOnlyIntoItsOwnSession(t *testing.T) {
