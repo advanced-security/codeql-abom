@@ -22,8 +22,10 @@ import (
 type Bundle struct {
 	PEM     []byte
 	Rotates time.Time
-	// until is the latest these may still be handed to a session: once the next has taken over, a
-	// session given this pair would not trust it for a whole period.
+	// until is when these are read again, and the latest they may be handed to a session: once the next
+	// has taken over, a session given this pair would not trust it for a whole period. A listener whose
+	// clock is behind this server's still publishes them a moment past Rotates; they are then read again
+	// before each session is handed them.
 	until time.Time
 	// current and next are each authority's certificate, as published.
 	current, next string
@@ -34,10 +36,16 @@ type Bundle struct {
 // ones, and nothing given was trusts it.
 func (b Bundle) follows(was Bundle) bool { return b.current == was.current || b.current == was.next }
 
+// clockSkew is how far a listener's clock may be from this server's, either way. One behind publishes a
+// rotation a moment past, and one ahead authorities whose lives begin a moment hence; neither lengthens an
+// authority's life, nor what it may sign.
+const clockSkew = time.Minute
+
 // Verify reads what a listener published: signed as identity, the SPIFFE ID its chain to roots names,
 // over a digest only a publication carries; and each of its two authorities a certificate authority that
 // may sign hosts exactly, nothing but certificates and no other authority, living no more than a day,
-// valid at now and for as long as a session given them now would trust them.
+// valid at now and for as long as a session given them now would trust them. The listener's clock may be
+// clockSkew either side of now.
 func Verify(publication []byte, roots *x509.CertPool, identity string, hosts []string, now time.Time) (Bundle, error) {
 	var pub egress.Publication
 	if err := json.Unmarshal(publication, &pub); err != nil || len(pub.Body) == 0 || len(pub.Signature) == 0 ||
@@ -59,8 +67,9 @@ func Verify(publication []byte, roots *x509.CertPool, identity string, hosts []s
 	if err := json.Unmarshal(pub.Body, &body); err != nil {
 		return Bundle{}, fmt.Errorf("what it signed is not a publication of authorities: %w", err)
 	}
-	if !body.Rotates.After(now) {
-		return Bundle{}, fmt.Errorf("it says its authorities rotated at %s, which has passed", body.Rotates.UTC().Format(time.RFC3339))
+	if body.Rotates.Before(now.Add(-clockSkew)) {
+		return Bundle{}, fmt.Errorf("it says its authorities rotated at %s, more than %v ago", body.Rotates.UTC().Format(time.RFC3339),
+			clockSkew)
 	}
 	// A session given the pair now trusts the current until the next takes over, and the next for a
 	// period after.
@@ -72,8 +81,14 @@ func Verify(publication []byte, roots *x509.CertPool, identity string, hosts []s
 			return Bundle{}, fmt.Errorf("its %s authority %w", a.which, err)
 		}
 	}
-	return Bundle{PEM: []byte(body.Current + body.Next), Rotates: body.Rotates,
-		until: earliest(body.Rotates, now.Add(egress.RotationPeriod)), current: body.Current, next: body.Next}, nil
+	until := earliest(body.Rotates, now.Add(egress.RotationPeriod))
+	if !body.Rotates.After(now) {
+		// Its clock is behind, and it has not rotated yet: read again in as long as it has lagged, a
+		// second at least, until it has.
+		until = now.Add(max(time.Second, now.Sub(body.Rotates)))
+	}
+	return Bundle{PEM: []byte(body.Current + body.Next), Rotates: body.Rotates, until: until, current: body.Current,
+		next: body.Next}, nil
 }
 
 // authority checks one published authority, refusing it naming what is wrong.
@@ -102,7 +117,7 @@ func authority(text string, hosts []string, now, until time.Time) error {
 		return errors.New("may do more than sign certificates")
 	case cert.NotAfter.Sub(cert.NotBefore) > egress.AuthorityLifetime:
 		return fmt.Errorf("lives %v, more than %v", cert.NotAfter.Sub(cert.NotBefore), egress.AuthorityLifetime)
-	case now.Before(cert.NotBefore) || now.After(cert.NotAfter):
+	case now.Add(clockSkew).Before(cert.NotBefore) || now.After(cert.NotAfter):
 		return fmt.Errorf("is not valid now: from %s until %s", cert.NotBefore.UTC().Format(time.RFC3339),
 			cert.NotAfter.UTC().Format(time.RFC3339))
 	case cert.NotAfter.Before(until):

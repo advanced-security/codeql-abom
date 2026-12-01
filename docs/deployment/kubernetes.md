@@ -61,10 +61,13 @@ header or a query. It tunnels to Copilot's own hosts as every listener does.
   signed by that identity. The coordinator, told the identity by `--authoring-egress-service-account`,
   trusts a replica's authorities only once the signature, the identity's chain to the SPIFFE roots,
   and each authority's constraints, lifetime and validity check out, and reads them again only once
-  they would have rotated. csi-driver-spiffe's approver must admit that identity as it admits each
-  pool's: the one kind runs approves the certificate a ServiceAccount asks for in its own name, and the
-  chart lets `<release>-egress-proxy` ask, so kind needs nothing more. With approver-policy, or another
-  approver, admit it beside the pools'.
+  they would have rotated. A replica's clock may be a minute either side of the coordinator's: one a
+  little behind, still publishing its pair as the rotation it named passes, is read again a second
+  later rather than refused, and the allowance lengthens no authority's life. csi-driver-spiffe's
+  approver must admit that identity as it admits each pool's: the one kind runs approves the
+  certificate a ServiceAccount asks for in its own name, and the chart lets `<release>-egress-proxy`
+  ask, so kind needs nothing more. With approver-policy, or another approver, admit it beside the
+  pools'.
 - **Pinning.** As a session begins, it is pinned to the ready replica whose authorities verify and that
   holds the fewest sessions. Its worker, attestor and agent all reach out through that replica, by
   address. Only the agent trusts the replica's two authorities, read from the attempt's Secret through

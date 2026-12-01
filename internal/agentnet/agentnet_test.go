@@ -96,7 +96,13 @@ func newBench(t *testing.T) *bench {
 // replica starts a listener at address, its identity mounted as id; an empty id mounts none.
 func (b *bench) replica(t *testing.T, address, id string) *replica {
 	t.Helper()
-	a, err := egress.NewAuthorities(hosts, egress.RotationPeriod, b.clock.now)
+	return b.lagging(t, address, id, 0)
+}
+
+// lagging starts a listener at address, as replica does, whose clock reads lag behind the test's.
+func (b *bench) lagging(t *testing.T, address, id string, lag time.Duration) *replica {
+	t.Helper()
+	a, err := egress.NewAuthorities(hosts, egress.RotationPeriod, func() time.Time { return b.clock.now().Add(-lag) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -258,7 +264,8 @@ func published(t *testing.T, id *execution.Identity, body egress.Published, mess
 // own identity, chained to the roots every worker's identity chains to, over a digest no other statement
 // shares, and each authority a certificate authority that may sign only the hosts the listener reads,
 // nothing but certificates and no other authority, for no more than a day, valid now and through the
-// period a session given it would trust it. Anything else is refused, naming what was wrong.
+// period a session given it would trust it. Anything else is refused, naming what was wrong. The
+// listener's clock may be a minute from this server's either way, which lengthens no authority's life.
 func TestAListenersAuthoritiesAreTrustedOnlyAsItsOwnIdentitySignedThem(t *testing.T) {
 	ca, now := spiffetest.NewCA(t), time.Now()
 	own := identity(t, ca, listenerID)
@@ -323,20 +330,48 @@ func TestAListenersAuthoritiesAreTrustedOnlyAsItsOwnIdentitySignedThem(t *testin
 		"a next authority that ends inside its period": {published(t, own, with(shaped(func(c *x509.Certificate) {
 			c.NotAfter = now.Add(2 * time.Hour)
 		})), egress.PublicationMessage), "its next authority ends"},
-		"a rotation that has passed": {published(t, own, with(func(p *egress.Published) {
-			p.Rotates = now.Add(-time.Minute)
+		// A listener's clock may be a minute from this server's either way, and no more; an authority's
+		// end is not moved by it.
+		"a rotation a moment past, as a listener whose clock is behind publishes it": {publication: published(t, own,
+			with(func(p *egress.Published) { p.Rotates = now.Add(-50 * time.Millisecond) }), egress.PublicationMessage)},
+		"a rotation that passed two minutes ago": {published(t, own, with(func(p *egress.Published) {
+			p.Rotates = now.Add(-2 * time.Minute)
 		}), egress.PublicationMessage), "rotated"},
+		"an authority made by a listener whose clock is a minute and a half ahead": {publication: published(t, own,
+			with(func(p *egress.Published) { p.Next = madeAuthority(t, now.Add(90*time.Second), nil) }), egress.PublicationMessage)},
+		"an authority made by a listener whose clock is three minutes ahead": {published(t, own, with(func(p *egress.Published) {
+			p.Next = madeAuthority(t, now.Add(3*time.Minute), nil)
+		}), egress.PublicationMessage), "its next authority is not valid now"},
+		"an authority that expired a second ago": {published(t, own, with(func(p *egress.Published) {
+			p.Current = madeAuthority(t, now.Add(time.Minute-egress.AuthorityLifetime-time.Second), nil)
+		}), egress.PublicationMessage), "its current authority is not valid now"},
 	} {
 		bundle, err := Verify(c.publication, ca.Pool(), listenerID, hosts, now)
 		switch {
 		case c.refused == "" && err != nil:
 			t.Errorf("%s was refused: %v", name, err)
-		case c.refused == "" && (string(bundle.PEM) != good.Current+good.Next || !bundle.Rotates.Equal(good.Rotates)):
-			t.Errorf("%s verified as %q rotating at %v", name, bundle.PEM, bundle.Rotates)
-		case c.refused != "" && (err == nil || !strings.Contains(err.Error(), c.refused)):
+		case c.refused == "":
+			if body := sent(t, c.publication); string(bundle.PEM) != body.Current+body.Next || !bundle.Rotates.Equal(body.Rotates) {
+				t.Errorf("%s verified as %q rotating at %v", name, bundle.PEM, bundle.Rotates)
+			}
+		case err == nil || !strings.Contains(err.Error(), c.refused):
 			t.Errorf("%s answered %v; want it refused saying %q", name, err, c.refused)
 		}
 	}
+}
+
+// sent is what a publication says of its authorities.
+func sent(t *testing.T, publication []byte) egress.Published {
+	t.Helper()
+	var pub egress.Publication
+	var body egress.Published
+	if err := json.Unmarshal(publication, &pub); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(pub.Body, &body); err != nil {
+		t.Fatal(err)
+	}
+	return body
 }
 
 // A listener's authorities are read once as it appears and again only as they would have rotated:
@@ -379,6 +414,93 @@ func TestEachListenersAuthoritiesAreReadOncePerPeriod(t *testing.T) {
 			t.Errorf("a session pinned to %s after the rotation is not handed the pair its listener publishes now", pin.Proxy)
 		}
 	}
+}
+
+// A listener's clock is never quite this server's. One a little behind still publishes the pair it had
+// when this server reads it again at the rotation it named: that pair is trusted on, and read again a
+// second later, by when the listener has rotated, so no session is refused across the rotation and none
+// pinned before it ends. One further behind is read again a few times, each wait as long as it has lagged.
+func TestAListenerWhoseClockIsBehindRotatesWithoutRefusingSessions(t *testing.T) {
+	for _, c := range []struct {
+		lag   time.Duration
+		reads int
+	}{{50 * time.Millisecond, 2}, {10 * time.Second, 6}} {
+		b := newBench(t)
+		r := b.lagging(t, "10.244.1.5", listenerID, c.lag)
+		b.net.observe([]*discoveryv1.EndpointSlice{slice("a", service, endpoint{"10.244.1.5", true, false})})
+		ctx := context.Background()
+		b.net.settle(ctx)
+		before := r.pair(t)
+		_, gone, release := pinned(t, b.net)
+		defer release()
+		_, _, rotates, err := r.authorities.Pair()
+		if err != nil {
+			t.Fatal(err)
+		}
+		b.clock.move(rotates.Sub(b.clock.now()))
+		for read := 1; ; read++ {
+			b.net.settle(ctx)
+			if err := b.net.Refusal(); err != nil {
+				t.Fatalf("a listener %v behind was refused %v after the rotation it named: %v", c.lag,
+					b.clock.now().Sub(rotates), err)
+			}
+			if !bytes.Equal(b.holds("10.244.1.5"), before) {
+				break
+			}
+			if read > c.reads {
+				t.Fatalf("a listener %v behind was read again %d times and had still not rotated", c.lag, read)
+			}
+			b.clock.move(b.net.due())
+		}
+		if n := b.reads("10.244.1.5"); n != 1+c.reads {
+			t.Errorf("a listener %v behind was read %d times across a rotation; want once before and %d times after",
+				c.lag, n, c.reads)
+		}
+		if pin, _, release := pinned(t, b.net); !bytes.Equal(pin.Authorities, r.pair(t)) {
+			t.Errorf("once a listener %v behind rotated a session was not handed the pair it publishes", c.lag)
+		} else {
+			release()
+		}
+		if closed(gone) || strings.Contains(b.log.String(), "refused") {
+			t.Errorf("a listener %v behind ended a session pinned before the rotation %v, or was refused: %s", c.lag,
+				closed(gone), b.log.String())
+		}
+	}
+}
+
+// A session pinned once its listener has rotated, though what was last read of it had not, is handed what
+// the listener publishes as it is pinned: given the pair from before it would trust its listener for less
+// than a period.
+func TestASessionPinnedJustAfterItsListenerRotatedIsHandedWhatItPublishesThen(t *testing.T) {
+	b := newBench(t)
+	r := b.lagging(t, "10.244.1.5", listenerID, 50*time.Millisecond)
+	b.net.observe([]*discoveryv1.EndpointSlice{slice("a", service, endpoint{"10.244.1.5", true, false})})
+	ctx := context.Background()
+	b.net.settle(ctx)
+	_, _, rotates, err := r.authorities.Pair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.clock.move(rotates.Sub(b.clock.now()))
+	b.net.settle(ctx)
+	b.clock.move(b.net.due() / 2)
+	pin, _, release := pinned(t, b.net)
+	defer release()
+	if !bytes.Equal(pin.Authorities, r.pair(t)) {
+		t.Error("a session pinned after its listener rotated, before it was due to be read again, was handed the pair from before")
+	}
+}
+
+// holds is the pair the coordinator would hand a session pinned to the listener at address, as last read.
+func (b *bench) holds(address string) []byte {
+	b.net.mu.Lock()
+	defer b.net.mu.Unlock()
+	for _, e := range b.net.listeners {
+		if e.address == address && e.bundle != nil {
+			return e.bundle.PEM
+		}
+	}
+	return nil
 }
 
 // Each session is pinned to the ready listener whose authorities verify with the fewest sessions pinned

@@ -297,7 +297,9 @@ func port(s *discoveryv1.EndpointSlice, name string) int32 {
 }
 
 // settle reads what each ready listener publishes where it was never read, where what was read would
-// have rotated, or where a refusal is due to be tried again.
+// have rotated, or where a refusal is due to be tried again. A pair whose rotation has passed, published
+// by a listener whose clock is behind, is read again every time: a session handed it as the listener
+// rotates would trust its listener for less than a period.
 func (l *Listeners) settle(ctx context.Context) {
 	l.settling.Lock()
 	defer l.settling.Unlock()
@@ -306,7 +308,7 @@ func (l *Listeners) settle(ctx context.Context) {
 	l.mu.Lock()
 	now := l.now()
 	for key, e := range l.listeners {
-		fresh := e.bundle != nil && now.Before(e.bundle.until)
+		fresh := e.bundle != nil && now.Before(e.bundle.until) && e.bundle.Rotates.After(now)
 		waiting := e.refused != nil && now.Before(e.again)
 		if e.ready && !fresh && !waiting {
 			reading = append(reading, due{key, e.name, e.address,
