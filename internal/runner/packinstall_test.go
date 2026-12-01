@@ -456,3 +456,44 @@ func TestALockThatIsAPipeIsRefusedWithoutWaiting(t *testing.T) {
 		t.Errorf("a lock that is a pipe answered %v; want it refused as not a regular file", err)
 	}
 }
+
+// A manifest found on the search path is read only as a regular file reached through no link: a pipe
+// would hold the check open, and a pack bundle carries no link, so a worker would never hold a pack
+// whose manifest is one. A dependency on either is not held.
+func TestOnlyARegularManifestHoldsAPack(t *testing.T) {
+	root := t.TempDir()
+	write(t, filepath.Join(root, "qlpack.yml"), "name: abom/custom-queries\nversion: 0.0.1\n")
+	write(t, filepath.Join(root, "real", "qlpack.yml"), "name: acme/real\nversion: 0.1.0\n")
+	if err := os.MkdirAll(filepath.Join(root, "piped"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(filepath.Join(root, "piped", "qlpack.yml"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	elsewhere := filepath.Join(t.TempDir(), "qlpack.yml")
+	write(t, elsewhere, "name: acme/linked\nversion: 0.1.0\n")
+	if err := os.MkdirAll(filepath.Join(root, "linked"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(elsewhere, filepath.Join(root, "linked", "qlpack.yml")); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(root, packLock), lockOf("acme/real@0.1.0", "acme/linked@0.1.0"))
+
+	var unheld *UnheldError
+	err := waited(t, "finding the packs on the search path", func() error { return LocksHeld(root, t.TempDir()) })
+	if !errors.As(err, &unheld) || !slices.Equal(unheld.Missing, []string{"acme/linked@0.1.0"}) {
+		t.Errorf("answered %v; want acme/linked@0.1.0 alone not held", err)
+	}
+}
+
+// A manifest is YAML, so its name is what the YAML says, a comment after it included.
+func TestAManifestsNameIsReadAsYAML(t *testing.T) {
+	root := t.TempDir()
+	write(t, filepath.Join(root, "qlpack.yml"), "name: abom/custom-queries # your pack\nversion: 0.0.1\n")
+	write(t, filepath.Join(root, "test", "qlpack.yml"), "name: 'abom/custom-queries-tests'\nversion: 0.0.1\n")
+	write(t, filepath.Join(root, "test", packLock), lockOf("abom/custom-queries@0.0.1"))
+	if err := LocksHeld(root, t.TempDir()); err != nil {
+		t.Errorf("a test pack locking the query pack beside it, whose manifest comments its name: %v", err)
+	}
+}

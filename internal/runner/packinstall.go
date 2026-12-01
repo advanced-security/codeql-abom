@@ -253,29 +253,49 @@ func readIn(dir, rel string) ([]byte, error) {
 	return regular.ReadIn(root, rel, maxManifest)
 }
 
-// packsOn names every pack under dirs, which the CLI resolves by name before the package cache. Test
-// databases and caches hold no pack, so are not walked.
+// packsOn names every pack under dirs, which the CLI resolves by name before the package cache.
 func packsOn(dirs []string) (map[string]bool, error) {
 	names := map[string]bool{}
-	for _, root := range dirs {
-		err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-			switch {
-			case err != nil:
-				return err
-			case d.IsDir() && path != root && (strings.HasPrefix(d.Name(), ".") || strings.HasSuffix(d.Name(), ".testproj")):
-				return filepath.SkipDir
-			case d.IsDir() || !manifestNames[d.Name()]:
-				return nil
-			}
-			name, _, _, err := packIdentity(path)
-			if name != "" {
-				names[name] = true
-			}
-			return err
-		})
-		if err != nil {
-			return nil, fmt.Errorf("reading the packs under %s: %w", root, err)
+	for _, dir := range dirs {
+		if err := packsIn(dir, names); err != nil {
+			return nil, fmt.Errorf("reading the packs under %s: %w", dir, err)
 		}
 	}
 	return names, nil
+}
+
+// packsIn adds the name of every pack under dir to names. Test databases and caches hold no pack, so
+// are not walked. A manifest is read only as a regular file reached through no link, which is all a
+// pack bundle carries to a worker, and never by waiting on a pipe.
+func packsIn(dir string, names map[string]bool) error {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	return fs.WalkDir(root.FS(), ".", func(p string, d fs.DirEntry, err error) error {
+		switch {
+		case err != nil:
+			return err
+		case d.IsDir() && p != "." && (strings.HasPrefix(d.Name(), ".") || strings.HasSuffix(d.Name(), ".testproj")):
+			return fs.SkipDir
+		case !d.Type().IsRegular() || !manifestNames[d.Name()]:
+			return nil
+		}
+		body, err := regular.ReadIn(root, p, maxManifest)
+		if err != nil {
+			return err
+		}
+		// Decoded rather than scanned as packIdentity scans, so a comment after the name is no part of it.
+		var manifest struct {
+			Name string `yaml:"name"`
+		}
+		if err := yaml.Unmarshal(body, &manifest); err != nil {
+			return fmt.Errorf("reading %s: %w", p, err)
+		}
+		if manifest.Name != "" {
+			names[manifest.Name] = true
+		}
+		return nil
+	})
 }
