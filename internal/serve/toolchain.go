@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"slices"
 
+	"github.com/advanced-security/codeql-abom/internal/store"
 	"github.com/advanced-security/codeql-abom/internal/supervisor"
 	"github.com/advanced-security/codeql-abom/internal/toolchain"
 )
@@ -25,6 +26,24 @@ const keySessionsHere = "sessions-here"
 
 // refusing is sessions that can say why none of them can work, nil where one can.
 type refusing interface{ Refusal() error }
+
+// held is why no session waiting can begin now, where the sessions this server runs are refused, and ""
+// where they are not: a session waits out a refusal that may clear.
+func (s *Server) held() string {
+	if r, ok := s.Authoring.(refusing); ok {
+		if err := r.Refusal(); err != nil {
+			return err.Error()
+		}
+	}
+	return ""
+}
+
+// hold says on a, if it is waiting, why it cannot begin now.
+func hold(a *store.AuthoringSession, why string) {
+	if a.State == store.SessionQueued {
+		a.Held = why
+	}
+}
 
 // crawlHoldingCodeQL names the discovery state that would refuse a session, or "" when none would.
 func (s *Server) crawlHoldingCodeQL() string {

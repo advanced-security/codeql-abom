@@ -80,9 +80,10 @@ header or a query. It tunnels to Copilot's own hosts as every listener does.
   away: a `helm upgrade` or `kubectl rollout restart` that replaces the proxy's pods, a crash, an
   eviction, a drain, or the loss of its node. Sessions pinned to other replicas go on, and new ones are
   pinned to replicas whose authorities verify. Until one does, Settings → *What agent sessions run on*
-  says why, and Start and Draft are refused saying so. Sessions already waiting their turn wait on, and
-  begin in it once a replica's authorities verify. Only a refusal that cannot clear while the
-  coordinator runs, with no listener named or none it may watch, ends them, failed, saying why.
+  says why, and Start and Draft are refused saying so. Sessions already waiting their turn wait on,
+  each card saying why it cannot begin yet, and begin in their turn once a replica's authorities
+  verify. Only a refusal that cannot clear while the coordinator runs, with no listener named or none
+  it may watch, ends them, failed, saying why.
 - **Drains.** With `egressProxy.replicas` above one, the chart adds a PodDisruptionBudget allowing one
   replica down at a time, so a node drain never takes every listener at once. A budget covers only
   voluntary disruptions such as drains: it holds back no rollout, crash or lost node, and a replica a

@@ -124,6 +124,9 @@ type AuthoringSession struct {
 	// always said, so none ahead is not read as not known.
 	QueuedAt string `json:"queuedAt,omitempty"`
 	Ahead    int    `json:"ahead"`
+	// Held is why a session waiting cannot begin now, whatever its turn, as the server running it says
+	// when it is read; it is not kept, and is empty where nothing but its turn holds it back.
+	Held string `json:"held,omitempty"`
 	// What the session spent, each nil until the CLI reported it.
 	ModelCalls   *int64 `json:"modelCalls"`
 	InputTokens  *int64 `json:"inputTokens"`
