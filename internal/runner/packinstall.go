@@ -3,6 +3,7 @@ package runner
 import (
 	"context"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -158,4 +159,88 @@ func alignActionsAll(root, want string) error {
 		}
 	}
 	return nil
+}
+
+// UnheldError is a pack locking dependencies a CLI that installs nothing cannot resolve.
+type UnheldError struct {
+	// Missing names each, as name@version, sorted.
+	Missing []string
+}
+
+func (e *UnheldError) Error() string {
+	return fmt.Sprintf("your pack locks %s, which the image analyses run in does not hold, and nothing there "+
+		"installs a pack; lock only packs the image ships, as ABOM's scaffold does with %s@%s",
+		strings.Join(e.Missing, ", "), actionsAll, customql.ActionsAll)
+}
+
+// LocksHeld checks that a CLI resolving packs from the package cache at packages, which installs
+// nothing, can resolve every dependency the operator's pack under root and its test pack lock: each is
+// in that cache at the version locked, or named by a pack on the search path, as ABOM's own and the
+// operator's are, whatever its version. It answers an *UnheldError naming the rest. A pack with no lock
+// has resolved nothing yet, so names nothing.
+func LocksHeld(root, packages string) error {
+	local, err := packsOn(searchPath(root))
+	if err != nil {
+		return err
+	}
+	var missing []string
+	for _, dir := range []string{root, filepath.Join(root, "test")} {
+		body, err := os.ReadFile(filepath.Join(dir, packLock))
+		if os.IsNotExist(err) {
+			continue
+		}
+		var lock struct {
+			Dependencies map[string]struct {
+				Version string `yaml:"version"`
+			} `yaml:"dependencies"`
+		}
+		if err == nil {
+			err = yaml.Unmarshal(body, &lock)
+		}
+		if err != nil {
+			return fmt.Errorf("reading the lock in %s: %w", dir, err)
+		}
+		for name, dep := range lock.Dependencies {
+			if dep.Version == "" || local[name] {
+				continue
+			}
+			// The cache keeps each version of a pack under its scope and name, as the CLI downloads it.
+			if _, err := os.Stat(filepath.Join(packages, filepath.FromSlash(name), dep.Version)); err == nil {
+				continue
+			}
+			missing = append(missing, name+"@"+dep.Version)
+		}
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+	slices.Sort(missing)
+	return &UnheldError{Missing: slices.Compact(missing)}
+}
+
+// packsOn names every pack under dirs, which the CLI resolves by name before the package cache. Test
+// databases and caches hold no pack, so are not walked.
+func packsOn(dirs []string) (map[string]bool, error) {
+	names := map[string]bool{}
+	for _, root := range dirs {
+		err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+			switch {
+			case err != nil:
+				return err
+			case d.IsDir() && path != root && (strings.HasPrefix(d.Name(), ".") || strings.HasSuffix(d.Name(), ".testproj")):
+				return filepath.SkipDir
+			case d.IsDir() || !manifestNames[d.Name()]:
+				return nil
+			}
+			name, _, _, err := packIdentity(path)
+			if name != "" {
+				names[name] = true
+			}
+			return err
+		})
+		if err != nil {
+			return nil, fmt.Errorf("reading the packs under %s: %w", root, err)
+		}
+	}
+	return names, nil
 }

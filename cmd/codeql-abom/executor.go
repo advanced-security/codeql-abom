@@ -284,7 +284,17 @@ func (k cluster) newPool(ctx context.Context, p poolFlags) (*execution.Runner, e
 		return nil, fmt.Errorf("serve: %w", err)
 	}
 	return &execution.Runner{Point: k.decisions, Objects: k.objects, Roots: k.roots, Pool: p.name, Identity: identity,
-		Timeout: p.timeout, Launch: launcher, PackRoot: runner.CustomPackRoot, Costs: k.costs}, nil
+		Timeout: p.timeout, Launch: launcher, PackRoot: runner.CustomPackRoot, Packages: imagePackages(), Costs: k.costs}, nil
+}
+
+// imagePackages is the package cache of the image this server runs, which its workers run too, so it
+// holds every pack a worker resolves; empty where no home is known, which checks nothing.
+func imagePackages() string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(home, ".codeql", "packages")
 }
 
 // remoteTests runs a query's tests in the test pool's Jobs, and everything else a tester does here.

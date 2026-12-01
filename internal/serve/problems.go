@@ -28,6 +28,7 @@ const (
 	problemAccountNotListable   problemCode = "account-not-listable"
 	problemReviewStale          problemCode = "review-stale"
 	problemIdentityRequired     problemCode = "identity-required"
+	problemPackUnheld           problemCode = "pack-dependency-unheld"
 )
 
 // Codes for everything else, by status alone.
@@ -69,6 +70,7 @@ var problems = map[problemCode]problemSpec{
 	problemAccountNotListable:   {status: http.StatusBadRequest, title: "Not an account discovery lists"},
 	problemReviewStale:          {status: http.StatusConflict, title: "What you reviewed no longer holds"},
 	problemIdentityRequired:     {status: http.StatusForbidden, title: "Nobody to record this as"},
+	problemPackUnheld:           {status: http.StatusConflict, title: "Your pack depends on a pack the workers do not hold"},
 
 	problemBadRequest:      {status: http.StatusBadRequest, title: "Bad request", generic: true},
 	problemUnauthorized:    {status: http.StatusUnauthorized, title: "Not signed in", generic: true},

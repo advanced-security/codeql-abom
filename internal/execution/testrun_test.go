@@ -3,6 +3,8 @@ package execution
 import (
 	"bytes"
 	"context"
+	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -292,6 +294,100 @@ func TestAnOperatorsQueryTravelsWithItsPack(t *testing.T) {
 	}
 	if g := grantOf(t, f.ledger.entries[0]); g.PackSHA256 == "" || !slices.Equal(g.Task.PackFindings, []string{"src/A.ql"}) {
 		t.Errorf("grant = %+v; want the pack bound by digest and the query named inside it", g)
+	}
+}
+
+// lock writes the lock of the pack in dir, locking each name at its version, as `codeql pack install`
+// writes one.
+func lock(t *testing.T, dir string, locked map[string]string) {
+	t.Helper()
+	body := "---\nlockVersion: 1.0.0\ndependencies:\n"
+	for _, name := range slices.Sorted(maps.Keys(locked)) {
+		body += "  " + name + ":\n    version: " + locked[name] + "\n"
+	}
+	if err := os.WriteFile(filepath.Join(dir, "codeql-pack.lock.yml"), []byte(body+"compiled: false\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// cached is a package cache holding each name@version, as an image's holds what it installed.
+func cached(t *testing.T, packs ...string) string {
+	t.Helper()
+	dir := t.TempDir()
+	for _, p := range packs {
+		name, version, _ := strings.Cut(p, "@")
+		if err := os.MkdirAll(filepath.Join(dir, filepath.FromSlash(name), version), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+// A worker resolves its pack's locked dependencies from the packs its image installed, and installs
+// none, so a pack locking one the image does not hold is refused before anything is granted, uploaded
+// or launched, naming each such dependency at its locked version. A pack locking only what ABOM ships,
+// as one it scaffolds does, still runs, its test pack locking the query pack beside it.
+func TestAPackLockingWhatTheImageDoesNotHoldIsRefusedBeforeAGrant(t *testing.T) {
+	packages := cached(t, "codeql/actions-all@0.7.3", "codeql/util@2.0.20")
+	scaffolded := pack(t)
+	lock(t, scaffolded, map[string]string{"codeql/actions-all": "0.7.3", "codeql/util": "2.0.20"})
+	lock(t, filepath.Join(scaffolded, "test"), map[string]string{"abom/custom-queries": "0.0.1", "codeql/actions-all": "0.7.3"})
+	extended := pack(t)
+	lock(t, extended, map[string]string{"codeql/actions-all": "0.7.3", "codeql/util": "2.0.21", "acme/helpers": "1.2.3"})
+	refused := func(t *testing.T, err error) {
+		t.Helper()
+		var unheld *runner.UnheldError
+		if !errors.As(err, &unheld) || !slices.Equal(unheld.Missing, []string{"acme/helpers@1.2.3", "codeql/util@2.0.21"}) {
+			t.Errorf("a pack locking what the image does not hold answered %v; want each missing dependency named", err)
+		}
+	}
+
+	t.Run("a test", func(t *testing.T) {
+		f := testFixture(t, passing(new([]string)))
+		f.runner.Packages = packages
+		if _, err := f.runner.RunTests(context.Background(), scaffolded, []string{filepath.Join(scaffolded, "test", "A", "A.qlref")}); err != nil {
+			t.Fatalf("a pack locking only what the image holds: %v", err)
+		}
+		granted, launched := len(f.ledger.entries), len(f.lent)
+		_, err := f.runner.RunTests(context.Background(), extended, []string{filepath.Join(extended, "test", "A", "A.qlref")})
+		refused(t, err)
+		if len(f.ledger.entries) != granted || len(f.lent) != launched {
+			t.Errorf("the refused pack was granted or launched: %d entries, %d Jobs", len(f.ledger.entries), len(f.lent))
+		}
+	})
+	t.Run("an analysis", func(t *testing.T) {
+		f := newFixture(t, analysis)
+		f.runner.Packages = packages
+		root := scaffolded
+		f.runner.PackRoot = func() string { return root }
+		f.launch.Worker = withPackPrepared(f.launch.Worker)
+		tk := task()
+		tk.Findings = []string{filepath.Join(root, "src", "A.ql")}
+		if _, err := f.runner.Run(context.Background(), tk, t.TempDir()); err != nil {
+			t.Fatalf("a pack locking only what the image holds: %v", err)
+		}
+		granted, launched, packs := len(f.ledger.entries), len(f.lent), objectsUnder(t, f.objects, attemptsPrefix+"discovery/packs/")
+		root = extended
+		tk.Findings = []string{filepath.Join(root, "src", "A.ql")}
+		_, err := f.runner.Run(context.Background(), tk, t.TempDir())
+		refused(t, err)
+		if after := objectsUnder(t, f.objects, attemptsPrefix+"discovery/packs/"); len(f.ledger.entries) != granted ||
+			len(f.lent) != launched || !slices.Equal(after, packs) {
+			t.Errorf("the refused pack was granted, launched or uploaded: %d entries, %d Jobs, packs %v", len(f.ledger.entries),
+				len(f.lent), after)
+		}
+	})
+}
+
+// withPackPrepared has each worker take the pack it is handed as prepared, as one whose image holds
+// every dependency it locks does.
+func withPackPrepared(worker func(map[string]string) (Secrets, *Worker, error)) func(map[string]string) (Secrets, *Worker, error) {
+	return func(lent map[string]string) (Secrets, *Worker, error) {
+		s, w, err := worker(lent)
+		if w != nil {
+			w.Pack = func(context.Context, string) error { return nil }
+		}
+		return s, w, err
 	}
 }
 

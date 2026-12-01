@@ -755,6 +755,11 @@ func newConfiguredServer(
 			srv.Tester = remoteTests{QueryTester: tester, pool: jobs.tests}
 		}
 	}
+	// Workers install nothing, so a Test or run of your pack is refused while it locks what they lack.
+	if jobs.tests != nil && jobs.tests.Packages != "" && srv.QueryDir != "" {
+		root, packages := srv.QueryDir, jobs.tests.Packages
+		srv.PackHeld = func() error { return runner.LocksHeld(root, packages) }
+	}
 	if printer, ok := loop.Expander.Resolver.(serve.ASTPrinter); ok && srv.QueryDir != "" {
 		srv.Printer = printer
 	}

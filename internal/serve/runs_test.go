@@ -7,10 +7,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/advanced-security/codeql-abom/internal/runner"
 	"github.com/advanced-security/codeql-abom/internal/store"
 )
 
@@ -139,6 +141,43 @@ func startExecution(t *testing.T, s *Server, id string) int {
 	req.SetPathValue("id", id)
 	s.executeRun(w, req)
 	return w.Code
+}
+
+// A run of a query in your pack carries the pack to workers that install nothing, so where they cannot
+// resolve a dependency it locks, starting the run is refused as a problem naming it, before anything is
+// carried out. A run of shipped queries alone carries no pack, and starts.
+func TestStartingARunOfAPackLockingWhatWorkersDoNotHoldIsRefused(t *testing.T) {
+	s, st := newServer(t)
+	seedOneFinding(t, st)
+	root := queryWorkspace(t, []string{"A"})
+	executor := &fakeExecutor{}
+	s.Executor, s.Tester, s.QueryDir = executor, &fakeTester{}, root
+	s.PackHeld = func() error { return &runner.UnheldError{Missing: []string{"acme/helpers@1.2.3"}} }
+
+	custom, code := start(t, s, "rules=actions%2F*",
+		`{"queries":[{"queryId":"acme/a","queryVersion":"`+versionOf(t, root, "A")+`"}],"by":"operator"}`)
+	if code != http.StatusOK {
+		t.Fatalf("recording a run answered %d", code)
+	}
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/api/runs/1/start", nil)
+	req.SetPathValue("id", strconv.FormatInt(custom.RowID, 10))
+	s.executeRun(w, req)
+	if p := problemOf(t, w); p.Code != problemPackUnheld || w.Code != http.StatusConflict ||
+		!strings.Contains(p.Detail, "acme/helpers@1.2.3") {
+		t.Errorf("answered %d %+v, want 409 %s naming acme/helpers@1.2.3", w.Code, p, problemPackUnheld)
+	}
+	if executor.count() != 0 {
+		t.Error("a run carrying a pack its workers cannot resolve was carried out")
+	}
+
+	shipped, code := start(t, s, "rules=actions%2F*", oneQuery)
+	if code != http.StatusOK {
+		t.Fatalf("recording a run answered %d", code)
+	}
+	if got := startExecution(t, s, strconv.FormatInt(shipped.RowID, 10)); got != http.StatusOK {
+		t.Errorf("a run of shipped queries alone answered %d", got)
+	}
 }
 
 // A run over a thousand repositories is minutes of CodeQL. Without a way to stop it a reader

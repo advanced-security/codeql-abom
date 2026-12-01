@@ -87,10 +87,23 @@ func (s *Server) testQuery(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if _, code, err := s.ownTests(r.Context(), q); err != nil {
-		writeError(w, code, err.Error())
+		if !writeUnheld(w, err) {
+			writeError(w, code, err.Error())
+		}
 		return
 	}
 	s.writeCatalog(w)
+}
+
+// writeUnheld answers err as the problem it is where it names dependencies your pack locks that the
+// workers carrying it out do not hold, reporting whether it did.
+func writeUnheld(w http.ResponseWriter, err error) bool {
+	var unheld *runner.UnheldError
+	if !errors.As(err, &unheld) {
+		return false
+	}
+	writeProblem(w, problemPackUnheld, unheld.Error())
+	return true
 }
 
 // ownTests runs a query version's own tests and records what the CLI said, answering with the
@@ -105,6 +118,12 @@ func (s *Server) ownTests(ctx context.Context, q authoring.Query) (runner.TestRe
 	if err := s.Tester.InstallPack(ctx); err != nil {
 		return runner.TestResult{}, http.StatusBadGateway,
 			fmt.Errorf("installing what the query pack depends on: %w", err)
+	}
+	// Where the tests run in workers that install nothing, what the pack now locks is what they hold.
+	if s.PackHeld != nil {
+		if err := s.PackHeld(); err != nil {
+			return runner.TestResult{}, http.StatusInternalServerError, err
+		}
 	}
 	// The one place the CLI reads a working version before anything runs it, so what it declares
 	// is on its catalog row as every resolved version's is.

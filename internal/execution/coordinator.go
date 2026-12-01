@@ -41,6 +41,9 @@ type Runner struct {
 	Tokens RepositoryTokens
 	// PackRoot is where the operator's pack is, whose queries travel with it; nil has none.
 	PackRoot func() string
+	// Packages is the package cache of the image workers run, which holds every dependency a worker
+	// resolves, since it installs none; empty checks nothing.
+	Packages string
 	Timeout  time.Duration
 	// ReportPoll is how often a session's reports are read while its worker runs; zero is every two seconds.
 	ReportPoll time.Duration
@@ -286,8 +289,14 @@ func (r *Runner) handOver(ctx context.Context, root string) (string, error) {
 	return sum, err
 }
 
-// handOverBundle is handOver, answering the bundle handed over too.
+// handOverBundle is handOver, answering the bundle handed over too. A pack locking what the workers'
+// image does not hold is refused first, since a worker installs nothing and could only fail on it.
 func (r *Runner) handOverBundle(ctx context.Context, root string) (string, []byte, error) {
+	if r.Packages != "" {
+		if err := runner.LocksHeld(root, r.Packages); err != nil {
+			return "", nil, err
+		}
+	}
 	body, err := packBundle(root)
 	if err != nil {
 		return "", nil, fmt.Errorf("bundling the pack: %w", err)

@@ -33,6 +33,13 @@ bucket's. With `objectStore.pathStyle`, or a bucket whose name has a dot, S3 is 
 region's host instead, which serves every bucket in the region: the listeners admit that host, and
 only each pool's credentials confine it to its own attempts.
 
+A Job installs no pack. Your pack may lock only what the image holds: ABOM's own packs and the
+libraries they lock, `codeql/actions-all` at ABOM's pin among them, which is all a pack ABOM
+scaffolds locks. A Test of a pack that locks anything else, or starting a run of a query in it, is
+refused before any Job starts, naming each pack the image lacks at the version locked; to use one,
+build it into the image. The coordinator reads its own package cache, which is the Jobs' because the
+chart runs both from one image.
+
 ## On kind
 
 `make kind-up` builds the image and brings up the cluster, its PKI, PostgreSQL, an object store and

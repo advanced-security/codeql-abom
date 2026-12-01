@@ -2,12 +2,15 @@ package runner
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/advanced-security/codeql-abom/internal/customql"
 )
 
 // installingCLI answers `codeql pack install <dir>` as the CLI does, by writing the lock, and logs
@@ -345,5 +348,59 @@ func TestAPackNobodyPinnedIsFoundHoweverItsManifestIsWritten(t *testing.T) {
 				t.Errorf("still unaligned after aligning: %v, so every install takes the lock to do nothing", got)
 			}
 		})
+	}
+}
+
+// packageCache is a package cache holding each name@version, laid out as the CLI lays out the one
+// under ~/.codeql/packages.
+func packageCache(t *testing.T, packs ...string) string {
+	t.Helper()
+	dir := t.TempDir()
+	for _, p := range packs {
+		name, version, _ := strings.Cut(p, "@")
+		if err := os.MkdirAll(filepath.Join(dir, filepath.FromSlash(name), version), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+// lockOf is a lock as `codeql pack install` writes one, resolving each name to its version.
+func lockOf(locked ...string) string {
+	body := "---\nlockVersion: 1.0.0\ndependencies:\n"
+	for _, p := range locked {
+		name, version, _ := strings.Cut(p, "@")
+		body += "  " + name + ":\n    version: " + version + "\n"
+	}
+	return body + "compiled: false\n"
+}
+
+// A CLI that installs nothing resolves what a pack locks from its package cache, or from a pack on
+// its search path, so each dependency neither holds is named at the version locked. A pack ABOM
+// scaffolds locks the library ABOM ships, and its test pack the query pack beside it, both held.
+func TestWhatALockNamesThatNothingHoldsIsNamedAtItsVersion(t *testing.T) {
+	root := t.TempDir()
+	if _, err := customql.Scaffold(root, "2.27.1"); err != nil {
+		t.Fatal(err)
+	}
+	shipped := actionsAll + "@" + customql.ActionsAll
+	packages := packageCache(t, shipped, "codeql/util@2.0.50")
+	if err := LocksHeld(root, packages); err != nil {
+		t.Fatalf("a pack with no lock yet: %v", err)
+	}
+	write(t, filepath.Join(root, packLock), lockOf(shipped, "codeql/util@2.0.50"))
+	write(t, filepath.Join(root, "test", packLock), lockOf("abom/custom-queries@0.0.1", shipped))
+	if err := LocksHeld(root, packages); err != nil {
+		t.Errorf("a scaffolded pack locking what ABOM ships: %v", err)
+	}
+
+	write(t, filepath.Join(root, "lib", "qlpack.yml"), "name: acme/lib\nversion: 0.1.0\n")
+	write(t, filepath.Join(root, packLock), lockOf(shipped, "acme/lib@0.1.0", "codeql/util@2.0.51", "acme/helpers@1.2.3"))
+	var unheld *UnheldError
+	err := LocksHeld(root, packages)
+	if !errors.As(err, &unheld) || !slices.Equal(unheld.Missing, []string{"acme/helpers@1.2.3", "codeql/util@2.0.51"}) ||
+		!strings.Contains(err.Error(), "acme/helpers@1.2.3") {
+		t.Errorf("a lock naming what neither the cache nor the search path holds answered %v; "+
+			"want acme/helpers@1.2.3 and codeql/util@2.0.51 named, and nothing else", err)
 	}
 }
