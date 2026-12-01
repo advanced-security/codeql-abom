@@ -98,3 +98,42 @@ nodeSelector: {{- toYaml . | nindent 2 }}
 tolerations: {{- toYaml . | nindent 2 }}
 {{- end }}
 {{- end -}}
+{{- /* The collector the coordinator's traces go to: tracing.endpoint, or else the release's own Tempo over
+   OTLP/HTTP. Empty traces nothing. */ -}}
+{{- define "abom.tracingEndpoint" -}}
+{{- if .Values.tracing.endpoint }}{{ .Values.tracing.endpoint }}
+{{- else }}{{ with index .Subcharts "tempo" }}http://{{ include "tempo.fullname" . }}.{{ .Release.Namespace }}.svc:4318{{ end }}
+{{- end -}}
+{{- end -}}
+{{- /* The peers that may read the probe port's metrics: networkPolicy.scrapeFrom, or else the release's own
+   Prometheus, as its operator labels the pods. */ -}}
+{{- define "abom.scrapeFrom" -}}
+{{- with .Values.networkPolicy.scrapeFrom }}{{ toYaml . }}
+{{- else }}{{ with index .Subcharts "kube-prometheus-stack" -}}
+- podSelector: {matchLabels: {app.kubernetes.io/name: prometheus, operator.prometheus.io/name: {{ include "kube-prometheus-stack.prometheus.crname" . }}}}
+{{- end }}{{ end -}}
+{{- end -}}
+{{- /* The app.kubernetes.io/name of each kind of pod the release's monitoring stack runs, as its chart names it:
+   ABOM's own pods share the namespace, so nothing selects the stack's by namespace. */ -}}
+{{- define "abom.stackPods" -}}
+{{- $names := list }}
+{{- with index .Subcharts "kube-prometheus-stack" }}
+{{- $names = append $names "prometheus" }}
+{{- $names = append $names (printf "%s-prometheus-operator" (include "kube-prometheus-stack.name" .)) }}
+{{- with index .Subcharts "grafana" }}{{ $names = append $names (include "grafana.name" .) }}{{ end }}
+{{- with index .Subcharts "kube-state-metrics" }}{{ $names = append $names (include "kube-state-metrics.name" .) }}{{ end }}
+{{- end }}
+{{- with index .Subcharts "tempo" }}{{ $names = append $names (include "tempo.name" .) }}{{ end }}
+{{- with index .Subcharts "prometheus-postgres-exporter" }}{{ $names = append $names (include "prometheus-postgres-exporter.name" .) }}{{ end }}
+{{- toJson $names }}
+{{- end -}}
+{{- /* Where each of the stack's pods names its PriorityClass, under the chart that runs it. */ -}}
+{{- define "abom.stackPriorities" -}}
+- [kube-prometheus-stack, prometheusOperator, priorityClassName]
+- [kube-prometheus-stack, prometheus, prometheusSpec, priorityClassName]
+- [kube-prometheus-stack, grafana, priorityClassName]
+- [kube-prometheus-stack, kube-state-metrics, priorityClassName]
+- [kube-prometheus-stack, prometheus-node-exporter, priorityClassName]
+- [tempo, priorityClassName]
+- [prometheus-postgres-exporter, priorityClassName]
+{{- end -}}

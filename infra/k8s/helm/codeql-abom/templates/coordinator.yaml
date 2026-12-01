@@ -160,8 +160,8 @@ spec:
             - --github-role-refresh={{ . }}
             {{- end }}
             {{- end }}
-            {{- with .Values.tracing.endpoint }}
-            # Off unless a collector is named; the coordinator alone sends traces, a worker none.
+            {{- with include "abom.tracingEndpoint" . }}
+            # To the collector named, or the release's own Tempo; the coordinator alone sends traces, a worker none.
             - --trace-endpoint={{ . }}
             - --trace-slow={{ $.Values.tracing.slow }}
             - --trace-ratio={{ $.Values.tracing.ratio }}

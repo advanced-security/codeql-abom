@@ -167,6 +167,28 @@ for named in "charts/:$vendored" "check-versions' pins:$(archives <<<"$pins")"; 
 		note "$chart/Chart.yaml declares $(awk '{print $1, $2}' <<<"$declared" | paste -sd ';' -), but ${named%%:*} holds $(paste -sd ';' - <<<"${named#*:}")"
 	fi
 done
+# Every image the stack runs is pinned by digest in the chart's values, whichever field its chart reads the
+# digest from; check-chart finds each image the stack renders among them. ABOM's own is the one you build.
+# Each image's map is read as one line: a flow mapping and its continuation, or a block's keys.
+images=$(awk 'function close_from(d,   k) { for (k in maps) if (k + 0 >= d) { if (maps[k] ~ /repository:/) print maps[k]; delete maps[k] } }
+	function count(s, brace,   t) { t = s; return gsub(brace, "", t) }
+	/^[[:space:]]*(#.*)?$/ {next}
+	{
+		line = $0
+		while (count(line, "[{]") > count(line, "[}]") && (getline more) > 0) line = line " " more
+		match(line, /^ */)
+		depth = RLENGTH
+		close_from(depth + 1)
+		if (depth == 0) top = line
+		if (top ~ /^image:/) next
+		if (line ~ /\{.*repository:/) {print line; next}
+		maps[depth] = maps[depth] " " line
+	}
+	END {close_from(0)}' "$chart/values.yaml" 2>/dev/null)
+[ -n "$images" ] || note "$chart/values.yaml names no image of the monitoring stack, so none is checked"
+while read -r repository; do
+	note "$chart/values.yaml runs $repository, which is not pinned by digest"
+done < <(grep -vE '(sha|digest|tag): *"?[^ ,}"]*[0-9a-f]{64}' <<<"$images" | sed -E 's/.*repository: *([^ ,}]*).*/\1/')
 
 # An authoring session's agent runs the Copilot CLI the docs install and the ql-mcp sessions start,
 # and the image installs both from its lock, as resolved.

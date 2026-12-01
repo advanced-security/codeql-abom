@@ -11,6 +11,8 @@ cd "$(dirname "$0")/.." || exit 1
 
 chart=infra/k8s/helm/codeql-abom
 eks=infra/k8s/eks/values.yaml
+# Where the coordinator's traces go when the release runs its own Tempo.
+tempo=http://monitoring-tempo.abom.svc:4318
 fail=0
 profiles=0
 refusals=0
@@ -54,8 +56,8 @@ render() {
 	if [ "$name" != simulation ] && grep -qE -- '--private=|ABOM_SIMULATED_WORLD|--worker-authority|/etc/abom/authority' "$out"; then
 		note "the $name profile reads a simulated GitHub"
 	fi
-	# A trace leaves the cluster only for a collector somebody named.
-	if [ "$name" != tracing ] && grep -qE -- '--trace-endpoint' "$out"; then
+	# A trace leaves the cluster only for a collector somebody named; the release's own Tempo keeps it inside.
+	if [ "$name" != tracing ] && grep -- '--trace-endpoint' "$out" | grep -qvF -- "--trace-endpoint=$tempo"; then
 		note "the $name profile sends traces nobody asked for"
 	fi
 }
@@ -79,7 +81,7 @@ oidc=(--set signIn.mode=oidc --set signIn.issuer=https://issuer.example --set si
 render default
 ! grep -qE -- '-cpu-limit=$' "$out" || note "a pool with no CPU limit set renders an empty one"
 # The monitoring stack is off unless asked for: nothing of it renders, from its charts or from this one.
-! grep -qE '^# Source: codeql-abom/(charts/|templates/monitoring-stack.yaml)' "$out" ||
+! grep -qE '^# Source: codeql-abom/(charts/|templates/monitoring-stack.yaml)|name: abom-monitoring$' "$out" ||
 	note "the default profile renders part of the monitoring stack"
 # A worker's pod reaches DNS and its own pool's listener of the egress proxy, and nothing directly: a
 # repository or an agent wrote what it reads. Each listener is reached from its own pool alone, admits
@@ -235,6 +237,66 @@ unscoped=$(grep -oE 'abom[_:][a-z0-9_:]+(\{[^}]*\})?' <<<"$rules" | grep -vF '{n
 ! grep -oE '\b(by|on) \([^)]*\)' <<<"$rules" | grep -vqF '(namespace, service' ||
 	note "a monitoring rule aggregates or joins releases together"
 ! grep -qE '\b(sum|min|max) ?\(' <<<"$rules" || note "a monitoring rule aggregates releases together"
+# The release's own monitoring stack. Its Prometheus selects ABOM's monitor and rules by the release's label,
+# the coordinator traces to its Tempo, and its Prometheus alone reads the probe port. Every image it runs is
+# pinned by digest, every pod but its install hooks ranks between the coordinator and analysis, and its
+# NetworkPolicy selects the stack's pods by name, never the namespace ABOM's own pods share.
+stack=(--api-versions monitoring.coreos.com/v1 --set monitoring.enabled=true
+	--set kube-prometheus-stack.grafana.admin.existingSecret=abom-grafana-admin --set prometheus-postgres-exporter.enabled=true
+	--set prometheus-postgres-exporter.config.datasourceSecret.name=abom-postgres-exporter)
+# doc kind name — the object of that kind and name the profile renders.
+doc() {
+	awk -v kind="$1" -v name="$2" 'function flush() { if (k == kind && n == name) printf "%s", text; text = k = n = "" }
+		/^---/ {flush(); next} {text = text $0 "\n"} /^kind: / {k = $2} /^  name: / && n == "" {n = $2} END {flush()}' "$out"
+}
+# monitored name — the profile runs the release's stack, wired to ABOM as above.
+monitored() {
+	local name=$1 unpinned unranked readers dashboard dashboards
+	unpinned=$(grep -E '^ +image:|--prometheus-config-reloader=' "$out" | grep -vF 'image: codeql-abom:' |
+		grep -vE '@sha256:[0-9a-f]{64}"?$')
+	[ -z "$unpinned" ] || note "the $name profile runs images not pinned by digest: $(tr -s ' ' <<<"$unpinned" | paste -sd ';' -)"
+	for object in ServiceMonitor:abom PrometheusRule:abom-coverage ServiceMonitor:monitoring-postgres-exporter; do
+		doc "${object%%:*}" "${object#*:}" | grep -qxF '    release: abom' ||
+			note "the $name profile's ${object%%:*} ${object#*:} is not labelled for the release's Prometheus"
+	done
+	# Read whole: grep stopping at the first match ends the pipe while a large document is still written.
+	dashboards=$(doc ConfigMap abom-dashboards)
+	grep -qxF '    grafana_dashboard: "1"' <<<"$dashboards" || note "the $name profile's dashboards are not labelled for Grafana"
+	for dashboard in "$chart"/dashboards/*.json; do
+		grep -qxF "  $(basename "$dashboard"): |" <<<"$dashboards" ||
+			note "the $name profile's dashboards leave out $(basename "$dashboard")"
+	done
+	grep -qF -- "--trace-endpoint=$tempo" "$out" || note "the $name profile's coordinator does not trace to the release's Tempo"
+	doc NetworkPolicy abom-coordinator | grep -qF '{app.kubernetes.io/name: prometheus, operator.prometheus.io/name: monitoring-prometheus}' ||
+		note "the $name profile's Prometheus cannot read the coordinator's probe port"
+	doc PriorityClass abom-monitoring | grep -qxF 'value: 50000' || note "the $name profile does not rank the stack between the coordinator and analysis"
+	unranked=$(awk 'function flush() { if (source ~ /^codeql-abom\/charts\// && k ~ /^(Deployment|StatefulSet|DaemonSet|Prometheus)$/ && !ranked) print n; source = k = n = ""; ranked = 0 }
+		/^---/ {flush(); next} /^# Source: / {source = $3} /^kind: / {k = $2} /^  name: / && n == "" {n = $2}
+		/priorityClassName: abom-monitoring$/ {ranked = 1} END {flush()}' "$out")
+	[ -z "$unranked" ] || note "the $name profile runs $(paste -sd ' ' - <<<"$unranked") at another priority than the stack's"
+	doc NetworkPolicy abom-monitoring | grep -qF 'matchExpressions: [{key: app.kubernetes.io/name, operator: In, values: ["prometheus",' ||
+		note "the $name profile's NetworkPolicy does not select the stack's pods by name"
+	! doc NetworkPolicy abom-monitoring | grep -qF 'podSelector: {}' || note "the $name profile's NetworkPolicy selects every pod in ABOM's namespace"
+	for want in 'app.kubernetes.io/component: coordinator}}}]' 'ports: [{port: 4318, protocol: TCP}]' '- ports: [{port: 10250, protocol: TCP}]'; do
+		doc NetworkPolicy abom-monitoring | grep -qF -- "$want" || note "the $name profile's NetworkPolicy does not admit $want"
+	done
+	[ "$(doc NetworkPolicy abom-monitoring | grep -c -- '- ')" = 3 ] || note "the $name profile's NetworkPolicy admits more than the stack, traces and the webhook"
+	# The operator writes Prometheus's configuration into a Secret, and its hook makes the webhook's certificate:
+	# nothing else of the stack reads one, since a role that lists Secrets reads ABOM's database credential too.
+	readers=$(awk 'function flush() { if (k ~ /^(Cluster)?Role$/ && secrets) print n; k = n = ""; secrets = 0 }
+		/^---/ {flush(); next} /^kind: / {k = $2} /^  name: / && n == "" {n = $2} /(- |")secrets("|$)/ {secrets = 1} END {flush()}' "$out" |
+		grep -vxE 'monitoring-operator|monitoring-admission|abom-coordinator')
+	[ -z "$readers" ] || note "the $name profile lets $(paste -sd ' ' - <<<"$readers") read Secrets"
+}
+render stack "${stack[@]}"
+monitored stack
+# Production's: node exporter on, Alertmanager off with the rules still loaded, nobody in Grafana without
+# signing in, and no admin API on Prometheus.
+doc DaemonSet monitoring-node-exporter | grep -q . || note "the stack profile runs no node exporter"
+! doc Alertmanager monitoring-alertmanager | grep -q . || note "the stack profile runs an Alertmanager"
+doc Prometheus monitoring-prometheus | grep -qxF '  enableAdminAPI: false' || note "the stack profile's Prometheus serves its admin API"
+doc ConfigMap monitoring-grafana | grep -A1 -xF '    [auth.anonymous]' | grep -qxF '    enabled = false' ||
+	note "the stack profile's Grafana admits anonymous viewers"
 github=(--set signIn.mode=github --set signIn.clientSecretName=abom-github-signin
 	--set signIn.redirectUrl=https://abom.example/auth/callback --set 'signIn.roleMap=acme/abom-operators=operator\,acme:owners=admin'
 	--set githubApp.secretName=abom-github-app)
@@ -286,6 +348,14 @@ refuse "a collector read in the clear beyond the cluster" "does not match patter
 refuse "a lag objective no analysis could meet" "minimum: got 5, want 60" --set metrics.lagObjectiveSeconds=5
 refuse "a chart of the monitoring stack without the rest of it" "monitoring.enabled is off, so tempo cannot run" \
 	--set tempo.enabled=true
+refuse "Grafana that nobody signs in to" "kube-prometheus-stack.grafana.admin.existingSecret is required" \
+	--set monitoring.enabled=true
+refuse "PostgreSQL's exporter without a credential of its own" "prometheus-postgres-exporter.config.datasourceSecret.name is required" \
+	"${stack[@]}" --set prometheus-postgres-exporter.config.datasourceSecret.name=
+refuse "PostgreSQL's exporter reading as ABOM" "names database.secretName, ABOM's own credential" \
+	"${stack[@]}" --set prometheus-postgres-exporter.config.datasourceSecret.name=abom-database
+refuse "a pod of the stack ranked apart from it" "but this release runs its monitoring stack at abom-monitoring" \
+	"${stack[@]}" --set kube-prometheus-stack.grafana.priorityClassName=system-cluster-critical
 
 if [ $fail -eq 0 ]; then
 	echo "check-chart: the chart lints, renders $profiles profiles and refuses $refusals"
