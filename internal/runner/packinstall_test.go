@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -424,5 +425,34 @@ func TestALockNamingAPathOutOfTheCacheIsNotHeld(t *testing.T) {
 	if want := []string{`"../evil@1.0.0"`, `"codeql/util@../../../evil/1.0.0"`, `"codeql/xml@2.0.50/../../util/2.0.50"`}; !errors.As(err, &unheld) ||
 		!slices.Equal(unheld.Missing, want) {
 		t.Errorf("a lock naming paths out of the cache answered %v; want each named, quoted, as not held: %q", err, want)
+	}
+}
+
+// waited runs f, failing t if it is still waiting after five seconds, as it would be on a pipe.
+func waited(t *testing.T, what string, f func() error) error {
+	t.Helper()
+	done := make(chan error, 1)
+	go func() { done <- f() }()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(5 * time.Second):
+		t.Fatalf("%s waited on a pipe for a writer", what)
+		return nil
+	}
+}
+
+// Your pack is yours to write, so its lock may be a pipe, which a read holds open until something
+// writes to it. The lock is refused as not a regular file, without waiting.
+func TestALockThatIsAPipeIsRefusedWithoutWaiting(t *testing.T) {
+	root := t.TempDir()
+	write(t, filepath.Join(root, "qlpack.yml"), "name: abom/custom-queries\nversion: 0.0.1\n")
+	if err := syscall.Mkfifo(filepath.Join(root, packLock), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var unheld *UnheldError
+	if err := waited(t, "reading a lock", func() error { return LocksHeld(root, t.TempDir()) }); err == nil ||
+		errors.As(err, &unheld) || !strings.Contains(err.Error(), "not a regular file") {
+		t.Errorf("a lock that is a pipe answered %v; want it refused as not a regular file", err)
 	}
 }

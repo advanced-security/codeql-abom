@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/advanced-security/codeql-abom/internal/customql"
+	"github.com/advanced-security/codeql-abom/internal/regular"
 )
 
 // packLock is what `codeql pack install` writes, and what the CLI will not resolve a pack's
@@ -193,8 +195,8 @@ func LocksHeld(root, packages string) error {
 	}
 	var missing []string
 	for _, dir := range []string{root, filepath.Join(root, "test")} {
-		body, err := os.ReadFile(filepath.Join(dir, packLock))
-		if os.IsNotExist(err) {
+		body, err := readIn(dir, packLock)
+		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
 		var lock struct {
@@ -235,6 +237,20 @@ func LocksHeld(root, packages string) error {
 	}
 	slices.Sort(missing)
 	return &UnheldError{Missing: slices.Compact(missing)}
+}
+
+// maxManifest bounds what is read of one manifest or lock, each a few kilobytes.
+const maxManifest = 1 << 20
+
+// readIn reads the file at slash path rel within dir, only as a regular file reached through no link and
+// never waiting on a pipe, since your pack is yours to write; one that is not there is fs.ErrNotExist.
+func readIn(dir, rel string) ([]byte, error) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = root.Close() }()
+	return regular.ReadIn(root, rel, maxManifest)
 }
 
 // packsOn names every pack under dirs, which the CLI resolves by name before the package cache. Test
