@@ -77,9 +77,18 @@ valid "$sim/channel" "$channel" '^[0-9a-f]{32}$' "a channel name"
 [ "$fresh" != 1 ] || rm -f "$sim/clock"
 
 "$here/up.sh" cluster
-# The chart runs the monitoring an earlier stress.sh installed in a namespace of its own, under the names it held.
-! k get namespace monitoring >/dev/null 2>&1 ||
-  die "the $cluster cluster holds the monitoring an earlier stress.sh installed, whose names the chart's stack takes; delete it with: kind delete cluster --name $cluster"
+# An earlier stress.sh installed the monitoring in a namespace of its own, under names the chart's stack takes.
+# Uninstalling its releases removes their ClusterRoles, ClusterRoleBindings and webhook configurations, which
+# deleting the namespace alone would leave; the PriorityClass it applied by hand, which Helm would refuse to
+# adopt, goes by name.
+if k get namespace monitoring >/dev/null 2>&1 ||
+  [ -n "$(k get priorityclass --field-selector metadata.name=abom-monitoring -l '!app.kubernetes.io/managed-by' -o name)" ]; then
+  die "the $cluster cluster holds the monitoring an earlier stress.sh installed, whose names the chart's stack takes; remove it with:
+  helm --kube-context $context -n monitoring uninstall monitoring tempo --ignore-not-found
+  helm --kube-context $context -n abom-deps uninstall postgres-exporter --ignore-not-found
+  kubectl --context $context delete namespace monitoring --ignore-not-found
+  kubectl --context $context delete priorityclass abom-monitoring --ignore-not-found"
+fi
 
 # The simulator's App key, webhook secret and certificate are made once and kept, so the coordinator's
 # App and the simulator's agree across reruns. The certificate names the loopback address too, which
