@@ -211,10 +211,10 @@ With it on, the chart wires the stack to ABOM:
   PrometheusRules labelled `release: <ABOM's release>` in every namespace, as kube-prometheus-stack does
   by default, so no other chart's monitor is read until it asks to be. ABOM's own carry it; another
   chart's monitor joins this Prometheus by carrying `release: abom` for a release named `abom`. Grafana
-  loads every ConfigMap labelled `grafana_dashboard: "1"`, in any namespace, as a dashboard.
+  reads dashboards and datasources from the release's namespace alone.
 - **Dashboards.** The chart's, in
-  [`dashboards/`](../../infra/k8s/helm/codeql-abom/dashboards), are the ConfigMap `<release>-dashboards`.
-  Each reads one release's series, picked by namespace and Service.
+  [`dashboards/`](../../infra/k8s/helm/codeql-abom/dashboards), are the ConfigMap `<release>-dashboards`,
+  labelled `grafana_dashboard: "1"`. Each reads one release's series, picked by namespace and Service.
 - **Priority.** Every pod of the stack but its install hooks runs at the PriorityClass
   `<release>-monitoring`, ranked by `priority.monitoring` (50000) below the coordinator and above
   analysis, so a full node evicts analysis before what measures it. The stack's values name
@@ -232,9 +232,9 @@ With it on, the chart wires the stack to ABOM:
 - **Series.** The kubelet's and kube-state-metrics' scrapes keep an analysis pod's CPU, working-set
   memory and phase, and drop the rest of what each analysis would add, as step 12 of
   [On EKS](#on-eks) describes.
-- **Secrets.** Grafana's sidecar reads ConfigMaps alone and kube-state-metrics lists no Secret, so
-  neither can read ABOM's database credential; the operator reads Secrets in every namespace, as any
-  Prometheus Operator does.
+- **Secrets.** Grafana's sidecars read the ConfigMaps of the release's namespace alone, through a Role,
+  and kube-state-metrics lists no Secret, so neither can read ABOM's database credential; the operator
+  reads Secrets in every namespace, as any Prometheus Operator does.
 
 Its objects are named the same whatever the release is called: `monitoring-prometheus` (served as
 `prometheus-operated`), `monitoring-grafana`, `monitoring-tempo`, `monitoring-operator`,

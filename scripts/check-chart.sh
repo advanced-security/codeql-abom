@@ -251,7 +251,7 @@ doc() {
 }
 # monitored name — the profile runs the release's stack, wired to ABOM as above.
 monitored() {
-	local name=$1 unpinned unranked readers dashboard dashboards
+	local name=$1 unpinned unranked readers dashboard dashboards wide grafana
 	unpinned=$(grep -E '^ +image:|--prometheus-config-reloader=' "$out" | grep -vF 'image: codeql-abom:' |
 		grep -vE '@sha256:[0-9a-f]{64}"?$')
 	[ -z "$unpinned" ] || note "the $name profile runs images not pinned by digest: $(tr -s ' ' <<<"$unpinned" | paste -sd ';' -)"
@@ -287,6 +287,21 @@ monitored() {
 		/^---/ {flush(); next} /^kind: / {k = $2} /^  name: / && n == "" {n = $2} /(- |")secrets("|$)/ {secrets = 1} END {flush()}' "$out" |
 		grep -vxE 'monitoring-operator|monitoring-admission|abom-coordinator')
 	[ -z "$readers" ] || note "the $name profile lets $(paste -sd ' ' - <<<"$readers") read Secrets"
+	# Grafana reads the ConfigMaps of the release's namespace through a Role, and both its sidecars search there
+	# alone: no other chart brings it a dashboard.
+	wide=$(awk 'function flush() { if (k ~ /^ClusterRole(Binding)?$/ && text ~ /grafana/) print n; text = k = n = "" }
+		/^---/ {flush(); next} {text = text $0 "\n"} /^kind: / {k = $2} /^  name: / && n == "" {n = $2} END {flush()}' "$out")
+	[ -z "$wide" ] || note "the $name profile lets Grafana read beyond the release's namespace, through $(paste -sd ' ' - <<<"$wide")"
+	doc Role abom-monitoring-grafana | grep -qxF '  - {apiGroups: [""], resources: [configmaps], verbs: [get, list, watch]}' ||
+		note "the $name profile's Grafana cannot read the ConfigMaps of the release's namespace"
+	[ "$(doc Role abom-monitoring-grafana | grep -c '^  - ')" = 1 ] || note "the $name profile's Grafana reads more than ConfigMaps"
+	doc RoleBinding abom-monitoring-grafana | grep -qF '{kind: ServiceAccount, name: monitoring-grafana, namespace: abom}' ||
+		note "the $name profile's Grafana is not bound to its Role"
+	grafana=$(doc Deployment monitoring-grafana)
+	if [ "$(grep -c -- '- name: NAMESPACE$' <<<"$grafana")" != 2 ] ||
+		[ "$(grep -A1 -- '- name: NAMESPACE$' <<<"$grafana" | grep -cxE ' +value: "abom"')" != 2 ]; then
+		note "the $name profile's Grafana sidecars do not both search the release's namespace alone"
+	fi
 }
 render stack "${stack[@]}"
 monitored stack

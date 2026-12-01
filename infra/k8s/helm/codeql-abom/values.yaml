@@ -159,16 +159,19 @@ kube-prometheus-stack:
     grafana.ini:
       auth.anonymous: {enabled: false}
       analytics: {reporting_enabled: false, check_for_updates: false, check_for_plugin_updates: false}
-    # The grafana chart's role reads every Secret in the cluster: this chart's reads ConfigMaps alone.
+    # The grafana chart's role reads every Secret in the cluster: this chart's Role reads the ConfigMaps of the
+    # release's namespace alone.
     rbac: {create: false}
     testFramework: {enabled: false}
     sidecar:
       image: {registry: quay.io, repository: kiwigrid/k8s-sidecar, tag: 2.14.3,
         sha: 52d311dcedd587421a236c4d6c621f05614c40a51386e955e0699dca97ec0880}
-      # Dashboards labelled grafana_dashboard: "1" in any namespace, this chart's among them.
-      dashboards: {resource: configmap}
+      # Dashboards and datasources from ConfigMaps in the release's namespace alone, where kube-prometheus-stack
+      # would read dashboards from every namespace.
+      dashboards: {resource: configmap, searchNamespace: "{{ .Release.Namespace }}"}
       datasources:
         resource: configmap
+        searchNamespace: "{{ .Release.Namespace }}"
         exemplarTraceIdDestinations: {datasourceUid: tempo, traceIdLabelName: trace_id}
         alertmanager: {enabled: false}
     additionalDataSources:

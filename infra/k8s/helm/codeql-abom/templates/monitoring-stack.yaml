@@ -25,8 +25,7 @@
 {{- end }}
 {{- end }}
 {{- end }}
-# The dashboards, for whichever Grafana loads ConfigMaps so labelled: the release's own loads them from
-# every namespace.
+# The dashboards, which the release's Grafana loads from its namespace.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -36,9 +35,10 @@ metadata:
 data: {{- (.Files.Glob "dashboards/*.json").AsConfig | nindent 2 }}
 {{- with index .Subcharts "kube-prometheus-stack" }}{{ with index .Subcharts "grafana" }}{{ if not .Values.rbac.create }}
 ---
-# Grafana's sidecars load dashboards and datasources from ConfigMaps in any namespace, and read no Secret.
+# Grafana's sidecars load dashboards and datasources from the ConfigMaps in the release's namespace, and read
+# no Secret and nothing beyond it.
 apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRole
+kind: Role
 metadata:
   name: {{ include "abom.name" $ }}-monitoring-grafana
   labels: {{- include "abom.labels" $ | nindent 4 }}
@@ -46,11 +46,11 @@ rules:
   - {apiGroups: [""], resources: [configmaps], verbs: [get, list, watch]}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRoleBinding
+kind: RoleBinding
 metadata:
   name: {{ include "abom.name" $ }}-monitoring-grafana
   labels: {{- include "abom.labels" $ | nindent 4 }}
-roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: {{ include "abom.name" $ }}-monitoring-grafana}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ include "abom.name" $ }}-monitoring-grafana}
 subjects: [{kind: ServiceAccount, name: {{ include "grafana.serviceAccountName" . }}, namespace: {{ include "grafana.namespace" . }}}]
 {{- end }}{{ end }}{{ end }}
 {{- with index .Subcharts "prometheus-postgres-exporter" }}
