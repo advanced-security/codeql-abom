@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"io"
 	"os"
 	"testing"
@@ -13,6 +15,7 @@ import (
 
 	"github.com/advanced-security/codeql-abom/internal/authz"
 	"github.com/advanced-security/codeql-abom/internal/execution"
+	"github.com/advanced-security/codeql-abom/internal/expand"
 )
 
 // A Job's command line is written in internal/execution and read by this command, so a flag renamed
@@ -82,6 +85,17 @@ func TestWhatAnAttemptIsLentIsTakenOutOfItsEnvironment(t *testing.T) {
 		}
 		if left, ok := os.LookupEnv(execution.AttemptKeySecret); ok {
 			t.Errorf("the attempt's key is still in the environment: %d bytes", len(left))
+		}
+	})
+	t.Run("the worker's token, refused", func(t *testing.T) {
+		t.Setenv(execution.TokenSecret, "ghs_expired")
+		lent := takeLentToken()
+		if lent.Reject("ghs_expired") {
+			t.Error("the worker claimed another token than the one it was lent")
+		}
+		denied := fmt.Errorf("%w: cloning octo/lib: fatal: Authentication failed", expand.ErrUnavailable)
+		if err := lent.answer(denied); !errors.Is(err, execution.ErrLentTokenRefused) || expand.IsUnavailable(err) {
+			t.Errorf("git refusing the lent token answered %v; want it named, and not as the repository's", err)
 		}
 	})
 	t.Run("the worker's token", func(t *testing.T) {

@@ -593,6 +593,62 @@ func (l lends) RepositoryToken(_ context.Context, owner, repo string) (string, e
 	return l[owner+"/"+repo], nil
 }
 
+func (lends) Reject(string) bool { return false }
+
+// minting lends a new token for every repository until the one it lent is rejected, as an App caches one.
+type minting struct {
+	minted   int
+	lent     string
+	rejected []string
+}
+
+func (m *minting) RepositoryToken(context.Context, string, string) (string, error) {
+	if m.lent == "" {
+		m.minted++
+		m.lent = fmt.Sprintf("ghs_%d", m.minted)
+	}
+	return m.lent, nil
+}
+
+func (m *minting) Reject(token string) bool {
+	m.rejected = append(m.rejected, token)
+	if token == m.lent {
+		m.lent = ""
+	}
+	return true
+}
+
+// A token lent to an attempt can expire while its Job waits for a node, and git's refusal of it says
+// nothing of the repository: the attempt fails to be retried, never as access lost, and the token is
+// dropped, so the next attempt is lent another.
+func TestALentTokenGitRefusedIsRetriedWithAnother(t *testing.T) {
+	refused := fmt.Errorf("%w: %w: cloning https://github.com/octo/lib.git: %s", ErrLentTokenRefused,
+		expand.ErrUnavailable, "fatal: Authentication failed for 'https://github.com/octo/lib.git/'")
+	calls := 0
+	f := newFixture(t, func(ctx context.Context, task expand.RemoteTask, dir string) (expand.RemoteOutput, error) {
+		if calls++; calls == 1 {
+			return expand.RemoteOutput{}, refused
+		}
+		return analysis(ctx, task, dir)
+	})
+	tokens := &minting{}
+	f.runner.Tokens = tokens
+
+	_, err := f.runner.Run(context.Background(), task(), t.TempDir())
+	if err == nil || expand.IsUnavailable(err) || errors.Is(err, ghapp.ErrNotInstalled) {
+		t.Fatalf("a refused lent token came back as %v; want a failure to retry, not access lost", err)
+	}
+	if !slices.Equal(tokens.rejected, []string{"ghs_1"}) {
+		t.Errorf("rejected %v; want the token the attempt was lent", tokens.rejected)
+	}
+	if _, err := f.runner.Run(context.Background(), task(), t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.lent) != 2 || f.lent[1][TokenSecret] != "ghs_2" {
+		t.Errorf("lent %v; want the next attempt lent a token of its own", f.lent)
+	}
+}
+
 // A worker is lent a token for the one repository its task names, and no token at all where there
 // is none to lend for it, rather than another installation's that reads more.
 func TestAWorkerIsLentATokenForItsOwnRepositoryOrNone(t *testing.T) {

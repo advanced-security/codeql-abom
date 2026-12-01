@@ -170,6 +170,8 @@ const (
 	FailedUnavailable = "unavailable"
 	FailedNoSource    = "no-source"
 	FailedRetryable   = "retryable"
+	// FailedCredential is git refusing the token the attempt was lent: retried, with another.
+	FailedCredential = "credential"
 )
 
 // Result is what a ResultAttestation binds.
@@ -256,6 +258,8 @@ func packKey(prefix, sha256 string) string { return prefix + "packs/" + sha256 +
 func classify(err error) *Failure {
 	var nothing *expand.NothingToAnalyze
 	switch {
+	case errors.Is(err, ErrLentTokenRefused):
+		return &Failure{Kind: FailedCredential, Why: err.Error()}
 	case errors.As(err, &nothing):
 		return &Failure{Kind: FailedNothing, Why: nothing.Why, Ref: nothing.Tree.Ref, Commit: nothing.Tree.SHA}
 	case expand.IsUnavailable(err):
@@ -319,10 +323,15 @@ type AnalyzeFunc func(ctx context.Context, t expand.RemoteTask, dir string) (exp
 type TestFunc func(ctx context.Context, root string, tests []string) (runner.TestResult, error)
 
 // RepositoryTokens lends a worker a read of the one repository it analyzes, or nothing where there is
-// nothing to lend for it.
+// nothing to lend for it. Reject drops a token git refused, so it is never lent again.
 type RepositoryTokens interface {
 	RepositoryToken(ctx context.Context, owner, repo string) (string, error)
+	Reject(token string) bool
 }
+
+// ErrLentTokenRefused is git refusing the read token an attempt was lent, as it does one that expired
+// while the Job waited for a node: no answer about the repository.
+var ErrLentTokenRefused = errors.New("the read token this attempt was lent was refused")
 
 // digest is how every byte string here is named: the hex of its SHA-256.
 func digest(b []byte) string {

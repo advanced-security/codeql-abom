@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"sync/atomic"
 
 	"github.com/advanced-security/codeql-abom/internal/execution"
 	"github.com/advanced-security/codeql-abom/internal/expand"
@@ -16,13 +17,43 @@ import (
 
 // takeLentToken reads the token a coordinator lent this attempt, if any, and leaves it gone from what git
 // and CodeQL, which read the repository, would inherit. One is lent only for the task's own repository.
-func takeLentToken() ghapp.TokenSource {
+func takeLentToken() *lentToken {
 	t := os.Getenv(execution.TokenSecret)
 	_ = os.Unsetenv(execution.TokenSecret)
 	if t == "" {
 		return nil
 	}
-	return ghapp.Static(t)
+	return &lentToken{TokenSource: ghapp.Static(t)}
+}
+
+// lentToken is the one token an attempt is lent, which nothing here can replace: git refusing it, as
+// it does one that expired while the Job waited for a node, is remembered rather than read as the
+// repository's answer.
+type lentToken struct {
+	ghapp.TokenSource
+	refused atomic.Bool
+}
+
+func (l *lentToken) Reject(string) bool {
+	l.refused.Store(true)
+	return false
+}
+
+// source is the token source a checkout reads with: none where nothing was lent.
+func (l *lentToken) source() ghapp.TokenSource {
+	if l == nil {
+		return nil
+	}
+	return l
+}
+
+// answer is err, or, once git refused the lent token, that refusal for the coordinator to retry with
+// another, carrying err's words and none of its class.
+func (l *lentToken) answer(err error) error {
+	if err == nil || l == nil || !l.refused.Load() {
+		return err
+	}
+	return fmt.Errorf("%w: %s", execution.ErrLentTokenRefused, err.Error())
 }
 
 type workerConfig struct {
@@ -73,9 +104,14 @@ func runWorker(ctx context.Context, args []string, stdout, stderr io.Writer) err
 	}
 	attestor := execution.DialAttestor(c.attestor)
 	r := workerRunner(c)
-	e := &expand.Expander{Fetcher: &expand.Checkout{Tokens: takeLentToken()}, Builder: r, CodeQL: r, Analyzer: r,
+	lent := takeLentToken()
+	e := &expand.Expander{Fetcher: &expand.Checkout{Tokens: lent.source()}, Builder: r, CodeQL: r, Analyzer: r,
 		Decode: expand.Decoder(r.Decode)}
-	w := &execution.Worker{Attestor: attestor, Analyze: e.AnalyzeTask, Dir: c.workDir,
+	analyze := func(ctx context.Context, t expand.RemoteTask, dir string) (expand.RemoteOutput, error) {
+		out, err := e.AnalyzeTask(ctx, t, dir)
+		return out, lent.answer(err)
+	}
+	w := &execution.Worker{Attestor: attestor, Analyze: analyze, Dir: c.workDir,
 		// The pack the grant bound is the only operator pack this process ever sees.
 		Pack: func(ctx context.Context, root string) error {
 			runner.SetCustomPackRoot(root)

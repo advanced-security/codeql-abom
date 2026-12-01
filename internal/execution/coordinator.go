@@ -100,6 +100,10 @@ func (r *Runner) Run(ctx context.Context, t expand.RemoteTask, dir string) (expa
 			out, sarif, err = r.materialize(ctx, g.Attempt, a.Result, dir)
 			return err
 		})
+	if f := landed.Failure; f != nil && f.Kind == FailedCredential && secrets[TokenSecret] != "" {
+		// Never lent again: the next attempt is lent another, as a read here asks for another.
+		r.Tokens.Reject(secrets[TokenSecret])
+	}
 	if err != nil && uninstalled {
 		return expand.RemoteOutput{}, expand.Uninstalled(err, t.Owner)
 	}
@@ -508,7 +512,7 @@ func (r *Runner) accept(ctx context.Context, attempt, grantDigest string) (accep
 	}
 	if f := result.Failure; f != nil {
 		switch f.Kind {
-		case FailedNothing, FailedUnavailable, FailedNoSource, FailedRetryable:
+		case FailedNothing, FailedUnavailable, FailedNoSource, FailedRetryable, FailedCredential:
 		default:
 			return a, fmt.Errorf("the worker failed as %q, which is no class of failure", audit.Clip(f.Kind, 64))
 		}
