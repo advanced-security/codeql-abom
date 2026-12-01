@@ -37,6 +37,11 @@ func (s *Server) wall() time.Time {
 func (s *Server) schedule() []ClockSegment {
 	s.clockMu.Lock()
 	defer s.clockMu.Unlock()
+	return s.scheduleLocked()
+}
+
+// scheduleLocked is schedule for a caller holding clockMu.
+func (s *Server) scheduleLocked() []ClockSegment {
 	if len(s.segments) == 0 {
 		start := s.StartAt
 		if start.IsZero() {
@@ -60,15 +65,15 @@ func simAt(segments []ClockSegment, wall time.Time) time.Time {
 }
 
 // SetAccel runs the clock at accel from now on, continuing from where it stands, and answers the
-// schedule.
+// schedule. The schedule is read, continued and kept under one lock, so a rate set at the same time
+// as another is neither lost nor continued from a schedule that omits it.
 func (s *Server) SetAccel(accel float64) []ClockSegment {
-	segments := s.schedule()
-	wall := s.wall()
-	segments = append(segments, ClockSegment{Wall: wall, Sim: simAt(segments, wall), Accel: accel})
 	s.clockMu.Lock()
-	s.segments = segments
-	s.clockMu.Unlock()
-	return slices.Clone(segments)
+	defer s.clockMu.Unlock()
+	segments := s.scheduleLocked()
+	wall := s.wall()
+	s.segments = append(segments, ClockSegment{Wall: wall, Sim: simAt(segments, wall), Accel: accel})
+	return slices.Clone(s.segments)
 }
 
 // clock sets how fast simulated time runs, which is how a stress run sets its load: the world's

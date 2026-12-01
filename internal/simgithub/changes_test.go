@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -148,6 +149,43 @@ func TestTheClockRunsAtTheRateLastSetFromWhereItStood(t *testing.T) {
 	for _, bad := range []string{`{}`, `{"accel": -1}`, `{"accel": 1e9}`} {
 		if code := post(t, control+"/_sim/clock", bad); code != http.StatusBadRequest {
 			t.Errorf("%s set the clock (%d)", bad, code)
+		}
+	}
+}
+
+// Two rates set at once are both kept, in the order they took effect: a rate lost from the schedule
+// would have the clock read again from one that omits it, and run simulated time backwards.
+func TestRatesSetAtOnceAreAllKeptInOrder(t *testing.T) {
+	sim, _, _ := simulated(t, 20)
+	start := time.Unix(1_800_000_000, 0)
+	var reads atomic.Int32
+	first, release := make(chan struct{}), make(chan struct{})
+	sim.Started = start
+	sim.Wall = func() time.Time {
+		n := reads.Add(1)
+		if n == 1 {
+			// The first rate reads the wall clock and waits there while the second is set.
+			close(first)
+			<-release
+		}
+		return start.Add(time.Duration(n) * time.Minute)
+	}
+	var wg sync.WaitGroup
+	wg.Go(func() { sim.SetAccel(60) })
+	<-first
+	wg.Go(func() { sim.SetAccel(120) })
+	// Long enough for a second rate that does not wait for the first to be kept before it.
+	time.Sleep(100 * time.Millisecond)
+	close(release)
+	wg.Wait()
+
+	got := sim.schedule()
+	if len(got) != 3 || got[1].Accel != 60 || got[2].Accel != 120 {
+		t.Fatalf("two rates set at once left the schedule %+v; want held, then both in the order set", got)
+	}
+	for i := 1; i < len(got); i++ {
+		if got[i].Wall.Before(got[i-1].Wall) || got[i].Sim.Before(got[i-1].Sim) {
+			t.Errorf("the schedule %+v runs backwards", got)
 		}
 	}
 }
