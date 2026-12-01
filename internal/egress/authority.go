@@ -10,6 +10,7 @@ import (
 	"encoding/pem"
 	"fmt"
 	"math/big"
+	"net"
 	"slices"
 	"strings"
 	"sync"
@@ -17,8 +18,8 @@ import (
 )
 
 // Authority signs the certificates the egress proxy presents for the hosts it reads. It is made
-// fresh, its key never leaves the process, and its name constraints let it sign only those hosts, so
-// the certificate a child trusts vouches for nothing else.
+// fresh, its key never leaves the process, and its name constraints let it sign only those hosts and
+// no IP address, so the certificate a child trusts vouches for nothing else.
 type Authority struct {
 	hosts []string
 	cert  *x509.Certificate
@@ -31,6 +32,13 @@ type Authority struct {
 
 // AuthorityLifetime is how long an authority is valid, from a minute before it is made.
 const AuthorityLifetime = 24 * time.Hour
+
+// everyAddress is every IPv4 and IPv6 address, which an authority excludes: its permitted DNS names
+// constrain only DNS names, and would let it sign a certificate for any address.
+var everyAddress = []*net.IPNet{
+	{IP: net.IPv4zero.To4(), Mask: net.CIDRMask(0, 8*net.IPv4len)},
+	{IP: net.IPv6zero, Mask: net.CIDRMask(0, 8*net.IPv6len)},
+}
 
 // NewAuthority makes an authority for hosts, valid for a day.
 func NewAuthority(hosts []string) (*Authority, error) { return newAuthority(hosts, time.Now()) }
@@ -52,6 +60,7 @@ func newAuthority(hosts []string, now time.Time) (*Authority, error) {
 		KeyUsage:                    x509.KeyUsageCertSign,
 		PermittedDNSDomainsCritical: true,
 		PermittedDNSDomains:         slices.Clone(hosts),
+		ExcludedIPRanges:            everyAddress,
 	}
 	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
 	if err != nil {

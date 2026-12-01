@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -170,6 +171,65 @@ func TestEveryAuthorityIsADaysConstrainedCAAndNothingMore(t *testing.T) {
 	}
 	if _, err := a.Leaf("github.com"); err == nil {
 		t.Error("the authorities signed a host the listener does not read")
+	}
+}
+
+// signedBy is a server's certificate shaped as template, signed by a with its own key, as anyone holding
+// that key could sign one.
+func signedBy(t *testing.T, a *Authority, template *x509.Certificate) *x509.Certificate {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	template.SerialNumber, template.NotBefore, template.NotAfter = serial(), a.cert.NotBefore, a.cert.NotAfter
+	template.KeyUsage, template.ExtKeyUsage = x509.KeyUsageDigitalSignature, []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}
+	der, err := x509.CreateCertificate(rand.Reader, template, a.cert, &key.PublicKey, a.key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cert
+}
+
+// An authority's DNS names constrain only DNS names, so it must also exclude every IP address: a client
+// trusting it refuses a certificate it signed for an address, IPv4 or IPv6, inside the cluster or out,
+// as much as one for another host. What it signs for the host it reads still verifies. This holds for the
+// Demo's authority and a listener's pair alike.
+func TestAnAuthoritySignsForNoIPAddress(t *testing.T) {
+	demo, err := NewAuthority([]string{"api.github.com"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pair, _ := rotating(t, RotationPeriod)
+	pair.mu.Lock()
+	authorities := []*Authority{demo, pair.current, pair.next}
+	pair.mu.Unlock()
+	for i, a := range authorities {
+		at := a.cert.NotBefore.Add(time.Hour)
+		roots := certPool(a.cert)
+		trusts := func(cert *x509.Certificate, name string) error {
+			_, err := cert.Verify(x509.VerifyOptions{DNSName: name, Roots: roots, CurrentTime: at})
+			return err
+		}
+		host := signedBy(t, a, &x509.Certificate{DNSNames: []string{"api.github.com"}})
+		if err := trusts(host, "api.github.com"); err != nil {
+			t.Errorf("authority %d: a client refuses what it signs for the host it reads: %v", i, err)
+		}
+		for _, address := range []string{"140.82.112.3", "10.96.0.10", "2606:50c0:8000::153", "::ffff:140.82.112.3"} {
+			ip := net.ParseIP(address)
+			leaf := signedBy(t, a, &x509.Certificate{IPAddresses: []net.IP{ip}})
+			if err := trusts(leaf, address); err == nil {
+				t.Errorf("authority %d: a client trusting it accepts a certificate it signed for %s", i, address)
+			}
+			both := signedBy(t, a, &x509.Certificate{DNSNames: []string{"api.github.com"}, IPAddresses: []net.IP{ip}})
+			if err := trusts(both, "api.github.com"); err == nil {
+				t.Errorf("authority %d: a client trusting it accepts a certificate naming its host and %s", i, address)
+			}
+		}
 	}
 }
 

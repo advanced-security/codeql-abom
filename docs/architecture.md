@@ -433,8 +433,8 @@ proxy's listener for sessions; its pod has no DNS, so nothing it looks up leaves
 listener tunnels to Copilot's own hosts at public addresses, and reads `api.github.com`, where the CLI
 checks its token beside every repository API: there it forwards `GET` and `HEAD` under
 `/copilot_internal/` alone. To read it, the listener presents certificates from two authorities it
-makes and holds in memory, each constrained to `api.github.com`, signing nothing but certificates and
-living a day; the current one signs, and every eight hours the next takes over. It publishes both,
+makes and holds in memory, each constrained to `api.github.com` and to no IP address, signing nothing
+but certificates and living a day; the current one signs, and every eight hours the next takes over. It publishes both,
 signed by its own SPIFFE identity. The coordinator trusts them only once that signature, the
 identity's chain to the SPIFFE roots, and each authority's constraints verify, and only the agent is
 told to trust them: the worker and the attestor reach out through the same listener and trust their

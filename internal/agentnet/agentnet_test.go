@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -209,6 +210,9 @@ func identity(t *testing.T, ca *spiffetest.CA, id string) *execution.Identity {
 	return svid
 }
 
+// everyIPv4 is every IPv4 address, as a range.
+var everyIPv4 = &net.IPNet{IP: net.IPv4zero.To4(), Mask: net.CIDRMask(0, 32)}
+
 // madeAuthority is a certificate authority as a listener makes one at now, for hosts, shaped by shape before
 // it is signed, as PEM.
 func madeAuthority(t *testing.T, now time.Time, shape func(*x509.Certificate)) string {
@@ -220,7 +224,8 @@ func madeAuthority(t *testing.T, now time.Time, shape func(*x509.Certificate)) s
 	template := &x509.Certificate{SerialNumber: big.NewInt(now.UnixNano()), Subject: pkix.Name{CommonName: "authority"},
 		NotBefore: now.Add(-time.Minute), NotAfter: now.Add(-time.Minute).Add(egress.AuthorityLifetime),
 		IsCA: true, BasicConstraintsValid: true, MaxPathLenZero: true, KeyUsage: x509.KeyUsageCertSign,
-		PermittedDNSDomainsCritical: true, PermittedDNSDomains: hosts}
+		PermittedDNSDomainsCritical: true, PermittedDNSDomains: hosts,
+		ExcludedIPRanges: []*net.IPNet{everyIPv4, {IP: net.IPv6zero, Mask: net.CIDRMask(0, 128)}}}
 	if shape != nil {
 		shape(template)
 	}
@@ -297,6 +302,12 @@ func TestAListenersAuthoritiesAreTrustedOnlyAsItsOwnIdentitySignedThem(t *testin
 		"constraints not held critical": {published(t, own, with(shaped(func(c *x509.Certificate) {
 			c.PermittedDNSDomainsCritical = false
 		})), egress.PublicationMessage), "its next authority does not hold its names critical"},
+		"an authority that may sign for any address": {published(t, own, with(shaped(func(c *x509.Certificate) {
+			c.ExcludedIPRanges = nil
+		})), egress.PublicationMessage), "its next authority may sign for an IP address"},
+		"an authority that may sign for an IPv6 address": {published(t, own, with(func(p *egress.Published) {
+			p.Current = madeAuthority(t, now, func(c *x509.Certificate) { c.ExcludedIPRanges = []*net.IPNet{everyIPv4} })
+		}), egress.PublicationMessage), "its current authority may sign for an IP address"},
 		"an authority that may sign authorities": {published(t, own, with(shaped(func(c *x509.Certificate) {
 			c.MaxPathLen, c.MaxPathLenZero = 1, false
 		})), egress.PublicationMessage), "its next authority may sign other authorities"},

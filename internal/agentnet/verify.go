@@ -8,6 +8,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"net"
 	"slices"
 	"strings"
 	"time"
@@ -95,6 +96,8 @@ func authority(text string, hosts []string, now, until time.Time) error {
 		return fmt.Errorf("may sign %s, not exactly %s", names(permitted), names(want))
 	case !cert.PermittedDNSDomainsCritical:
 		return errors.New("does not hold its names critical, so a client may ignore them")
+	case !excludesEveryAddress(cert.ExcludedIPRanges):
+		return errors.New("may sign for an IP address, which its DNS names do not constrain")
 	case cert.KeyUsage != x509.KeyUsageCertSign:
 		return errors.New("may do more than sign certificates")
 	case cert.NotAfter.Sub(cert.NotBefore) > egress.AuthorityLifetime:
@@ -107,6 +110,21 @@ func authority(text string, hosts []string, now, until time.Time) error {
 			cert.NotAfter.UTC().Format(time.RFC3339), until.UTC().Format(time.RFC3339))
 	}
 	return nil
+}
+
+// excludesEveryAddress reports whether ranges hold all of IPv4 and all of IPv6.
+func excludesEveryAddress(ranges []*net.IPNet) bool {
+	var v4, v6 bool
+	for _, r := range ranges {
+		switch ones, bits := r.Mask.Size(); {
+		case ones != 0:
+		case bits == 8*net.IPv4len:
+			v4 = true
+		case bits == 8*net.IPv6len:
+			v6 = true
+		}
+	}
+	return v4 && v6
 }
 
 // names are hosts as a sentence names them.

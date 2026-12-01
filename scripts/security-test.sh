@@ -67,6 +67,7 @@ prefixes=(
 	TestEgressMatchesHostsExactly
 	TestEgressForwardsOnlyCopilotPathsOnAnInspectedHost
 	TestTheAuthorityIsConstrainedToTheInspectedHosts
+	TestAnAuthoritySignsForNoIPAddress
 	TestTheProxyReachesAnAllowedNameOnlyAtPublicAddresses
 	TestOnlyAnAddressOnThePublicInternetIsPublic
 	TestTheProxyAnswersOnlyTheClientsItAdmits
