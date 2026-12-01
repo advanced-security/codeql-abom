@@ -64,8 +64,9 @@ func TestAQuerysComponentsAreServedWithItsNewestTestRun(t *testing.T) {
 	if rec := get(t, s, "/api/queries/components?query=acme/nobody"); rec.Code != http.StatusNotFound {
 		t.Errorf("an unknown query answered %d", rec.Code)
 	}
+	// Your own queries are off without --custom-ql-dir: a server set up as intended, not a broken one.
 	s.QueryDir = ""
-	if rec := get(t, s, "/api/queries/components?query=acme/a"); rec.Code != http.StatusServiceUnavailable {
+	if rec := get(t, s, "/api/queries/components?query=acme/a"); rec.Code != http.StatusBadRequest {
 		t.Errorf("a server with no query directory answered %d", rec.Code)
 	}
 }

@@ -72,7 +72,7 @@ var problems = map[problemCode]problemSpec{
 	problemUnregistered:         {status: http.StatusForbidden, title: "Nothing can decide this"},
 	problemDecisionUnrecorded:   {status: http.StatusServiceUnavailable, title: "The decision could not be recorded"},
 	problemNoDecisionKey:        {status: http.StatusServiceUnavailable, title: "No decision key"},
-	problemNoQueryDirectory:     {status: http.StatusServiceUnavailable, title: "No query directory"},
+	problemNoQueryDirectory:     {status: http.StatusBadRequest, title: "No query directory"},
 	problemQueryNotFound:        {status: http.StatusNotFound, title: "No such query"},
 	problemComponentChanged:     {status: http.StatusConflict, title: "A file changed since it was read"},
 	problemBundleRequired:       {status: http.StatusBadRequest, title: "Name the bundle you reviewed"},
