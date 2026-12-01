@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -173,6 +174,13 @@ func (e *UnheldError) Error() string {
 		strings.Join(e.Missing, ", "), actionsAll, customql.ActionsAll)
 }
 
+var (
+	// packName is a pack's scope and name, each letters, digits, hyphens and underscores.
+	packName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*/[A-Za-z0-9][A-Za-z0-9_-]*$`)
+	// packVersion is a semantic version, as a lock resolves one.
+	packVersion = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$`)
+)
+
 // LocksHeld checks that a CLI resolving packs from the package cache at packages, which installs
 // nothing, can resolve every dependency the operator's pack under root and its test pack lock: each is
 // in that cache at the version locked, or named by a pack on the search path, as ABOM's own and the
@@ -201,14 +209,25 @@ func LocksHeld(root, packages string) error {
 			return fmt.Errorf("reading the lock in %s: %w", dir, err)
 		}
 		for name, dep := range lock.Dependencies {
-			if dep.Version == "" || local[name] {
+			version := dep.Version
+			if version == "" || local[name] {
+				continue
+			}
+			// The lock is your pack's own file, so only a pack name and a version reach the cache's path:
+			// anything else is no pack the CLI downloads, and is named, quoted, without being looked for.
+			if !packName.MatchString(name) {
+				missing = append(missing, strconv.Quote(name+"@"+version))
+				continue
+			}
+			if !packVersion.MatchString(version) {
+				missing = append(missing, strconv.Quote(name+"@"+version))
 				continue
 			}
 			// The cache keeps each version of a pack under its scope and name, as the CLI downloads it.
-			if _, err := os.Stat(filepath.Join(packages, filepath.FromSlash(name), dep.Version)); err == nil {
+			if _, err := os.Stat(filepath.Join(packages, filepath.FromSlash(name), version)); err == nil {
 				continue
 			}
-			missing = append(missing, name+"@"+dep.Version)
+			missing = append(missing, name+"@"+version)
 		}
 	}
 	if len(missing) == 0 {

@@ -404,3 +404,25 @@ func TestWhatALockNamesThatNothingHoldsIsNamedAtItsVersion(t *testing.T) {
 			"want acme/helpers@1.2.3 and codeql/util@2.0.51 named, and nothing else", err)
 	}
 }
+
+// A lock is your pack's own file, so what it names reaches the cache's path only as a pack name and a
+// version. One that climbs out of the cache is named as not held, never looked for where it leads.
+func TestALockNamingAPathOutOfTheCacheIsNotHeld(t *testing.T) {
+	root := t.TempDir()
+	write(t, filepath.Join(root, "qlpack.yml"), "name: abom/custom-queries\nversion: 0.0.1\n")
+	outside := t.TempDir()
+	packages := filepath.Join(outside, "cache")
+	for _, dir := range []string{filepath.Join(packages, "codeql", "util", "2.0.50"), filepath.Join(outside, "evil", "1.0.0")} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(t, filepath.Join(root, packLock), lockOf("../evil@1.0.0", "codeql/util@../../../evil/1.0.0", "codeql/xml@2.0.50/../../util/2.0.50"))
+
+	var unheld *UnheldError
+	err := LocksHeld(root, packages)
+	if want := []string{`"../evil@1.0.0"`, `"codeql/util@../../../evil/1.0.0"`, `"codeql/xml@2.0.50/../../util/2.0.50"`}; !errors.As(err, &unheld) ||
+		!slices.Equal(unheld.Missing, want) {
+		t.Errorf("a lock naming paths out of the cache answered %v; want each named, quoted, as not held: %q", err, want)
+	}
+}
