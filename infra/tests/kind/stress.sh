@@ -89,6 +89,14 @@ if k get namespace monitoring >/dev/null 2>&1 ||
   kubectl --context $context delete namespace monitoring --ignore-not-found
   kubectl --context $context delete priorityclass abom-monitoring --ignore-not-found"
 fi
+# An earlier stress.sh applied the simulator with kubectl, under the names its chart takes, which Helm refuses to
+# adopt. Its namespace holds nothing the harness does not make again on each run.
+if [ -n "$(k get priorityclass --field-selector metadata.name=abom-sim -l '!app.kubernetes.io/managed-by' -o name)" ] ||
+  [ -n "$(k -n abom-sim get deployment --field-selector metadata.name=abom-sim -l '!app.kubernetes.io/managed-by' -o name)" ]; then
+  die "the $cluster cluster holds the simulator an earlier stress.sh applied, whose names its chart takes; remove it with:
+  kubectl --context $context delete namespace abom-sim --ignore-not-found
+  kubectl --context $context delete priorityclass abom-sim --ignore-not-found"
+fi
 
 # The simulator's App key, webhook secret and certificate are made once and kept, so the coordinator's
 # App and the simulator's agree across reruns. The certificate names the loopback address too, which
@@ -101,11 +109,16 @@ if ! openssl x509 -in "$sim/tls/tls.crt" -noout -text 2>/dev/null | grep -q 'IP 
   .abom/bin/abom-sim tls --out "$sim/tls" --hosts abom-sim.abom-sim.svc,abom-sim.abom-sim.svc.cluster.local,abom-sim,127.0.0.1
 fi
 start_at=$(.abom/bin/abom-sim clock --resume "$sim/clock")
-image_flags=(--seed "$seed" --repos "$repos" --pool /opt/abom-sim/pool --relay-channel "$channel" --latency "$latency"
-  --limits "$limits" --deliveries-lost "$delivery_loss" --deliveries-delayed-up-to "$delivery_delay")
-[ -z "$start_at" ] || image_flags+=(--start-at "$start_at")
-[ -z "$profile" ] || image_flags+=(--profile /etc/abom-sim/profile/profile.json)
 
+# ABOM's chart runs Prometheus, Grafana and Tempo beside ABOM, as monitoring/values.yaml turns on, and carries the
+# Prometheus Operator's CRDs. Helm installs CRDs only with a release's first install and never upgrades them, so
+# they are applied first, as before any upgrade of the chart: the simulator's ServiceMonitor, and ABOM's monitors
+# and alerts, then render in their releases' first installs, once the API server serves them.
+helm show crds infra/k8s/helm/codeql-abom | k apply --server-side --force-conflicts -o name -f - |
+  xargs kubectl --context "$context" wait --for=condition=Established --timeout=120s >/dev/null
+
+# The simulator is a release of its own, in a namespace of its own. Its chart reads the Secrets and the authority
+# made here, and makes none of them.
 built abom-sim simulator
 sim_tag=$tag
 k create namespace abom-sim --dry-run=client -o yaml | apply
@@ -113,17 +126,16 @@ k -n abom-sim create secret generic abom-sim-app --dry-run=client -o yaml \
   --from-file="$sim/app-key.pem" --from-file="$sim/webhook-secret" | apply
 k -n abom-sim create secret tls abom-sim-tls --cert="$sim/tls/tls.crt" --key="$sim/tls/tls.key" --dry-run=client -o yaml | apply
 k -n abom-sim create configmap abom-sim-ca --from-file=ca.crt="$sim/tls/ca.crt" --dry-run=client -o yaml | apply
-if [ -n "$profile" ]; then
-  k -n abom-sim create configmap abom-sim-profile --from-file=profile.json="$profile" --dry-run=client -o yaml | apply
-fi
-# shellcheck disable=SC2016 # a jq program, whose $names jq binds
-rendered "$here/simulator/abom-sim.yaml" 'if .kind == "Deployment" then
-    .spec.template.metadata.annotations["abom.github.com/tls"] = $tls
-    | .spec.template.spec.initContainers[0].image = $image
-    | .spec.template.spec.containers[0].image = $image
-    | .spec.template.spec.containers[0].args += $flags
-  else . end' --arg image "abom-sim:$sim_tag" --arg tls "$(openssl dgst -sha256 "$sim/tls/tls.crt" | awk '{print $NF}')" \
-  --argjson flags "$(jq -cn '$ARGS.positional' --args -- "${image_flags[@]}")"
+# The seed is given as a string, which no float rounds, and a profile as the text of its file.
+sim_profile=(--arg profile "")
+[ -z "$profile" ] || sim_profile=(--rawfile profile "$profile")
+jq -n --arg tag "$sim_tag" --arg seed "$seed" --argjson repos "$repos" --arg start "$start_at" "${sim_profile[@]}" \
+  --arg channel "$channel" --arg latency "$latency" --arg limits "$limits" --argjson lost "$delivery_loss" \
+  --arg delay "$delivery_delay" --arg tls "$(openssl dgst -sha256 "$sim/tls/tls.crt" | awk '{print $NF}')" \
+  '{image: {tag: $tag}, world: {seed: $seed, repos: $repos, profile: $profile, startAt: $start},
+    relay: {channel: $channel}, latency: $latency, limits: $limits, deliveries: {lost: $lost, delayedUpTo: $delay},
+    tlsDigest: $tls, placement: {nodeSelector: {"abom.github.com/nodes": "system"}}}' >"$out/abom-sim.json"
+h upgrade --install abom-sim infra/k8s/helm/abom-sim -n abom-sim -f "$out/abom-sim.json" >/dev/null
 k -n abom-sim rollout status deploy/abom-sim --timeout=300s
 
 # forward keeps a port-forward open for as long as the run lasts: one ends with the pod it reached, and
@@ -181,11 +193,6 @@ if { [ "$fresh" = 1 ] || [ "$(cat "$sim/world" 2>/dev/null)" != "$world" ]; } &&
 fi
 echo "$world" >"$sim/world"
 
-# The chart runs Prometheus, Grafana and Tempo beside ABOM, as monitoring/values.yaml turns on. Helm installs
-# their CRDs only with a release's first install and never upgrades them, so they are applied first, as before
-# any upgrade of the chart; its ServiceMonitor and alerts then render in the same install.
-helm show crds infra/k8s/helm/codeql-abom | k apply --server-side --force-conflicts -f - >/dev/null
-k apply -f "$here/simulator/servicemonitor.yaml" >/dev/null
 # Grafana's admin password and the store exporter's are made on the first run and kept only in the cluster, as
 # up.sh keeps its own; the exporter reads the store as a role of its own, never as ABOM.
 kept() { k -n abom get secret "$1" -o "jsonpath={.data.$2}" 2>/dev/null | openssl base64 -d -A || true; }
