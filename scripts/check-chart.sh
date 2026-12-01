@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
 #
-# Lints and renders the Helm chart for each profile it ships, and checks that the refusals the
-# templates make still refuse.
+# Lints and renders ABOM's Helm chart and the simulated GitHub's for each profile they ship, and checks
+# that the refusals their templates make still refuse.
 #
-# Nothing else renders the chart before a cluster does, so a template error, or a value the schema
+# Nothing else renders the charts before a cluster does, so a template error, or a value the schema
 # should have refused, would otherwise first show up as an install that fails or, worse, succeeds.
 set -uo pipefail
 
 cd "$(dirname "$0")/.." || exit 1
 
 chart=infra/k8s/helm/codeql-abom
+sim_chart=infra/k8s/helm/abom-sim
 eks=infra/k8s/eks/values.yaml
 # Where the coordinator's traces go when the release runs its own Tempo.
 tempo=http://monitoring-tempo.abom.svc:4318
@@ -34,7 +35,8 @@ command -v helm >/dev/null || {
 }
 
 out=$(mktemp)
-trap 'rm -f "$out"' EXIT
+simout=$(mktemp)
+trap 'rm -f "$out" "$simout"' EXIT
 
 helm lint "$chart" >"$out" 2>&1 || { cat "$out"; note "the chart does not lint with its defaults"; }
 # The EKS overlay as someone has filled it in; left as shipped, its placeholders are refused below.
@@ -260,10 +262,10 @@ unscoped=$(grep -oE 'abom[_:][a-z0-9_:]+(\{[^}]*\})?' <<<"$rules" | grep -vF '{n
 stack=(--api-versions monitoring.coreos.com/v1 --set monitoring.enabled=true
 	--set kube-prometheus-stack.grafana.admin.existingSecret=abom-grafana-admin --set prometheus-postgres-exporter.enabled=true
 	--set prometheus-postgres-exporter.config.datasourceSecret.name=abom-postgres-exporter)
-# doc kind name — the object of that kind and name the profile renders.
+# doc kind name [file] — the object of that kind and name the profile renders, or the file holds.
 doc() {
 	awk -v kind="$1" -v name="$2" 'function flush() { if (k == kind && n == name) printf "%s", text; text = k = n = "" }
-		/^---/ {flush(); next} {text = text $0 "\n"} /^kind: / {k = $2} /^  name: / && n == "" {n = $2} END {flush()}' "$out"
+		/^---/ {flush(); next} {text = text $0 "\n"} /^kind: / {k = $2} /^  name: / && n == "" {n = $2} END {flush()}' "${3:-$out}"
 }
 # monitored name — the profile runs the release's stack, wired to ABOM as above.
 monitored() {
@@ -404,7 +406,86 @@ refuse "PostgreSQL's exporter reading as ABOM" "names database.secretName, ABOM'
 refuse "a pod of the stack ranked apart from it" "but this release runs its monitoring stack at abom-monitoring" \
 	"${stack[@]}" --set kube-prometheus-stack.grafana.priorityClassName=system-cluster-critical
 
+# abom-sim's own chart, for tests alone. It reads the Secrets and the authority the harness makes and keeps, and
+# gives each value to the flag of serve that reads it.
+# sim_render name args... — the simulator's chart must render the profile.
+sim_render() {
+	local name=$1
+	shift
+	profiles=$((profiles + 1))
+	helm template abom-sim "$sim_chart" -n abom-sim "$@" >"$simout" 2>&1 || { cat "$simout"; note "the simulator's $name profile does not render"; }
+}
+# sim_refuse name want args... — the simulator's chart must refuse the profile, saying want.
+sim_refuse() {
+	local name=$1 want=$2
+	shift 2
+	refusals=$((refusals + 1))
+	if helm template abom-sim "$sim_chart" -n abom-sim "$@" >"$simout" 2>&1; then
+		note "$name rendered, and the simulator's chart should refuse it"
+	elif ! grep -qF -- "$want" "$simout"; then
+		cat "$simout"
+		note "$name was refused without saying \"$want\""
+	fi
+}
+# served name flag... — the simulator's profile runs serve with these flags, besides where it listens and what it
+# reads, and with no other.
+served() {
+	local name=$1 ran want
+	shift
+	ran=$(doc Deployment abom-sim "$simout" | sed -nE 's/^ +- (--[a-z-]+=.*)$/\1/p' | sort)
+	want=$(printf '%s\n' --addr=0.0.0.0:8443 --control-addr=0.0.0.0:9443 --data=/data --tls=/etc/abom-sim/tls "$@" | sort)
+	[ "$ran" = "$want" ] || note "the simulator's $name profile runs serve with $(paste -sd ' ' - <<<"$ran")"
+}
+profile=infra/tests/kind/profiles/ten-organizations.json
+digest=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+# As stress.sh installs it: every value set, and a seed beyond what a float holds, given as a string.
+stressed=(--set image.tag=dev-0123456789ab --set-string world.seed=18446744073709551615 --set world.repos=2000
+	--set-file "world.profile=$profile" --set world.startAt=w-0123456789ab@2026-01-02T03:04:05.123456789Z
+	--set-string relay.channel=0123456789abcdef0123456789abcdef --set latency=100ms --set limits=off
+	--set-json deliveries.lost=0.05 --set deliveries.delayedUpTo=30s --set-string "tlsDigest=$digest"
+	--set 'placement.nodeSelector.abom\.github\.com/nodes=system')
+helm lint "$sim_chart" >"$simout" 2>&1 || { cat "$simout"; note "the simulator's chart does not lint with its defaults"; }
+helm lint "$sim_chart" "${stressed[@]}" >"$simout" 2>&1 || { cat "$simout"; note "the simulator's chart does not lint as stress.sh installs it"; }
+sim_render sim-default
+served sim-default --seed=1 --repos=200 --pool=/opt/abom-sim/pool --latency=0s --limits=enterprise
+# Nothing asked for: no profile, no placement, and no ServiceMonitor where the Prometheus Operator's CRDs are not.
+! grep -qE '^kind: (ConfigMap|ServiceMonitor)$|nodeSelector:|tolerations:|abom\.github\.com/(tls|profile):' "$simout" ||
+	note "the simulator's default profile renders what nothing asked for"
+# It stands in for GitHub, which no analysis Job can push off a node.
+doc PriorityClass abom-sim "$simout" | has -xF 'value: 100000' || note "the simulator does not rank with ABOM's coordinator"
+doc Deployment abom-sim "$simout" | has -xF '      priorityClassName: abom-sim' || note "the simulator does not run at its own priority"
+sim_render sim-stress --api-versions monitoring.coreos.com/v1 "${stressed[@]}"
+served sim-stress --seed=18446744073709551615 --repos=2000 --pool=/opt/abom-sim/pool \
+	--profile=/etc/abom-sim/profile/profile.json --start-at=w-0123456789ab@2026-01-02T03:04:05.123456789Z \
+	--latency=100ms --limits=off --relay-channel=0123456789abcdef0123456789abcdef --deliveries-lost=0.05 \
+	--deliveries-delayed-up-to=30s
+simulator=$(doc Deployment abom-sim "$simout")
+[ "$(grep -cxF '          image: abom-sim:dev-0123456789ab' <<<"$simulator")" = 2 ] ||
+	note "the simulator's key and server do not both run the image stress.sh built"
+# A new certificate or profile rolls the simulator, which reads both as it starts.
+for want in "abom.github.com/tls: \"$digest\"" 'abom.github.com/nodes: system' '{name: profile, configMap: {name: abom-sim-profile}}'; do
+	grep -qF -- "$want" <<<"$simulator" || note "the simulator's sim-stress profile does not render $want"
+done
+grep -qE 'abom\.github\.com/profile: "[0-9a-f]{64}"' <<<"$simulator" || note "a new profile does not roll the simulator"
+[ "$(doc ConfigMap abom-sim-profile "$simout" | sed -n '/^  profile.json: |-$/,$p' | sed '1d; s/^    //')" = "$(cat "$profile")" ] ||
+	note "the simulator is not given $profile as it is"
+monitor=$(doc ServiceMonitor abom-sim "$simout")
+for want in 'port: control' 'path: /_sim/metrics' 'ca: {configMap: {name: abom-sim-ca, key: ca.crt}}' 'serverName: abom-sim.abom-sim.svc'; do
+	grep -qF -- "$want" <<<"$monitor" || note "the simulator's ServiceMonitor does not read its controls with $want"
+done
+sim_render sim-unranked --set priority.create=false
+! grep -qE '^kind: PriorityClass$|priorityClassName:' "$simout" || note "the simulator takes a priority where your administrators assign them"
+sim_refuse "the simulator in ABOM's namespace" "the simulator runs in a namespace of its own" -n abom
+sim_refuse "deliveries lost with no relay to lose them from" "apply to deliveries on relay.channel" --set-json deliveries.lost=0.1
+sim_refuse "deliveries held back with no relay to hold them on" "apply to deliveries on relay.channel" \
+	--set deliveries.delayedUpTo=30s
+sim_refuse "rate limits serve does not know" "value must be one of 'enterprise', 'off'" --set limits=none
+sim_refuse "a share of deliveries lost above all of them" "maximum: got 2, want 1" "${stressed[@]}" --set-json deliveries.lost=2
+sim_refuse "a clock carried over from no world" "does not match pattern" --set world.startAt=yesterday
+sim_refuse "a seed that is not a number" "does not match pattern" --set-string world.seed=one
+sim_refuse "a value the simulator's chart has no use for" "additional properties 'replicas' not allowed" --set replicas=2
+
 if [ $fail -eq 0 ]; then
-	echo "check-chart: the chart lints, renders $profiles profiles and refuses $refusals"
+	echo "check-chart: the charts lint, render $profiles profiles and refuse $refusals"
 fi
 exit $fail

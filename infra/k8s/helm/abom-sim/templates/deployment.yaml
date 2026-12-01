@@ -1,0 +1,89 @@
+{{- if eq .Release.Namespace .Values.abom.namespace }}
+{{- fail (printf "abom-sim is installed in %s, which abom.namespace names as ABOM's: the simulator runs in a namespace of its own, apart from ABOM's release" .Release.Namespace) }}
+{{- end }}
+{{- if and (not .Values.relay.channel) (or .Values.deliveries.lost (not (regexMatch "^(0+(ns|us|ms|s|m|h)?)+$" .Values.deliveries.delayedUpTo))) }}
+{{- fail "deliveries.lost and deliveries.delayedUpTo apply to deliveries on relay.channel, and none is named" }}
+{{- end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "abomsim.name" . }}
+  labels: {{- include "abomsim.labels" . | nindent 4 }}
+spec:
+  # One world and one clock: a rollout replaces the simulator rather than running two.
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {{ include "abomsim.selector" . }}
+  template:
+    metadata:
+      labels: {{- include "abomsim.labels" . | nindent 8 }}
+      {{- if or .Values.tlsDigest .Values.world.profile }}
+      # The simulator reads its certificate and its profile as it starts, so a new one rolls it.
+      annotations:
+        {{- with .Values.tlsDigest }}
+        abom.github.com/tls: {{ . | quote }}
+        {{- end }}
+        {{- with .Values.world.profile }}
+        abom.github.com/profile: {{ sha256sum . | quote }}
+        {{- end }}
+      {{- end }}
+    spec:
+      {{- if .Values.priority.create }}
+      priorityClassName: {{ include "abomsim.name" . }}
+      {{- end }}
+      {{- with include "abomsim.placement" .Values.placement }}
+      {{- . | trim | nindent 6 }}
+      {{- end }}
+      enableServiceLinks: false
+      securityContext: {runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001, fsGroup: 10001}
+      # The key is copied where the simulator writes its repositories, which it materializes as asked.
+      initContainers:
+        - name: key
+          image: {{ include "abomsim.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: [sh, -c, "cp /etc/abom-sim/app/* /data/ && chmod 600 /data/app-key.pem"]
+          volumeMounts: [{name: app, mountPath: /etc/abom-sim/app}, {name: data, mountPath: /data}]
+      containers:
+        - name: abom-sim
+          image: {{ include "abomsim.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args:
+            - serve
+            # GitHub's surface, and apart from it the controls, which move the world's clock.
+            - --addr=0.0.0.0:8443
+            - --control-addr=0.0.0.0:9443
+            - --data=/data
+            - --tls=/etc/abom-sim/tls
+            - --seed={{ if kindIs "string" .Values.world.seed }}{{ .Values.world.seed }}{{ else }}{{ .Values.world.seed | int64 }}{{ end }}
+            - --repos={{ .Values.world.repos | int64 }}
+            - --pool={{ .Values.world.pool }}
+            {{- if .Values.world.profile }}
+            - --profile=/etc/abom-sim/profile/profile.json
+            {{- end }}
+            {{- with .Values.world.startAt }}
+            - --start-at={{ . }}
+            {{- end }}
+            - --latency={{ .Values.latency }}
+            - --limits={{ .Values.limits }}
+            {{- with .Values.relay.channel }}
+            - --relay-channel={{ . }}
+            - --deliveries-lost={{ $.Values.deliveries.lost }}
+            - --deliveries-delayed-up-to={{ $.Values.deliveries.delayedUpTo }}
+            {{- end }}
+          ports: [{name: https, containerPort: 8443}, {name: control, containerPort: 9443}]
+          readinessProbe: {tcpSocket: {port: 8443}, periodSeconds: 3}
+          resources: {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - {name: data, mountPath: /data}
+            - {name: tls, mountPath: /etc/abom-sim/tls}
+            {{- if .Values.world.profile }}
+            - {name: profile, mountPath: /etc/abom-sim/profile}
+            {{- end }}
+      volumes:
+        - {name: app, secret: {secretName: {{ .Values.appSecret }}}}
+        - {name: tls, secret: {secretName: {{ .Values.tlsSecret }}}}
+        - {name: data, emptyDir: {}}
+        {{- if .Values.world.profile }}
+        - {name: profile, configMap: {name: {{ include "abomsim.name" . }}-profile}}
+        {{- end }}

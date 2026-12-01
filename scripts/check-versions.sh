@@ -167,10 +167,12 @@ for named in "charts/:$vendored" "check-versions' pins:$(archives <<<"$pins")"; 
 		note "$chart/Chart.yaml declares $(awk '{print $1, $2}' <<<"$declared" | paste -sd ';' -), but ${named%%:*} holds $(paste -sd ';' - <<<"${named#*:}")"
 	fi
 done
-# Every image the stack runs is pinned by digest in the chart's values, whichever field its chart reads the
-# digest from; check-chart finds each image the stack renders among them. ABOM's own is the one you build.
+# Every image a chart's values name is pinned by digest, whichever field its chart reads the digest from;
+# check-chart finds each image the monitoring stack renders among ABOM's. A chart's own image is the one you
+# build: ABOM's, and abom-sim's, which stress.sh builds where it runs and names.
 # Each image's map is read as one line: a flow mapping and its continuation, or a block's keys.
-images=$(awk 'function close_from(d,   k) { for (k in maps) if (k + 0 >= d) { if (maps[k] ~ /repository:/) print maps[k]; delete maps[k] } }
+images() {
+	awk 'function close_from(d,   k) { for (k in maps) if (k + 0 >= d) { if (maps[k] ~ /repository:/) print maps[k]; delete maps[k] } }
 	function count(s, brace,   t) { t = s; return gsub(brace, "", t) }
 	/^[[:space:]]*(#.*)?$/ {next}
 	{
@@ -184,11 +186,14 @@ images=$(awk 'function close_from(d,   k) { for (k in maps) if (k + 0 >= d) { if
 		if (line ~ /\{.*repository:/) {print line; next}
 		maps[depth] = maps[depth] " " line
 	}
-	END {close_from(0)}' "$chart/values.yaml" 2>/dev/null)
-[ -n "$images" ] || note "$chart/values.yaml names no image of the monitoring stack, so none is checked"
-while read -r repository; do
-	note "$chart/values.yaml runs $repository, which is not pinned by digest"
-done < <(grep -vE '(sha|digest|tag): *"?[^ ,}"]*[0-9a-f]{64}' <<<"$images" | sed -E 's/.*repository: *([^ ,}]*).*/\1/')
+	END {close_from(0)}' "$1" 2>/dev/null
+}
+[ -n "$(images "$chart/values.yaml")" ] || note "$chart/values.yaml names no image of the monitoring stack, so none is checked"
+for values in "$chart/values.yaml" infra/k8s/helm/abom-sim/values.yaml; do
+	while read -r repository; do
+		note "$values runs $repository, which is not pinned by digest"
+	done < <(images "$values" | grep -vE '(sha|digest|tag): *"?[^ ,}"]*[0-9a-f]{64}' | sed -E 's/.*repository: *([^ ,}]*).*/\1/')
+done
 
 # An authoring session's agent runs the Copilot CLI the docs install and the ql-mcp sessions start,
 # and the image installs both from its lock, as resolved.
