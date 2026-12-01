@@ -420,7 +420,7 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) (res
 		return err
 	}
 	if cfg.readPool {
-		pool, err := store.OpenBackend(cfg.dbPath, store.Options{ReadOnly: true, AuthzDir: cfg.authzDir, Measured: "read-pool"})
+		pool, err := openReadPool(cfg)
 		if err != nil {
 			return fmt.Errorf("opening the read pool: %w", err)
 		}
@@ -702,6 +702,12 @@ func openServeStore(cfg serveConfig, stdout, stderr io.Writer) (store.Backend, e
 	}
 	migratePolicyScopes(s, cfg.groupProperty, stdout, stderr)
 	return s, nil
+}
+
+// openReadPool opens the connections the interface reads through, naming the world the server reads.
+func openReadPool(cfg serveConfig) (store.Backend, error) {
+	return store.OpenBackend(cfg.dbPath, store.Options{ReadOnly: true, AuthzDir: cfg.authzDir, World: cfg.world,
+		Measured: "read-pool"})
 }
 
 func primeServedStore(s store.Backend, queue store.Frontier, stdout, stderr io.Writer) error {

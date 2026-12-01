@@ -147,3 +147,25 @@ func TestAnEmptyFlagStillServesTheWorldTheEnvironmentNamesFromItsSimulator(t *te
 		t.Fatalf("serve = %v; want world w-1 refused from a GitHub that serves none", err)
 	}
 }
+
+// The interface's reads open the database as the server's writes do, so a world named only by the
+// flag is the read pool's world too, with nothing in the environment.
+func TestTheReadPoolOpensTheWorldTheServerReads(t *testing.T) {
+	t.Setenv(store.WorldEnv, "")
+	db := filepath.Join(t.TempDir(), "abom.db")
+	s, err := store.Open(db, store.Options{World: "w-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Migrate(); err != nil {
+		t.Fatal(err)
+	}
+	_ = s.Close()
+
+	pool, err := openReadPool(serveConfig{dbPath: db, authzDir: store.DefaultAuthzDir(db), world: "w-1"})
+
+	if err != nil {
+		t.Fatalf("the read pool of world w-1, named by the flag alone: %v", err)
+	}
+	_ = pool.Close()
+}
