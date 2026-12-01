@@ -69,8 +69,10 @@ type listener struct {
 	key, name, address string
 	proxy, publishing  int32
 	ready              bool
-	bundle             *Bundle
-	refused            error
+	// bundle is what verified, while it may be handed to a session; given is the last that was, which
+	// what it publishes next must go on from.
+	bundle, given *Bundle
+	refused       error
 	// again is when a listener refused is read again.
 	again time.Time
 	// live are the sessions pinned to it now.
@@ -117,7 +119,10 @@ func (l *Listeners) Watch(ctx context.Context) error {
 	informer := endpointSlices.Informer()
 	refused := make(chan error, 1)
 	if _, err := informer.AddEventHandler(cache.ResourceEventHandlerFuncs{AddFunc: wake, DeleteFunc: wake,
-		UpdateFunc: func(_, now any) { wake(now) }}); err != nil {
+		UpdateFunc: func(was, now any) {
+			l.changed(was, now)
+			wake(now)
+		}}); err != nil {
 		return l.refuse(err)
 	}
 	// Retried once the watch has started: then a refusal is a token rotating or a role being reapplied.
@@ -202,6 +207,44 @@ func (l *Listeners) due() time.Duration {
 	return wait
 }
 
+// changed reads one update of a slice of the Service as it came, since the endpoints read afterwards may
+// already be ready again: a listener that was ready and is not may have restarted, with new authorities,
+// so what it publishes is read again once it is ready.
+func (l *Listeners) changed(was, now any) {
+	before, ok := was.(*discoveryv1.EndpointSlice)
+	after, also := now.(*discoveryv1.EndpointSlice)
+	if !ok || !also {
+		return
+	}
+	still := map[string]bool{}
+	for _, e := range after.Endpoints {
+		key, _ := endpointKey(e)
+		still[key] = ready(e)
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, e := range before.Endpoints {
+		key, _ := endpointKey(e)
+		if found := l.listeners[key]; found != nil && ready(e) && !still[key] {
+			found.bundle, found.refused = nil, nil
+		}
+	}
+}
+
+// endpointKey is how an endpoint is known: its pod's UID, or its address; and its name, its pod's.
+func endpointKey(e discoveryv1.Endpoint) (key, name string) {
+	if len(e.Addresses) > 0 {
+		key, name = e.Addresses[0], e.Addresses[0]
+	}
+	if r := e.TargetRef; r != nil {
+		key, name = cmp.Or(string(r.UID), key), cmp.Or(r.Name, name)
+	}
+	return key, name
+}
+
+// ready reports whether an endpoint is ready, as a condition never set is.
+func ready(e discoveryv1.Endpoint) bool { return e.Conditions.Ready == nil || *e.Conditions.Ready }
+
 // observe takes found as the Service's endpoints: a listener removed or terminating is gone, and what was
 // pinned to it learns so; one only not ready stays, taking no more sessions.
 func (l *Listeners) observe(endpointSlices []*discoveryv1.EndpointSlice) {
@@ -215,13 +258,9 @@ func (l *Listeners) observe(endpointSlices []*discoveryv1.EndpointSlice) {
 			if len(e.Addresses) == 0 || e.Conditions.Terminating != nil && *e.Conditions.Terminating {
 				continue
 			}
-			found := &listener{address: e.Addresses[0], name: e.Addresses[0], proxy: proxy, publishing: publishing,
-				ready: (e.Conditions.Ready == nil || *e.Conditions.Ready) && proxy != 0 && publishing != 0}
-			found.key = found.address
-			if r := e.TargetRef; r != nil {
-				found.key, found.name = cmp.Or(string(r.UID), found.key), cmp.Or(r.Name, found.name)
-			}
-			seen[found.key] = found
+			key, name := endpointKey(e)
+			seen[key] = &listener{key: key, name: name, address: e.Addresses[0], proxy: proxy, publishing: publishing,
+				ready: ready(e) && proxy != 0 && publishing != 0}
 		}
 	}
 	l.mu.Lock()
@@ -310,11 +349,17 @@ func (l *Listeners) verified(e *listener, bundle Bundle, err error) {
 		e.bundle, e.refused, e.again = nil, err, l.now().Add(refusedAgain)
 		return
 	}
-	if e.bundle == nil || !e.bundle.Rotates.Equal(bundle.Rotates) {
+	if e.given != nil && !bundle.follows(*e.given) {
+		l.say("the egress listener %s at %s restarted: its authorities are not those it published before, so the "+
+			"%d sessions pinned to it end", e.name, e.address, e.live)
+		close(e.gone)
+		e.gone = make(chan struct{})
+	}
+	if e.given == nil || !e.given.Rotates.Equal(bundle.Rotates) || !bundle.follows(*e.given) {
 		l.say("verified the authorities the egress listener %s at %s publishes for %s, signed as %s; they rotate at %s",
 			e.name, e.address, strings.Join(l.Hosts, ", "), l.Identity, bundle.Rotates.UTC().Format(time.RFC3339))
 	}
-	e.bundle, e.refused = &bundle, nil
+	e.bundle, e.given, e.refused = &bundle, &bundle, nil
 }
 
 // fetchHTTP reads what a listener publishes at url, never through a proxy.

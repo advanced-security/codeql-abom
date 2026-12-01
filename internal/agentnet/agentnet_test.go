@@ -460,14 +460,6 @@ func TestAPinClosesOnceItsListenerGoesAway(t *testing.T) {
 	b.net.settle(context.Background())
 	_, firstGone, _ := pinned(t, b.net)
 	_, secondGone, _ := pinned(t, b.net)
-	closed := func(gone <-chan struct{}) bool {
-		select {
-		case <-gone:
-			return true
-		default:
-			return false
-		}
-	}
 	both(endpoint{"10.244.1.5", false, false}, endpoint{"10.244.2.6", true, false})
 	if closed(firstGone) || closed(secondGone) {
 		t.Error("a listener that is only not ready ended the sessions pinned to it")
@@ -482,6 +474,61 @@ func TestAPinClosesOnceItsListenerGoesAway(t *testing.T) {
 	}
 	if !strings.Contains(b.log.String(), "the egress listener abom-egress-proxy-10.244.1.5 at 10.244.1.5 went away") {
 		t.Errorf("the log does not say the listener went away: %s", b.log.String())
+	}
+}
+
+// A listener whose process restarts has made new authorities, which nothing pinned to it before trusts.
+// Its endpoint is not ready until the restarted listener is, so what it publishes is read again once it
+// is ready, and where that does not go on from what it published before, the sessions pinned to it learn
+// their listener went away, and new ones are handed what it publishes now. A listener only briefly not
+// ready goes on, and so do its sessions; a rotation goes on from the pair before.
+func TestAListenerThatRestartsEndsTheSessionsPinnedToIt(t *testing.T) {
+	b := newBench(t)
+	b.replica(t, "10.244.1.5", listenerID)
+	ready := slice("a", service, endpoint{"10.244.1.5", true, false})
+	unready := slice("a", service, endpoint{"10.244.1.5", false, false})
+	flap := func() {
+		b.net.changed(ready, unready)
+		b.net.observe([]*discoveryv1.EndpointSlice{unready})
+		b.net.changed(unready, ready)
+		b.net.observe([]*discoveryv1.EndpointSlice{ready})
+		b.net.settle(context.Background())
+	}
+	b.net.observe([]*discoveryv1.EndpointSlice{ready})
+	b.net.settle(context.Background())
+	_, before, _ := pinned(t, b.net)
+	flap()
+	if n := b.reads("10.244.1.5"); n != 2 || closed(before) {
+		t.Errorf("a listener briefly not ready was read %d times, its pin closed %v; want read again, its session on",
+			n, closed(before))
+	}
+	restarted := b.replica(t, "10.244.1.5", listenerID)
+	flap()
+	if !closed(before) {
+		t.Error("a session pinned to a listener that restarted was not told it went away")
+	}
+	pin, after, _ := pinned(t, b.net)
+	if !bytes.Equal(pin.Authorities, restarted.pair(t)) || closed(after) {
+		t.Error("a session pinned after the restart is not handed what the listener publishes now")
+	}
+	b.clock.move(egress.RotationPeriod)
+	b.net.settle(context.Background())
+	if b.reads("10.244.1.5") != 2 || closed(after) {
+		t.Errorf("a rotation was read %d times in all and ended the session pinned before it %v", b.reads("10.244.1.5"),
+			closed(after))
+	}
+	if !strings.Contains(b.log.String(), "abom-egress-proxy-10.244.1.5 at 10.244.1.5 restarted") {
+		t.Errorf("the log does not say the listener restarted: %s", b.log.String())
+	}
+}
+
+// closed reports whether a pin's gone has closed.
+func closed(gone <-chan struct{}) bool {
+	select {
+	case <-gone:
+		return true
+	default:
+		return false
 	}
 }
 
@@ -507,19 +554,26 @@ func TestTheListenersAreTheReadyEndpointsOfTheirService(t *testing.T) {
 	if urls != "http://10.244.1.5:4128/authority" {
 		t.Errorf("the coordinator read %s; want only the listener's own publication", urls)
 	}
+	update := func(e endpoint) {
+		t.Helper()
+		if _, err := client.DiscoveryV1().EndpointSlices("abom").Update(ctx, slice("listeners", service, e),
+			metav1.UpdateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, restarted, release := pinned(t, b.net)
+	defer release()
+	b.replica(t, "10.244.1.5", listenerID)
+	waittest.Until(t, "the pin to close once its listener restarted", func() bool {
+		update(endpoint{"10.244.1.5", false, false})
+		update(endpoint{"10.244.1.5", true, false})
+		return closed(restarted)
+	})
 	_, gone, release := pinned(t, b.net)
 	defer release()
 	waittest.Until(t, "the pin to close once its listener is terminating", func() bool {
-		update := slice("listeners", service, endpoint{"10.244.1.5", false, true})
-		if _, err := client.DiscoveryV1().EndpointSlices("abom").Update(ctx, update, metav1.UpdateOptions{}); err != nil {
-			t.Fatal(err)
-		}
-		select {
-		case <-gone:
-			return true
-		default:
-			return false
-		}
+		update(endpoint{"10.244.1.5", false, true})
+		return closed(gone)
 	})
 }
 

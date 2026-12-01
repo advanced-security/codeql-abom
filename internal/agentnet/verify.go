@@ -24,7 +24,14 @@ type Bundle struct {
 	// until is the latest these may still be handed to a session: once the next has taken over, a
 	// session given this pair would not trust it for a whole period.
 	until time.Time
+	// current and next are each authority's certificate, as published.
+	current, next string
 }
+
+// follows reports whether what b's listener publishes now goes on from what it published as was: the
+// same pair, or the pair after one rotation. A listener whose current authority is neither has made new
+// ones, and nothing given was trusts it.
+func (b Bundle) follows(was Bundle) bool { return b.current == was.current || b.current == was.next }
 
 // Verify reads what a listener published: signed as identity, the SPIFFE ID its chain to roots names,
 // over a digest only a publication carries; and each of its two authorities a certificate authority that
@@ -65,7 +72,7 @@ func Verify(publication []byte, roots *x509.CertPool, identity string, hosts []s
 		}
 	}
 	return Bundle{PEM: []byte(body.Current + body.Next), Rotates: body.Rotates,
-		until: earliest(body.Rotates, now.Add(egress.RotationPeriod))}, nil
+		until: earliest(body.Rotates, now.Add(egress.RotationPeriod)), current: body.Current, next: body.Next}, nil
 }
 
 // authority checks one published authority, refusing it naming what is wrong.
