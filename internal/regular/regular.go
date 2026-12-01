@@ -23,8 +23,8 @@ func Open(name string) (*os.File, error) {
 	return opened(f, name, nil)
 }
 
-// readFile is os.ReadFile, through Open.
-func readFile(name string) ([]byte, error) {
+// ReadFile is os.ReadFile, through Open.
+func ReadFile(name string) ([]byte, error) {
 	f, err := Open(name)
 	if err != nil {
 		return nil, err

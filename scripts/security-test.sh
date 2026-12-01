@@ -8,8 +8,8 @@ set -uo pipefail
 
 cd "$(dirname "$0")/.." || exit 1
 
-packages=(./internal/serve ./internal/customql ./internal/store ./cmd/codeql-abom ./internal/execution
-	./internal/authz ./internal/access ./internal/egress ./internal/loopback)
+packages=(./internal/serve ./internal/customql ./internal/store ./cmd/codeql-abom ./internal/execution ./internal/harness
+	./internal/authz ./internal/access ./internal/egress ./internal/loopback ./internal/authoringpool)
 prefixes=(
 	TestHTTPBoundary
 	TestQueryLifecycle
@@ -21,6 +21,8 @@ prefixes=(
 	TestEveryCommand
 	TestEveryDecidingCommand
 	TestEveryEntryPoint
+	TestAnEventNamesAPrintedTreeOnlyByItsDigest
+	TestTheGuideLinksAPrintedTreeOnlyByADigest
 	TestOnlyASessionsAgentHoldsItsCopilotToken
 	TestASealedSessionsAgentWritesNothingTheWorkerReads
 	TestAReportThatIsNotTheNextOfThisAttemptsChainIsRefused
@@ -29,6 +31,7 @@ prefixes=(
 	TestASessionsTestsRunOnACopyOfThePackTheAgentCannotWrite
 	TestASessionsTestsRefuseALinkOrAPipeInThePack
 	TestWhatASessionsTestsLeftGoesBackThroughNoLink
+	TestTheHarnessReadsOnlyRegularFiles
 	TestACommandsEvidenceCarriesNoCredential
 	TestTheSignedBytesAreDSSEsPreAuthenticationEncoding
 	TestAnEnvelopeOpensOnlyAsSignedByAKeyTrustedAtTheTime
@@ -70,6 +73,8 @@ prefixes=(
 	TestTheProxyHoldsNoMoreTunnelsThanItsBound
 	TestAnInspectedConnectionCountsAgainstTheTunnelBound
 	TestAPrivateDestinationIs
+	TestAWaitingSessionIsCheckedAgainAsItBegins
+	TestASessionWhoseTestsLeftSomethingElsewhereLandsNothing
 )
 
 pattern="^($(IFS='|'; echo "${prefixes[*]}"))"

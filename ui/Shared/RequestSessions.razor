@@ -13,19 +13,19 @@
         <MudSpacer />
         @if (Live is not null)
         {
-            <Tip Text="End the agent's work on this request. What it wrote stays.">
+            <Guarded Operation="abom/authoring" Context="denied" Tip="@StopTip">
                 <MudButton Size="Size.Small" Variant="Variant.Outlined" DropShadow="false"
-                           StartIcon="@Icons.Material.Outlined.StopCircle" Disabled="@_busy" OnClick="Stop"
+                           StartIcon="@Icons.Material.Outlined.StopCircle" Disabled="@(_busy || denied is not null)" OnClick="Stop"
                            data-abom-session-stop>Stop the session</MudButton>
-            </Tip>
+            </Guarded>
         }
         else
         {
-            <Tip Text="@StartTip">
+            <Guarded Operation="abom/authoring" Context="denied" Tip="@StartTip">
                 <MudButton Size="Size.Small" Variant="Variant.Outlined" DropShadow="false"
-                           StartIcon="@Icons.Material.Outlined.SmartToy" Disabled="@(Blocking is not null || _busy)"
+                           StartIcon="@Icons.Material.Outlined.SmartToy" Disabled="@(Blocking is not null || _busy || denied is not null)"
                            OnClick="Start" data-abom-session-start>Work it with an agent</MudButton>
-            </Tip>
+            </Guarded>
         }
     </div>
     @if (Live is null && Blocking is { } blocking)
@@ -119,7 +119,12 @@
 
     private static readonly TimeSpan WhileRunning = TimeSpan.FromSeconds(3);
 
-    private AuthoringSession? Live => _sessions?.Sessions.FirstOrDefault(s => s.State == "running");
+    // A session waiting its turn is as live as one working: it can be stopped, and is read as closely.
+    private AuthoringSession? Live => _sessions?.Sessions.FirstOrDefault(s => s.Live);
+
+    private string StopTip => Live is { State: "queued" }
+        ? "Stop this session before it begins. It has written nothing."
+        : "End the agent's work on this request. What it wrote stays.";
 
     // A tree belongs on the card of the session that printed it; the rest are listed beneath.
     private List<AuthoringAst> Unattributed => _asts
@@ -162,7 +167,7 @@
         }
         _unread = null;
         _sessions = read;
-        _asts = await Api.GetAuthoringAstsAsync(Request.RowId);
+        _asts = await Api.GetAuthoringAstsAsync(Request.RowId) ?? _asts;
         await LoadLimits();
         var was = _states;
         _states = string.Join(",", _sessions.Sessions.Select(s => $"{s.RowId}:{s.State}"));

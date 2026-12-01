@@ -53,8 +53,8 @@
         p.Title.Length > 0 ? p.Title : p.Status >= 500 ? "ABOM could not answer" : "Refused";
 
     // What may answer differently when asked again; a refusal of who you are, or of how ABOM is installed, will not.
-    private static bool Retryable(ApiProblem p) => p.Code is "review-stale"
-        or ApiProblem.UnreachableCode or "unavailable" or "too-many-requests" or "bad-gateway";
+    private static bool Retryable(ApiProblem p) => p.Code is "component-changed" or "bundle-changed" or "review-stale"
+        or ApiProblem.UnreachableCode or "unavailable" or "too-many-requests" or "bad-gateway" or "upstream-failed";
 
     // The sign-in address is the server's, so it is followed only over http(s).
     private (string Label, string Href)? NextStep(ApiProblem p) => p.Code switch

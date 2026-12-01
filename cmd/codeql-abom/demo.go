@@ -288,7 +288,7 @@ func newDemoServer(cfg demoServeConfig, ws demo.Workspace, provider string, stde
 		return srv, nil
 	}
 	if sessions, _ := newAuthoring(s, cfg.authoring, x, l.Work(), io.Discard); sessions != nil {
-		srv.Authoring = sessions
+		srv.Authoring = harness.Local{Sessions: sessions}
 		if sessions.Agent != nil {
 			srv.Instance.Authoring, srv.Instance.AuthoringReason = "copilot", ""
 		}

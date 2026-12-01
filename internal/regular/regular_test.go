@@ -24,7 +24,7 @@ func TestAPipeIsRefusedWithoutWaitingForAWriter(t *testing.T) {
 	defer func() { _ = root.Close() }()
 	opens := map[string]func() error{
 		"Open":     func() error { f, err := Open(filepath.Join(dir, "X.ql")); closed(f); return err },
-		"readFile": func() error { _, err := readFile(filepath.Join(dir, "X.ql")); return err },
+		"ReadFile": func() error { _, err := ReadFile(filepath.Join(dir, "X.ql")); return err },
 		"OpenIn":   func() error { f, err := OpenIn(root, "X.ql"); closed(f); return err },
 		"ReadIn":   func() error { _, err := ReadIn(root, "X.ql", 1<<20); return err },
 	}
@@ -58,7 +58,7 @@ func TestOnlyWithinARootIsALinkRefused(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if body, err := readFile(filepath.Join(dir, "B.ql")); err != nil || string(body) != "select 1" {
+	if body, err := ReadFile(filepath.Join(dir, "B.ql")); err != nil || string(body) != "select 1" {
 		t.Errorf("a link outside a root reads %q, %v", body, err)
 	}
 	root, err := os.OpenRoot(dir)

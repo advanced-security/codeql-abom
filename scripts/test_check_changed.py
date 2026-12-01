@@ -18,6 +18,8 @@ PACKAGES = {
     M + "/internal/expand": {M + "/internal/failure"},
     M + "/internal/serve": {M + "/internal/expand", M + "/internal/failure", M + "/internal/store", M + "/internal/authz"},
     M + "/cmd/codeql-abom": {M + "/internal/serve", M + "/internal/store", M + "/internal/authz"},
+    M + "/internal/telemetry": set(),
+    M + "/internal/egress": {M + "/internal/telemetry"},
 }
 DIRS = {path.removeprefix(M + "/"): path for path in PACKAGES}
 
@@ -57,9 +59,12 @@ class CheckChangedTest(unittest.TestCase):
             ".github/actions/setup-codeql/action.yml": "checks:check-versions,pins,workflows",
             ".github/actions/setup-codeql/install.sh": "checks:check-versions,pins,workflows,shellcheck",
             ".github/actionlint.yaml": "checks:check-versions,workflows",
+            "infra/qlaas-repo-template/workflows/test.yml": "checks:check-versions,workflows",
             "scripts/check-workflows.sh": "checks:check-versions,workflows,shellcheck",
             "scripts/with-postgres.py": "checks:check-versions,script-test",
             "infra/docker/Dockerfile": "checks:check-versions",
+            # check-versions holds the agent's image to the Copilot CLI this page installs.
+            "docs/demo.md": "checks:check-versions",
         }.items():
             self.assertIn(spec, chosen(path).specs(), path)
 
@@ -68,6 +73,16 @@ class CheckChangedTest(unittest.TestCase):
                      "internal/access/access.go"):
             self.assertIn("e2e-signin", chosen(path).groups.get("interface", []), path)
         self.assertNotIn("interface", chosen("ui/tests/e2e/specs/tips.spec.mjs").groups)
+
+    # The egress test reads the chart's values, the hosts its authoring listener admits, without
+    # importing them.
+    def test_a_file_a_test_reads_runs_that_test(self):
+        for path, readers in {
+            "infra/k8s/helm/codeql-abom/values.yaml": [M + "/internal/egress"],
+        }.items():
+            p = chosen(path)
+            self.assertEqual(p.packages, readers, path)
+            self.assertIn("go:go-test", p.specs(), path)
 
     def test_what_only_people_read_runs_nothing(self):
         p = chosen("docs/architecture.md", "plans/next.md", ".github/skills/x/SKILL.md", "infra/tests/kind/README.md")

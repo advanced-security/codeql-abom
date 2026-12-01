@@ -3,6 +3,9 @@ package runner
 import (
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -13,7 +16,14 @@ func versionPack(t *testing.T, files map[string]string) string {
 	t.Helper()
 	dir := t.TempDir()
 	files["codeql-pack.yml"] = "name: advanced-security/test-pack\nversion: 1.0.0\n"
+	// Its own workspace, or a temporary directory inside this checkout, where `make` puts them,
+	// finds the repository's and walks all of it: under load that outlasted the ten seconds
+	// TestAnImportCycleTerminates allows, and an import could resolve into a real pack.
+	files["codeql-workspace.yml"] = "provide:\n  - \"codeql-pack.yml\"\n"
 	writePack(t, dir, files)
+	if roots := libraryRoots(dir); len(roots) != 1 || roots[0] != dir {
+		t.Fatalf("the fixture pack finds libraries outside itself, in %v", roots)
+	}
 	return dir
 }
 
@@ -265,5 +275,123 @@ func TestTheLibrariesAreListedOncePerPackNotOncePerQuery(t *testing.T) {
 	}
 	if listed != 1 {
 		t.Errorf("listed the libraries %d times for three queries in one pack, want once", listed)
+	}
+}
+
+// A query handed over must carry every library of its own pack it imports, however far away, and
+// nothing else of the pack; what another pack supplies is named, since the lock says where from.
+func TestAQuerysImportsAreTheLibrariesOfItsPackItReachesAndTheModulesOutsideIt(t *testing.T) {
+	dir := versionPack(t, map[string]string{
+		"src/Q.ql":             "import actions\nprivate import lib.Helper\nfrom int i select i\n",
+		"src/lib/Helper.qll":   "import Shared\nimport codeql.actions.Ast\n",
+		"src/lib/Shared.qll":   "import Helper\n",
+		"src/lib/Unused.qll":   "import actions\n",
+		"src/Other.ql":         "import lib.Unused\nfrom int i select i\n",
+		"test/Q/Q.qlref":       "query: src/Q.ql\n",
+		"test/Q/fixture.yml":   "on: push\n",
+		"src/README.md":        "nothing\n",
+		"src/lib/Helper.md":    "nothing\n",
+		"src/lib/nested/X.qll": "import actions\n",
+	})
+
+	got, err := QueryImports(filepath.Join(dir, "src", "Q.ql"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{filepath.Join(dir, "src", "lib", "Helper.qll"), filepath.Join(dir, "src", "lib", "Shared.qll")}
+	if !slices.Equal(got.Libraries, want) {
+		t.Errorf("libraries = %v, want %v", got.Libraries, want)
+	}
+	if want := []string{"actions", "codeql.actions.Ast"}; !slices.Equal(got.Outside, want) {
+		t.Errorf("outside = %v, want %v", got.Outside, want)
+	}
+}
+
+// Your pack is written by you and by agents, so a library a query imports may be a pipe, which a read
+// holds open until something writes to it, or past what ABOM reads of one file. Versioning the query
+// and listing its imports refuse either by name, without waiting; the components, bundle and export
+// of the query are read through both. A link is followed, as the CLI follows one, and listed, so the
+// bundle can name it as a file it refuses.
+func TestAnImportedLibraryThatIsAPipeOrTooLongIsRefusedWithoutWaiting(t *testing.T) {
+	for name, c := range map[string]struct {
+		plant func(lib string) error
+		why   string
+	}{
+		"a pipe": {func(lib string) error { return syscall.Mkfifo(lib, 0o600) }, "not a regular file"},
+		"a library past the bound": {func(lib string) error {
+			return os.WriteFile(lib, []byte(strings.Repeat("/", maxSource+1)), 0o600)
+		}, "longer than"},
+	} {
+		dir := versionPack(t, map[string]string{
+			"src/Q.ql":          "import lib.Lib\nfrom int i select i\n",
+			"src/lib/Other.qll": "class B extends int {}\n",
+		})
+		if err := c.plant(filepath.Join(dir, "src", "lib", "Lib.qll")); err != nil {
+			t.Fatal(err)
+		}
+		query := filepath.Join(dir, "src", "Q.ql")
+		for what, read := range map[string]func() error{
+			"versioning the query":        func() error { _, err := QueryVersion(query); return err },
+			"listing the query's imports": func() error { _, err := QueryImports(query); return err },
+		} {
+			if err := waited(t, what, read); err == nil || !strings.Contains(err.Error(), "Lib.qll") ||
+				!strings.Contains(err.Error(), c.why) {
+				t.Errorf("with %s imported, %s answered %v; want it refused by name", name, what, err)
+			}
+		}
+	}
+
+	outside := filepath.Join(t.TempDir(), "Lib.qll")
+	write(t, outside, "class A extends int {}\n")
+	dir := versionPack(t, map[string]string{"src/Q.ql": "import lib.Lib\nfrom int i select i\n"})
+	linked := filepath.Join(dir, "src", "lib", "Lib.qll")
+	if err := os.MkdirAll(filepath.Dir(linked), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, linked); err != nil {
+		t.Fatal(err)
+	}
+	imports, err := QueryImports(filepath.Join(dir, "src", "Q.ql"))
+	if err != nil || !slices.Equal(imports.Libraries, []string{linked}) {
+		t.Errorf("a linked library listed %+v, %v; want it listed for the bundle to refuse", imports, err)
+	}
+}
+
+// Finding the pack a query is in reads its manifest, which you and agents write too: a pipe at either
+// name is passed over without waiting, as a manifest that cannot be read is.
+func TestAPackManifestThatIsAPipeIsPassedOverWithoutWaiting(t *testing.T) {
+	for _, manifest := range []string{"codeql-pack.yml", "qlpack.yml"} {
+		dir := versionPack(t, map[string]string{"src/Q.ql": "from int i select i\n"})
+		if err := syscall.Mkfifo(filepath.Join(dir, "src", manifest), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		query := filepath.Join(dir, "src", "Q.ql")
+		for what, read := range map[string]func() error{
+			"versioning the query":        func() error { _, err := QueryVersion(query); return err },
+			"listing the query's imports": func() error { _, err := QueryImports(query); return err },
+		} {
+			_ = waited(t, "with "+manifest+" a pipe, "+what, read)
+		}
+	}
+}
+
+// A qualified import names a module inside a library, and the library is the file: `lib.Helper::Inner`
+// is `lib/Helper.qll`, as `lib.Make::Make<Input>` is `lib/Make.qll`. Looked for as a file of its own,
+// the library would be left out of what the query carries and out of its version.
+func TestAQualifiedImportIsOfTheLibraryHoldingTheModule(t *testing.T) {
+	dir := versionPack(t, map[string]string{
+		"src/Q.ql":           "private import lib.Helper::Inner\nimport lib.Make::Make<Input>\nfrom int i select i\n",
+		"src/lib/Helper.qll": "module Inner { predicate p() { any() } }\n",
+		"src/lib/Make.qll":   "module Make<InputSig I> { predicate q() { any() } }\n",
+	})
+	imports, err := QueryImports(filepath.Join(dir, "src", "Q.ql"))
+	want := []string{filepath.Join(dir, "src", "lib", "Helper.qll"), filepath.Join(dir, "src", "lib", "Make.qll")}
+	if err != nil || !slices.Equal(imports.Libraries, want) || len(imports.Outside) != 0 {
+		t.Errorf("imports %+v, %v; want the libraries %v and nothing outside", imports, err, want)
+	}
+	before := versionOf(t, dir, "src/Q.ql")
+	write(t, filepath.Join(dir, "src", "lib", "Helper.qll"), "module Inner { predicate p() { none() } }\n")
+	if versionOf(t, dir, "src/Q.ql") == before {
+		t.Error("the library a qualified import names moved and the query's version did not")
 	}
 }

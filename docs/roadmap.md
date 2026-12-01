@@ -286,6 +286,16 @@ single-binary process, not the need to measure its queries. Analysis runs in poo
 Jobs, described in [Deploy on Kubernetes](deployment/kubernetes.md). Efficiency at enterprise scale is
 measured on real organizations as they become available, never extrapolated from this corpus.
 
+## A hosted instance that proves its own checks
+
+ABOM is moving to a hosted, scaled-out deployment: a coordinator and independently scalable pools of
+CodeQL workers on Kubernetes (kind locally, EKS first), sign-in with Entra ID, and roles deciding
+what you may change. Checks that today live where a row is written move to where a permission is
+used. A decision point signs each decision, every consumer verifies it before acting, each worker
+does only what it was granted and signs what it returns, and an append-only log lets you re-check
+the whole chain offline. A query leaves ABOM whole, as a pull request in your organization's own
+query repository.
+
 ## Deliberately not on the roadmap
 
 - **Uploading SARIF to code scanning.** Refused rather than deferred. An alert ABOM wrote would sit

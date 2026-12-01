@@ -46,7 +46,10 @@ func (s *Server) startDraft(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, nil, err)
 		return
 	}
-	session, err := s.Authoring.Draft(run, body.QueryID, picked, body.By)
+	if !s.packHeldElsewhere(w) {
+		return
+	}
+	session, err := s.Authoring.Draft(run, body.QueryID, picked, body.By, requester(r).Route)
 	switch {
 	case errors.Is(err, store.ErrSessionUnderWay):
 		writeError(w, http.StatusConflict, err.Error())
@@ -88,7 +91,7 @@ func (s *Server) runDrafts(w http.ResponseWriter, r *http.Request) {
 	}
 	drafts, err := s.Store.DraftSessions(run)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		writeJSON(w, nil, err)
 		return
 	}
 	writeJSON(w, map[string]any{"drafts": drafts}, nil)

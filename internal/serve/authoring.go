@@ -4,7 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"strconv"
+	"regexp"
 
 	"github.com/advanced-security/codeql-abom/internal/harness"
 	"github.com/advanced-security/codeql-abom/internal/store"
@@ -15,10 +15,13 @@ import (
 // An interface so the server does not need a Copilot CLI to start, and so a test can drive the
 // handlers without one. Nil answers that this server has no pack to author in.
 type Authoring interface {
-	Start(request int64, by string) (store.AuthoringSession, error)
+	// Start asks for a session on a request; decision is the digest of the signed decision that
+	// asked, which a session that waits its turn is checked against as it begins.
+	Start(request int64, by, decision string) (store.AuthoringSession, error)
 	Stop(request int64) bool
 	InFlight(request int64) []harness.Flight
-	Draft(run int64, queryID string, picked []harness.Picked, by string) (store.AuthoringSession, error)
+	// Draft asks for a session drafting a request from a run's picked results, decided as Start is.
+	Draft(run int64, queryID string, picked []harness.Picked, by, decision string) (store.AuthoringSession, error)
 	StopDraft(run int64) bool
 }
 
@@ -33,8 +36,9 @@ func (s *Server) startSession(w http.ResponseWriter, r *http.Request) {
 			"start it with --custom-ql-dir")
 		return
 	}
-	// A session holds CodeQL for its whole length, so a crawl that is on would stall under it.
-	if state := s.crawlHoldingCodeQL(); state != "" {
+	// A session holds CodeQL for its whole length, so a crawl that is on would stall under it, unless
+	// sessions work elsewhere, each in its own Job.
+	if state := s.crawlHoldingCodeQL(); state != "" && !s.SessionsElsewhere {
 		writeError(w, http.StatusConflict, fmt.Sprintf("discovery is %s, and a session holds CodeQL "+
 			"for as long as it works; pause discovery first", state))
 		return
@@ -46,7 +50,10 @@ func (s *Server) startSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	body.By = s.actor(r)
-	session, err := s.Authoring.Start(id, body.By)
+	if !s.packHeldElsewhere(w) {
+		return
+	}
+	session, err := s.Authoring.Start(id, body.By, requester(r).Route)
 	switch {
 	case errors.Is(err, store.ErrNoQueryRequest):
 		writeError(w, http.StatusNotFound, err.Error())
@@ -59,6 +66,23 @@ func (s *Server) startSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, session, nil)
+}
+
+// packHeldElsewhere answers false, having written the refusal, where sessions work in Jobs that install
+// nothing and your pack locks what their image does not hold: refused before the pool mints a token or
+// queues a session, as a Test or run of your pack is.
+func (s *Server) packHeldElsewhere(w http.ResponseWriter) bool {
+	if !s.SessionsElsewhere || s.PackHeld == nil {
+		return true
+	}
+	err := s.PackHeld()
+	if err == nil {
+		return true
+	}
+	if !writeUnheld(w, err) {
+		writeError(w, http.StatusInternalServerError, err.Error())
+	}
+	return false
 }
 
 // stopSession ends the session working a request.
@@ -83,7 +107,7 @@ func (s *Server) requestSessions(w http.ResponseWriter, r *http.Request) {
 	}
 	sessions, err := s.Store.AuthoringSessions(id)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		writeJSON(w, nil, err)
 		return
 	}
 	flights := []harness.Flight{}
@@ -101,7 +125,7 @@ func (s *Server) requestASTs(w http.ResponseWriter, r *http.Request) {
 	}
 	asts, err := s.Store.AuthoringASTs(id)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		writeJSON(w, nil, err)
 		return
 	}
 	writeJSON(w, map[string]any{"asts": asts}, nil)
@@ -109,9 +133,8 @@ func (s *Server) requestASTs(w http.ResponseWriter, r *http.Request) {
 
 // authoringAST sends one printed tree.
 func (s *Server) authoringAST(w http.ResponseWriter, r *http.Request) {
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err != nil || id <= 0 {
-		writeError(w, http.StatusBadRequest, "a printed tree is named by a number")
+	id, ok := pathID(w, r, "a printed tree")
+	if !ok {
 		return
 	}
 	ast, err := s.Store.AuthoringAST(id)
@@ -120,7 +143,33 @@ func (s *Server) authoringAST(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, err.Error())
 		return
 	case err != nil:
-		writeError(w, http.StatusInternalServerError, err.Error())
+		writeJSON(w, nil, err)
+		return
+	}
+	writeJSON(w, ast, nil)
+}
+
+// sha256Hex is a digest as an event names a printed tree.
+var sha256Hex = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+// authoringASTByDigest sends the tree a session printed that one of its events names by digest.
+func (s *Server) authoringASTByDigest(w http.ResponseWriter, r *http.Request) {
+	session, ok := pathID(w, r, "a session")
+	if !ok {
+		return
+	}
+	digest := r.PathValue("digest")
+	if !sha256Hex.MatchString(digest) {
+		writeError(w, http.StatusBadRequest, "a printed tree is named by the SHA-256 of what it says, in 64 hex digits")
+		return
+	}
+	ast, err := s.Store.AuthoringASTByDigest(session, digest)
+	switch {
+	case errors.Is(err, store.ErrNoAuthoringAST):
+		writeError(w, http.StatusNotFound, err.Error())
+		return
+	case err != nil:
+		writeJSON(w, nil, err)
 		return
 	}
 	writeJSON(w, ast, nil)

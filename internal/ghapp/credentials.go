@@ -71,11 +71,17 @@ type Rotation struct {
 }
 
 // DefaultDir is the App directory beside the database it serves.
-func DefaultDir(dbPath string) string {
+func DefaultDir(dbPath string) string { return besideDatabase(dbPath, "github-app") }
+
+// DefaultPublisherDir is where the publisher App's identity lives: beside the reader's, apart from it.
+func DefaultPublisherDir(dbPath string) string { return besideDatabase(dbPath, "github-app-publisher") }
+
+// besideDatabase is the directory leaf beside a SQLite database; a PostgreSQL one has no beside.
+func besideDatabase(dbPath, leaf string) string {
 	if store.IsPostgresTarget(dbPath) {
 		return ""
 	}
-	return filepath.Join(filepath.Dir(dbPath), "github-app")
+	return filepath.Join(filepath.Dir(dbPath), leaf)
 }
 
 // KeyFile is where the App's private key lives.

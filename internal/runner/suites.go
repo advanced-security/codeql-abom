@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/advanced-security/codeql-abom/internal/regular"
 )
 
 // PackRoot is where this repository's CodeQL packs live, relative to the working directory.
@@ -149,12 +151,14 @@ func PackOf(queryPath string) (name, version, dir string) {
 	}
 }
 
-// packIdentity reads the manifest fields a suite reference and its provenance need.
+// packIdentity reads the manifest fields a suite reference and its provenance need. The manifest is
+// read as a regular file, opened without waiting: a pack is written by you and by agents, and a pipe
+// there would hold the read open until something wrote to it.
 //
 // Scanned rather than parsed as YAML: pulling in a parser to read three scalars would be the only
 // reason this module needed one.
 func packIdentity(manifest string) (name, version, suiteDir string, err error) {
-	body, err := os.ReadFile(manifest)
+	body, err := regular.ReadFile(manifest)
 	if err != nil {
 		return "", "", "", fmt.Errorf("reading %s: %w", manifest, err)
 	}

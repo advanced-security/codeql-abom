@@ -164,7 +164,7 @@ func (s *Server) writeAuditGuide(w http.ResponseWriter, r *http.Request, meta st
 		"2. Obtain the recorded query, pack dependencies, help, marked fixtures and expected results independently. Compare the identities below; source and scratch are not archived.\n" +
 		"3. Use the recorded CodeQL CLI and tool arguments to prepare an equivalent manual operation. Inspect refusals first; this guide neither authorizes nor executes those operations.\n" +
 		"4. Compare each measured test result, failure stage and missing/unexpected count. A tool return or model message is not proof of a passing test.\n\n")
-	g.printf("## Session and limits\n\nPurpose: %s. Current recorded state: %s. Started by: %s.\n\n", md(meta.Purpose), md(meta.State), md(meta.StartedBy))
+	g.printf("## Session and limits\n\nPurpose: %s. Current recorded state: %s. %s\n\n", md(meta.Purpose), md(meta.State), whoStarted(meta))
 	g.session(meta)
 	g.printf("\n## Required inputs\n\nThese are identities or references, not recovered source. Availability and missing-input notes are retained verbatim. Pack dependencies, help and expected results without recorded identities must be obtained and verified independently.\n\n" +
 		"| Input / reference | Recorded digest or value | Evidence |\n| --- | --- | --- |\n")
@@ -205,6 +205,19 @@ func (s *Server) writeAuditGuide(w http.ResponseWriter, r *http.Request, meta st
 }
 
 // session writes the policy the cutoff left in force, and what the session relates to.
+// whoStarted says who began a session, or, for one that has not begun, who asked for it: a session
+// waiting its turn, or stopped while it waited, was never started by anybody.
+func whoStarted(meta store.AuditSession) string {
+	switch {
+	case meta.StartedAt != "":
+		return fmt.Sprintf("Started by: %s.", md(meta.StartedBy))
+	case meta.State == store.SessionQueued:
+		return fmt.Sprintf("Asked for by: %s. It is waiting its turn and has not begun.", md(meta.StartedBy))
+	default:
+		return fmt.Sprintf("Asked for by: %s. It never began: it ended while it waited its turn.", md(meta.StartedBy))
+	}
+}
+
 func (g *auditGuide) session(meta store.AuditSession) {
 	var latest *store.AuthoringEvent
 	for i := range meta.Policies {
@@ -280,6 +293,12 @@ func (g *auditGuide) event(e store.AuthoringEvent, number int) {
 		} else {
 			g.printf("Safe recorded detail: %s\n\n", md(e.Detail))
 		}
+	}
+	switch d := e.Capture.ArtifactDigest; {
+	case sha256Hex.MatchString(d):
+		g.printf("[Printed tree %s](/api/authoring-sessions/%d/asts/%s)\n\n", d[:12], e.SessionID, d)
+	case d != "":
+		g.printf("Printed tree named %s, which is not a digest, so it is not linked.\n\n", md(d))
 	}
 	if e.Capture.ArtifactID > 0 {
 		g.printf("[Existing printed tree #%d](/api/authoring-asts/%d)\n\n", e.Capture.ArtifactID, e.Capture.ArtifactID)

@@ -43,9 +43,26 @@
                                data-abom-session-markdown />
             </Tip>
         </header>
-        <div class="abom-session-who">
-            Started by @StartedBy @TimeText.DayAndTime(StartedAt)@(Model.Length > 0 ? $" · {Model}" : "")
-        </div>
+        @if (Waiting)
+        {
+            <div class="abom-session-who" data-abom-session-waiting>
+                Waiting its turn since @TimeText.DayAndTime(QueuedAt)@WaitingPlace.
+                Asked for by @StartedBy@(Model.Length > 0 ? $" · {Model}" : "")
+            </div>
+        }
+        else if (NeverBegan)
+        {
+            <div class="abom-session-who" data-abom-session-never-began>
+                Asked for by @StartedBy @TimeText.DayAndTime(QueuedAt)@(Model.Length > 0 ? $" · {Model}" : "").
+                It ended while it waited its turn, so it never began.
+            </div>
+        }
+        else
+        {
+            <div class="abom-session-who">
+                Started by @StartedBy @TimeText.DayAndTime(StartedAt)@(Model.Length > 0 ? $" · {Model}" : "")
+            </div>
+        }
         <dl class="abom-session-metrics">
             <dt>Time</dt>
             <dd data-abom-session-duration data-abom-session-duration-percent="@(Percent?.ToString(CultureInfo.InvariantCulture))">
@@ -172,6 +189,23 @@
     private long RequestId => Summary?.RequestId ?? _meta?.RequestId ?? 0;
     private bool Running => State == "running";
 
+    // Past the limit of sessions at once, a session waits its turn and has not begun.
+    private bool Waiting => State == "queued";
+    private string QueuedAt => Summary?.QueuedAt ?? _meta?.QueuedAt ?? "";
+
+    // A session is given its start as it begins, so one that ended with none ended while it waited:
+    // that it ran for no time is known, not unrecorded.
+    private bool NeverBegan => !Waiting && StartedAt.Length == 0 && EndedAt.Length > 0;
+
+    // Where it stands in the queue, from the request's listing or the session itself; nothing where
+    // neither says, which is not first.
+    private string WaitingPlace => (Summary is not null ? Summary.Ahead : _meta?.Ahead) switch
+    {
+        null => string.Empty,
+        > 0 and var ahead => ": " + CountText.Of(ahead, "session ahead", "sessions ahead"),
+        _ => ": next to begin",
+    };
+
     private SessionPolicyRecord? Policy => _meta?.Policies
         .OrderByDescending(e => e.RowId).Select(e => e.Capture.Policy).FirstOrDefault(p => p is not null);
 
@@ -258,6 +292,14 @@
     {
         get
         {
+            if (Waiting)
+            {
+                return "Not begun";
+            }
+            if (NeverBegan)
+            {
+                return "Never began";
+            }
             if (Elapsed is not { } elapsed)
             {
                 return "How long it ran was not recorded";
@@ -312,16 +354,19 @@
     };
 
     // A running session's time moves while nothing else on the page does, and one that nothing
-    // above the card follows is read again until it ends: read once, it said "running" for ever.
+    // above the card follows is read again until it ends: read once, it said "running" for ever. A
+    // waiting one is read again too, since it begins and ends with nothing on the page asking; under
+    // its request, the request's own listing follows it, and nothing on the card moves while it waits.
     private void ArmClock()
     {
+        var follow = Running || Waiting && Summary is null;
         // Never after disposal: a read in flight when the card goes would otherwise start a clock
         // nothing stops.
-        if (Running && _clock is null && !_disposed)
+        if (follow && _clock is null && !_disposed)
         {
             _clock = new Timer(_ => _ = InvokeAsync(Tick), null, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1));
         }
-        else if (!Running && _clock is not null)
+        else if (!follow && _clock is not null)
         {
             _clock.Dispose();
             _clock = null;
@@ -356,7 +401,7 @@
         StateHasChanged();
     }
 
-    /// <summary>Whether this card reads its session again: while it runs, unless a listing above it is followed.</summary>
+    /// <summary>Whether this card reads its session again: while it runs or waits, unless a listing above it is followed.</summary>
     public bool Watching => _clock is not null && Summary is null;
 
     public void Dispose()

@@ -33,9 +33,10 @@ public sealed class AbomAlertTests : AbomTestContext
     [InlineData("unavailable", 503, true)]
     [InlineData("too-many-requests", 429, true)]
     [InlineData("bad-gateway", 502, true)]
+    [InlineData("upstream-failed", 502, true)]
     [InlineData("review-stale", 409, true)]
     [InlineData("role-too-low", 403, false)]
-    [InlineData("conflict", 409, false)]
+    [InlineData("publisher-misinstalled", 409, false)]
     public void OnlyWhatMayPassIsOfferedAgain(string code, int status, bool offered)
     {
         Assert.Equal(offered, Alert(code, status).FindAll("[data-abom-alert-retry]").Count == 1);

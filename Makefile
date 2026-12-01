@@ -259,7 +259,7 @@ pins:
 	fi
 	@gh actions-lock --verify-local --no-fix --no-interactive
 
-## workflows: actionlint, with shellcheck, over the workflows here.
+## workflows: actionlint, with shellcheck, over the workflows here and in the query repository template.
 workflows:
 	@ACTIONLINT_VERSION=$(ACTIONLINT_VERSION) scripts/check-workflows.sh
 
@@ -307,7 +307,7 @@ itest:
 	fi
 	@ABOM_ITEST_DB="$(ABOM_ITEST_DB)" ABOM_ITEST_SPARSE_DB="$(ABOM_ITEST_SPARSE_DB)" \
 		ABOM_ITEST_OVERLAY_DB="$(ABOM_ITEST_OVERLAY_DB)" ABOM_ITEST_CODEQL=1 TMPDIR="$(ABOM_TMP)/gotest" \
-		go test -p 1 ./internal/runner/ ./internal/pipeline/ ./internal/expand/ -count=1
+		go test -p 1 ./internal/runner/ ./internal/pipeline/ ./internal/expand/ ./internal/querypack/ -count=1
 	@echo "itest: ok"
 
 ## quality: analyze our own source with our own tool, in every language we write.
@@ -321,8 +321,8 @@ quality: selfcheck
 	@go run ./cmd/codeql-abom selfcheck --language=python --source-root=scripts \
 		--suite advanced-security/abom-python-quality-src:codeql-suites/abom-python-quality.qls
 
-## security-test: enforce the HTTP, deployed-query and worker trust boundaries, and that every way to
-## change ABOM is a signed decision, without external services.
+## security-test: enforce the HTTP, deployed-query and authoring-worker trust boundaries, and that
+## every way to change ABOM is a signed decision, without external services.
 security-test:
 	@scripts/security-test.sh
 

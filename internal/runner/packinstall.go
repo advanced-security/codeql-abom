@@ -119,7 +119,7 @@ func unaligned(root, want string) []string {
 		var manifest struct {
 			Dependencies map[string]string `yaml:"dependencies"`
 		}
-		body, err := os.ReadFile(filepath.Join(dir, "qlpack.yml"))
+		body, err := regular.ReadFile(filepath.Join(dir, "qlpack.yml"))
 		if err != nil || yaml.Unmarshal(body, &manifest) != nil || manifest.Dependencies[actionsAll] != "*" ||
 			!anyActionsAll.Match(body) {
 			continue
@@ -129,7 +129,7 @@ func unaligned(root, want string) []string {
 				Version string `yaml:"version"`
 			} `yaml:"dependencies"`
 		}
-		body, err = os.ReadFile(filepath.Join(dir, packLock))
+		body, err = regular.ReadFile(filepath.Join(dir, packLock))
 		if err != nil || yaml.Unmarshal(body, &lock) != nil || lock.Dependencies[actionsAll].Version == want {
 			continue
 		}
@@ -143,7 +143,7 @@ func unaligned(root, want string) []string {
 func alignActionsAll(root, want string) error {
 	for _, dir := range unaligned(root, want) {
 		path := filepath.Join(dir, "qlpack.yml")
-		manifest, err := os.ReadFile(path)
+		manifest, err := regular.ReadFile(path)
 		if err != nil {
 			return err
 		}

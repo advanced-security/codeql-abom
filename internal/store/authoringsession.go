@@ -1,7 +1,9 @@
 package store
 
 import (
+	"crypto/sha256"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -28,20 +30,35 @@ const authoringSessionTable = `(
   model_calls   INTEGER,
   input_tokens  INTEGER,
   output_tokens INTEGER,
-  nano_aiu      INTEGER
+  nano_aiu      INTEGER,
+  -- The last report a worker's journal was replayed through, and its digest, which the next follows.
+  journal_seq   INTEGER NOT NULL DEFAULT 0,
+  journal_head  TEXT NOT NULL DEFAULT '',
+  -- When a session past the limit began waiting, NULL for one that never waited.
+  queued_at     TEXT,
+  -- The signed decision that asked for the session, which a waiting one is checked against as it begins.
+  decision      TEXT NOT NULL DEFAULT '',
+  -- The worker attempt running the session and the digest of its grant, so a coordinator that
+  -- restarts can find and verify what the worker reported.
+  attempt       TEXT NOT NULL DEFAULT '',
+  grant_digest  TEXT NOT NULL DEFAULT '',
+  -- What a draft that waited its turn drafts from, as JSON; empty for one handed its picks directly.
+  draft_picks   TEXT NOT NULL DEFAULT ''
 )`
 
 // sessionCopyColumns are the columns a rebuild carries forward.
 const sessionCopyColumns = `row_id, request_id, run_id, query_id, state, started_by, model, started_at,
-  ended_at, detail, model_calls, input_tokens, output_tokens, nano_aiu`
+  ended_at, detail, model_calls, input_tokens, output_tokens, nano_aiu, journal_seq, journal_head, queued_at,
+  decision, attempt, grant_digest, draft_picks`
 
 // authoringSessionDDL keeps every agent session on a request, and every hook invocation in one.
 const authoringSessionDDL = `
 CREATE TABLE IF NOT EXISTS abom_authoring_session ` + authoringSessionTable + `;
 
--- Two agents writing one query's files would each read the other's work as its own.
-CREATE UNIQUE INDEX IF NOT EXISTS idx_authoring_session_running
-  ON abom_authoring_session(request_id) WHERE state = 'running';
+-- Two agents writing one query's files would each read the other's work as its own, and one waiting
+-- to write them would follow another's work on the same request.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_authoring_session_waiting
+  ON abom_authoring_session(request_id) WHERE state IN ('queued', 'running');
 
 -- Append-only: what an agent tried, as it was decided, including everything refused.
 CREATE TABLE IF NOT EXISTS abom_authoring_event (
@@ -69,6 +86,8 @@ CREATE INDEX IF NOT EXISTS idx_authoring_event_session ON abom_authoring_event(s
 
 // Where a session stands.
 const (
+	// SessionQueued is a session past the limit of sessions at once, waiting its turn.
+	SessionQueued  = "queued"
 	SessionRunning = "running"
 	// SessionFinished is an agent that stopped on its own.
 	SessionFinished = "finished"
@@ -101,6 +120,10 @@ type AuthoringSession struct {
 	Detail    string `json:"detail"`
 	Events    int    `json:"events"`
 	Refused   int    `json:"refused"`
+	// QueuedAt is when a session past the limit began waiting, and Ahead how many wait before it,
+	// always said, so none ahead is not read as not known.
+	QueuedAt string `json:"queuedAt,omitempty"`
+	Ahead    int    `json:"ahead"`
 	// What the session spent, each nil until the CLI reported it.
 	ModelCalls   *int64 `json:"modelCalls"`
 	InputTokens  *int64 `json:"inputTokens"`
@@ -110,9 +133,9 @@ type AuthoringSession struct {
 
 // AuthoringSpend is what one model call in a session cost, as far as the CLI reported it.
 type AuthoringSpend struct {
-	InputTokens  *int64
-	OutputTokens *int64
-	NanoAIU      *int64
+	InputTokens  *int64 `json:"inputTokens,omitempty"`
+	OutputTokens *int64 `json:"outputTokens,omitempty"`
+	NanoAIU      *int64 `json:"nanoAiu,omitempty"`
 }
 
 // AuthoringEvent is one hook invocation in a session.
@@ -144,34 +167,87 @@ type AuthoringEvent struct {
 
 // StartAuthoringSession records a session beginning on a request.
 func (s *Store) StartAuthoringSession(request int64, startedBy, model string) (int64, error) {
-	if strings.TrimSpace(startedBy) == "" || strings.TrimSpace(model) == "" {
-		return 0, errors.New("a session records who started it and the model it runs")
+	return s.insertSession(newSession{request: request, startedBy: startedBy, model: model})
+}
+
+// newSession is a session on a request, or drafting about a query from a run, begun now or queued.
+type newSession struct {
+	request, run                        int64
+	queryID, startedBy, model, decision string
+	picks                               []DraftPick
+	queued                              bool
+}
+
+// check refuses a session that does not say who started it and the model it runs, or a draft that does not name its query.
+func (n newSession) check() error {
+	blank := func(s string) bool { return strings.TrimSpace(s) == "" }
+	switch {
+	case n.run == 0 && (blank(n.startedBy) || blank(n.model)):
+		return errors.New("a session records who started it and the model it runs")
+	case n.run != 0 && (blank(n.queryID) || blank(n.startedBy) || blank(n.model)):
+		return errors.New("a drafting session records the query, who started it and the model it runs")
+	case n.run != 0 && n.queued && len(n.picks) == 0:
+		return errors.New("a draft is written from picked results; pick one")
+	}
+	return nil
+}
+
+// insertSession records n where its request or run exists and has no session under way.
+func (s *Store) insertSession(n newSession) (int64, error) {
+	if err := n.check(); err != nil {
+		return 0, err
+	}
+	what, of, subject, table, busy := "a session on request", n.request, "request", "abom_query_request", "request_id = ?"
+	if n.run != 0 {
+		what, of, subject, table, busy = "a draft from run", n.run, "run", "abom_analysis_run", "run_id = ? AND request_id IS NULL"
 	}
 	tx, err := s.db.Begin()
 	if err != nil {
 		return 0, fmt.Errorf("beginning transaction: %w", err)
 	}
 	defer tx.Rollback()
-
-	var running, exists int
-	if err := tx.QueryRow(`
-		SELECT (SELECT COUNT(*) FROM abom_query_request WHERE row_id = ?),
-		       (SELECT COUNT(*) FROM abom_authoring_session WHERE request_id = ? AND state = ?)`,
-		request, request, SessionRunning).Scan(&exists, &running); err != nil {
-		return 0, fmt.Errorf("reading request %d: %w", request, err)
+	var exists, under int
+	err = tx.QueryRow(`
+		SELECT (SELECT COUNT(*) FROM `+table+` WHERE row_id = ?),
+		       (SELECT COUNT(*) FROM abom_authoring_session WHERE `+busy+` AND state IN (?, ?))`,
+		of, of, SessionRunning, SessionQueued).Scan(&exists, &under)
+	if err != nil {
+		return 0, fmt.Errorf("reading %s %d: %w", subject, of, err)
+	}
+	asking := "starting"
+	if n.queued {
+		asking = "asking for"
 	}
 	switch {
+	case exists == 0 && n.run != 0:
+		return 0, fmt.Errorf("drafting from run %d: there is no such run", n.run)
 	case exists == 0:
-		return 0, fmt.Errorf("starting a session on request %d: %w", request, ErrNoQueryRequest)
-	case running > 0:
-		return 0, fmt.Errorf("request %d: %w", request, ErrSessionUnderWay)
+		return 0, fmt.Errorf("%s %s %d: %w", asking, what, of, ErrNoQueryRequest)
+	case under > 0 && n.run != 0:
+		return 0, fmt.Errorf("drafting from run %d: %w", n.run, ErrSessionUnderWay)
+	case under > 0:
+		return 0, fmt.Errorf("request %d: %w", n.request, ErrSessionUnderWay)
+	}
+	state, started, queuedAt, picks := SessionRunning, time.Now().UTC().Format(time.RFC3339), "", ""
+	if n.queued {
+		// At a fixed width, so the text order sessions wait in is the order they were asked for.
+		state, started, queuedAt = SessionQueued, "", sessionTime(time.Now())
+	}
+	if len(n.picks) > 0 {
+		body, err := json.Marshal(n.picks)
+		if err != nil {
+			return 0, err
+		}
+		picks = string(body)
 	}
 	res, err := tx.Exec(`
-		INSERT INTO abom_authoring_session (request_id, state, started_by, model, started_at)
-		VALUES (?, ?, ?, ?, ?)`,
-		request, SessionRunning, startedBy, model, time.Now().UTC().Format(time.RFC3339))
+		INSERT INTO abom_authoring_session (request_id, run_id, query_id, state, started_by, model, started_at,
+		  queued_at, decision, draft_picks)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		nullableID(n.request), nullableID(n.run), n.queryID, state, n.startedBy, n.model, started,
+		nullable(queuedAt), n.decision, picks)
 	if err != nil {
-		return 0, fmt.Errorf("starting a session on request %d: %w", request, err)
+		return 0, fmt.Errorf("%s %s %d: %w", asking, what, of, err)
 	}
 	// A plain INSERT, so LastInsertId is the row it just wrote.
 	id, err := res.LastInsertId()
@@ -181,15 +257,23 @@ func (s *Store) StartAuthoringSession(request int64, startedBy, model string) (i
 	return id, tx.Commit()
 }
 
-// EndAuthoringSession records how a session under way ended.
-func (s *Store) EndAuthoringSession(session int64, state, detail string) error {
+// CheckSessionEnd refuses a way of ending a session other than those a session ends in.
+func CheckSessionEnd(state string) error {
 	if !slices.Contains(sessionEnds, state) {
 		return fmt.Errorf("a session ends %s, not %q", strings.Join(sessionEnds, ", "), state)
 	}
+	return nil
+}
+
+// EndAuthoringSession records how a session under way, or waiting its turn, ended.
+func (s *Store) EndAuthoringSession(session int64, state, detail string) error {
+	if err := CheckSessionEnd(state); err != nil {
+		return err
+	}
 	res, err := s.db.Exec(`
 		UPDATE abom_authoring_session SET state = ?, detail = ?, ended_at = ?
-		WHERE row_id = ? AND state = ?`,
-		state, audit.Text(detail), time.Now().UTC().Format(time.RFC3339), session, SessionRunning)
+		WHERE row_id = ? AND state IN (?, ?)`,
+		state, audit.Text(detail), time.Now().UTC().Format(time.RFC3339), session, SessionRunning, SessionQueued)
 	if err != nil {
 		return fmt.Errorf("ending session %d: %w", session, err)
 	}
@@ -234,6 +318,12 @@ func (s *Store) InterruptAuthoringSessions() (int, error) {
 	return int(n), tx.Commit()
 }
 
+// queueStanding selects, for the session s, since when it waited, empty where it never did, and how many
+// sessions wait ahead of it, none unless it waits now.
+const queueStanding = `COALESCE(s.queued_at, ''),
+		       (SELECT COUNT(*) FROM abom_authoring_session q WHERE s.state = 'queued' AND q.state = 'queued'
+		          AND (q.queued_at < s.queued_at OR (q.queued_at = s.queued_at AND q.row_id < s.row_id)))`
+
 // AuthoringSessions lists a request's sessions, newest first, with how much each did and how often
 // it was refused.
 func (s *Store) AuthoringSessions(request int64) ([]AuthoringSession, error) {
@@ -241,7 +331,7 @@ func (s *Store) AuthoringSessions(request int64) ([]AuthoringSession, error) {
 		SELECT s.row_id, s.request_id, s.state, s.started_by, s.model, s.started_at,
 		       COALESCE(s.ended_at, ''), s.detail, COUNT(e.row_id),
 		       COALESCE(SUM(e.decision = 'refused'), 0),
-		       s.model_calls, s.input_tokens, s.output_tokens, s.nano_aiu
+		       s.model_calls, s.input_tokens, s.output_tokens, s.nano_aiu, `+queueStanding+`
 		FROM abom_authoring_session s
 		LEFT JOIN abom_authoring_event e ON e.session_id = s.row_id
 		WHERE s.request_id = ?
@@ -254,7 +344,8 @@ func (s *Store) AuthoringSessions(request int64) ([]AuthoringSession, error) {
 		var a AuthoringSession
 		var calls, input, output, nano sql.NullInt64
 		if err := rows.Scan(&a.RowID, &a.RequestID, &a.State, &a.StartedBy, &a.Model, &a.StartedAt,
-			&a.EndedAt, &a.Detail, &a.Events, &a.Refused, &calls, &input, &output, &nano); err != nil {
+			&a.EndedAt, &a.Detail, &a.Events, &a.Refused, &calls, &input, &output, &nano, &a.QueuedAt,
+			&a.Ahead); err != nil {
 			return AuthoringSession{}, fmt.Errorf("scanning a session: %w", err)
 		}
 		a.ModelCalls, a.InputTokens = reported(calls), reported(input)
@@ -293,7 +384,11 @@ func reported(n sql.NullInt64) *int64 {
 // SetAuthoringSessionModel records the models a session's calls ran on, which the runtime chose
 // where it did not offer the one asked for.
 func (s *Store) SetAuthoringSessionModel(session int64, model string) error {
-	res, err := s.db.Exec(`UPDATE abom_authoring_session SET model = ? WHERE row_id = ?`, model, session)
+	return setAuthoringSessionModel(s.db, session, model)
+}
+
+func setAuthoringSessionModel(w execer, session int64, model string) error {
+	res, err := w.Exec(`UPDATE abom_authoring_session SET model = ? WHERE row_id = ?`, model, session)
 	if err != nil {
 		return fmt.Errorf("recording session %d's model: %w", session, err)
 	}
@@ -306,7 +401,16 @@ func (s *Store) SetAuthoringSessionModel(session int64, model string) error {
 // AddAuthoringSpend adds one model call's cost to its session as it arrives, so a session stopped
 // part way still says what it cost. A figure the call did not report leaves the total as it was.
 func (s *Store) AddAuthoringSpend(session int64, spent AuthoringSpend) error {
-	res, err := s.db.Exec(`
+	return addAuthoringSpend(s.db, session, spent)
+}
+
+func addAuthoringSpend(w execer, session int64, spent AuthoringSpend) error {
+	for _, n := range []*int64{spent.InputTokens, spent.OutputTokens, spent.NanoAIU} {
+		if n != nil && *n < 0 {
+			return fmt.Errorf("session %d cannot have spent less than nothing", session)
+		}
+	}
+	res, err := w.Exec(`
 		UPDATE abom_authoring_session SET
 		  model_calls = COALESCE(model_calls, 0) + 1,
 		  input_tokens = CASE WHEN CAST(?1 AS BIGINT) IS NULL THEN input_tokens ELSE COALESCE(input_tokens, 0) + ?1 END,
@@ -325,8 +429,38 @@ func (s *Store) AddAuthoringSpend(session int64, spent AuthoringSpend) error {
 
 // RecordAuthoringEvent appends one hook invocation to its session's timeline.
 func (s *Store) RecordAuthoringEvent(e AuthoringEvent) (int64, error) {
+	return recordAuthoringEvent(s.db, e)
+}
+
+// CheckAuthoringEvent refuses an event the store would not keep, before anything is kept.
+func CheckAuthoringEvent(e AuthoringEvent) error {
 	if e.SessionID == 0 || e.At == "" || e.Hook == "" || e.Tool == "" || e.Decision == "" {
-		return 0, errors.New("an event names its session, when, the hook, the tool and the decision")
+		return errors.New("an event names its session, when, the hook, the tool and the decision")
+	}
+	// The interface and the guide make it a link; a worker's report is what names it.
+	if d := e.Capture.ArtifactDigest; d != "" && !isDigest(d) {
+		return errors.New("an event names a printed tree only by its digest")
+	}
+	_, err := marshalCapture(safeAuditEvent(e, false).Capture)
+	return err
+}
+
+// isDigest is whether s is a SHA-256 as this store writes one: 64 lowercase hexadecimal digits.
+func isDigest(s string) bool {
+	if len(s) != sha256.Size*2 {
+		return false
+	}
+	for _, c := range s {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+func recordAuthoringEvent(w execer, e AuthoringEvent) (int64, error) {
+	if err := CheckAuthoringEvent(e); err != nil {
+		return 0, err
 	}
 	e = safeAuditEvent(e, false)
 	if e.Source != "sdk" {
@@ -344,7 +478,7 @@ func (s *Store) RecordAuthoringEvent(e AuthoringEvent) (int64, error) {
 		e.ReceivedAt = time.Now().UTC().Format(time.RFC3339Nano)
 	}
 	if e.PolicyID == 0 && e.Capture.Policy == nil {
-		if err := s.db.QueryRow(`SELECT COALESCE(MAX(row_id),0) FROM abom_authoring_event
+		if err := w.QueryRow(`SELECT COALESCE(MAX(row_id),0) FROM abom_authoring_event
 			WHERE session_id=? AND hook='policy'`, e.SessionID).Scan(&e.PolicyID); err != nil {
 			return 0, err
 		}
@@ -352,7 +486,7 @@ func (s *Store) RecordAuthoringEvent(e AuthoringEvent) (int64, error) {
 	// Only reported SDK identities deduplicate; equal hook arguments are distinct observations.
 	if e.SourceID != "" {
 		var id int64
-		err := s.db.QueryRow(`SELECT row_id FROM abom_authoring_event WHERE session_id=? AND source_id=?`,
+		err := w.QueryRow(`SELECT row_id FROM abom_authoring_event WHERE session_id=? AND source_id=?`,
 			e.SessionID, e.SourceID).Scan(&id)
 		if err == nil {
 			return id, nil
@@ -362,7 +496,7 @@ func (s *Store) RecordAuthoringEvent(e AuthoringEvent) (int64, error) {
 		}
 	}
 	var id int64
-	err = s.db.QueryRow(`
+	err = w.QueryRow(`
 		INSERT INTO abom_authoring_event
 		  (session_id, at, hook, tool, subject, decision, step, reason, detail, took_ms,
 		   source, source_id, received_at, query_id, query_version, policy_id, capture)
@@ -371,7 +505,7 @@ func (s *Store) RecordAuthoringEvent(e AuthoringEvent) (int64, error) {
 		e.SessionID, e.At, e.Hook, e.Tool, e.Subject, e.Decision, e.Step, e.Reason, e.Detail, took,
 		e.Source, e.SourceID, e.ReceivedAt, e.QueryID, e.QueryVersion, e.PolicyID, capture).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) && e.SourceID != "" {
-		err := s.db.QueryRow(`SELECT row_id FROM abom_authoring_event WHERE session_id=? AND source_id=?`, e.SessionID, e.SourceID).Scan(&id)
+		err := w.QueryRow(`SELECT row_id FROM abom_authoring_event WHERE session_id=? AND source_id=?`, e.SessionID, e.SourceID).Scan(&id)
 		return id, err
 	}
 	if err != nil {
@@ -404,13 +538,25 @@ const authoringEventsLimit = 500
 // DecideTarget records the agent's choice of the query a request is about, with why. Only where
 // nobody chose one: the operator's choice is theirs, and a decision is made once.
 func (s *Store) DecideTarget(request int64, queryID, rationale string) error {
+	return decideTarget(s.db, request, queryID, rationale)
+}
+
+// CheckTargetDecision refuses a decided target the store would not keep.
+func CheckTargetDecision(queryID, rationale string) error {
 	if strings.TrimSpace(queryID) == "" {
 		return errors.New("a decided target names a query")
 	}
 	if strings.TrimSpace(rationale) == "" {
 		return errors.New("a decided target says why it was chosen")
 	}
-	res, err := s.db.Exec(`
+	return nil
+}
+
+func decideTarget(w execer, request int64, queryID, rationale string) error {
+	if err := CheckTargetDecision(queryID, rationale); err != nil {
+		return err
+	}
+	res, err := w.Exec(`
 		UPDATE abom_query_request SET query_id = ?, target_source = ?, target_detail = ?, updated_at = ?
 		WHERE row_id = ? AND query_id = ''`,
 		queryID, TargetAgent, rationale, time.Now().UTC().Format(time.RFC3339), request)
@@ -421,7 +567,7 @@ func (s *Store) DecideTarget(request int64, queryID, rationale string) error {
 		return err
 	}
 	var named string
-	switch err := s.db.QueryRow(`SELECT query_id FROM abom_query_request WHERE row_id = ?`,
+	switch err := w.QueryRow(`SELECT query_id FROM abom_query_request WHERE row_id = ?`,
 		request).Scan(&named); {
 	case errors.Is(err, sql.ErrNoRows):
 		return fmt.Errorf("deciding the target of request %d: %w", request, ErrNoQueryRequest)

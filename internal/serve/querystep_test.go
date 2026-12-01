@@ -92,7 +92,7 @@ func TestAStepShowsWhatItWasReadFrom(t *testing.T) {
 
 func TestAStepIsShownOnlyForAQueryOnDiskAndAStepWithAFile(t *testing.T) {
 	s, _ := newServer(t)
-	if code, _, raw := showStep(t, s, "acme/a", "expected"); code != http.StatusServiceUnavailable {
+	if code, _, raw := showStep(t, s, "acme/a", "expected"); code != http.StatusBadRequest {
 		t.Errorf("with no query directory answered %d: %s", code, raw)
 	}
 	s.QueryDir = queryWorkspace(t, []string{"A"})

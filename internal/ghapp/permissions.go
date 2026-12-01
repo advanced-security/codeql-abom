@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"net/http"
 	"slices"
 	"strings"
 	"time"
@@ -73,6 +75,25 @@ func Unapproved(granted map[string]string) []string {
 	return readerPermissions.missingFrom(granted)
 }
 
+// Diff names each permission granted holds short of p, beyond it or at another access, sorted.
+func (p PermissionSet) Diff(granted map[string]string) []string {
+	var diff []string
+	for _, name := range slices.Sorted(maps.Keys(p)) {
+		switch got, ok := granted[name]; {
+		case !ok:
+			diff = append(diff, fmt.Sprintf("%s is not granted, requested %q", name, p[name]))
+		case got != p[name]:
+			diff = append(diff, fmt.Sprintf("%s is %q, requested %q", name, got, p[name]))
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(granted)) {
+		if _, ok := p[name]; !ok {
+			diff = append(diff, fmt.Sprintf("%s is %q, never requested", name, granted[name]))
+		}
+	}
+	return diff
+}
+
 // within is the part of p that granted covers, at p's access.
 func (p PermissionSet) within(granted map[string]string) PermissionSet {
 	out := PermissionSet{}
@@ -88,6 +109,27 @@ func (p PermissionSet) within(granted map[string]string) PermissionSet {
 // fresh; a permission the installation has not approved refuses the call before GitHub is asked.
 func (a *App) TokenWith(ctx context.Context, owner string, perms PermissionSet, fresh bool) (string, time.Time, error) {
 	return a.tokenWith(ctx, owner, "", perms, fresh)
+}
+
+// Revoke ends token, one this App minted, before it expires and never hands it out again; one GitHub
+// no longer accepts has already ended.
+func (a *App) Revoke(ctx context.Context, token string) error {
+	a.evict(token)
+	err := a.call(ctx, http.MethodDelete, "/installation/token", token, nil)
+	if refused := new(StatusError); errors.As(err, &refused) && refused.Code == http.StatusUnauthorized {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("revoking an installation token: %w", err)
+	}
+	return nil
+}
+
+// RepositoryTokenWith is TokenWith reaching only repo of owner's installation, as the publisher's
+// write to its one repository is.
+func (a *App) RepositoryTokenWith(ctx context.Context, owner, repo string, perms PermissionSet) (string, error) {
+	token, _, err := a.tokenWith(ctx, owner, repo, perms, false)
+	return token, err
 }
 
 func (a *App) tokenWith(ctx context.Context, owner, repo string, perms PermissionSet, fresh bool) (string, time.Time, error) {

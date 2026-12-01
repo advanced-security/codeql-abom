@@ -73,11 +73,11 @@ oidc=(--set signIn.mode=oidc --set signIn.issuer=https://issuer.example --set si
 render default
 ! grep -qE -- '-cpu-limit=$' "$out" || note "a pool with no CPU limit set renders an empty one"
 # A worker's pod reaches DNS and its own pool's listener of the egress proxy, and nothing directly: a
-# repository wrote what it reads. Each listener is reached from its own pool alone, admits the hosts
-# that pool needs, and the coordinator tells the pool where it is.
+# repository or an agent wrote what it reads. Each listener is reached from its own pool alone, admits
+# the hosts that pool needs, and the coordinator tells the pool where it is.
 policy() { awk -v name="$1" '/^---/ {on=0} $1 == "name:" && $2 == name {on=1} on' "$out"; }
 listener() { awk -v name="$1" '/^---/ {on=0} /name: abom-egress-proxy$/ {on=1} on' "$out" | grep -A7 -- "- name: $1$"; }
-for pool in discovery:3129:worker qlaas-test:3130:test-worker qlaas-run:3131:run-worker; do
+for pool in discovery:3129:worker qlaas-test:3130:test-worker qlaas-run:3131:run-worker authoring:3128:authoring-worker; do
 	IFS=: read -r name port flag <<<"$pool"
 	! policy "abom-worker-$name" | grep -qF '0.0.0.0/0' || note "a $name pod reaches the internet other than through the proxy"
 	policy "abom-worker-$name" | grep -qF "ports: [{port: $port, protocol: TCP}]" || note "a $name pod does not reach its listener"
@@ -85,11 +85,17 @@ for pool in discovery:3129:worker qlaas-test:3130:test-worker qlaas-run:3131:run
 		note "$name pods do not reach their listener alone"
 	grep -qF -- "--$flag-egress-proxy=http://abom-egress-proxy:$port" "$out" || note "the coordinator does not tell $name its proxy"
 done
-for allow in discovery:github.com qlaas-test:abom.s3.us-east-1.amazonaws.com; do
+for allow in discovery:github.com qlaas-test:abom.s3.us-east-1.amazonaws.com authoring:.githubcopilot.com; do
 	listener "${allow%%:*}" | grep -qF -- "${allow#*:}" || note "the ${allow%%:*} listener does not admit ${allow#*:}"
 done
 listener qlaas-test | grep -qF github.com && note "the qlaas-test listener admits a host only discovery needs"
-[ "$(policy abom-egress-proxy | grep -c 'from:')" = 3 ] || note "the egress proxy is reached from other than the pools"
+listener authoring | grep -qF 'github.com,' && note "the authoring listener admits a host only discovery needs"
+[ "$(policy abom-egress-proxy | grep -c 'from:')" = 4 ] || note "the egress proxy is reached from other than the pools"
+for want in --authoring-agent-image=codeql-abom:dev-authoring \
+	--ql-mcp=codeql-development-mcp-server --authoring-worker-service-account=abom-worker-authoring; do
+	grep -qF -- "$want" "$out" || note "the coordinator is not told $want"
+done
+! grep -qE -- '--authoring-(concurrency|credits)=' "$out" || note "sessions' concurrency or credits are set with nothing asking"
 # The lock every CodeQL invocation takes is made in the user's cache directory, beneath the
 # read-only HOME unless it is moved onto the coordinator's scratch.
 grep -qF '{name: XDG_CACHE_HOME, value: /tmp/cache}' "$out" || note "the coordinator's cache directory is on its read-only root"
@@ -150,7 +156,7 @@ done
 # A store at an endpoint of its own, and pools with nothing else to reach, need no proxy: a Deployment
 # without a container and a Service without a port are what Kubernetes refuses.
 render private --set objectStore.endpoint=https://s3.store.svc \
-	--set-json 'egressProxy.allow={"discovery":[],"qlaasTest":[],"qlaasRun":[]}'
+	--set-json 'egressProxy.allow={"discovery":[],"qlaasTest":[],"qlaasRun":[],"authoring":[]}'
 ! grep -qF 'name: abom-egress-proxy' "$out" || note "the private profile renders an egress proxy with no listener"
 ! grep -qF -- '-egress-proxy=' "$out" || note "the private profile tells a pool of a listener it has not got"
 # A node group set aside for analysis is tainted, so every Job tolerates it, and the control plane
@@ -168,6 +174,11 @@ for name in abom-coordinator abom-egress-proxy; do
 done
 grep -qF -- '"--worker-placement={\"nodeSelector\":{\"abom.github.com/nodes\":\"analysis\"},\"tolerations\":[{\"effect\":\"NoSchedule\",\"key\":\"abom.github.com/analysis\",\"operator\":\"Exists\"}]}"' "$out" ||
 	note "the coordinator is not told where Jobs run"
+render sessions --set workers.authoring.concurrency=2 --set-json workers.authoring.credits=0 \
+	--set workers.authoring.image=registry.example/agent:1
+for want in --authoring-concurrency=2 --authoring-credits=0 --authoring-agent-image=registry.example/agent:1; do
+	grep -qF -- "$want" "$out" || note "the sessions profile does not render $want"
+done
 # The coordinator alone traces, to the collector named; each listener serves what it did on a port of
 # its own, which what scrapes the coordinator alone may reach.
 render tracing --set tracing.endpoint=http://tempo.monitoring.svc:4318 --set 'networkPolicy.scrapeFrom[0].namespaceSelector.matchLabels.name=monitoring'
@@ -211,7 +222,7 @@ done
 	note "a pod of the github profile is given the namespace's Services in its environment"
 render oidc "${oidc[@]}" --set ingress.enabled=true --set ingress.host=abom.example \
 	--set 'networkPolicy.webFrom[0].ipBlock.cidr=10.0.0.0/16' \
-	--set decisions.kmsKey=arn:aws:kms:us-east-1:111111111111:key/k
+	--set publisherApp.secretName=abom-publisher --set decisions.kmsKey=arn:aws:kms:us-east-1:111111111111:key/k
 
 web=(--set 'networkPolicy.webFrom[0].ipBlock.cidr=10.0.0.0/16')
 refuse "the EKS overlay with its placeholders left in" "does not match pattern '^[^<>]*\$'" -f "$eks"
@@ -229,6 +240,7 @@ refuse "an ingress the network policy admits nothing to" "needs networkPolicy.we
 refuse "a cluster too old for the attestor's native sidecar" "need Kubernetes 1.29 or later" --kube-version 1.28.0
 refuse "a listener admitting a URL rather than a host" "does not match pattern" --set 'egressProxy.allow.discovery[0]=https://github.com'
 refuse "a listener for a pool the chart has not got" "additional properties 'other' not allowed" --set 'egressProxy.allow.other[0]=github.com'
+refuse "a credit limit that is not a number" "does not match pattern" --set-string workers.authoring.credits=lots
 refuse "a toleration the scheduler would not read" "additional properties 'keys' not allowed" \
 	--set 'placement.workers.tolerations[0].keys=abom.github.com/analysis'
 refuse "a share of changes traced above all of them" "maximum: got 2, want 1" --set tracing.ratio=2

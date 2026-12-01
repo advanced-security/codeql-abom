@@ -1,0 +1,31 @@
+# Tests every pull request ABOM opens, and every change merged, with the CodeQL CLI named in
+# .codeql-version; publish.yml calls it before it writes anything. Copy to .github/workflows/ and
+# lock it with `gh actions-lock`.
+name: Test queries
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/install-codeql
+
+      - name: Install packs
+        run: |
+          codeql pack install .
+          codeql pack install test
+
+      - name: Run the tests
+        run: codeql test run --threads=0 test

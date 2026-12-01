@@ -80,8 +80,12 @@ cluster() {
 cluster
 [ "${1:-}" != cluster ] || exit 0
 
-# Tagged by content, so the chart rolls the coordinator when the image changed and only then.
+# Tagged by content, so the chart rolls the coordinator when the image changed and only then. The
+# image an authoring session's agent runs is the same build with its tools, and the chart names it
+# by the same tag with -authoring.
 built codeql-abom ""
+docker build -f infra/docker/Dockerfile --target authoring -t "codeql-abom:$tag-authoring" .
+kind load docker-image "codeql-abom:$tag-authoring" --name "$cluster"
 
 helm repo add jetstack https://charts.jetstack.io --force-update >/dev/null
 helm repo add metrics-server https://kubernetes-sigs.github.io/metrics-server/ --force-update >/dev/null
@@ -135,7 +139,7 @@ secret=$(kept s3 RUSTFS_SECRET_KEY)
 [ -n "$secret" ] || secret=$(openssl rand -hex 24)
 # Each worker pool reads and writes the object store as a RustFS user of its own, abom-<pool>, which
 # mkbucket confines to that pool's attempts; its secret key is kept under the pool's name in capitals.
-pools=(discovery qlaas-test qlaas-run)
+pools=(discovery qlaas-test qlaas-run authoring)
 pool_keys=()
 for pool in "${pools[@]}"; do
   name=$(tr 'a-z-' 'A-Z_' <<<"$pool")

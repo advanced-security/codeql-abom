@@ -15,6 +15,7 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 - {key: discovery, name: discovery, account: worker-discovery, flags: worker, port: 3129, metricsPort: 4129}
 - {key: qlaasTest, name: qlaas-test, account: worker-qlaas-test, flags: test-worker, port: 3130, metricsPort: 4130}
 - {key: qlaasRun, name: qlaas-run, account: worker-qlaas-run, flags: run-worker, port: 3131, metricsPort: 4131}
+- {key: authoring, name: authoring, account: worker-authoring, flags: authoring-worker, port: 3128, metricsPort: 4128}
 {{- end -}}
 {{- /* The hosts one pool's listener of the egress proxy admits, comma-separated: its own, and every
    pool's, the object store's among them where it is public. Empty is no listener at all. Called with
@@ -59,6 +60,10 @@ s3.{{ .region }}.{{ include "abom.awsDomain" .region }}
 {{- with .Values.objectStore.endpoint }}{{ $direct = append $direct (urlParse .).hostname }}{{ end -}}
 {{- join "," (uniq $direct) -}}
 {{- end -}}
+{{- /* The image an authoring session's agent runs: the image built with --target authoring. */ -}}
+{{- define "abom.agentImage" -}}
+{{- with .Values.workers.authoring.image }}{{ . }}{{ else }}{{ include "abom.image" . }}-authoring{{ end -}}
+{{- end -}}
 {{- /* What selects the egress proxy's pod: its Deployment, its Service and the NetworkPolicies. */ -}}
 {{- define "abom.egressSelector" -}}
 {app.kubernetes.io/instance: {{ .Release.Name }}, app.kubernetes.io/component: egress-proxy}
@@ -67,6 +72,7 @@ s3.{{ .region }}.{{ include "abom.awsDomain" .region }}
    into, and serve's flag naming that directory. */ -}}
 {{- define "abom.apps" -}}
 - {key: githubApp, dir: github-app, flag: app-dir}
+- {key: publisherApp, dir: github-app-publisher, flag: publisher-app-dir}
 {{- end -}}
 {{- /* Non-empty when people sign in, by either provider, so every request needs a session. */ -}}
 {{- define "abom.signedIn" -}}{{ if ne .Values.signIn.mode "none" }}true{{ end }}{{- end -}}

@@ -327,6 +327,13 @@ type uncheckedDecision struct{ why string }
 
 func (e *uncheckedDecision) Error() string { return e.why }
 
+// VerifiedDecision is the decision the authorization log holds by digest, verified with the trust
+// bundle; one it does not hold, or that does not verify, is an error saying why.
+func (s *Store) VerifiedDecision(digest string) (authz.Decision, error) {
+	d, _, err := s.verifiedDecision(digest)
+	return d, err
+}
+
 func (s *Store) verifiedDecision(digest string) (authz.Decision, authz.Entry, error) {
 	unchecked := func(format string, args ...any) (authz.Decision, authz.Entry, error) {
 		return authz.Decision{}, authz.Entry{}, &uncheckedDecision{why: fmt.Sprintf(format, args...)}

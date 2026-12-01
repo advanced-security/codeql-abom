@@ -23,7 +23,7 @@ objectStore:
   secretName: ""
   # The same for each pool's attestors, which should reach only attempts/<pool>/; empty uses the SDK's
   # own chain, such as the pool's ServiceAccount role on EKS.
-  workerSecrets: {discovery: "", qlaasTest: "", qlaasRun: ""}
+  workerSecrets: {discovery: "", qlaasTest: "", qlaasRun: "", authoring: ""}
 
 # An ECC_NIST_P256 AWS KMS key decisions are signed with, in the region its ARN names, which retires
 # every other key; empty signs with the key beside the database.
@@ -36,6 +36,7 @@ serviceAccounts:
   discovery: {annotations: {}}
   qlaasTest: {annotations: {}}
   qlaasRun: {annotations: {}}
+  authoring: {annotations: {}}
 
 # An Ingress to the interface, refused unless people sign in, on the sign-in redirect's host alone.
 ingress:
@@ -51,6 +52,10 @@ githubApp:
 # Your own query pack, kept on the coordinator's volume; empty offers no custom queries.
 customQueries:
   dir: /var/lib/abom/custom-queries
+
+# A Secret holding the publisher App's directory, which opens query exports' pull requests; empty offers no export.
+publisherApp:
+  secretName: ""
 
 # none: loopback only, reached by a port-forward; oidc: an identity provider's roles or groups; github:
 # organization and team memberships, through the reading App.
@@ -137,6 +142,17 @@ workers:
     cpu: "2"
     memory: 4Gi
     timeout: 1h
+  # The worker and the Copilot CLI beside it, each given this; a session needs an App to mint its token.
+  authoring:
+    cpu: "1"
+    memory: 3Gi
+    timeout: 1h
+    # The image built with --target authoring; empty is image's, tagged -authoring.
+    image: ""
+    # Sessions at once; empty is serve's default.
+    concurrency: ""
+    # AI credits one session may spend, 30 or more, or 0 for no limit; empty is serve's default.
+    credits: ""
   # The attestor beside every worker, whose memory limit holds the largest output it signs.
   attestor:
     cpu: 10m
@@ -149,6 +165,7 @@ egressProxy:
     discovery: [github.com]
     qlaasTest: []
     qlaasRun: [github.com]
+    authoring: [api.githubcopilot.com, .githubcopilot.com, copilot-proxy.githubusercontent.com]
   # Hosts every pool's listener admits; the bucket's own host is one without objectStore.endpoint.
   everyPool: []
   # Hosts every worker reaches directly, such as a credential agent on the node.

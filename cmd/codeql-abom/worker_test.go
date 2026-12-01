@@ -68,7 +68,8 @@ func mountsOf(c corev1.Container) map[string]string {
 }
 
 // What an attempt is lent reaches its pod in the environment, which every process it starts would
-// inherit: the attestor's key and the worker's read token are each read once and are gone after.
+// inherit: the attestor's key, the worker's read token and the token the agent's CLI admits the worker
+// with are each read once and are gone after.
 func TestWhatAnAttemptIsLentIsTakenOutOfItsEnvironment(t *testing.T) {
 	t.Run("the attestor's key", func(t *testing.T) {
 		key, err := authz.NewECDSAKey("attempt:")
@@ -105,6 +106,16 @@ func TestWhatAnAttemptIsLentIsTakenOutOfItsEnvironment(t *testing.T) {
 		}
 		if _, ok := os.LookupEnv(execution.TokenSecret); ok {
 			t.Error("the lent token is still in the environment")
+		}
+	})
+	t.Run("the agent's connection", func(t *testing.T) {
+		t.Setenv(execution.AgentURLVariable, "http://127.0.0.1:3000")
+		t.Setenv(execution.AgentConnectionSecret, "c0nn")
+		if agent := takeAgentConnection(); agent.URL != "http://127.0.0.1:3000" || agent.Token != "c0nn" {
+			t.Fatalf("the worker took %+v", agent)
+		}
+		if _, ok := os.LookupEnv(execution.AgentConnectionSecret); ok {
+			t.Error("the token the agent's CLI admits the worker with is still in the environment")
 		}
 	})
 }

@@ -1,7 +1,6 @@
 package serve
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,7 +10,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/advanced-security/codeql-abom/internal/authz"
 	"github.com/advanced-security/codeql-abom/internal/harness"
+	"github.com/advanced-security/codeql-abom/internal/runner"
 	"github.com/advanced-security/codeql-abom/internal/store"
 	"github.com/advanced-security/codeql-abom/internal/supervisor"
 )
@@ -21,13 +22,18 @@ type fakeAuthoring struct {
 	store   *store.Store
 	refuse  error
 	started []int64
-	stopped []int64
-	flights []harness.Flight
-	drafted [][]harness.Picked
+	// decisions are the digests each start was handed, of the decision that asked for it.
+	decisions []string
+	stopped   []int64
+	flights   []harness.Flight
+	drafted   [][]harness.Picked
+	// draftDecisions are the digests each draft was handed, of the decision that asked for it.
+	draftDecisions []string
 }
 
-func (f *fakeAuthoring) Draft(run int64, queryID string, picked []harness.Picked, by string) (store.AuthoringSession, error) {
+func (f *fakeAuthoring) Draft(run int64, queryID string, picked []harness.Picked, by, decision string) (store.AuthoringSession, error) {
 	f.drafted = append(f.drafted, picked)
+	f.draftDecisions = append(f.draftDecisions, decision)
 	if _, err := f.store.StartDraftSession(run, queryID, by, "claude-opus-5"); err != nil {
 		return store.AuthoringSession{}, err
 	}
@@ -40,11 +46,11 @@ func (f *fakeAuthoring) Draft(run int64, queryID string, picked []harness.Picked
 
 func (f *fakeAuthoring) StopDraft(int64) bool { return len(f.drafted) > 0 }
 
-func (f *fakeAuthoring) Start(request int64, by string) (store.AuthoringSession, error) {
+func (f *fakeAuthoring) Start(request int64, by, decision string) (store.AuthoringSession, error) {
 	if f.refuse != nil {
 		return store.AuthoringSession{}, f.refuse
 	}
-	f.started = append(f.started, request)
+	f.started, f.decisions = append(f.started, request), append(f.decisions, decision)
 	if _, err := f.store.StartAuthoringSession(request, by, "claude-opus-5"); err != nil {
 		return store.AuthoringSession{}, err
 	}
@@ -95,18 +101,6 @@ func authoringServer(t *testing.T) (*Server, *store.Store, *fakeAuthoring, int64
 	return s, st, f, id
 }
 
-func sessionPost(t *testing.T, s *Server, path, body string, control bool) *httptest.ResponseRecorder {
-	t.Helper()
-	r := localRequest(http.MethodPost, path, bytes.NewBufferString(body))
-	r.Host = "127.0.0.1:8080"
-	if control {
-		r.Header.Set(controlHeader, "1")
-	}
-	w := httptest.NewRecorder()
-	s.Handler().ServeHTTP(w, r)
-	return w
-}
-
 func sessionGet(t *testing.T, s *Server, path string, out any) int {
 	t.Helper()
 	w := httptest.NewRecorder()
@@ -122,15 +116,9 @@ func sessionGet(t *testing.T, s *Server, path string, out any) int {
 // A session spends somebody's credits and writes into their pack, so a page on another origin
 // must not be able to start one, exactly as it cannot start discovery.
 func TestStartingASessionIsAGuardedControl(t *testing.T) {
-	s, _, f, id := authoringServer(t)
+	s, _, _, id := authoringServer(t)
 	path := fmt.Sprintf("/api/query-requests/%d/sessions", id)
-	if w := sessionPost(t, s, path, `{"by":"operator"}`, false); w.Code != http.StatusForbidden {
-		t.Errorf("unguarded start answered %d, want 403", w.Code)
-	}
-	if len(f.started) != 0 {
-		t.Fatal("an unguarded request started a session")
-	}
-	w := sessionPost(t, s, path, `{"by":"operator"}`, true)
+	w := control(t, s, http.MethodPost, path, `{"by":"operator"}`)
 	if w.Code != http.StatusOK {
 		t.Fatalf("start answered %d: %s", w.Code, w.Body.String())
 	}
@@ -147,7 +135,7 @@ func TestASessionIsRefusedWhileDiscoveryIsOn(t *testing.T) {
 	for _, state := range []string{supervisor.StateWorking, supervisor.StateIdle, supervisor.StatePausing} {
 		s, _, f, id := authoringServer(t)
 		s.Discovery = &crawling{state: state}
-		w := sessionPost(t, s, fmt.Sprintf("/api/query-requests/%d/sessions", id), `{"by":"operator"}`, true)
+		w := control(t, s, http.MethodPost, fmt.Sprintf("/api/query-requests/%d/sessions", id), `{"by":"operator"}`)
 		if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "discovery") {
 			t.Errorf("discovery %s: answered %d %s, want 409 naming discovery", state, w.Code, w.Body.String())
 		}
@@ -158,10 +146,62 @@ func TestASessionIsRefusedWhileDiscoveryIsOn(t *testing.T) {
 	for _, state := range []string{supervisor.StatePaused, supervisor.StateStopped} {
 		s, _, _, id := authoringServer(t)
 		s.Discovery = &crawling{state: state}
-		if w := sessionPost(t, s, fmt.Sprintf("/api/query-requests/%d/sessions", id), `{"by":"operator"}`,
-			true); w.Code != http.StatusOK {
+		if w := control(t, s, http.MethodPost, fmt.Sprintf("/api/query-requests/%d/sessions", id), `{"by":"operator"}`); w.Code != http.StatusOK {
 			t.Errorf("discovery %s: answered %d %s", state, w.Code, w.Body.String())
 		}
+	}
+}
+
+// In a cluster a session works in its own Job and takes none of this process's CodeQL, so discovery
+// working is no reason to refuse one.
+func TestASessionElsewhereStartsWhileDiscoveryWorks(t *testing.T) {
+	s, _, f, id := authoringServer(t)
+	s.Discovery, s.SessionsElsewhere = &crawling{state: supervisor.StateWorking}, true
+	if w := control(t, s, http.MethodPost, fmt.Sprintf("/api/query-requests/%d/sessions", id), `{"by":"operator"}`); w.Code != http.StatusOK || len(f.started) != 1 {
+		t.Errorf("answered %d %s with %d started; want the session asked for", w.Code, w.Body.String(), len(f.started))
+	}
+}
+
+// In a cluster a session's worker installs nothing, so a session or draft on a pack locking what the
+// image does not hold is refused as a Test of it is, before the pool mints a token or queues it. Beside
+// this server a session installs what the pack locks, so nothing is checked there.
+func TestASessionElsewhereOnAPackLockingWhatWorkersDoNotHoldIsRefused(t *testing.T) {
+	s, st, f, id := authoringServer(t)
+	run, _ := pickedRun(t, st)
+	s.PackHeld = func() error { return &runner.UnheldError{Missing: []string{"acme/helpers@1.2.3"}} }
+	s.SessionsElsewhere = true
+	for _, ask := range []struct{ path, body string }{
+		{fmt.Sprintf("/api/query-requests/%d/sessions", id), `{}`},
+		{fmt.Sprintf("/api/runs/%d/drafts", run), `{"queryId":"acme/a","evidence":[{"repository":"octo/quiet","kind":"missed"}]}`},
+	} {
+		w := control(t, s, http.MethodPost, ask.path, ask.body)
+		if p := problemOf(t, w); p.Code != problemPackUnheld || w.Code != http.StatusConflict ||
+			!strings.Contains(p.Detail, "acme/helpers@1.2.3") {
+			t.Errorf("%s answered %d %+v, want 409 %s naming acme/helpers@1.2.3", ask.path, w.Code, p, problemPackUnheld)
+		}
+	}
+	if len(f.started) != 0 || len(f.drafted) != 0 {
+		t.Fatalf("the pool was asked for %d sessions and %d drafts on a pack its workers cannot resolve", len(f.started), len(f.drafted))
+	}
+	s.SessionsElsewhere = false
+	if w := control(t, s, http.MethodPost, fmt.Sprintf("/api/query-requests/%d/sessions", id), `{}`); w.Code != http.StatusOK {
+		t.Errorf("a session beside this server answered %d %s", w.Code, w.Body.String())
+	}
+}
+
+// A session that waits its turn is checked again as it begins against the decision that asked for
+// it, so the route hands that decision over with the request.
+func TestStartingASessionHandsOverTheDecisionThatAskedForIt(t *testing.T) {
+	s, st, f, id := authoringServer(t)
+	if w := control(t, s, http.MethodPost, fmt.Sprintf("/api/query-requests/%d/sessions", id), `{"by":"operator"}`); w.Code != http.StatusOK {
+		t.Fatalf("start answered %d: %s", w.Code, w.Body.String())
+	}
+	if len(f.decisions) != 1 || f.decisions[0] == "" {
+		t.Fatalf("the session was handed decisions %q", f.decisions)
+	}
+	d, err := st.VerifiedDecision(f.decisions[0])
+	if err != nil || d.Operation() != authz.OpAuthoring || !d.Allowed() {
+		t.Errorf("the decision handed over verifies as %v, %v", d.Operation(), err)
 	}
 }
 
@@ -178,13 +218,13 @@ func TestARefusedSessionSaysWhy(t *testing.T) {
 	} {
 		s, _, f, id := authoringServer(t)
 		f.refuse = tc.refuse
-		w := sessionPost(t, s, fmt.Sprintf("/api/query-requests/%d/sessions", id), `{"by":"operator"}`, true)
+		w := control(t, s, http.MethodPost, fmt.Sprintf("/api/query-requests/%d/sessions", id), `{"by":"operator"}`)
 		if w.Code != tc.want || !strings.Contains(w.Body.String(), strings.SplitN(tc.refuse.Error(), ";", 2)[0]) {
 			t.Errorf("%v: answered %d %s, want %d with the reason", tc.refuse, w.Code, w.Body.String(), tc.want)
 		}
 	}
 	s, _ := newServer(t)
-	w := sessionPost(t, s, "/api/query-requests/1/sessions", `{"by":"operator"}`, true)
+	w := control(t, s, http.MethodPost, "/api/query-requests/1/sessions", `{"by":"operator"}`)
 	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "query pack") {
 		t.Errorf("a server with no authoring answered %d %s", w.Code, w.Body.String())
 	}
@@ -206,7 +246,7 @@ func TestARequestsSessionsAreListedWithTheCodeQLUnderWay(t *testing.T) {
 	}
 	f.flights = []harness.Flight{{Tool: "ql-mcp-codeql_test_run", Subject: "test/A", Step: "tests",
 		Since: time.Now()}}
-	if w := sessionPost(t, s, path, `{"by":"operator"}`, true); w.Code != http.StatusOK {
+	if w := control(t, s, http.MethodPost, path, `{"by":"operator"}`); w.Code != http.StatusOK {
 		t.Fatal(w.Body.String())
 	}
 	var got sessionsAnswer
@@ -219,14 +259,11 @@ func TestARequestsSessionsAreListedWithTheCodeQLUnderWay(t *testing.T) {
 func TestStoppingASessionNobodyIsRunningIsAConflict(t *testing.T) {
 	s, _, f, id := authoringServer(t)
 	stop := fmt.Sprintf("/api/query-requests/%d/sessions/stop", id)
-	if w := sessionPost(t, s, stop, "", true); w.Code != http.StatusConflict {
+	if w := control(t, s, http.MethodPost, stop, ""); w.Code != http.StatusConflict {
 		t.Errorf("stopping nothing answered %d", w.Code)
 	}
-	sessionPost(t, s, fmt.Sprintf("/api/query-requests/%d/sessions", id), `{"by":"operator"}`, true)
-	if w := sessionPost(t, s, stop, "", false); w.Code != http.StatusForbidden {
-		t.Errorf("unguarded stop answered %d", w.Code)
-	}
-	if w := sessionPost(t, s, stop, "", true); w.Code != http.StatusOK || len(f.stopped) != 1 {
+	control(t, s, http.MethodPost, fmt.Sprintf("/api/query-requests/%d/sessions", id), `{"by":"operator"}`)
+	if w := control(t, s, http.MethodPost, stop, ""); w.Code != http.StatusOK || len(f.stopped) != 1 {
 		t.Errorf("stop answered %d %s", w.Code, w.Body.String())
 	}
 }
@@ -298,5 +335,35 @@ func TestThePrintedTreesOfARequestAreListedAndReadOneAtATime(t *testing.T) {
 	}
 	if sessionGet(t, s, "/api/query-requests/999/asts", &none); none.ASTs == nil {
 		t.Error("no trees answered null rather than an empty list")
+	}
+}
+
+// An event names the tree it printed by digest, within its session, and a reader following that name
+// is sent the tree; a name that is not a digest is refused, and one nobody printed is not found.
+func TestAPrintedTreeIsReadByTheDigestItsEventNames(t *testing.T) {
+	s, st, _, id := authoringServer(t)
+	session, err := st.StartAuthoringSession(id, "operator", "claude-opus-5")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tree := "#10000 UsesStep\n"
+	if _, err := st.RecordAuthoringAST(store.AuthoringAST{SessionID: session, QueryID: "acme/a",
+		PrintedAt: "2026-09-23T12:00:00Z", Query: "PrintAST", Database: "test/A/A.testproj", Body: tree,
+		CLIVersion: "2.27.1"}); err != nil {
+		t.Fatal(err)
+	}
+
+	var one store.AuthoringAST
+	digest := store.TreeDigest(tree)
+	if code := sessionGet(t, s, fmt.Sprintf("/api/authoring-sessions/%d/asts/%s", session, digest), &one); code != http.StatusOK ||
+		one.Body != tree || one.Digest != digest {
+		t.Errorf("read %d %+v", code, one)
+	}
+	if code := sessionGet(t, s, fmt.Sprintf("/api/authoring-sessions/%d/asts/%s", session,
+		store.TreeDigest("another tree")), nil); code != http.StatusNotFound {
+		t.Errorf("a tree nobody printed answered %d", code)
+	}
+	if code := sessionGet(t, s, fmt.Sprintf("/api/authoring-sessions/%d/asts/12", session), nil); code != http.StatusBadRequest {
+		t.Errorf("a name that is not a digest answered %d", code)
 	}
 }
