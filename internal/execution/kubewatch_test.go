@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -22,17 +23,43 @@ import (
 	"github.com/advanced-security/codeql-abom/internal/waittest"
 )
 
-// watchedPool starts a pool whose Jobs and pods are watched.
+// watchedPool starts a pool whose Jobs and pods are watched, once both watches are registered.
 func watchedPool(t *testing.T, pool string) (*Kubernetes, *fake.Clientset, context.Context) {
 	t.Helper()
 	client := fake.NewSimpleClientset()
+	registered := watchesRegistered(client, "jobs", "pods")
 	k := &Kubernetes{Client: client, Namespace: "abom", Image: "abom:dev", Pool: pool, Deadline: time.Hour}
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	if err := k.Watch(ctx); err != nil {
 		t.Fatal(err)
 	}
+	waittest.Until(t, "the watch to watch the pool's Jobs and pods", registered)
 	return k, client, ctx
+}
+
+// watchesRegistered has the fake register each resource's watch itself, and answers whether every one
+// has been: an informer is synced before it watches, and the fake sends a watch only what is written
+// after it, where a server resumes from the list.
+func watchesRegistered(client *fake.Clientset, resources ...string) func() bool {
+	var registered sync.Map
+	for _, resource := range resources {
+		client.PrependWatchReactor(resource, func(action k8stesting.Action) (bool, kwatch.Interface, error) {
+			w, err := client.Tracker().Watch(action.GetResource(), action.GetNamespace())
+			if err == nil {
+				registered.Store(resource, true)
+			}
+			return true, w, err
+		})
+	}
+	return func() bool {
+		for _, resource := range resources {
+			if _, ok := registered.Load(resource); !ok {
+				return false
+			}
+		}
+		return true
+	}
 }
 
 // startWatched starts an attempt and its pod with the worker running, once the watch has seen both.
@@ -370,6 +397,7 @@ func TestAPoolNotAllowedToWatchSaysSo(t *testing.T) {
 // pods it would never see again, until each attempt's deadline.
 func TestAWatchRefusedOnceItHasStartedWatchesAgainOnceAllowed(t *testing.T) {
 	client := fake.NewSimpleClientset()
+	jobsWatched := watchesRegistered(client, "jobs")
 	first := kwatch.NewFakeWithChanSize(4, false)
 	var watches, lists atomic.Int32
 	var refusing, rewatched atomic.Bool
@@ -405,6 +433,7 @@ func TestAWatchRefusedOnceItHasStartedWatchesAgainOnceAllowed(t *testing.T) {
 	refused := lists.Load()
 	waittest.Until(t, "the watch to list its pods again once allowed", func() bool { return lists.Load() != refused })
 	waittest.Until(t, "the watch to watch its pods again once allowed", rewatched.Load)
+	waittest.Until(t, "the watch to watch its Jobs", jobsWatched)
 	attempt := "7777aaaa8888bbbb9999cccc"
 	pod := startWatched(t, k, client, ctx, attempt)
 	done := waitFor(k, ctx, attempt)
@@ -436,6 +465,7 @@ func TestACleanedUpAttemptLeavesNothingBehind(t *testing.T) {
 // its worker starts.
 func TestAJobTheWatchStillHoldsAsMadeIsNotAStoppedAttempt(t *testing.T) {
 	client := fake.NewSimpleClientset()
+	podsWatched := watchesRegistered(client, "pods")
 	jobs := kwatch.NewFakeWithChanSize(4, false)
 	client.PrependWatchReactor("jobs", func(k8stesting.Action) (bool, kwatch.Interface, error) { return true, jobs, nil })
 	k := &Kubernetes{Client: client, Namespace: "abom", Image: "abom:dev", Pool: "watch-made-test", Deadline: time.Hour}
@@ -444,6 +474,7 @@ func TestAJobTheWatchStillHoldsAsMadeIsNotAStoppedAttempt(t *testing.T) {
 	if err := k.Watch(ctx); err != nil {
 		t.Fatal(err)
 	}
+	waittest.Until(t, "the watch to watch the pool's pods", podsWatched)
 	attempt := "4444aaaa5555bbbb6666cccc"
 	if err := k.Start(ctx, Launch{Attempt: attempt, Grant: authz.Envelope{PayloadType: authz.PayloadType}}); err != nil {
 		t.Fatal(err)
