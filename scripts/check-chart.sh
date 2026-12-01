@@ -290,14 +290,23 @@ monitored() {
 }
 render stack "${stack[@]}"
 monitored stack
-# Production's: node exporter on, Alertmanager off with the rules still loaded, nobody in Grafana without
-# signing in, and no admin API on Prometheus.
-doc DaemonSet monitoring-node-exporter | grep -q . || note "the stack profile runs no node exporter"
+# Production's: no node exporter, which the restricted namespace the docs give ABOM refuses, Alertmanager off
+# with the rules still loaded, nobody in Grafana without signing in, and no admin API on Prometheus.
+! doc DaemonSet monitoring-node-exporter | grep -q . || note "the stack profile runs a node exporter, which ABOM's namespace refuses"
 ! doc Alertmanager monitoring-alertmanager | grep -q . || note "the stack profile runs an Alertmanager"
 doc Prometheus monitoring-prometheus | grep -qxF '  enableAdminAPI: false' || note "the stack profile's Prometheus serves its admin API"
 doc ConfigMap monitoring-grafana | grep -A1 -xF '    [auth.anonymous]' | grep -qxF '    enabled = false' ||
 	note "the stack profile's Grafana admits anonymous viewers"
-# As a stress run measures with it: everything above, but a node exporter reporting the whole VM as each node.
+# Node exporter where you turn it on, in the namespace you name for it, ranked and pinned as the rest of the stack.
+render node-exporter "${stack[@]}" --set kube-prometheus-stack.nodeExporter.enabled=true \
+	--set kube-prometheus-stack.prometheus-node-exporter.namespaceOverride=abom-nodes
+monitored node-exporter
+for object in DaemonSet:monitoring-node-exporter ServiceMonitor:monitoring-node-exporter; do
+	doc "${object%%:*}" "${object#*:}" | grep -qxF '  namespace: abom-nodes' ||
+		note "the node-exporter profile's ${object%%:*} is not in the namespace namespaceOverride names"
+done
+# As a stress run measures with it, and still no node exporter: every kind node is a container reading the whole
+# VM's /proc, so each would report the machine, where the kubelet's cAdvisor reads each node's own cgroup.
 kind_monitoring=(-f infra/tests/kind/values.yaml -f infra/tests/kind/monitoring/values.yaml)
 helm lint "$chart" "${kind_monitoring[@]}" >"$out" 2>&1 || { cat "$out"; note "the chart does not lint with kind's monitoring"; }
 render kind-monitoring "${kind_monitoring[@]}" --set image.tag=dev-0123456789ab --set githubApp.secretName=abom-github-app \

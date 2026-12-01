@@ -243,10 +243,10 @@ What it leaves to you:
 
 - **Alertmanager** is off. The rules still evaluate; name yours in
   `kube-prometheus-stack.prometheus.prometheusSpec.alertingEndpoints`.
-- **Node exporter** is on, and reads each node's host, which a namespace labelled with the
-  `restricted` Pod Security Standard, as step 7 of [On EKS](#on-eks) labels ABOM's, refuses: run it in
-  a namespace that admits it with `kube-prometheus-stack.prometheus-node-exporter.namespaceOverride`,
-  or set `kube-prometheus-stack.nodeExporter.enabled=false`.
+- **Node exporter** is off. It reads each node's host, which a namespace labelled with the
+  `restricted` Pod Security Standard, as step 7 of [On EKS](#on-eks) labels ABOM's, refuses. To run it,
+  set `kube-prometheus-stack.nodeExporter.enabled=true` and name a namespace that admits it in
+  `kube-prometheus-stack.prometheus-node-exporter.namespaceOverride`.
 - **Storage.** Prometheus keeps its series in an emptyDir, and Tempo its traces for 72 hours on its
   pod, unless `kube-prometheus-stack.prometheus.prometheusSpec.storageSpec` and `tempo.persistence`
   give them volumes.

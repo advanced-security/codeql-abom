@@ -4,9 +4,6 @@ monitoring: {enabled: true}
 metrics: {interval: 15s}
 
 kube-prometheus-stack:
-  # Every kind node is a container reading the whole VM's /proc, so each would report the machine; the
-  # kubelet's cAdvisor reads each node's own cgroup instead.
-  nodeExporter: {enabled: false}
   # kind binds these to the node's loopback, where nothing outside it can scrape them.
   kubeControllerManager: {enabled: false}
   kubeScheduler: {enabled: false}

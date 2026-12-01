@@ -188,8 +188,9 @@ kube-prometheus-stack:
              targetLabel: __tmp_abom_keep, replacement: "1", action: replace}
           - {sourceLabels: [pod, __tmp_abom_keep], regex: 'abom-.+-[0-9a-f]{16}-[a-z0-9]{5};', action: drop}
           - {sourceLabels: [job_name], regex: 'abom-.+-[0-9a-f]{16}', action: drop}
-  # It reads each node's host, which a namespace enforcing the restricted Pod Security Standard refuses: run it
-  # in another with namespaceOverride, or turn nodeExporter.enabled off.
+  # Off: it reads each node's host, which a namespace enforcing the restricted Pod Security Standard refuses, as
+  # the one the docs give ABOM does. To run it, name a namespace that admits it in namespaceOverride below.
+  nodeExporter: {enabled: false}
   prometheus-node-exporter:
     fullnameOverride: monitoring-node-exporter
     priorityClassName: abom-monitoring
