@@ -203,8 +203,7 @@ func wireExecutor(ctx context.Context, c executorConfig, loop *supervisor.Superv
 	}
 	out.runs.Tokens = tokens
 	if pack := runner.CustomPackRoot(); pack != "" {
-		agent := &execution.Agent{Workspace: pack, Command: strings.Fields(c.agentCommand), Image: c.agentImage,
-			Proxy: c.authoring.proxy}
+		agent := &execution.Agent{Workspace: pack, Command: strings.Fields(c.agentCommand), Image: c.agentImage}
 		if out.authoring, err = k.newPool(ctx, c.authoring, agent); err != nil {
 			return pools{}, err
 		}

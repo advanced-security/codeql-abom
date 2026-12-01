@@ -41,10 +41,12 @@ type SessionTask struct {
 }
 
 // SessionInputs are what a session reads beside the pack: the snapshot of the store, and for a draft
-// what it reads of each picked repository's database, as DraftDatabases archives it, by repository.
+// what it reads of each picked repository's database, as DraftDatabases archives it, by repository;
+// and the listener its pod is pinned to.
 type SessionInputs struct {
 	Snapshot  []byte
 	Databases map[string][]byte
+	Egress    Egress
 }
 
 // draftDatabase is what a draft reads of the database at db, as its worker is handed it: the manifest
@@ -200,7 +202,7 @@ func (r *Runner) RunSession(ctx context.Context, root string, t SessionTask, in 
 	waitCtx, cancel := context.WithTimeout(ctx, r.Timeout)
 	defer cancel()
 	defer r.Launch.Cleanup(context.WithoutCancel(ctx), attempt)
-	grantDigest, launched, err := r.start(waitCtx, g, Launch{Secrets: secrets, Sealed: t.Run != 0}, what, began,
+	grantDigest, launched, err := r.start(waitCtx, g, Launch{Secrets: secrets, Sealed: t.Run != 0, Egress: in.Egress}, what, began,
 		func(grant string) error {
 			if calls.Began == nil {
 				return nil

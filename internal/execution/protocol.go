@@ -305,6 +305,18 @@ type Launch struct {
 	// Sealed is a session whose agent is offered ABOM's tools and nothing else, a draft's: its agent
 	// reads the pack and writes nowhere the worker reads.
 	Sealed bool
+	// Egress, where set, is the listener the attempt's pod reaches out through in place of its pool's.
+	Egress Egress
+}
+
+// Egress is the one listener of the egress proxy a session's pod is pinned to, and what its agent
+// trusts there.
+type Egress struct {
+	// Proxy is the listener's URL by address: a session's pod has no DNS to find a Service by.
+	Proxy string
+	// Authorities are the certificates, as PEM, of the authorities the listener signs what it reads
+	// with: its current and its next.
+	Authorities []byte
 }
 
 // Launcher starts a worker for an attempt and says when it has finished. Stop asks the worker to stop,

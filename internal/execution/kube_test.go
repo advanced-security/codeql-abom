@@ -2,7 +2,9 @@ package execution
 
 import (
 	"context"
+	"encoding/pem"
 	"errors"
+	"fmt"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -22,6 +24,7 @@ import (
 	k8stesting "k8s.io/client-go/testing"
 
 	"github.com/advanced-security/codeql-abom/internal/authz"
+	"github.com/advanced-security/codeql-abom/internal/egress"
 	"github.com/advanced-security/codeql-abom/internal/harness"
 )
 
@@ -170,7 +173,7 @@ func theAttestorAloneHoldsTheAttempt(t *testing.T, attestor, worker corev1.Conta
 func TestEveryWorkerReachesOutThroughItsPoolsProxy(t *testing.T) {
 	k := &Kubernetes{Client: fake.NewSimpleClientset(), Namespace: "abom", Image: "abom:dev", Pool: "discovery",
 		Deadline: time.Hour, Proxy: "http://abom-egress-proxy:3129", NoProxy: []string{"minio.abom.svc"}}
-	pod := k.job("abom-discovery-0123", map[string]string{}, nil, false).Spec.Template.Spec
+	pod := k.job("abom-discovery-0123", map[string]string{}, Launch{}, nil).Spec.Template.Spec
 	for _, name := range []string{"worker", "attestor"} {
 		env := map[string]string{}
 		for _, e := range container(t, pod, name).Env {
@@ -188,7 +191,7 @@ func TestEveryWorkerReachesOutThroughItsPoolsProxy(t *testing.T) {
 		}
 	}
 	k.Proxy, k.NoProxy = "", nil
-	pod = k.job("abom-discovery-0123", map[string]string{}, nil, false).Spec.Template.Spec
+	pod = k.job("abom-discovery-0123", map[string]string{}, Launch{}, nil).Spec.Template.Spec
 	for _, e := range container(t, pod, "worker").Env {
 		if strings.Contains(strings.ToUpper(e.Name), "PROXY") {
 			t.Errorf("a pool given no proxy names %s=%q", e.Name, e.Value)
@@ -207,7 +210,7 @@ func TestEveryAttemptIsPlacedWhereThePoolsAreSetAside(t *testing.T) {
 		Deadline: time.Hour, Placement: placement}
 	for _, agent := range []*Agent{nil, {Workspace: "/var/lib/abom/custom-queries", Command: []string{"copilot"}}} {
 		k.Agent = agent
-		pod := k.job("abom-discovery-0123", map[string]string{}, nil, false).Spec.Template.Spec
+		pod := k.job("abom-discovery-0123", map[string]string{}, Launch{}, nil).Spec.Template.Spec
 		if !reflect.DeepEqual(pod.NodeSelector, placement.NodeSelector) || !reflect.DeepEqual(pod.Tolerations, placement.Tolerations) {
 			t.Errorf("a pod with agent %v selects %v and tolerates %v; want the placement %+v",
 				agent != nil, pod.NodeSelector, pod.Tolerations, placement)
@@ -223,7 +226,7 @@ func TestAnAttemptsContainersArePulledAsThePoolSays(t *testing.T) {
 		for _, agent := range []*Agent{nil, {Workspace: "/var/lib/abom/custom-queries", Image: "abom:1.0.0-authoring"}} {
 			k := &Kubernetes{Client: fake.NewSimpleClientset(), Namespace: "abom", Image: "abom:1.0.0", Pool: "discovery",
 				Deadline: time.Hour, PullPolicy: policy, Agent: agent}
-			pod := k.job("abom-discovery-0123", map[string]string{}, nil, false).Spec.Template.Spec
+			pod := k.job("abom-discovery-0123", map[string]string{}, Launch{}, nil).Spec.Template.Spec
 			containers := append(pod.InitContainers, pod.Containers...)
 			if agent != nil && !slices.ContainsFunc(containers, func(c corev1.Container) bool { return c.Name == "agent" }) {
 				t.Fatal("a session's pod runs no agent")
@@ -243,7 +246,7 @@ func TestAnAttemptsContainersArePulledAsThePoolSays(t *testing.T) {
 func TestAWorkerWritesOnlyToItsVolumes(t *testing.T) {
 	k := &Kubernetes{Client: fake.NewSimpleClientset(), Namespace: "abom", Image: "abom:dev", Pool: "discovery",
 		Deadline: time.Hour}
-	pod := k.job("abom-discovery-0123", map[string]string{}, nil, false).Spec.Template.Spec
+	pod := k.job("abom-discovery-0123", map[string]string{}, Launch{}, nil).Spec.Template.Spec
 	c := pod.Containers[0]
 	if c.SecurityContext.ReadOnlyRootFilesystem == nil || !*c.SecurityContext.ReadOnlyRootFilesystem {
 		t.Error("a worker's root filesystem is writable")
@@ -415,25 +418,60 @@ func TestAnAttemptWhoseSecretCannotBeMadeLeavesNoJob(t *testing.T) {
 	}
 }
 
-// sessionPod is the pod an authoring session's Job runs, sealed or not: its spec, the agent, and the
-// worker.
-func sessionPod(t *testing.T, sealed bool) (corev1.PodSpec, corev1.Container, corev1.Container) {
+// pinned is a listener a test's session is pinned to: one address, and the certificates of a real
+// pair of authorities.
+func pinned(t *testing.T) Egress {
 	t.Helper()
-	client := fake.NewSimpleClientset()
-	k := &Kubernetes{Client: client, Namespace: "abom", Image: "abom:dev", Pool: "authoring",
+	a, err := egress.NewAuthorities([]string{"api.github.com"}, egress.RotationPeriod, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	current, next, _, err := a.Pair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return Egress{Proxy: "http://10.244.1.7:3128", Authorities: append(current, next...)}
+}
+
+// sessionLauncher is the authoring pool's launcher on client: an object store inside the cluster and a
+// credential agent at an address are reached directly, and the store resolves where resolve says.
+func sessionLauncher(client kubernetes.Interface, resolve func(context.Context, string) ([]string, error)) *Kubernetes {
+	return &Kubernetes{Client: client, Namespace: "abom", Image: "abom:dev", Pool: "authoring",
 		ServiceAccount: "abom-worker-authoring", TrustConfigMap: "abom-decision-trust", Deadline: time.Hour,
 		Env: []corev1.EnvVar{{Name: "ABOM_S3_BUCKET", Value: "abom"}},
 		EnvFrom: []corev1.EnvFromSource{{SecretRef: &corev1.SecretEnvSource{
 			LocalObjectReference: corev1.LocalObjectReference{Name: "abom-s3"}}}},
-		Agent: &Agent{Workspace: "/var/lib/abom/custom-queries", Command: []string{"copilot"},
-			Proxy: "http://abom-egress:3128"}}
+		Proxy: "http://abom-egress-proxy:3128", NoProxy: []string{"s3.abom-deps", "169.254.170.23", ".svc"}, Resolve: resolve,
+		Agent: &Agent{Workspace: "/var/lib/abom/custom-queries", Command: []string{"copilot"}}}
+}
+
+// inCluster resolves the object store as the coordinator's DNS would, and nothing else.
+func inCluster(_ context.Context, host string) ([]string, error) {
+	if host == "s3.abom-deps" {
+		return []string{"10.96.0.20"}, nil
+	}
+	return nil, fmt.Errorf("no such host %s", host)
+}
+
+// launchedSession is what an authoring session's launch made, sealed or not, pinned to egress: its
+// pod's spec, its Secret, and the client it was made through.
+func launchedSession(t *testing.T, sealed bool, pin Egress) (corev1.PodSpec, *corev1.Secret, *fake.Clientset) {
+	t.Helper()
+	client := fake.NewSimpleClientset()
+	k := sessionLauncher(client, inCluster)
 	ctx := context.Background()
 	attempt := "0123456789abcdef01234567"
 	if err := k.Start(ctx, Launch{Attempt: attempt, Grant: authz.Envelope{PayloadType: authz.PayloadType},
-		Secrets: map[string]string{CopilotTokenSecret: "ghs_x", AgentConnectionSecret: "c0nn"}, Sealed: sealed}); err != nil {
+		Secrets: map[string]string{CopilotTokenSecret: "ghs_x", AgentConnectionSecret: "c0nn",
+			AttemptKeySecret: "-----BEGIN PRIVATE KEY-----\nattempt\n-----END PRIVATE KEY-----\n"},
+		Sealed: sealed, Egress: pin}); err != nil {
 		t.Fatal(err)
 	}
 	job, err := client.BatchV1().Jobs("abom").Get(ctx, k.name(attempt), metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret, err := client.CoreV1().Secrets("abom").Get(ctx, k.name(attempt), metav1.GetOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -441,7 +479,196 @@ func sessionPod(t *testing.T, sealed bool) (corev1.PodSpec, corev1.Container, co
 	if len(pod.InitContainers) != 2 || len(pod.Containers) != 1 {
 		t.Fatalf("the pod runs %d init containers and %d containers", len(pod.InitContainers), len(pod.Containers))
 	}
+	return pod, secret, client
+}
+
+// sessionPod is the pod an authoring session's Job runs, sealed or not: its spec, the agent, and the
+// worker.
+func sessionPod(t *testing.T, sealed bool) (corev1.PodSpec, corev1.Container, corev1.Container) {
+	t.Helper()
+	pod, _, _ := launchedSession(t, sealed, pinned(t))
 	return pod, container(t, pod, "agent"), container(t, pod, "worker")
+}
+
+// envOf is a container's variables by name, as values: one read from a Secret is empty.
+func envOf(c corev1.Container) map[string]string {
+	out := map[string]string{}
+	for _, e := range c.Env {
+		out[e.Name] = e.Value
+	}
+	return out
+}
+
+// A session's pod reaches out only through the one listener it was pinned to, by address, since it has
+// no DNS to find a Service by: its worker and attestor reach directly only the pod's loopback and what
+// the cluster serves inside it, and its agent only its loopback, told to use the proxy as Node is only
+// when asked.
+func TestASessionsPodReachesOutOnlyThroughTheListenerItIsPinnedTo(t *testing.T) {
+	for _, sealed := range []bool{false, true} {
+		pod, _, _ := launchedSession(t, sealed, pinned(t))
+		for name, direct := range map[string]string{"worker": "127.0.0.1,localhost,s3.abom-deps,169.254.170.23,.svc",
+			"attestor": "127.0.0.1,localhost,s3.abom-deps,169.254.170.23,.svc", "agent": "127.0.0.1,localhost"} {
+			env := envOf(container(t, pod, name))
+			for _, v := range []string{"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"} {
+				if env[v] != "http://10.244.1.7:3128" {
+					t.Errorf("sealed %v: the %s's %s is %q; want the listener it is pinned to", sealed, name, v, env[v])
+				}
+			}
+			if env["NO_PROXY"] != direct || env["no_proxy"] != direct {
+				t.Errorf("sealed %v: the %s reaches %q directly; want %q", sealed, name, env["NO_PROXY"], direct)
+			}
+		}
+		if env := envOf(container(t, pod, "agent")); env["NODE_USE_ENV_PROXY"] != "1" {
+			t.Errorf("sealed %v: the agent's Node is not told to use the proxy", sealed)
+		}
+	}
+}
+
+// A session's pod has no DNS, so a lookup fails at once rather than being a way out the proxy never
+// sees. What it reaches directly, such as an object store inside the cluster, the coordinator resolves
+// as it launches the pod, which finds it in its hosts file; an address is reached as it is, and a
+// suffix resolves to nothing. Every other pool's pods keep the cluster's DNS.
+func TestASessionsPodHasNoDNSAndFindsWhatItReachesDirectlyInItsHostsFile(t *testing.T) {
+	for _, sealed := range []bool{false, true} {
+		pod, _, _ := launchedSession(t, sealed, pinned(t))
+		if pod.DNSPolicy != corev1.DNSNone || pod.DNSConfig == nil ||
+			!slices.Equal(pod.DNSConfig.Nameservers, []string{"127.0.0.1"}) || len(pod.DNSConfig.Searches) != 0 {
+			t.Errorf("sealed %v: the pod's DNS is %q, %+v; want none it could reach", sealed, pod.DNSPolicy, pod.DNSConfig)
+		}
+		want := []corev1.HostAlias{{IP: "10.96.0.20", Hostnames: []string{"s3.abom-deps"}}}
+		if !reflect.DeepEqual(pod.HostAliases, want) {
+			t.Errorf("sealed %v: the pod's hosts file holds %+v; want %+v", sealed, pod.HostAliases, want)
+		}
+	}
+	k := &Kubernetes{Client: fake.NewSimpleClientset(), Namespace: "abom", Image: "abom:dev", Pool: "discovery",
+		Deadline: time.Hour, Proxy: "http://abom-egress-proxy:3129", NoProxy: []string{"s3.abom-deps"}}
+	pod := k.job("abom-discovery-0123", map[string]string{}, Launch{}, nil).Spec.Template.Spec
+	if pod.DNSPolicy == corev1.DNSNone || pod.DNSConfig != nil || pod.HostAliases != nil {
+		t.Errorf("an analysis pod's DNS is %q, %+v, %+v; want the cluster's", pod.DNSPolicy, pod.DNSConfig, pod.HostAliases)
+	}
+}
+
+// A session is launched only pinned to a listener, and once each host its pod reaches directly is
+// resolved: a pod launched otherwise could reach nothing, and would fail with nobody told why.
+func TestASessionIsLaunchedOnlyPinnedAndWithWhatItReachesDirectlyResolved(t *testing.T) {
+	client := fake.NewSimpleClientset()
+	ctx := context.Background()
+	launch := Launch{Attempt: "0123456789abcdef01234567", Grant: authz.Envelope{PayloadType: authz.PayloadType},
+		Secrets: map[string]string{CopilotTokenSecret: "ghs_x", AgentConnectionSecret: "c0nn"}}
+	if err := sessionLauncher(client, inCluster).Start(ctx, launch); err == nil || !strings.Contains(err.Error(), "pinned") {
+		t.Errorf("a session pinned to no listener answered %v", err)
+	}
+	launch.Egress = pinned(t)
+	refusing := func(context.Context, string) ([]string, error) { return nil, errors.New("no such host") }
+	if err := sessionLauncher(client, refusing).Start(ctx, launch); err == nil || !strings.Contains(err.Error(), "s3.abom-deps") {
+		t.Errorf("a session whose object store resolves to nothing answered %v", err)
+	}
+	if jobs, _ := client.BatchV1().Jobs("abom").List(ctx, metav1.ListOptions{}); len(jobs.Items) != 0 {
+		t.Errorf("%d Jobs were made for sessions that could reach nothing", len(jobs.Items))
+	}
+}
+
+// Only the agent trusts the authorities its listener signs what it reads with: they reach it from the
+// attempt's Secret, as a file only its container mounts, which Node is told to add to its roots. The
+// worker and the attestor reach nothing the listener reads, and trust what their image does.
+func TestOnlyASessionsAgentTrustsItsListenersAuthorities(t *testing.T) {
+	pin := pinned(t)
+	pod, secret, _ := launchedSession(t, false, pin)
+	agent := container(t, pod, "agent")
+	if envOf(agent)["NODE_EXTRA_CA_CERTS"] != podAuthorities+"/authorities.pem" {
+		t.Errorf("the agent's Node adds %q to its roots", envOf(agent)["NODE_EXTRA_CA_CERTS"])
+	}
+	volumes := map[string]corev1.Volume{}
+	for _, v := range pod.Volumes {
+		volumes[v.Name] = v
+	}
+	mounts := func(c corev1.Container) bool {
+		return slices.ContainsFunc(c.VolumeMounts, func(m corev1.VolumeMount) bool {
+			v := volumes[m.Name]
+			return m.MountPath == podAuthorities || v.Secret != nil && slices.ContainsFunc(v.Secret.Items,
+				func(i corev1.KeyToPath) bool { return i.Key == authoritiesKey })
+		})
+	}
+	v := volumes["egress"]
+	if !mounts(agent) || v.Secret == nil || v.Secret.SecretName != secret.Name ||
+		!reflect.DeepEqual(v.Secret.Items, []corev1.KeyToPath{{Key: authoritiesKey, Path: "authorities.pem"}}) {
+		t.Errorf("the agent does not mount the authorities alone from the attempt's Secret: %+v", v)
+	}
+	if string(secret.Data[authoritiesKey]) != string(pin.Authorities) {
+		t.Error("the attempt's Secret does not hold the authorities its listener published")
+	}
+	for _, name := range []string{"worker", "attestor"} {
+		c := container(t, pod, name)
+		if mounts(c) {
+			t.Errorf("the %s mounts the listener's authorities", name)
+		}
+		for _, trust := range []string{"NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "SSL_CERT_DIR", "GIT_SSL_CAINFO",
+			"CURL_CA_BUNDLE", "REQUESTS_CA_BUNDLE", "AWS_CA_BUNDLE"} {
+			if value, ok := envOf(c)[trust]; ok {
+				t.Errorf("the %s trusts %s=%s", name, trust, value)
+			}
+		}
+	}
+}
+
+// An authority's key never leaves its listener: a session's pod is handed the certificates alone, and
+// nothing a launch makes, its Secret, a ConfigMap or any container's variable, carries a private key
+// but the attempt's own, which the attestor alone reads.
+func TestAnAuthorityReachesASessionsPodAsItsCertificatesAlone(t *testing.T) {
+	pod, secret, client := launchedSession(t, false, pinned(t))
+	rest := secret.Data[authoritiesKey]
+	blocks := 0
+	for {
+		var block *pem.Block
+		if block, rest = pem.Decode(rest); block == nil {
+			break
+		}
+		blocks++
+		if block.Type != "CERTIFICATE" {
+			t.Errorf("the session's Secret holds a %s among its listener's authorities", block.Type)
+		}
+	}
+	if blocks != 2 || strings.TrimSpace(string(rest)) != "" {
+		t.Errorf("the session's Secret holds %d certificates and %q beside them; want the current and next authority's",
+			blocks, rest)
+	}
+	for key, value := range secret.Data {
+		if key != AttemptKeySecret && strings.Contains(string(value), "PRIVATE KEY") {
+			t.Errorf("the session's Secret holds a private key under %s", key)
+		}
+	}
+	if maps, err := client.CoreV1().ConfigMaps("abom").List(context.Background(), metav1.ListOptions{}); err != nil ||
+		len(maps.Items) != 0 {
+		t.Errorf("launching a session made %d ConfigMaps: %v", len(maps.Items), err)
+	}
+	for _, c := range append(slices.Clone(pod.InitContainers), pod.Containers...) {
+		for _, e := range c.Env {
+			if strings.Contains(e.Value, "PRIVATE KEY") || strings.Contains(e.Value, "CERTIFICATE") {
+				t.Errorf("the %s's %s carries key material in the Job's spec", c.Name, e.Name)
+			}
+			if r := e.ValueFrom; r != nil && r.SecretKeyRef != nil && r.SecretKeyRef.Key == authoritiesKey {
+				t.Errorf("the %s reads the authorities into %s", c.Name, e.Name)
+			}
+		}
+	}
+}
+
+// The agent runs whatever the model asks of its tools, so it holds no identity: nothing it mounts is a
+// SPIFFE identity, the grant, the decision bundle or the attestor's socket, sealed or not.
+func TestASessionsAgentMountsNoIdentity(t *testing.T) {
+	for _, sealed := range []bool{false, true} {
+		pod, agent, _ := sessionPod(t, sealed)
+		volumes := map[string]corev1.Volume{}
+		for _, v := range pod.Volumes {
+			volumes[v.Name] = v
+		}
+		for _, m := range agent.VolumeMounts {
+			v := volumes[m.Name]
+			if v.CSI != nil || slices.Contains([]string{"spiffe", "grant", "trust", "attest"}, m.Name) {
+				t.Errorf("sealed %v: the agent mounts %s at %s", sealed, m.Name, m.MountPath)
+			}
+		}
+	}
 }
 
 // A session's pod runs the Copilot CLI as a sidecar the worker waits on, unable to write its own
@@ -492,7 +719,7 @@ func TestOnlyASessionsAgentHoldsItsCopilotToken(t *testing.T) {
 	for _, e := range agent.Env {
 		env[e.Name] = e.Value
 	}
-	if _, ok := env["ABOM_S3_BUCKET"]; ok || env["HTTPS_PROXY"] != "http://abom-egress:3128" ||
+	if _, ok := env["ABOM_S3_BUCKET"]; ok || env["HTTPS_PROXY"] != "http://10.244.1.7:3128" ||
 		!strings.Contains(env["NO_PROXY"], "127.0.0.1") {
 		t.Errorf("the agent's environment is %v", env)
 	}
@@ -565,9 +792,9 @@ func TestASealedSessionsAgentWritesNothingTheWorkerReads(t *testing.T) {
 func TestAWorkerReadingASimulatedGitHubTrustsItsAuthorityAlone(t *testing.T) {
 	k := &Kubernetes{Client: fake.NewSimpleClientset(), Namespace: "abom", Image: "abom:dev", Pool: "discovery",
 		Deadline: time.Hour}
-	plain := k.job("abom-discovery-0123", map[string]string{}, nil, false).Spec.Template.Spec
+	plain := k.job("abom-discovery-0123", map[string]string{}, Launch{}, nil).Spec.Template.Spec
 	k.Authority = "abom-sim-ca"
-	pod := k.job("abom-discovery-0123", map[string]string{}, nil, false).Spec.Template.Spec
+	pod := k.job("abom-discovery-0123", map[string]string{}, Launch{}, nil).Spec.Template.Spec
 	worker, attestor := container(t, pod, "worker"), container(t, pod, "attestor")
 	env := map[string]string{}
 	for _, e := range worker.Env {
