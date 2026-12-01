@@ -12,6 +12,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -682,7 +683,7 @@ func TestARefusingPoolAsksForNothingAndEndsWhatWaitedWithWhy(t *testing.T) {
 
 	refused := errors.New("no session can check its token from here")
 	pool := b.newPool(1)
-	pool.Refused = refused
+	pool.Egress = &listeners{refusal: refused}
 	another, decision := b.asked(t)
 	if _, err := pool.Start(another, "operator", decision); !errors.Is(err, refused) {
 		t.Errorf("a refusing pool started a session: %v", err)
@@ -702,6 +703,121 @@ func TestARefusingPoolAsksForNothingAndEndsWhatWaitedWithWhy(t *testing.T) {
 	defer b.workers.mu.Unlock()
 	if *b.mints != minted || len(b.workers.tasks) != launched {
 		t.Errorf("a refusing pool minted %d tokens and launched %d workers", *b.mints-minted, len(b.workers.tasks)-launched)
+	}
+}
+
+// listeners stand in for the authoring pool's listeners of the egress proxy: why sessions are refused,
+// and each pin made, let go and left to go away.
+type listeners struct {
+	mu       sync.Mutex
+	refusal  error
+	unpinned error
+	pins     []execution.Egress
+	released int
+	gone     chan struct{}
+}
+
+func (l *listeners) Refusal() error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.refusal
+}
+
+func (l *listeners) Pin(context.Context) (execution.Egress, <-chan struct{}, func(), error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.unpinned != nil {
+		return execution.Egress{}, nil, nil, l.unpinned
+	}
+	pin := execution.Egress{Proxy: fmt.Sprintf("http://10.244.1.%d:3128", len(l.pins)+5),
+		Authorities: []byte("-----BEGIN CERTIFICATE-----")}
+	l.pins = append(l.pins, pin)
+	return pin, l.gone, sync.OnceFunc(func() {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		l.released++
+	}), nil
+}
+
+func (l *listeners) made() (int, int) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return len(l.pins), l.released
+}
+
+// Each session is pinned to a listener as it begins, not as it waits, and handed what it was pinned
+// with; its pin is let go once its worker is done. Whether sessions are refused is asked of the
+// listeners each time, so a pool refusing while none verifies takes sessions once one does.
+func TestASessionIsPinnedToAListenerAsItBeginsAndLetsItGoOnceDone(t *testing.T) {
+	b := newBench(t, 1)
+	egresses := &listeners{refusal: errors.New("no session can reach Copilot: no listener is ready"), gone: make(chan struct{})}
+	b.pool.Egress = egresses
+	request, decision := b.asked(t)
+	if _, err := b.pool.Start(request, "operator", decision); err == nil || b.pool.Refusal() == nil {
+		t.Fatalf("a session started while no listener verifies: %v", err)
+	}
+	egresses.mu.Lock()
+	egresses.refusal = nil
+	egresses.mu.Unlock()
+	if err := b.pool.Refusal(); err != nil {
+		t.Fatalf("the pool still refuses once a listener verifies: %v", err)
+	}
+	working := b.start(t, request, decision)
+	b.workers.next(t)
+	second, decision := b.asked(t)
+	waiting := b.start(t, second, decision)
+	if pins, _ := egresses.made(); pins != 1 {
+		t.Errorf("%d pins made for one session working and one waiting", pins)
+	}
+	b.workers.mu.Lock()
+	handed := b.workers.inputs[0].Egress
+	b.workers.mu.Unlock()
+	if !reflect.DeepEqual(handed, egresses.pins[0]) {
+		t.Errorf("the session was handed %+v; want what it was pinned with, %+v", handed, egresses.pins[0])
+	}
+	b.workers.leave(working, b.worked(t, working, queryText("acme/self-hosted-runner")+"// 1\n"))
+	if got := b.workers.next(t); got != waiting {
+		t.Fatalf("session %d began, not %d", got, waiting)
+	}
+	if pins, released := egresses.made(); pins != 2 || released != 1 {
+		t.Errorf("%d pins made and %d let go once the first session ended; want 2 and 1", pins, released)
+	}
+	b.workers.leave(waiting, b.worked(t, waiting, queryText("acme/self-hosted-runner")+"// 2\n"))
+	b.over(t, second, waiting)
+	waittest.Until(t, "both pins to be let go", func() bool { _, released := egresses.made(); return released == 2 })
+}
+
+// A session whose listener goes away cannot reach Copilot again: it ends failed, saying so, its token
+// revoked and its pin let go, while the next session waiting begins.
+func TestASessionWhoseListenerGoesAwayEndsFailedSayingSo(t *testing.T) {
+	b := newBench(t, 1)
+	egresses := &listeners{gone: make(chan struct{})}
+	b.pool.Egress = egresses
+	request, decision := b.asked(t)
+	session := b.start(t, request, decision)
+	b.workers.next(t)
+	close(egresses.gone)
+	a := b.over(t, request, session)
+	if a.State != store.SessionFailed || !strings.Contains(a.Detail, "its egress listener went away") {
+		t.Errorf("the session ended %s: %q; want failed, saying its egress listener went away", a.State, a.Detail)
+	}
+	if _, released := egresses.made(); released != 1 || len(b.revoked.list()) != 1 {
+		t.Errorf("%d pins let go and %d tokens revoked; want each once", released, len(b.revoked.list()))
+	}
+}
+
+// A session that cannot be pinned when its turn comes, as when its listener went away while it waited,
+// ends failed saying why, before a token is minted for it or a worker launched.
+func TestASessionThatCannotBePinnedEndsFailedBeforeATokenIsMinted(t *testing.T) {
+	b := newBench(t, 1)
+	b.pool.Egress = &listeners{unpinned: errors.New("no session can reach Copilot: no listener is ready")}
+	request, decision := b.asked(t)
+	session := b.start(t, request, decision)
+	if a := b.over(t, request, session); a.State != store.SessionFailed || !strings.Contains(a.Detail, "no listener is ready") {
+		t.Errorf("the session ended %s: %q; want failed, saying why", a.State, a.Detail)
+	}
+	if *b.mints != 0 || b.workers.launched() != 0 {
+		t.Errorf("%d tokens minted and %d workers launched for a session pinned to nothing", *b.mints, b.workers.launched())
 	}
 }
 

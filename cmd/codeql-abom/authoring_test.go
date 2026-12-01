@@ -56,10 +56,10 @@ func TestASessionInAClusterIsRefusedSayingWhy(t *testing.T) {
 	wireAuthoring(authoringOptions{concurrency: 1, mint: mint}, started{}, storetest.Open(t), nil,
 		pools{authoring: &execution.Runner{}}, srv, &stderr)
 	pool, ok := srv.Authoring.(*authoringpool.Pool)
-	if !ok || pool.Refused == nil || !strings.Contains(pool.Refused.Error(), "api.github.com/copilot_internal/") {
+	if !ok || pool.Refusal() == nil || !strings.Contains(pool.Refusal().Error(), "api.github.com/copilot_internal/") {
 		t.Fatalf("a cluster's sessions are %T, refused %v; want each refused, naming where the token is checked", srv.Authoring, pool)
 	}
-	if !strings.Contains(stderr.String(), pool.Refused.Error()) {
+	if !strings.Contains(stderr.String(), pool.Refusal().Error()) {
 		t.Errorf("serve started saying %q; want why no session can work", stderr.String())
 	}
 }

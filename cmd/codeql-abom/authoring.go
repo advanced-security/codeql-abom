@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/advanced-security/codeql-abom/internal/execution"
 	"github.com/advanced-security/codeql-abom/internal/expand"
 	"github.com/advanced-security/codeql-abom/internal/ghauth"
 	"github.com/advanced-security/codeql-abom/internal/harness"
@@ -102,6 +103,15 @@ func sessionMint(mint func(ctx context.Context, refresh bool) (string, time.Time
 // to Copilot's own hosts, and cannot read requests to api.github.com to forward Copilot's alone.
 var errClusterSessions = errors.New("agent sessions cannot run on Kubernetes workers yet: the Copilot CLI " +
 	"checks its token at api.github.com/copilot_internal/, which the authoring pool's egress listener does not reach")
+
+// refusedEgress is nowhere a session can reach Copilot from, saying why.
+type refusedEgress struct{ why error }
+
+func (r refusedEgress) Refusal() error { return r.why }
+
+func (r refusedEgress) Pin(context.Context) (execution.Egress, <-chan struct{}, func(), error) {
+	return execution.Egress{}, nil, nil, r.why
+}
 
 // newAuthoring runs sessions over the operator's pack, or nothing when no pack is configured, and
 // says how to build the agent for a Copilot CLI named later.

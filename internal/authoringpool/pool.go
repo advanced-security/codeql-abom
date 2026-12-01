@@ -31,6 +31,16 @@ type Workers interface {
 		secrets map[string]string, calls execution.SessionCalls) error
 }
 
+// Egress is where sessions reach Copilot from: agentnet.Listeners, the authoring pool's listeners of
+// the egress proxy, in production.
+type Egress interface {
+	// Refusal is why no session can reach Copilot now, nil where one can.
+	Refusal() error
+	// Pin chooses the listener a session's pod reaches out through, and what its agent trusts there. Gone
+	// closes if that listener goes away, and release lets it go once the session has ended.
+	Pin(ctx context.Context) (pin execution.Egress, gone <-chan struct{}, release func(), err error)
+}
+
 // The routes a press of Start on a request, and of Draft on a run, is decided on: a waiting session
 // begins only on a decision that allowed a session on its own request or run.
 const (
@@ -55,9 +65,10 @@ type Pool struct {
 	// Revoke ends a session's token once its worker is done; nil leaves it to expire.
 	Revoke func(ctx context.Context, token string) error
 	Now    func() time.Time
-	// Refused, where set, is why no session can work here: Start and Draft answer it before anything is
-	// asked for, and a session left waiting ends with it before a token is minted.
-	Refused error
+	// Egress is where sessions reach Copilot from. While it refuses, Start and Draft answer why before
+	// anything is asked for, and a session left waiting ends with it before a token is minted; each
+	// session is pinned to one of its listeners as it begins. Nil pins nothing.
+	Egress Egress
 
 	mu      sync.Mutex
 	running map[int64]*work
@@ -79,6 +90,8 @@ type work struct {
 	// ended, nil until it did.
 	inflight []harness.Flight
 	end      *store.SessionEnd
+	// lost says the listener the session was pinned to went away while it worked.
+	lost bool
 }
 
 func (p *Pool) now() time.Time {
@@ -88,14 +101,19 @@ func (p *Pool) now() time.Time {
 	return time.Now()
 }
 
-// Refusal is why no session can work here, nil where one can.
-func (p *Pool) Refusal() error { return p.Refused }
+// Refusal is why no session can work here now, nil where one can.
+func (p *Pool) Refusal() error {
+	if p.Egress == nil {
+		return nil
+	}
+	return p.Egress.Refusal()
+}
 
 // Start asks for a session on a request, kept with the digest of the signed decision that asked for
 // it. It begins now if fewer than the limit are working, and otherwise waits its turn.
 func (p *Pool) Start(request int64, by, decision string) (store.AuthoringSession, error) {
-	if p.Refused != nil {
-		return store.AuthoringSession{}, p.Refused
+	if err := p.Refusal(); err != nil {
+		return store.AuthoringSession{}, err
 	}
 	return p.queue(func() (int64, error) { return p.Store.QueueAuthoringSession(request, by, p.Model, decision) },
 		func() ([]store.AuthoringSession, error) { return p.Store.AuthoringSessions(request) })
@@ -105,8 +123,8 @@ func (p *Pool) Start(request int64, by, decision string) (store.AuthoringSession
 // with the picks and the digest of the signed decision that asked for it. It waits its turn with the
 // sessions on requests.
 func (p *Pool) Draft(run int64, queryID string, picked []harness.Picked, by, decision string) (store.AuthoringSession, error) {
-	if p.Refused != nil {
-		return store.AuthoringSession{}, p.Refused
+	if err := p.Refusal(); err != nil {
+		return store.AuthoringSession{}, err
 	}
 	picks := make([]store.DraftPick, 0, len(picked))
 	for _, pick := range picked {
@@ -211,8 +229,8 @@ func (p *Pool) next() (*work, bool) {
 // recheck reads a waiting session's request or run, and its decision, as it is about to begin,
 // answering the decision's digest, or how the session ends instead and why.
 func (p *Pool) recheck(q store.QueuedSession) (decision, state, why string) {
-	if p.Refused != nil {
-		return "", store.SessionFailed, p.Refused.Error()
+	if err := p.Refusal(); err != nil {
+		return "", store.SessionFailed, err.Error()
 	}
 	if q.RunID != 0 {
 		if _, err := p.Store.AnalysisRun(q.RunID); err != nil {
@@ -301,6 +319,11 @@ func (p *Pool) run(ctx context.Context, w *work) (string, string) {
 			return state, audit.Text(why)
 		}
 	}
+	unpin, err := p.pin(ctx, w, &in)
+	if err != nil {
+		return failed("%v", err)
+	}
+	defer unpin()
 	token, expires, err := p.Mint(ctx)
 	if err != nil {
 		return failed("minting the session's Copilot token: %v", err)
@@ -327,10 +350,14 @@ func (p *Pool) run(ctx context.Context, w *work) (string, string) {
 		Land:  func(l execution.SessionLanding) error { return p.land(w, l) },
 		Stop:  w.stop,
 	})
+	unpin()
 	p.mu.Lock()
-	stopped, end := w.stopped, w.end
+	stopped, end, lost := w.stopped, w.end, w.lost
 	p.mu.Unlock()
 	switch {
+	case err != nil && lost:
+		return failed("its egress listener went away, and with it the authorities its agent trusted, so it could " +
+			"no longer reach Copilot")
 	case err != nil && stopped:
 		return store.SessionStopped, audit.Text("stopped while it worked, and what it changed was not landed: " +
 			err.Error())
@@ -340,6 +367,37 @@ func (p *Pool) run(ctx context.Context, w *work) (string, string) {
 		return failed("its worker reported no end")
 	}
 	return end.State, end.Detail
+}
+
+// pin pins w to a listener of the egress proxy, into in, and watches that listener while the session
+// works: one that goes away ends the session, which can no longer reach Copilot. It answers what stops
+// watching and lets the listener go, as many times as it is called.
+func (p *Pool) pin(ctx context.Context, w *work, in *execution.SessionInputs) (func(), error) {
+	if p.Egress == nil {
+		return func() {}, nil
+	}
+	pinned, gone, release, err := p.Egress.Pin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	in.Egress = pinned
+	watching, watched := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(watched)
+		select {
+		case <-gone:
+			p.mu.Lock()
+			w.lost = true
+			p.mu.Unlock()
+			w.cancel()
+		case <-watching:
+		}
+	}()
+	return sync.OnceFunc(func() {
+		close(watching)
+		<-watched
+		release()
+	}), nil
 }
 
 // keep keeps one report of a session as its worker made it: what the session did, the calls it had

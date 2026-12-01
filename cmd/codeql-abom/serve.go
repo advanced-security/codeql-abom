@@ -783,7 +783,8 @@ func wireAuthoring(o authoringOptions, st started, s store.Backend, loop *superv
 	if jobs.authoring != nil {
 		pool := &authoringpool.Pool{Store: s, Workers: jobs.authoring, Workspace: runner.CustomPackRoot(),
 			Model: o.model, Limit: o.limit, Credits: o.credits,
-			Concurrency: o.concurrency, Mint: sessionMint(o.mint), Revoke: o.revoke, Refused: errClusterSessions}
+			Concurrency: o.concurrency, Mint: sessionMint(o.mint), Revoke: o.revoke,
+			Egress: refusedEgress{errClusterSessions}}
 		srv.Authoring, srv.SessionsElsewhere = pool, true
 		fmt.Fprintf(stderr, "serve: %v\n", errClusterSessions)
 		if o.mint == nil {
