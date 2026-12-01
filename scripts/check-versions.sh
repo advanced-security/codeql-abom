@@ -134,6 +134,40 @@ if [ -z "$tested" ] || [ "$kind_pg" != "$tested" ]; then
 	note "infra/tests/kind/deps.yaml runs PostgreSQL ${kind_pg:-unpinned}, but scripts/with-postgres.py tests against ${tested:-nothing}"
 fi
 
+# The monitoring stack's charts are vendored, so the chart renders where nothing can be fetched: each archive is
+# the one its repository published, and Chart.yaml, Chart.lock and charts/ name the same versions.
+chart=infra/k8s/helm/codeql-abom
+pins="kube-prometheus-stack-94.2.0.tgz 5717fa4bc926902b60353bbf162201cb040f627ce7dd7286de6596327ad5301b
+prometheus-postgres-exporter-8.3.0.tgz 6c0bdc6cbb104d0da8babd89748af20762813cfb015d38890759e5446ff99807
+tempo-1.24.4.tgz f1f6e318d5bca3b5097cb676077796cdf8135beb2c1f71c4d14614ccf9b0081b"
+while read -r archive sum; do
+	got=$(shasum -a 256 "$chart/charts/$archive" 2>/dev/null | awk '{print $1}')
+	[ "$got" = "$sum" ] || note "$chart/charts/$archive has SHA-256 ${got:-nothing}, not the pinned $sum"
+done <<<"$pins"
+# Each dependency a Chart.yaml or Chart.lock names, as its name, version and repository.
+dependencies() {
+	awk 'function flush() { if (name != "") print name, version, repository; name = version = repository = "" }
+	     /^dependencies:/ {on = 1; next}
+	     on && /^[^ -]/ {flush(); on = 0}
+	     on && $1 == "-" {flush(); sub(/^ *- */, "")}
+	     on && $1 == "name:" {name = $2}
+	     on && $1 == "version:" {version = $2}
+	     on && $1 == "repository:" {repository = $2}
+	     END {flush()}' "$1" 2>/dev/null | sort
+}
+archives() { sed -E 's/^([^ ]+)-([0-9]+\.[0-9]+\.[0-9]+[^ ]*)\.tgz( .*)?$/\1 \2/' | sort; }
+declared=$(dependencies "$chart/Chart.yaml")
+locked=$(dependencies "$chart/Chart.lock")
+vendored=$(find "$chart/charts" -name '*.tgz' -exec basename {} \; 2>/dev/null | archives)
+if [ -z "$declared" ] || [ "$declared" != "$locked" ]; then
+	note "$chart/Chart.lock locks $(paste -sd ';' - <<<"${locked:-nothing}"), but Chart.yaml declares $(paste -sd ';' - <<<"${declared:-nothing}")"
+fi
+for named in "charts/:$vendored" "check-versions' pins:$(archives <<<"$pins")"; do
+	if [ "${named#*:}" != "$(awk '{print $1, $2}' <<<"$declared")" ]; then
+		note "$chart/Chart.yaml declares $(awk '{print $1, $2}' <<<"$declared" | paste -sd ';' -), but ${named%%:*} holds $(paste -sd ';' - <<<"${named#*:}")"
+	fi
+done
+
 # An authoring session's agent runs the Copilot CLI the docs install and the ql-mcp sessions start,
 # and the image installs both from its lock, as resolved.
 agent=infra/docker/authoring

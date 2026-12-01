@@ -37,6 +37,11 @@ filled=(-f "$eks" --set image.repository=111111111111.dkr.ecr.us-east-1.amazonaw
 	--set 'networkPolicy.webFrom[0].ipBlock.cidr=10.0.0.0/16'
 	--set-string 'ingress.annotations.alb\.ingress\.kubernetes\.io/certificate-arn=arn:aws:acm:us-east-1:111111111111:certificate/c')
 helm lint "$chart" "${filled[@]}" >"$out" 2>&1 || { cat "$out"; note "the chart does not lint with $eks filled in"; }
+# The monitoring stack's charts are vendored, so the chart lints and renders where nothing can be fetched.
+listed=$(helm dependency list "$chart" 2>&1 | awk 'NR > 1 && NF {print $1, $NF}')
+if [ -z "$listed" ] || grep -qv ' ok$' <<<"$listed"; then
+	note "a dependency is not in charts/ at its version: $(paste -sd ';' - <<<"${listed:-none listed}")"
+fi
 
 # render name args... — the profile must render, and only the simulation profile may read a simulated
 # GitHub: anything else reaching a private destination, or trusting another authority, reads GitHub
@@ -73,6 +78,9 @@ oidc=(--set signIn.mode=oidc --set signIn.issuer=https://issuer.example --set si
 
 render default
 ! grep -qE -- '-cpu-limit=$' "$out" || note "a pool with no CPU limit set renders an empty one"
+# The monitoring stack is off unless asked for: nothing of it renders, from its charts or from this one.
+! grep -qE '^# Source: codeql-abom/(charts/|templates/monitoring-stack.yaml)' "$out" ||
+	note "the default profile renders part of the monitoring stack"
 # A worker's pod reaches DNS and its own pool's listener of the egress proxy, and nothing directly: a
 # repository or an agent wrote what it reads. Each listener is reached from its own pool alone, admits
 # the hosts that pool needs, and the coordinator tells the pool where it is.
@@ -276,6 +284,8 @@ refuse "a share of changes traced above all of them" "maximum: got 2, want 1" --
 refuse "a collector named without a scheme" "does not match pattern" --set tracing.endpoint=tempo:4318
 refuse "a collector read in the clear beyond the cluster" "does not match pattern" --set tracing.endpoint=http://tempo.example:4318
 refuse "a lag objective no analysis could meet" "minimum: got 5, want 60" --set metrics.lagObjectiveSeconds=5
+refuse "a chart of the monitoring stack without the rest of it" "monitoring.enabled is off, so tempo cannot run" \
+	--set tempo.enabled=true
 
 if [ $fail -eq 0 ]; then
 	echo "check-chart: the chart lints, renders $profiles profiles and refuses $refusals"

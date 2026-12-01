@@ -1,0 +1,3 @@
+{{- if and (not .Values.monitoring.enabled) .Subcharts }}
+{{- fail (printf "monitoring.enabled is off, so %s cannot run: the chart wires the stack to ABOM only with it" (keys .Subcharts | sortAlpha | join " and ")) }}
+{{- end }}

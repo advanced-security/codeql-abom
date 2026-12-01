@@ -112,6 +112,16 @@ metrics:
   # Seconds a change may wait to be analyzed before the lag alerts fire.
   lagObjectiveSeconds: 3600
 
+# Prometheus, Grafana and Tempo in this release, which other charts' monitors may join: kube-prometheus-stack
+# and tempo are on with this unless their own enabled says otherwise. Turn it on only where no other
+# Prometheus Operator runs.
+monitoring:
+  enabled: false
+
+# PostgreSQL's exporter, on only where you turn it on: it reads the store through a role of its own.
+prometheus-postgres-exporter:
+  enabled: false
+
 # An OTLP/HTTP collector the coordinator's traces go to, https or a cluster Service; empty traces nothing.
 tracing:
   endpoint: ""
