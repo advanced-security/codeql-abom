@@ -9,7 +9,11 @@ import (
 	"testing"
 	"time"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 
 	"github.com/advanced-security/codeql-abom/internal/agentnet"
 	"github.com/advanced-security/codeql-abom/internal/authoringpool"
@@ -52,7 +56,9 @@ func TestSessionCreditsAreBoundedInAClusterAndNeverBelowWhatTheCLITakes(t *testi
 }
 
 // A cluster's sessions reach Copilot through the authoring listeners and nowhere else: its pool asks
-// them whether a session can begin, and without them every session is refused, naming what to set.
+// them whether a session can begin, and without them every session is refused, naming what to set. That
+// refusal, and one where the listeners cannot be watched, lasts as long as serve runs, so a session
+// waiting ends with it rather than wait for ever.
 func TestAClustersSessionsReachCopilotOnlyThroughItsListeners(t *testing.T) {
 	ca := spiffetest.NewCA(t)
 	k := cluster{c: executorConfig{trustDomain: "cluster.local", egressServiceAccount: "abom-egress-proxy",
@@ -75,13 +81,27 @@ func TestAClustersSessionsReachCopilotOnlyThroughItsListeners(t *testing.T) {
 	if err := pool.Refusal(); err == nil || !strings.Contains(err.Error(), "no listener of the egress proxy for authoring sessions is ready") {
 		t.Errorf("with no listener ready a session is refused as %v", err)
 	}
+	var lasting authoringpool.Lasting
+	if err := pool.Refusal(); errors.As(err, &lasting) {
+		t.Errorf("a refusal while no listener is ready lasts: %v", err)
+	}
 	for _, proxy := range []string{"", "http://abom-egress-proxy.abom.svc:3128", "http://10.244.1.5:3128", "https://abom-egress-proxy:3128",
 		"http://abom-egress-proxy"} {
 		k.c.authoring.proxy = proxy
 		err := k.listeners(t.Context()).Refusal()
-		if err == nil || !strings.Contains(err.Error(), "--authoring-worker-egress-proxy") {
-			t.Errorf("with --authoring-worker-egress-proxy=%q sessions are refused as %v", proxy, err)
+		if err == nil || !strings.Contains(err.Error(), "--authoring-worker-egress-proxy") || !errors.As(err, &lasting) {
+			t.Errorf("with --authoring-worker-egress-proxy=%q sessions are refused as %v; want for as long as serve runs", proxy, err)
 		}
+	}
+	forbidden := fake.NewSimpleClientset()
+	forbidden.PrependReactor("list", "endpointslices", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrors.NewForbidden(schema.GroupResource{Group: "discovery.k8s.io", Resource: "endpointslices"},
+			"", errors.New("RBAC: no list"))
+	})
+	k.client, k.c.authoring.proxy = forbidden, "http://abom-egress-proxy:3128"
+	if err := k.listeners(t.Context()).Refusal(); err == nil || !strings.Contains(err.Error(), "cannot be watched") ||
+		!errors.As(err, &lasting) {
+		t.Errorf("a coordinator not allowed to watch the listeners refuses sessions as %v; want for as long as serve runs", err)
 	}
 }
 

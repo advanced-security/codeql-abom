@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/advanced-security/codeql-abom/internal/authoringpool"
 	"github.com/advanced-security/codeql-abom/internal/execution"
 	"github.com/advanced-security/codeql-abom/internal/expand"
 	"github.com/advanced-security/codeql-abom/internal/ghauth"
@@ -99,10 +100,10 @@ func sessionMint(mint func(ctx context.Context, refresh bool) (string, time.Time
 	return func(ctx context.Context) (string, time.Time, error) { return mint(ctx, true) }
 }
 
-// refusedEgress is nowhere a session can reach Copilot from, saying why.
+// refusedEgress is nowhere a session can reach Copilot from, saying why, for as long as serve runs.
 type refusedEgress struct{ why error }
 
-func (r refusedEgress) Refusal() error { return r.why }
+func (r refusedEgress) Refusal() error { return authoringpool.Lasting{Err: r.why} }
 
 func (r refusedEgress) Pin(context.Context) (execution.Egress, <-chan struct{}, func(), error) {
 	return execution.Egress{}, nil, nil, r.why

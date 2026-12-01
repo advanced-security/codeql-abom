@@ -5,6 +5,7 @@
 package authoringpool
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -34,12 +35,21 @@ type Workers interface {
 // Egress is where sessions reach Copilot from: agentnet.Listeners, the authoring pool's listeners of
 // the egress proxy, in production.
 type Egress interface {
-	// Refusal is why no session can reach Copilot now, nil where one can.
+	// Refusal is why no session can reach Copilot now, nil where one can. Sessions waiting wait on while
+	// it may clear, and end with it only where it is Lasting.
 	Refusal() error
 	// Pin chooses the listener a session's pod reaches out through, and what its agent trusts there. Gone
 	// closes if that listener goes away, and release lets it go once the session has ended.
 	Pin(ctx context.Context) (pin execution.Egress, gone <-chan struct{}, release func(), err error)
 }
+
+// Lasting is a refusal that lasts while this server runs, as where no listener is named or none can be
+// watched: a session waiting on it would wait for ever, so it ends with it instead.
+type Lasting struct{ Err error }
+
+func (l Lasting) Error() string { return l.Err.Error() }
+
+func (l Lasting) Unwrap() error { return l.Err }
 
 // The routes a press of Start on a request, and of Draft on a run, is decided on: a waiting session
 // begins only on a decision that allowed a session on its own request or run.
@@ -66,12 +76,17 @@ type Pool struct {
 	Revoke func(ctx context.Context, token string) error
 	Now    func() time.Time
 	// Egress is where sessions reach Copilot from. While it refuses, Start and Draft answer why before
-	// anything is asked for, and a session left waiting ends with it before a token is minted; each
-	// session is pinned to one of its listeners as it begins. Nil pins nothing.
+	// anything is asked for, and a session left waiting waits on, or ends with a Lasting refusal before
+	// a token is minted; each session is pinned to one of its listeners as it begins. Nil pins nothing.
 	Egress Egress
+	// Retry is how often the sessions waiting are looked at again while a refusal holds them that may
+	// clear; zero is every five seconds.
+	Retry time.Duration
 
 	mu      sync.Mutex
 	running map[int64]*work
+	// looking is whether the sessions waiting are to be looked at again.
+	looking bool
 	// scheduling lets one pass at a time begin sessions, reading and writing the store outside mu.
 	scheduling sync.Mutex
 	// landing lands one session at a time, each checked against the pack as the last left it.
@@ -198,7 +213,8 @@ func (p *Pool) room() bool {
 	return len(p.running) < max(1, p.Concurrency)
 }
 
-// next begins the session waiting longest, or ends it unstarted, saying why it may not begin. It
+// next begins the session waiting longest, or ends it unstarted, saying why it may not begin. While a
+// refusal that may clear holds every session back, each waits on, looked at again a little later. It
 // answers the session begun, if one was, and whether another may be waiting.
 func (p *Pool) next() (*work, bool) {
 	waiting, err := p.Store.QueuedAuthoringSessions()
@@ -210,7 +226,17 @@ func (p *Pool) next() (*work, bool) {
 		return nil, false
 	}
 	q := waiting[0]
-	decision, state, why := p.recheck(q)
+	var decision, state, why string
+	var lasting Lasting
+	switch refused := p.Refusal(); {
+	case refused == nil:
+		decision, state, why = p.recheck(q)
+	case errors.As(refused, &lasting):
+		state, why = store.SessionFailed, refused.Error()
+	default:
+		p.later()
+		return nil, false
+	}
 	if why != "" {
 		if err := p.Store.EndAuthoringSession(q.RowID, state, why); err != nil {
 			slog.Error("authoring: ending a session that may not begin", "session", q.RowID, "error", err)
@@ -226,12 +252,25 @@ func (p *Pool) next() (*work, bool) {
 		stop: make(chan struct{})}, true
 }
 
+// later looks at the sessions waiting again in a little while, once however often it is asked.
+func (p *Pool) later() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.looking {
+		return
+	}
+	p.looking = true
+	time.AfterFunc(cmp.Or(p.Retry, 5*time.Second), func() {
+		p.mu.Lock()
+		p.looking = false
+		p.mu.Unlock()
+		p.schedule()
+	})
+}
+
 // recheck reads a waiting session's request or run, and its decision, as it is about to begin,
 // answering the decision's digest, or how the session ends instead and why.
 func (p *Pool) recheck(q store.QueuedSession) (decision, state, why string) {
-	if err := p.Refusal(); err != nil {
-		return "", store.SessionFailed, err.Error()
-	}
 	if q.RunID != 0 {
 		if _, err := p.Store.AnalysisRun(q.RunID); err != nil {
 			return "", store.SessionFailed, fmt.Sprintf("run %d is no longer on record", q.RunID)

@@ -277,8 +277,8 @@ func workerRoots(path string) (*x509.CertPool, error) {
 
 // listeners are where the authoring pool's sessions reach Copilot from: the ready pods of the Service
 // --authoring-worker-egress-proxy names, each pinned to by address, whose authorities verify as signed by
-// the identity of --authoring-egress-service-account. Watched until ctx ends; without them every session
-// is refused, saying why.
+// the identity of --authoring-egress-service-account. Watched until ctx ends; without them, or where they
+// cannot be watched, every session is refused, saying why, for as long as serve runs.
 func (k cluster) listeners(ctx context.Context) authoringpool.Egress {
 	service, err := listenerService(k.c.authoring.proxy)
 	if err != nil {
@@ -293,7 +293,7 @@ func (k cluster) listeners(ctx context.Context) authoringpool.Egress {
 		Roots:    k.roots, Hosts: hosts, Log: k.stdout}
 	if err := l.Watch(ctx); err != nil {
 		fmt.Fprintf(k.stdout, "serve: no session can begin: %v\n", err)
-		return l
+		return refusedEgress{l.Refusal()}
 	}
 	var reads []string
 	for _, host := range hosts {
