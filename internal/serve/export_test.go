@@ -181,10 +181,11 @@ func TestAnExportIsRefusedWhenThePublisherIsNotExactlyOneRepository(t *testing.T
 		t.Errorf("an unreadable publisher answered %+v, opened %d", p, len(pr.opened))
 	}
 
+	// Export is off without a publisher App, which is a server set up as intended, not a broken one.
 	s.Publisher = nil
 	w = httptest.NewRecorder()
 	s.Handler().ServeHTTP(w, exportRequest("acme/a", reviewed(t, s, "acme/a")))
-	if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), "app create --publisher") {
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "app create --publisher") {
 		t.Errorf("no publisher answered %d: %s", w.Code, w.Body.String())
 	}
 }

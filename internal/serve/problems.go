@@ -77,7 +77,7 @@ var problems = map[problemCode]problemSpec{
 	problemComponentChanged:     {status: http.StatusConflict, title: "A file changed since it was read"},
 	problemBundleRequired:       {status: http.StatusBadRequest, title: "Name the bundle you reviewed"},
 	problemBundleChanged:        {status: http.StatusConflict, title: "Not the bundle you reviewed"},
-	problemNoPublisher:          {status: http.StatusServiceUnavailable, title: "No publisher App"},
+	problemNoPublisher:          {status: http.StatusBadRequest, title: "No publisher App"},
 	problemPublisherMisinstall:  {status: http.StatusConflict, title: "The publisher App is installed wrongly"},
 	problemUpstream:             {status: http.StatusBadGateway, title: "GitHub refused the request"},
 	problemScopeUndecided:       {status: http.StatusConflict, title: "The declared scope is not confirmed"},
