@@ -182,6 +182,29 @@ func TestAQuerysIdentityIsItsPackItsLockAndTheSuitesThatSelectIt(t *testing.T) {
 	}
 }
 
+// A qualified import is of the library holding the module it names, so the bundle carries that library
+// and what it imports, and the query compiles from the bundle as it does in its pack.
+func TestAQualifiedImportBundlesTheLibraryHoldingTheModule(t *testing.T) {
+	dir, q := pack(t)
+	qualified := strings.Replace(queryQ, "private import lib.Helper\n", "private import lib.Helper::Inner\n", 1)
+	if err := os.WriteFile(filepath.Join(dir, "src", "Q.ql"), []byte(qualified), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m, err := Read(dir, q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := roles(m)
+	for _, library := range []string{"src/lib/Helper.qll", "src/lib/Shared.qll"} {
+		if got[library] != RoleLibrary {
+			t.Errorf("%s is %q, want it bundled as a library", library, got[library])
+		}
+	}
+	if want := []string{"actions", "codeql.actions.Ast"}; !slices.Equal(m.Outside, want) {
+		t.Errorf("outside = %v, want %v", m.Outside, want)
+	}
+}
+
 // A component that should exist and does not is named with what it would be, never left out: a
 // manifest without help would read as a query that has none to give.
 func TestAComponentThatShouldExistAndDoesNotIsNamed(t *testing.T) {

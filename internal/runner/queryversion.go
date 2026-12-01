@@ -217,10 +217,11 @@ func importsIn(source string) []string {
 		if !ok {
 			continue
 		}
-		// `import Foo as Bar` and `import Foo::Bar` both name Foo first.
+		// `import Foo as Bar`, `import Foo::Bar` and `import Foo::Make<Baz>` all name the library Foo
+		// first, and what follows `::` is a module inside it.
 		module := strings.TrimSpace(rest)
-		if before, _, found := strings.Cut(module, " "); found {
-			module = before
+		if end := strings.IndexAny(module, " \t:<"); end >= 0 {
+			module = module[:end]
 		}
 		if module = strings.TrimSpace(module); module != "" {
 			out = append(out, module)

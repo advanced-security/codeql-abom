@@ -374,3 +374,24 @@ func TestAPackManifestThatIsAPipeIsPassedOverWithoutWaiting(t *testing.T) {
 		}
 	}
 }
+
+// A qualified import names a module inside a library, and the library is the file: `lib.Helper::Inner`
+// is `lib/Helper.qll`, as `lib.Make::Make<Input>` is `lib/Make.qll`. Looked for as a file of its own,
+// the library would be left out of what the query carries and out of its version.
+func TestAQualifiedImportIsOfTheLibraryHoldingTheModule(t *testing.T) {
+	dir := versionPack(t, map[string]string{
+		"src/Q.ql":           "private import lib.Helper::Inner\nimport lib.Make::Make<Input>\nfrom int i select i\n",
+		"src/lib/Helper.qll": "module Inner { predicate p() { any() } }\n",
+		"src/lib/Make.qll":   "module Make<InputSig I> { predicate q() { any() } }\n",
+	})
+	imports, err := QueryImports(filepath.Join(dir, "src", "Q.ql"))
+	want := []string{filepath.Join(dir, "src", "lib", "Helper.qll"), filepath.Join(dir, "src", "lib", "Make.qll")}
+	if err != nil || !slices.Equal(imports.Libraries, want) || len(imports.Outside) != 0 {
+		t.Errorf("imports %+v, %v; want the libraries %v and nothing outside", imports, err, want)
+	}
+	before := versionOf(t, dir, "src/Q.ql")
+	write(t, filepath.Join(dir, "src", "lib", "Helper.qll"), "module Inner { predicate p() { none() } }\n")
+	if versionOf(t, dir, "src/Q.ql") == before {
+		t.Error("the library a qualified import names moved and the query's version did not")
+	}
+}
