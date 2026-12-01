@@ -53,6 +53,13 @@ listed=$(helm dependency list "$chart" 2>&1 | awk 'NR > 1 && NF {print $1, $NF}'
 if [ -z "$listed" ] || grep -qv ' ok$' <<<"$listed"; then
 	note "a dependency is not in charts/ at its version: $(paste -sd ';' - <<<"${listed:-none listed}")"
 fi
+# Neither chart depends on the other: ABOM's carries its monitoring stack alone, and the simulator's no chart at all.
+depends=$(cut -d' ' -f1 <<<"$listed" | sort | paste -sd ' ' -)
+[ "$depends" = "kube-prometheus-stack prometheus-postgres-exporter tempo" ] ||
+	note "ABOM's chart depends on ${depends:-nothing}, not on its monitoring stack alone"
+if helm show chart "$sim_chart" | has -E '^dependencies:' || [ -e "$sim_chart/charts" ]; then
+	note "the simulator's chart depends on another chart"
+fi
 # An upgrade applies no CRD, so stress.sh and the docs apply the stack's from the chart first: helm show crds
 # prints every one the vendored kube-prometheus-stack carries.
 carried=$(tar -tzf "$chart"/charts/kube-prometheus-stack-*.tgz 2>/dev/null | grep -cE '^kube-prometheus-stack/charts/crds/crds/[^/]+[.]yaml$')
@@ -63,17 +70,20 @@ elif [ "$shown" != "$carried" ]; then
 	note "helm show crds prints $shown CRDs, but the vendored kube-prometheus-stack carries $carried"
 fi
 
-# render name args... — the profile must render, and only the simulation profile may read a simulated
+# render name args... — the profile must render, and only the simulation profiles may read a simulated
 # GitHub: anything else reaching a private destination, or trusting another authority, reads GitHub
-# through a hole nobody asked for.
+# through a hole nobody asked for. Whatever reads it, the simulator is a release of its own, and nothing
+# of it renders from ABOM's chart.
 render() {
 	local name=$1
 	shift
 	profiles=$((profiles + 1))
 	helm template abom "$chart" -n abom "$@" >"$out" 2>&1 || { cat "$out"; note "the $name profile does not render"; }
-	if [ "$name" != simulation ] && grep -qE -- '--private=|ABOM_SIMULATED_WORLD|--worker-authority|/etc/abom/authority' "$out"; then
+	if [[ $name != simulation* ]] && grep -qE -- '--private=|ABOM_SIMULATED_WORLD|--worker-authority|/etc/abom/authority' "$out"; then
 		note "the $name profile reads a simulated GitHub"
 	fi
+	! grep -qE '^ +app\.kubernetes\.io/name: "?abom-sim"?$|^  name: "?abom-sim"?$|(image: |-image=)"?abom-sim([:@"]|$)' "$out" ||
+		note "the $name profile runs part of the simulator, which its own chart runs"
 	# A trace leaves the cluster only for a collector somebody named; the release's own Tempo keeps it inside.
 	if [ "$name" != tracing ] && grep -- '--trace-endpoint' "$out" | has -vF -- "--trace-endpoint=$tempo"; then
 		note "the $name profile sends traces nobody asked for"
@@ -391,6 +401,8 @@ refuse "a simulation read in the clear" "simulation.apiUrl must be https" "${sim
 	--set simulation.apiUrl=http://abom-sim.abom-sim.svc/api/v3
 refuse "a simulation whose authority nobody is given" "simulation.caConfigMap is required" "${simulation[@]}" \
 	--set simulation.caConfigMap=
+refuse "a simulation in ABOM's own namespace" "abom-sim's chart runs it in a namespace of its own" "${simulation[@]}" \
+	--set simulation.namespace=abom
 refuse "a share of changes traced above all of them" "maximum: got 2, want 1" --set tracing.ratio=2
 refuse "a collector named without a scheme" "does not match pattern" --set tracing.endpoint=tempo:4318
 refuse "a collector read in the clear beyond the cluster" "does not match pattern" --set tracing.endpoint=http://tempo.example:4318
@@ -408,12 +420,14 @@ refuse "a pod of the stack ranked apart from it" "but this release runs its moni
 
 # abom-sim's own chart, for tests alone. It reads the Secrets and the authority the harness makes and keeps, and
 # gives each value to the flag of serve that reads it.
-# sim_render name args... — the simulator's chart must render the profile.
+# sim_render name args... — the simulator's chart must render the profile, and nothing of ABOM's.
 sim_render() {
 	local name=$1
 	shift
 	profiles=$((profiles + 1))
 	helm template abom-sim "$sim_chart" -n abom-sim "$@" >"$simout" 2>&1 || { cat "$simout"; note "the simulator's $name profile does not render"; }
+	! grep -qE '^ +app\.kubernetes\.io/name: "?codeql-abom"?$|(image: |-image=)"?codeql-abom([:@"]|$)' "$simout" ||
+		note "the simulator's $name profile runs part of ABOM, which its own chart runs"
 }
 # sim_refuse name want args... — the simulator's chart must refuse the profile, saying want.
 sim_refuse() {
@@ -484,6 +498,67 @@ sim_refuse "a share of deliveries lost above all of them" "maximum: got 2, want 
 sim_refuse "a clock carried over from no world" "does not match pattern" --set world.startAt=yesterday
 sim_refuse "a seed that is not a number" "does not match pattern" --set-string world.seed=one
 sim_refuse "a value the simulator's chart has no use for" "additional properties 'replicas' not allowed" --set replicas=2
+
+# Where the two releases meet, each chart's values name the other, and the two must agree. ABOM's egress proxy
+# reaches the simulator's pod, by the labels and on the port the simulator's chart gives it, at the Service the
+# simulator's certificate names. The simulator admits ABOM's coordinator and egress proxy to GitHub's surface, and
+# the coordinator and ABOM's Prometheus, never a worker, to its controls. Its ServiceMonitor carries the label
+# ABOM's Prometheus selects monitors by, in every namespace.
+# labels indent — the labels under the first "labels:" so indented in the object on stdin, as key=value lines.
+labels() {
+	local indent
+	indent=$(printf '%*s' "$1" '')
+	awk -v head="${indent}labels:" -v item="${indent}  " '$0 == head && !seen {on = seen = 1; next} on && index($0, item) != 1 {on = 0} on' |
+		sed -E 's/^ +//; s/"//g; s/: /=/' | sort
+}
+# pairs — the flow mapping on stdin, such as a selector's matchLabels, as key=value lines.
+pairs() { tr -d ' "{}' | tr ',' '\n' | sed -n 's/:/=/p' | sort; }
+# within a b — whether a names a label, and b names each one a does: a selector a selects a pod labelled b.
+within() { [ -n "$1" ] && ! grep -qvxF -f <(printf '%s\n' "$2") <<<"$1"; }
+render simulation-monitored "${simulation[@]}" -f infra/tests/kind/monitoring/values.yaml --api-versions monitoring.coreos.com/v1
+sim_render sim-beside-abom --api-versions monitoring.coreos.com/v1 "${stressed[@]}"
+simulator=$(doc Deployment abom-sim "$simout")
+reach=$(doc NetworkPolicy abom-egress-proxy | grep -A1 -E 'to: \[\{namespaceSelector: \{matchLabels: \{kubernetes\.io/metadata\.name: ')
+if [ "$(sed -nE 's/.*metadata\.name: ([a-z0-9-]+)\}.*/\1/p' <<<"$reach")" != abom-sim ] ||
+	! within "$(sed -nE 's/.*podSelector: \{matchLabels: (\{[^}]*\})\}.*/\1/p' <<<"$reach" | pairs)" "$(labels 6 <<<"$simulator")"; then
+	note "ABOM's egress proxy does not reach the simulator's pod"
+fi
+[ "$(sed -nE 's/.*ports: \[\{port: ([0-9]+),.*/\1/p' <<<"$reach")" = "$(sed -nE 's/.*\{name: https, containerPort: ([0-9]+)\}.*/\1/p' <<<"$simulator")" ] ||
+	note "ABOM's egress proxy reaches the simulator on another port than it serves GitHub's surface on"
+port=$(doc Service abom-sim "$simout" | sed -nE 's/.*\{name: https, port: ([0-9]+), targetPort: https\}.*/\1/p')
+[ "$(grep -oE -- '--private=[^ "]+' "$out" | sort -u)" = "--private=abom-sim.abom-sim.svc:$port" ] ||
+	note "ABOM's listeners reach the simulated GitHub elsewhere than at the simulator's Service"
+# Prometheus's pods, as the Prometheus Operator labels those of the Prometheus ABOM's chart renders, and a worker's,
+# as the coordinator labels a Job's.
+cr=$(awk '/^kind: Prometheus$/ {on = 1} on && /^  name: / {print $2; exit}' "$out")
+prometheus=$(printf '%s\n' app.kubernetes.io/name=prometheus "app.kubernetes.io/instance=$cr" "operator.prometheus.io/name=$cr" "prometheus=$cr" | sort)
+worker=$(printf '%s\n' app.kubernetes.io/name=codeql-abom app.kubernetes.io/instance=abom app.kubernetes.io/component=worker | sort)
+admitted=$(doc NetworkPolicy abom-sim "$simout" | awk '/^    - from:/ {n = 0} /^        - \{/ {peer[++n] = $0}
+	/^      ports: / {for (i = 1; i <= n; i++) print $0 "\t" peer[i]; n = 0}')
+# admits port labels — whether the simulator admits to the port a peer in ABOM's namespace that selects a pod so
+# labelled, and no worker.
+admits() {
+	local ports peer selected
+	while IFS=$'\t' read -r ports peer; do
+		[[ $ports == *"{port: $1,"* && $peer == *'{kubernetes.io/metadata.name: abom}'* ]] || continue
+		selected=$(sed -nE 's/.*podSelector: \{matchLabels: (\{[^}]*\})\}.*/\1/p' <<<"$peer" | pairs)
+		within "$selected" "$2" && ! within "$selected" "$worker" && return 0
+	done <<<"$admitted"
+	return 1
+}
+admits 8443 "$(doc Deployment abom-coordinator | labels 6)" || note "the simulator does not admit ABOM's coordinator to GitHub's surface"
+admits 8443 "$(doc Deployment abom-egress-proxy | labels 6)" || note "the simulator does not admit ABOM's egress proxy to GitHub's surface"
+admits 9443 "$(doc Deployment abom-coordinator | labels 6)" || note "the simulator does not admit ABOM's coordinator to its controls"
+admits 9443 "$prometheus" || note "the simulator does not admit ABOM's Prometheus to its controls"
+[ "$(grep -c . <<<"$admitted")" = 4 ] && [ "$(grep -cF '{port: 8443,' <<<"$admitted")" = 2 ] ||
+	note "the simulator admits more of ABOM than its coordinator, egress proxy and Prometheus"
+selects=$(doc Prometheus "$cr" | awk '$0 == "  serviceMonitorSelector:" {on = 1; next} on && !/^    / {on = 0} on && /^      /' |
+	sed -E 's/^ +//; s/"//g; s/: /=/' | sort)
+if [ "$selects" != release=abom ] || ! within "$selects" "$(doc ServiceMonitor abom-sim "$simout" | labels 2)"; then
+	note "the simulator's ServiceMonitor is not labelled with the release ABOM's Prometheus selects monitors by"
+fi
+doc Prometheus "$cr" | has -xF '  serviceMonitorNamespaceSelector: {}' ||
+	note "ABOM's Prometheus does not select monitors in the simulator's namespace"
 
 if [ $fail -eq 0 ]; then
 	echo "check-chart: the charts lint, render $profiles profiles and refuse $refusals"

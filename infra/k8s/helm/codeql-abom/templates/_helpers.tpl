@@ -65,11 +65,15 @@ s3.{{ .region }}.{{ include "abom.awsDomain" .region }}
 {{- with .Values.workers.authoring.image }}{{ . }}{{ else }}{{ include "abom.image" . }}-authoring{{ end -}}
 {{- end -}}
 {{- /* The host:port a simulated GitHub is reached at, from simulation.apiUrl, refusing a simulation
-   that names no world, no authority, or a base read in the clear; empty where none is simulated. */ -}}
+   that names no world, no authority, a base read in the clear, or this release's own namespace; empty
+   where none is simulated. */ -}}
 {{- define "abom.simulated" -}}
 {{- with .Values.simulation }}{{ if .enabled }}
 {{- $_ := required "simulation.world is required: the world abom-sim serves, as /_sim/identity names it" .world -}}
 {{- $_ := required "simulation.caConfigMap is required: a ConfigMap holding the ca.crt abom-sim's certificate chains to" .caConfigMap -}}
+{{- if eq .namespace $.Release.Namespace -}}
+{{- fail (printf "simulation.namespace is %s, this release's own: abom-sim's chart runs it in a namespace of its own, apart from ABOM" .namespace) -}}
+{{- end -}}
 {{- if not (hasPrefix "https://" .apiUrl) -}}
 {{- fail "simulation.apiUrl must be https: the egress proxy only tunnels, and every worker verifies what it reaches" -}}
 {{- end -}}
