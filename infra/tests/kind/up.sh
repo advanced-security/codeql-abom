@@ -4,7 +4,7 @@
 # S3-compatible store beside it; then the chart. Safe to run again.
 #
 #   up.sh            all of it
-#   up.sh cluster    the cluster alone
+#   up.sh cluster    the cluster alone, which stress.sh puts the simulator and its monitoring on first
 #
 # The cluster is a control plane, a system node for ABOM's control pods and what they depend on, and
 # nodes set aside for analysis. Every kind node reports the whole VM, so each reserves the rest of it:
@@ -24,7 +24,7 @@
 #   ABOM_KIND_WORKER_MEMORY     memory each discovery Job may use
 #   ABOM_APP_DIR                GitHub App directory to read as (default .abom/db/github-app; absent reads
 #                               public only)
-#   ABOM_KIND_VALUES            values files layered over these, separated by spaces
+#   ABOM_KIND_VALUES            values files layered over these, separated by spaces, such as stress.sh's
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
 # shellcheck source=infra/tests/kind/lib.sh

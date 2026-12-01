@@ -55,6 +55,11 @@ spec:
       ports: [{port: 53, protocol: UDP}, {port: 53, protocol: TCP}]
     - to: [{ipBlock: {cidr: 0.0.0.0/0, except: {{ toJson .Values.networkPolicy.workerEgressExcept }}}}]
       ports: [{port: 443, protocol: TCP}]
+    {{- if include "abom.simulated" . }}
+    # A simulated GitHub, inside the cluster: its pods alone, on their port.
+    - to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ .Values.simulation.namespace }}}}, podSelector: {matchLabels: {{ toJson .Values.simulation.podLabels }}}}]
+      ports: [{port: {{ .Values.simulation.podPort }}, protocol: TCP}]
+    {{- end }}
 ---
 {{- end }}
 # The coordinator's interface is reached only from where sign-in guards it, and its probe port only

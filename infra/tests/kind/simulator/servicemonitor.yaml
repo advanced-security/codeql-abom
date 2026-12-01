@@ -1,0 +1,12 @@
+# The simulator's own counts, and the freshness the harness reads into it, served on its controls.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata: {name: abom-sim, namespace: abom-sim}
+spec:
+  selector: {matchLabels: {app.kubernetes.io/name: abom-sim}}
+  endpoints:
+    - port: control
+      scheme: https
+      path: /_sim/metrics
+      interval: 15s
+      tlsConfig: {ca: {configMap: {name: abom-sim-ca, key: ca.crt}}, serverName: abom-sim.abom-sim.svc}

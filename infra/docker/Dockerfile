@@ -19,6 +19,12 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
     go build -trimpath -ldflags "-X main.codeqlVersion=$(sed 's/^v//' .codeql-version)" \
       -o /out/codeql-abom ./cmd/codeql-abom
 
+# The simulated GitHub scale tests read in GitHub's place, built only for the simulator target.
+FROM source AS simulated
+ARG TARGETOS TARGETARCH
+RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -o /out/abom-sim ./cmd/abom-sim
+
 FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:10.0@sha256:8c6edfb26c85153f236d26efebd9ad349aec403583f343f201ee67838b23658d AS interface
 WORKDIR /src
 # Restored from the project alone, so a change to the interface's sources reuses the restore.
@@ -68,3 +74,15 @@ COPY --from=interface /out/ui/wwwroot /opt/abom/ui
 USER 10001:10001
 ENTRYPOINT ["codeql-abom"]
 CMD ["serve", "--help"]
+
+# abom-sim serving a synthetic enterprise for scale tests: never part of a release. git answers clones
+# through its http-backend, and the pool is what every world is drawn from.
+FROM base AS simulator
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates git && rm -rf /var/lib/apt/lists/*
+COPY --from=simulated /out/abom-sim /usr/local/bin/abom-sim
+COPY testdata/corpus /opt/abom-sim/pool
+USER 10001:10001
+ENTRYPOINT ["abom-sim"]
+
+# Last, so a build that names no target is ABOM's own image and never the simulator.
+FROM runtime

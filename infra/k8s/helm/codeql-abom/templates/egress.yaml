@@ -41,6 +41,12 @@ spec:
             - egress-proxy
             - --addr=0.0.0.0:{{ $pool.port }}
             - --allow={{ . }}
+            {{- /* A simulated GitHub stands in for github.com, so only a listener admitting it reaches one. */ -}}
+            {{- if has "github.com" (index $.Values.egressProxy.allow $pool.key | default list) }}
+            {{- with include "abom.simulated" $ }}
+            - --private={{ . }}
+            {{- end }}
+            {{- end }}
             {{- if $.Values.metrics.enabled }}
             # What the listener did, on a port of its own: a scraper is not a client it tunnels for.
             - --metrics-addr=0.0.0.0:{{ $pool.metricsPort }}
