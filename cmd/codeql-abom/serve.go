@@ -577,7 +577,7 @@ func parseServeArgs(args []string, stderr io.Writer) (serveConfig, error) {
 		"relay channel to read deliveries from, such as https://smee.io/<channel> (default: $"+eventsRelayEnv+")")
 	world := envFlag(fs, "simulated-world", store.WorldEnv,
 		"simulated world this server reads, from the simulated GitHub at --api-url and through the App it issued "+
-			"(default: $"+store.WorldEnv+")")
+			"(default: $"+store.WorldEnv+", which an empty value does not unset: every command in the process reads it)")
 	appPublicReads := fs.String("app-public-reads", "",
 		"account whose installation reads owners the App is not installed on (default: the earliest installation)")
 	var d discoveryOptions
@@ -627,7 +627,7 @@ func parseServeArgs(args []string, stderr io.Writer) (serveConfig, error) {
 		enableAccounts: splitList(*enableAccounts),
 		webhookSecret:  secret,
 		appDir:         cmp.Or(*appDir, readerAppDir(*dbPath)),
-		world:          *world,
+		world:          store.NamedWorld(*world),
 		authzDir:       cmp.Or(*authzDir, store.DefaultAuthzDir(*dbPath)),
 		executor:       *executor,
 		access:         *signIn,

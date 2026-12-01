@@ -126,3 +126,24 @@ func TestServeMarksAnEmptyDatabaseWithTheWorldItReads(t *testing.T) {
 		t.Errorf("SimulatedWorld = %+v, %v, %v; want w-1", got, marked, err)
 	}
 }
+
+// Every command in a process reads the world $ABOM_SIMULATED_WORLD names, the store among them, so an
+// empty flag cannot leave the server checking no simulator while the store opens that world's
+// database: served against a GitHub, it would read the world's repositories as that GitHub's.
+func TestAnEmptyFlagStillServesTheWorldTheEnvironmentNamesFromItsSimulator(t *testing.T) {
+	sim := simulatorServing(t, "w-1")
+	db := filepath.Join(t.TempDir(), "abom.db")
+	t.Setenv(store.WorldEnv, "w-1")
+	if err := serveWorld(t, db, "--api-url", sim.URL+"/api/v3", "--app-dir", simulatedApp(t, sim.URL+"/api/v3")); err != nil {
+		t.Fatalf("serving world w-1: %v", err)
+	}
+	github := httptest.NewServer(http.NotFoundHandler())
+	t.Cleanup(github.Close)
+
+	err := serveWorld(t, db, "--simulated-world=", "--api-url", github.URL+"/api/v3",
+		"--app-dir", simulatedApp(t, github.URL+"/api/v3"))
+
+	if err == nil || !strings.Contains(err.Error(), "serves no simulated world") {
+		t.Fatalf("serve = %v; want world w-1 refused from a GitHub that serves none", err)
+	}
+}

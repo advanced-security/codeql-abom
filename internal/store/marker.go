@@ -33,6 +33,10 @@ var ErrDemoDatabase = errors.New("this database holds Demo practice data; " +
 // WorldEnv names the simulated world every command in a process reads, as ABOM_DB names its database.
 const WorldEnv = "ABOM_SIMULATED_WORLD"
 
+// NamedWorld is the simulated world a process reads: the one named, or $ABOM_SIMULATED_WORLD where none
+// is. Every opener resolves it here, so no command checks one world while the store opens another.
+func NamedWorld(world string) string { return cmp.Or(world, os.Getenv(WorldEnv)) }
+
 // ErrSimulatedWorld is a database built from one simulated GitHub, opened by a process naming another
 // world or none.
 var ErrSimulatedWorld = errors.New("this database is built from a simulated GitHub")
@@ -188,7 +192,7 @@ func (s *Store) refuseDemo(opts Options) error {
 // refuseWorld opens a database built from a simulated world only for a process naming that world, so
 // neither a simulated world's data nor a real GitHub's is ever read as the other's.
 func (s *Store) refuseWorld(opts Options) error {
-	world := cmp.Or(opts.World, os.Getenv(WorldEnv))
+	world := NamedWorld(opts.World)
 	marked, ok, err := s.SimulatedWorld()
 	if err != nil {
 		return err
