@@ -4,6 +4,7 @@ import (
 	"context"
 	"flag"
 	"io"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -146,6 +147,38 @@ func TestEveryPoolIsLaunchedAsItsFlagsSay(t *testing.T) {
 				}
 				if launcher := r.Launch.(*execution.Kubernetes); !c.check(p, launcher) {
 					t.Errorf("%v launches the %s pool's Jobs as %+v", c.args, p.name, launcher)
+				}
+			}
+		})
+	}
+}
+
+// Every pool checks what your pack locks against the package cache --worker-package-cache names: by
+// default the image's own, under the home it runs with, and none where it is named empty.
+func TestEveryPoolChecksYourPackAgainstThePackageCacheNamed(t *testing.T) {
+	t.Setenv("HOME", "/home/abom")
+	for name, c := range map[string]struct {
+		args []string
+		want string
+	}{
+		"the image's own":   {nil, filepath.Join("/home/abom", ".codeql", "packages")},
+		"the one you name":  {[]string{"--worker-package-cache", "/opt/packages"}, "/opt/packages"},
+		"none, named empty": {[]string{"--worker-package-cache="}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fs := flag.NewFlagSet("serve", flag.ContinueOnError)
+			cfg := addExecutorFlags(fs)
+			if err := fs.Parse(c.args); err != nil {
+				t.Fatal(err)
+			}
+			k := cluster{c: *cfg, client: fake.NewSimpleClientset(), namespace: "abom", stdout: io.Discard}
+			for _, p := range []poolFlags{cfg.analysis, cfg.tests, cfg.runs} {
+				r, err := k.newPool(context.Background(), p)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if r.Packages != c.want {
+					t.Errorf("%v checks the %s pool's packs against %q, want %q", c.args, p.name, r.Packages, c.want)
 				}
 			}
 		})

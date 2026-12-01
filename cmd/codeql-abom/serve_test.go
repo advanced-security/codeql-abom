@@ -406,6 +406,8 @@ func serveFlags(t *testing.T) map[string]string {
 	for _, name := range []string{"ABOM_DB", "ABOM_WORKER_IMAGE", "COPILOT_CLI_PATH", "GITHUB_API_URL"} {
 		t.Setenv(name, "")
 	}
+	// The image's home, so --worker-package-cache shows the default a coordinator in it takes.
+	t.Setenv("HOME", "/home/abom")
 	var help bytes.Buffer
 	if _, err := parseServeArgs([]string{"-help"}, &help); !errors.Is(err, flag.ErrHelp) {
 		t.Fatalf("serve -help: %v", err)

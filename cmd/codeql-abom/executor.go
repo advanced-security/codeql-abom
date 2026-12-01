@@ -51,6 +51,8 @@ type executorConfig struct {
 	authority string
 	// attestorCPU, attestorMemory and attestorMemoryLimit size the attestor beside every Job's worker.
 	attestorCPU, attestorMemory, attestorMemoryLimit string
+	// packages is the package cache a Job resolves your pack's dependencies from; empty checks nothing.
+	packages string
 }
 
 // poolFlags size one pool's Jobs, as the flags named with prefix set them, and name the proxy they
@@ -100,6 +102,9 @@ func addExecutorFlags(fs *flag.FlagSet) *executorConfig {
 	c.image = os.Getenv("ABOM_WORKER_IMAGE")
 	fs.StringVar(&c.pullPolicy, "worker-image-pull-policy", "",
 		"when nodes pull --worker-image for every Job: Always, IfNotPresent or Never (default: Kubernetes' default for its tag)")
+	fs.StringVar(&c.packages, "worker-package-cache", imagePackages(),
+		"CodeQL package cache of --worker-image, the image's own by default, which every Job resolves your pack's dependencies "+
+			"from and installs nothing into: a Test or run of your pack locking a pack not in it is refused; empty checks nothing")
 	fs.StringVar(&c.analysis.name, "worker-pool", "discovery", "the worker pool analysis Jobs belong to")
 	fs.StringVar(&c.trustDomain, "spiffe-trust-domain", "cluster.local", "SPIFFE trust domain workload identities are issued in")
 	fs.StringVar(&c.trustConfigMap, "worker-trust-configmap", "abom-decision-trust", "ConfigMap this server publishes its decision bundle to")
@@ -284,11 +289,12 @@ func (k cluster) newPool(ctx context.Context, p poolFlags) (*execution.Runner, e
 		return nil, fmt.Errorf("serve: %w", err)
 	}
 	return &execution.Runner{Point: k.decisions, Objects: k.objects, Roots: k.roots, Pool: p.name, Identity: identity,
-		Timeout: p.timeout, Launch: launcher, PackRoot: runner.CustomPackRoot, Packages: imagePackages(), Costs: k.costs}, nil
+		Timeout: p.timeout, Launch: launcher, PackRoot: runner.CustomPackRoot, Packages: k.c.packages, Costs: k.costs}, nil
 }
 
 // imagePackages is the package cache of the image this server runs, which its workers run too, so it
-// holds every pack a worker resolves; empty where no home is known, which checks nothing.
+// holds every pack a worker resolves; empty where no home is known. It is --worker-package-cache's
+// default, so the home reaches a path only as a flag's value does.
 func imagePackages() string {
 	home, err := os.UserHomeDir()
 	if err != nil {

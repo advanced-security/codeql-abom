@@ -99,6 +99,7 @@ worker-instance=
 worker-memory="4Gi"
 worker-namespace=
 worker-no-proxy=
+worker-package-cache="/home/abom/.codeql/packages"
 worker-placement=
 worker-pool="discovery"
 worker-priority-class=
