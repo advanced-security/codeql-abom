@@ -32,6 +32,15 @@ func takeLentToken() *lentToken {
 	return &lentToken{TokenSource: ghapp.Static(t)}
 }
 
+// takeAgentConnection reads where the Copilot CLI beside a session serves and the token it admits this
+// worker with, and leaves the token gone from what CodeQL, which installs the pack and compiles and
+// tests what the agent writes, would inherit. A worker no session is granted to is given neither.
+func takeAgentConnection() harness.RemoteCLI {
+	agent := harness.RemoteCLI{URL: os.Getenv(execution.AgentURLVariable), Token: os.Getenv(execution.AgentConnectionSecret)}
+	_ = os.Unsetenv(execution.AgentConnectionSecret)
+	return agent
+}
+
 // lentToken is the one token an attempt is lent, which nothing here can replace: git refusing it, as
 // it does one that expired while the Job waited for a node, is remembered rather than read as the
 // repository's answer.
@@ -112,6 +121,7 @@ func runWorker(ctx context.Context, args []string, stdout, stderr io.Writer) err
 	attestor := execution.DialAttestor(c.attestor)
 	r := workerRunner(c)
 	lent := takeLentToken()
+	agent := takeAgentConnection()
 	e := &expand.Expander{Fetcher: &expand.Checkout{Tokens: lent.source()}, Builder: r, CodeQL: r, Analyzer: r,
 		Decode: expand.Decoder(r.Decode)}
 	analyze := func(ctx context.Context, t expand.RemoteTask, dir string) (expand.RemoteOutput, error) {
@@ -129,7 +139,7 @@ func runWorker(ctx context.Context, args []string, stdout, stderr io.Writer) err
 		},
 		Session: func(ctx context.Context, t execution.SessionTask, in execution.SessionRead,
 			report func([]byte) error) (execution.SessionOutcome, error) {
-			return runGrantedSession(ctx, c, r, t, in, report)
+			return runGrantedSession(ctx, c, r, agent, t, in, report)
 		}}
 	if err := w.Run(ctx); err != nil {
 		return err
@@ -142,7 +152,7 @@ func runWorker(ctx context.Context, args []string, stdout, stderr io.Writer) err
 // snapshot it was handed where the single binary reads the store, talking to the Copilot CLI that
 // serves beside it in the pod, which alone holds the session's token, and reporting what it does as it
 // does it.
-func runGrantedSession(ctx context.Context, c workerConfig, r *runner.Runner, t execution.SessionTask,
+func runGrantedSession(ctx context.Context, c workerConfig, r *runner.Runner, agent harness.RemoteCLI, t execution.SessionTask,
 	in execution.SessionRead, report func([]byte) error) (execution.SessionOutcome, error) {
 	var snap store.AuthoringSnapshot
 	if err := json.Unmarshal(in.Snapshot, &snap); err != nil {
@@ -151,8 +161,7 @@ func runGrantedSession(ctx context.Context, c workerConfig, r *runner.Runner, t 
 	if snap.Session.RowID != t.Session {
 		return execution.SessionOutcome{}, fmt.Errorf("the snapshot is of session %d, not %d", snap.Session.RowID, t.Session)
 	}
-	url, token := os.Getenv(execution.AgentURLVariable), os.Getenv(execution.AgentConnectionSecret)
-	if url == "" || token == "" {
+	if agent.URL == "" || agent.Token == "" {
 		return execution.SessionOutcome{}, errors.New("no Copilot CLI serves beside this worker")
 	}
 	// Prepared elsewhere, the pack the agent works in is the operator pack the session resolves.
@@ -175,7 +184,7 @@ func runGrantedSession(ctx context.Context, c workerConfig, r *runner.Runner, t 
 		Version:   r.Version,
 		RunTests:  execution.PrivateTests(t.Workspace, tested, r.RunTestsHeldIn),
 		TestedAt:  tested,
-		Agent: &harness.Copilot{Remote: &harness.RemoteCLI{URL: url, Token: token}, Model: t.Model,
+		Agent: &harness.Copilot{Remote: &agent, Model: t.Model,
 			QLMCP: strings.Fields(c.qlmcp), Serial: relay(), CodeQL: c.codeql, Packs: runner.PackSearchPath(),
 			Credits: t.Credits},
 	}
