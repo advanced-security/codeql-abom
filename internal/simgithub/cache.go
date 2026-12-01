@@ -12,13 +12,12 @@ import (
 
 // history is a repository's rendered commits and their ids, kept for the most recently read.
 type history struct {
-	rendered     []synthetic.Rendered
-	trees, ids   []string
-	times        []time.Time
-	err          error
-	once         sync.Once
-	element      *list.Element
-	materializeM sync.Mutex
+	rendered   []synthetic.Rendered
+	trees, ids []string
+	times      []time.Time
+	err        error
+	once       sync.Once
+	element    *list.Element
 }
 
 type repoCache struct {
@@ -61,6 +60,45 @@ func (c *repoCache) get(r *synthetic.Repo) *history {
 		h.trees, h.ids = synthetic.IDs(h.rendered)
 	})
 	return h
+}
+
+// repositoryLocks hold one clone at a time to materializing a repository. They are kept apart from
+// the history cache: a history evicted while its repository is materializing is read anew by the next
+// clone, which must still wait for the first rather than build the same directory beside it.
+type repositoryLocks struct {
+	mu   sync.Mutex
+	held map[string]*repositoryLock
+}
+
+type repositoryLock struct {
+	sync.Mutex
+	// wanting is how many hold or wait for it; the lock is dropped once none do.
+	wanting int
+}
+
+// lock holds r until the answered release is called.
+func (l *repositoryLocks) lock(r *synthetic.Repo) (release func()) {
+	key := strings.ToLower(r.FullName())
+	l.mu.Lock()
+	if l.held == nil {
+		l.held = map[string]*repositoryLock{}
+	}
+	held := l.held[key]
+	if held == nil {
+		held = &repositoryLock{}
+		l.held[key] = held
+	}
+	held.wanting++
+	l.mu.Unlock()
+	held.Lock()
+	return func() {
+		held.Unlock()
+		l.mu.Lock()
+		if held.wanting--; held.wanting == 0 {
+			delete(l.held, key)
+		}
+		l.mu.Unlock()
+	}
 }
 
 // listed is an account's repositories in an order, as of a second of simulated time.

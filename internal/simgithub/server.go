@@ -80,6 +80,8 @@ type Server struct {
 	refused map[string]bool
 	cache   repoCache
 	listing listingCache
+	// materializing holds one clone at a time to building each repository's directory.
+	materializing repositoryLocks
 }
 
 type count struct {

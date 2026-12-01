@@ -72,8 +72,7 @@ func (s *Server) materialize(ctx context.Context, repo *synthetic.Repo) (string,
 	if h.err != nil {
 		return "", h.err
 	}
-	h.materializeM.Lock()
-	defer h.materializeM.Unlock()
+	defer s.materializing.lock(repo)()
 	if _, err := os.Stat(filepath.Join(dir, "HEAD")); err != nil {
 		staged := dir + ".partial"
 		_ = os.RemoveAll(staged)

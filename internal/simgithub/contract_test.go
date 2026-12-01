@@ -355,3 +355,32 @@ func TestAnEmptyRepositoryHoldsNothingToAnalyze(t *testing.T) {
 		t.Errorf("cloning the empty %s: %v; want nothing to analyze", empty.FullName(), err)
 	}
 }
+
+// A repository's history can leave the cache while a clone is still materializing it. A second clone
+// then reads the history anew and must still wait for the first: two building the same directory
+// remove each other's half-made repository, and both clones fail.
+func TestARepositoryIsMaterializedOnceAtATimeEvenAfterItsHistoryIsEvicted(t *testing.T) {
+	sim, _, _ := simulated(t, 20)
+	repos := sim.World.Repositories(sim.World.Orgs()[0])
+	a, b := repos[0], repos[1]
+	sim.cache.entries, sim.cache.limit = map[string]*history{}, 1
+	sim.cache.get(a)
+	// As a clone materializing a holds it.
+	release := sim.materializing.lock(a)
+	sim.cache.get(b)
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := sim.materialize(context.Background(), a)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		t.Fatalf("a second clone materialized %s while the first still was (%v)", a.FullName(), err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	release()
+	if err := <-done; err != nil {
+		t.Fatalf("materializing %s once the first clone was done: %v", a.FullName(), err)
+	}
+}
