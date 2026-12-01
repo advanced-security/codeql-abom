@@ -9,13 +9,13 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end -}}
 {{- define "abom.image" -}}{{ .Values.image.repository }}:{{ .Values.image.tag }}{{- end -}}
 {{- /* The worker pools, in the order serve names them: each one's key under workers and
-   serviceAccounts, its ServiceAccount's name after the release, the prefix of serve's flags, and its
-   egress listener's port and that listener's metrics port. */ -}}
+   serviceAccounts, its ServiceAccount's name after the release, the prefix of serve's flags, its
+   egress listener's port and that listener's metrics port, and whether its pods run an agent. */ -}}
 {{- define "abom.pools" -}}
 - {key: discovery, name: discovery, account: worker-discovery, flags: worker, port: 3129, metricsPort: 4129}
 - {key: qlaasTest, name: qlaas-test, account: worker-qlaas-test, flags: test-worker, port: 3130, metricsPort: 4130}
 - {key: qlaasRun, name: qlaas-run, account: worker-qlaas-run, flags: run-worker, port: 3131, metricsPort: 4131}
-- {key: authoring, name: authoring, account: worker-authoring, flags: authoring-worker, port: 3128, metricsPort: 4128}
+- {key: authoring, name: authoring, account: worker-authoring, flags: authoring-worker, port: 3128, metricsPort: 4128, agent: true}
 {{- end -}}
 {{- /* The hosts one pool's listener of the egress proxy admits, comma-separated: its own, and every
    pool's, the object store's among them where it is public. Empty is no listener at all. Called with
@@ -48,6 +48,10 @@ s3.{{ .region }}.{{ include "abom.awsDomain" .region }}
 {{- else if hasPrefix "eu-isoe-" . -}}cloud.adc-e.uk
 {{- else -}}amazonaws.com
 {{- end -}}
+{{- end -}}
+{{- /* Non-empty when the listener for sessions runs, which reads api.github.com as its own identity. */ -}}
+{{- define "abom.inspecting" -}}
+{{- range $pool := fromYamlArray (include "abom.pools" .) }}{{ if $pool.agent }}{{ include "abom.egressAllow" (dict "pool" $pool "root" $) }}{{ end }}{{ end -}}
 {{- end -}}
 {{- /* Non-empty when any pool has a listener of the egress proxy: without one there is no proxy. */ -}}
 {{- define "abom.egressListeners" -}}

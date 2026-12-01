@@ -1,7 +1,8 @@
 {{- if include "abom.egressListeners" . }}
 # The one way out of a worker's pod: a listener for each pool, tunnelling to a host that pool names,
 # reached at a public address. It writes nothing and holds no credential, and NetworkPolicy admits each
-# pool's pods to its own listener alone.
+# pool's pods to its own listener alone. Each session is pinned to one replica's listener for sessions,
+# whose authorities live only in that replica's memory, so a replica that goes ends its sessions.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -9,7 +10,7 @@ metadata:
   labels: {{- include "abom.labels" . | nindent 4 }}
     app.kubernetes.io/component: egress-proxy
 spec:
-  replicas: 1
+  replicas: {{ .Values.egressProxy.replicas }}
   selector:
     matchLabels: {{ include "abom.egressSelector" . }}
   template:
@@ -17,6 +18,9 @@ spec:
       labels: {{- include "abom.labels" . | nindent 8 }}
         app.kubernetes.io/component: egress-proxy
     spec:
+      # Its own, for csi-driver-spiffe to name in the identity the listener for sessions signs as. The
+      # driver asks for that with the pod's token, so none is mounted.
+      serviceAccountName: {{ include "abom.name" . }}-egress-proxy
       automountServiceAccountToken: false
       enableServiceLinks: false
       {{- if .Values.priority.create }}
@@ -47,13 +51,21 @@ spec:
             - --private={{ . }}
             {{- end }}
             {{- end }}
-            {{- if $.Values.metrics.enabled }}
+            {{- if $pool.agent }}
+            # api.github.com serves Copilot's token checks beside every repository API, so it is read
+            # rather than tunneled, forwarding GET and HEAD under /copilot_internal/ alone, with authorities
+            # this listener makes and holds in memory. It publishes them beside its metrics, signed as the
+            # identity csi-driver-spiffe mounts here, which only the coordinator reads.
+            - --inspect=api.github.com=/copilot_internal/
+            - --identity-dir=/var/run/secrets/spiffe.io
+            {{- end }}
+            {{- if or $.Values.metrics.enabled $pool.agent }}
             # What the listener did, on a port of its own: a scraper is not a client it tunnels for.
             - --metrics-addr=0.0.0.0:{{ $pool.metricsPort }}
             {{- end }}
           ports:
             - {name: {{ $pool.name }}, containerPort: {{ $pool.port }}}
-            {{- if $.Values.metrics.enabled }}
+            {{- if or $.Values.metrics.enabled $pool.agent }}
             - {name: {{ $pool.name }}-m, containerPort: {{ $pool.metricsPort }}}
             {{- end }}
           readinessProbe: {tcpSocket: {port: {{ $pool.port }}}, periodSeconds: 5}
@@ -62,8 +74,17 @@ spec:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
             capabilities: {drop: ["ALL"]}
+          {{- if $pool.agent }}
+          volumeMounts:
+            - {name: spiffe, mountPath: /var/run/secrets/spiffe.io, readOnly: true}
+          {{- end }}
         {{- end }}
         {{- end }}
+      {{- if include "abom.inspecting" . }}
+      volumes:
+        - name: spiffe
+          csi: {driver: spiffe.csi.cert-manager.io, readOnly: true}
+      {{- end }}
 ---
 apiVersion: v1
 kind: Service
@@ -76,7 +97,7 @@ spec:
     {{- range $pool := fromYamlArray (include "abom.pools" .) }}
     {{- if include "abom.egressAllow" (dict "pool" $pool "root" $) }}
     - {name: {{ $pool.name }}, port: {{ $pool.port }}, targetPort: {{ $pool.port }}}
-    {{- if $.Values.metrics.enabled }}
+    {{- if or $.Values.metrics.enabled $pool.agent }}
     - {name: {{ $pool.name }}-m, port: {{ $pool.metricsPort }}, targetPort: {{ $pool.metricsPort }}}
     {{- end }}
     {{- end }}

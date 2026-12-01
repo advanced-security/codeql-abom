@@ -123,6 +123,10 @@ spec:
             - --worker-authority={{ .Values.simulation.caConfigMap }}
             {{- end }}
             - --authoring-agent-image={{ include "abom.agentImage" . }}
+            {{- if include "abom.inspecting" . }}
+            # Only authorities the listener for sessions signs as this identity are trusted.
+            - --authoring-egress-service-account={{ include "abom.name" . }}-egress-proxy
+            {{- end }}
             # Installed in the agent's image, so nothing is fetched when a session starts.
             - --ql-mcp=codeql-development-mcp-server
             {{- with .Values.workers.authoring.concurrency }}

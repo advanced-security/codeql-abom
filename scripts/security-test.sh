@@ -9,7 +9,7 @@ set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 
 packages=(./internal/serve ./internal/customql ./internal/store ./cmd/codeql-abom ./internal/execution ./internal/harness
-	./internal/authz ./internal/access ./internal/egress ./internal/loopback ./internal/authoringpool)
+	./internal/authz ./internal/access ./internal/egress ./internal/loopback ./internal/authoringpool ./internal/agentnet)
 prefixes=(
 	TestHTTPBoundary
 	TestQueryLifecycle
@@ -75,6 +75,16 @@ prefixes=(
 	TestAPrivateDestinationIs
 	TestAWaitingSessionIsCheckedAgainAsItBegins
 	TestASessionWhoseTestsLeftSomethingElsewhereLandsNothing
+	TestNoHeaderOrQueryEverReachesTheLog
+	TestNoAuthoritysKeyLeavesTheListener
+	TestAnAuthorityReachesASessionsPodAsItsCertificatesAlone
+	TestOnlyASessionsAgentTrustsItsListenersAuthorities
+	TestASessionsAgentMountsNoIdentity
+	TestASessionsPodHasNoDNS
+	TestTheAuthoringPoolsNetworkPolicyGivesItNoDNS
+	TestASessionsPodReachesOutOnlyThroughTheListenerItIsPinnedTo
+	TestASessionIsLaunchedOnlyPinned
+	TestAListenersAuthoritiesAreTrustedOnlyAsItsOwnIdentitySignedThem
 )
 
 pattern="^($(IFS='|'; echo "${prefixes[*]}"))"

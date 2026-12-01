@@ -8,6 +8,7 @@ import (
 	"crypto/x509"
 	"encoding/pem"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -453,6 +454,29 @@ func TestTheChartsAuthoringListenerAdmitsTheHostsCopilotNeeds(t *testing.T) {
 	}
 	if got := values.EgressProxy.Allow["authoring"]; !slices.Equal(got, CopilotHosts) {
 		t.Errorf("the chart's authoring listener admits %v; Copilot needs %v", got, CopilotHosts)
+	}
+}
+
+// The chart's listener for sessions reads the hosts Copilot checks its token at, forwarding the paths it
+// checks it under and no others; a path Copilot comes to need is added here, and the chart must read it
+// too, or every session is refused it.
+func TestTheChartsAuthoringListenerReadsWhereCopilotChecksItsToken(t *testing.T) {
+	body, err := os.ReadFile(filepath.Join("..", "..", "infra", "k8s", "helm", "codeql-abom", "templates", "egress.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var read []string
+	for _, line := range strings.Split(string(body), "\n") {
+		if arg, ok := strings.CutPrefix(strings.TrimSpace(line), "- --inspect="); ok {
+			read = append(read, arg)
+		}
+	}
+	var want []string
+	for _, host := range slices.Sorted(maps.Keys(CopilotPaths)) {
+		want = append(want, host+"="+strings.Join(CopilotPaths[host], ","))
+	}
+	if !slices.Equal(read, want) {
+		t.Errorf("the chart's listener for sessions reads %v; Copilot checks its token at %v", read, want)
 	}
 }
 
