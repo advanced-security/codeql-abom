@@ -48,6 +48,10 @@ READ_BY_TESTS = {
     "infra/tests/kind/stress.sh": ("internal/telemetry",),
     "infra/tests/kind/profiles/": ("internal/synthetic",),
 }
+# The series guard reads every metric the code declares, and every series abom-sim's report asks for,
+# from the Go source beneath these, tests aside: a change to any of it runs the guard.
+SERIES_GUARD = "internal/telemetry"
+SERIES_SOURCE = ("internal/", "cmd/")
 # The scripts shellcheck reads.
 SHELL_SCRIPTS = ("scripts/", ".github/actions/", "infra/tests/kind/")
 # The values files check-chart renders the chart with.
@@ -110,6 +114,10 @@ def plan(changed, packages, dirs):
                 if any(d not in dirs for d in readers):
                     return None
                 read.update(dirs[d] for d in readers)
+        if path.startswith(SERIES_SOURCE) and path.endswith(".go") and not path.endswith("_test.go"):
+            if SERIES_GUARD not in dirs:
+                return None
+            read.add(dirs[SERIES_GUARD])
         if path.endswith(".sh") and path.startswith(SHELL_SCRIPTS):
             p.add("checks", "shellcheck")
         if path in CHART_VALUES:

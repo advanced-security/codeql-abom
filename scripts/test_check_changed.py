@@ -32,7 +32,9 @@ def chosen(*paths):
 class CheckChangedTest(unittest.TestCase):
     def test_a_go_change_runs_its_package_and_everything_that_imports_it(self):
         p = chosen("internal/failure/failure.go")
-        self.assertEqual(p.packages, [M + "/internal/expand", M + "/internal/failure", M + "/internal/serve"])
+        # And the series guard, which reads every non-test Go file.
+        self.assertEqual(p.packages, [M + "/internal/expand", M + "/internal/failure", M + "/internal/serve",
+                                      M + "/internal/telemetry"])
         self.assertEqual(p.specs(), ["go:go-test", "checks:check-corrupt,check-versions,fmt,vet,lint"])
 
     def test_a_file_a_package_reads_is_a_change_to_that_package(self):
@@ -85,6 +87,14 @@ class CheckChangedTest(unittest.TestCase):
             p = chosen(path)
             self.assertEqual(p.packages, readers, path)
             self.assertIn("go:go-test", p.specs(), path)
+
+    # The series guard reads the series the code declares and abom-sim's report reads from the Go source
+    # itself: a change to any of it runs the guard, and a change to a test, which the guard skips, does not.
+    def test_a_change_to_what_declares_or_reads_a_series_runs_the_series_guard(self):
+        for path in ("internal/serve/coveragemetrics.go", "cmd/abom-sim/report.go", "internal/failure/failure.go"):
+            self.assertIn(M + "/internal/telemetry", chosen(path).packages, path)
+        for path in ("internal/serve/coveragemetrics_test.go", "ui/Pages/Settings.razor"):
+            self.assertNotIn(M + "/internal/telemetry", chosen(path).packages, path)
 
     def test_what_only_people_read_runs_nothing(self):
         p = chosen("docs/architecture.md", "plans/next.md", ".github/skills/x/SKILL.md", "infra/tests/kind/README.md")
