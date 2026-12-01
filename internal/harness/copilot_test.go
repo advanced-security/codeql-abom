@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -145,6 +146,49 @@ func TestQLMCPHoldsNoGitHubCredential(t *testing.T) {
 	for _, name := range childenv.GitHubTokens {
 		if value, given := server.Env[name]; !given || value != "" {
 			t.Errorf("ql-mcp is given %s as %q (given: %v), want it blank", name, value, given)
+		}
+	}
+}
+
+// In a cluster the CLI serves from the agent's container, an image of its own whose PATH holds ql-mcp
+// and Node, which the worker's does not; it starts ql-mcp with its own environment and the names the
+// worker's configuration gives over it. So the worker names neither PATH nor HOME for a CLI beside
+// it, and gives blank every secret that container holds, the token admitting a client to the CLI among
+// them. Beside this process, the CLI's environment is this process's, and both are named.
+func TestQLMCPRunsInTheEnvironmentOfTheCLIThatStartsIt(t *testing.T) {
+	t.Setenv("PATH", "/opt/codeql:/usr/bin:/bin")
+	t.Setenv("HOME", "/home/worker")
+	agent := map[string]string{
+		"PATH": "/opt/authoring/node_modules/.bin:/opt/node/bin:/opt/codeql:/usr/bin:/bin", "HOME": "/home/abom",
+		"COPILOT_SDK_AUTH_TOKEN": "ghs_the_sessions", "COPILOT_CONNECTION_TOKEN": "admits-a-client",
+		"HTTPS_PROXY": "http://abom-egress-proxy:3128", "XDG_CACHE_HOME": "/tmp/cache",
+	}
+	remote := aCopilot()
+	remote.CLI, remote.Remote = "", &RemoteCLI{URL: "127.0.0.1:7777", Token: "admits-a-client"}
+	local := map[string]string{"PATH": "/opt/codeql:/usr/bin:/bin", "HOME": "/home/worker"}
+	for name, c := range map[string]struct {
+		copilot *Copilot
+		cli     map[string]string
+		path    string
+		home    string
+	}{
+		"beside the session": {remote, agent, agent["PATH"], "/home/abom"},
+		"in this process":    {aCopilot(), local, local["PATH"], "/home/worker"},
+	} {
+		server, ok := c.copilot.config(aSetup(t)).MCPServers[Server].(copilot.MCPStdioServerConfig)
+		if !ok {
+			t.Fatalf("%s: ql-mcp is not a stdio server", name)
+		}
+		started := maps.Clone(c.cli)
+		maps.Copy(started, server.Env)
+		if started["PATH"] != c.path || started["HOME"] != c.home {
+			t.Errorf("%s: ql-mcp starts with PATH %q and HOME %q, want %q and %q", name, started["PATH"],
+				started["HOME"], c.path, c.home)
+		}
+		for _, secret := range CLISecrets {
+			if started[secret] != "" {
+				t.Errorf("%s: ql-mcp is handed %s", name, secret)
+			}
 		}
 	}
 }

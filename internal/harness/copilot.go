@@ -90,6 +90,11 @@ type Copilot struct {
 	Remote *RemoteCLI
 }
 
+// CLISecrets are what a CLI serving beside a session holds in its environment that no MCP server it
+// starts is handed: the session's Copilot token, and the token that admits a client to the CLI, which
+// could drive a session of its own past the gate. The session's pod hands the CLI exactly these.
+var CLISecrets = []string{"COPILOT_SDK_AUTH_TOKEN", "COPILOT_CONNECTION_TOKEN"}
+
 // RemoteCLI is where a CLI serving beside a session listens, and the token it admits connections with.
 type RemoteCLI struct {
 	URL, Token string
@@ -302,9 +307,12 @@ func (c *Copilot) config(s Setup) *copilot.SessionConfig {
 		"CODEQL_MCP_WORKSPACE": s.Workspace,
 		"CODEQL_MCP_TMP_DIR":   filepath.Join(s.Scratch, "tmp"),
 		"CODEQL_QUERY_LOG_DIR": filepath.Join(s.Scratch, "query-logs"),
-		// Named rather than inherited, in case the CLI hands an MCP server only what it is given.
-		"PATH": os.Getenv("PATH"),
-		"HOME": os.Getenv("HOME"),
+	}
+	// Named rather than inherited, in case the CLI hands an MCP server only what it is given. A CLI
+	// beside the session serves from the agent's own image, whose PATH holds ql-mcp and Node and this
+	// process's does not, so its own PATH and HOME are left to it.
+	if c.Remote == nil {
+		env["PATH"], env["HOME"] = os.Getenv("PATH"), os.Getenv("HOME")
 	}
 	if len(c.Packs) > 0 {
 		env["CODEQL_ADDITIONAL_PACKS"] = strings.Join(c.Packs, string(filepath.ListSeparator))
@@ -313,8 +321,8 @@ func (c *Copilot) config(s Setup) *copilot.SessionConfig {
 		env["CODEQL_PATH"] = c.CodeQL
 	}
 	// The CLI hands every MCP server its own environment, the session's token among it, and a name
-	// given here wins, so each credential is given blank.
-	for _, name := range childenv.GitHubTokens {
+	// given here wins, so each credential is given blank, and each secret of a CLI beside the session.
+	for _, name := range slices.Concat(childenv.GitHubTokens, CLISecrets) {
 		env[name] = ""
 	}
 	var command string

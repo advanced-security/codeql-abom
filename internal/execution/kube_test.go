@@ -22,6 +22,7 @@ import (
 	k8stesting "k8s.io/client-go/testing"
 
 	"github.com/advanced-security/codeql-abom/internal/authz"
+	"github.com/advanced-security/codeql-abom/internal/harness"
 )
 
 // An attempt is one Job running the pool's ServiceAccount with its SPIFFE identity, holding no API
@@ -494,6 +495,17 @@ func TestOnlyASessionsAgentHoldsItsCopilotToken(t *testing.T) {
 	if _, ok := env["ABOM_S3_BUCKET"]; ok || env["HTTPS_PROXY"] != "http://abom-egress:3128" ||
 		!strings.Contains(env["NO_PROXY"], "127.0.0.1") {
 		t.Errorf("the agent's environment is %v", env)
+	}
+}
+
+// The agent's CLI starts ql-mcp with its own environment, and the worker's session configuration gives
+// blank each secret it names: whatever the pod hands the agent from the session's Secret must be one.
+func TestEverySecretTheAgentHoldsIsOneQLMCPIsGivenBlank(t *testing.T) {
+	_, agent, _ := sessionPod(t, false)
+	for _, e := range agent.Env {
+		if e.ValueFrom != nil && e.ValueFrom.SecretKeyRef != nil && !slices.Contains(harness.CLISecrets, e.Name) {
+			t.Errorf("the agent holds %s from the session's Secret, which ql-mcp would be handed", e.Name)
+		}
 	}
 }
 
