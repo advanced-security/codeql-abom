@@ -123,9 +123,13 @@ func (s *Store) AcquireLease(resource, owner string, ttl time.Duration) (Lease, 
 	return next, true, nil
 }
 
-// validateLease checks a write is made under the lease it names.
+// validateLease checks a write is made under the lease it names, by a process reading the world the
+// database holds: one that opened it before it became a simulated world writes nothing into it after.
 func (s *Store) validateLease(tx *transaction, lease Lease) error {
-	return s.checkLease(tx, lease, leaseWrite)
+	if err := s.checkLease(tx, lease, leaseWrite); err != nil {
+		return err
+	}
+	return s.checkWorld(tx)
 }
 
 func (s *Store) checkLease(tx *transaction, lease Lease, lock string) error {

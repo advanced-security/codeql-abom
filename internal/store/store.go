@@ -26,7 +26,8 @@ type Store struct {
 	// snapshot views.
 	decisions *decisionKeys
 	borrowed  bool
-	// world is the simulated world this process names, which migrating an unmarked database marks.
+	// world is the simulated world this process names, none for an ordinary one: migrating an unmarked
+	// database marks it, and every write made under a lease is checked against the world it holds.
 	world string
 	// renewal is the PostgreSQL connection the coordinator's lease is renewed on, opened when first
 	// renewed.

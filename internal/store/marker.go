@@ -117,31 +117,74 @@ func (s *Store) SimulatedWorld() (SimulatedWorld, bool, error) {
 }
 
 // markWorld records that this database is built from world id, once, and only while it holds nothing
-// read from any GitHub: marking would otherwise relabel real repositories as simulated ones.
+// read from any GitHub and no coordinator holds it: marking would otherwise relabel real repositories,
+// or what that coordinator writes next, as simulated ones. One transaction writes the mark first, so it
+// holds the database's write lock while it looks, and nothing can land between the look and the mark.
 func (s *Store) markWorld(id string) error {
 	if id == "" {
 		return errors.New("a simulated world needs an identity")
 	}
-	current, marked, err := s.SimulatedWorld()
+	tx, err := s.db.Begin()
 	if err != nil {
 		return err
 	}
-	if marked {
-		if current.ID == id {
-			return nil
-		}
-		return fmt.Errorf("%w: it holds world %s, not %s", ErrSimulatedWorld, current.ID, id)
-	}
-	if err := s.refuseHeld(id); err != nil {
-		return err
-	}
-	if _, err := s.mark(`INSERT INTO abom_simulated_world (singleton, world_id, marked_at) VALUES (1, ?, ?)`, id); err != nil {
+	defer tx.Rollback()
+	res, err := tx.Exec(`INSERT INTO abom_simulated_world (singleton, world_id, marked_at) VALUES (1, ?, ?)
+		ON CONFLICT(singleton) DO NOTHING`, id, time.Now().UTC().Format(time.RFC3339Nano))
+	if err != nil {
 		return fmt.Errorf("marking the simulated world: %w", err)
 	}
-	if got, _, err := s.SimulatedWorld(); err != nil || got.ID != id {
-		return errors.Join(err, fmt.Errorf("%w: it holds world %s, not %s", ErrSimulatedWorld, got.ID, id))
+	if affectedRows(res) == 0 {
+		var current string
+		if err := tx.QueryRow(`SELECT world_id FROM abom_simulated_world WHERE singleton = 1`).Scan(&current); err != nil {
+			return fmt.Errorf("reading abom_simulated_world: %w", err)
+		}
+		if current != id {
+			return fmt.Errorf("%w: it holds world %s, not %s", ErrSimulatedWorld, current, id)
+		}
+		return nil
 	}
-	return nil
+	for _, table := range worldHeld {
+		var held bool
+		if err := tx.QueryRow(`SELECT COUNT(*) > 0 FROM (SELECT 1 FROM ` + table + ` LIMIT 1) AS held`).Scan(&held); err != nil {
+			return fmt.Errorf("checking %s before marking a simulated world: %w", table, err)
+		}
+		if held {
+			return fmt.Errorf("%w: this database already holds %s read from a GitHub, so it cannot become "+
+				"simulated world %s; a simulated world needs a database of its own", ErrSimulatedWorld, table, id)
+		}
+	}
+	now, err := s.leaseNow(tx)
+	if err != nil {
+		return err
+	}
+	var holder string
+	err = tx.QueryRow(`SELECT owner FROM abom_coordination_lease WHERE owner <> '' AND expires_ms > ? LIMIT 1`, now).Scan(&holder)
+	switch {
+	case err == nil:
+		return fmt.Errorf("%w: coordinator %s holds this database, so it cannot become simulated world %s; "+
+			"a simulated world needs a database of its own", ErrSimulatedWorld, holder, id)
+	case !errors.Is(err, sql.ErrNoRows):
+		return fmt.Errorf("checking for a coordinator before marking a simulated world: %w", err)
+	}
+	return tx.Commit()
+}
+
+// checkWorld refuses a write by a process that does not name the world this database holds now.
+func (s *Store) checkWorld(tx *transaction) error {
+	var current string
+	err := tx.QueryRow(`SELECT world_id FROM abom_simulated_world WHERE singleton = 1`).Scan(&current)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("reading abom_simulated_world: %w", err)
+	}
+	if current == s.world {
+		return nil
+	}
+	if s.world == "" {
+		return fmt.Errorf("%w, world %s, since this process opened it; only a process naming it with $%s writes to it",
+			ErrSimulatedWorld, current, WorldEnv)
+	}
+	return fmt.Errorf("%w, world %s, and this process reads world %s", ErrSimulatedWorld, cmp.Or(current, "none"), s.world)
 }
 
 // markNamed marks a migrated database with the world its process names, where it is not marked yet.
@@ -193,6 +236,7 @@ func (s *Store) refuseDemo(opts Options) error {
 // neither a simulated world's data nor a real GitHub's is ever read as the other's.
 func (s *Store) refuseWorld(opts Options) error {
 	world := NamedWorld(opts.World)
+	s.world = world
 	marked, ok, err := s.SimulatedWorld()
 	if err != nil {
 		return err
@@ -201,7 +245,6 @@ func (s *Store) refuseWorld(opts Options) error {
 		if world == "" {
 			return nil
 		}
-		s.world = world
 		return s.refuseHeld(world)
 	}
 	if marked.ID == world {

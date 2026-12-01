@@ -4,6 +4,7 @@ import (
 	"errors"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 // A database built from a simulated GitHub holds repositories nobody owns; served against the real
@@ -113,5 +114,59 @@ func TestEveryProcessNamingAWorldMarksTheEmptyDatabaseItMigrates(t *testing.T) {
 			_ = s.Close()
 		}
 		t.Errorf("opening a database holding a real repository as world w-1: %v, want ErrSimulatedWorld", err)
+	}
+}
+
+// openBeside opens the database at path as another process would, migrated, naming world or none.
+func openBeside(t *testing.T, path, world string) *Store {
+	t.Helper()
+	s, err := openTestStore(t, path, Options{World: world})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	if err := s.Migrate(); err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+// A database a coordinator owns is that coordinator's, empty or not: a process naming a world adopts
+// it only while no coordinator holds it, or what that coordinator writes next would be relabeled.
+func TestAWorldIsNotMarkedOnADatabaseAnotherCoordinatorHolds(t *testing.T) {
+	t.Setenv(WorldEnv, "")
+	path := filepath.Join(t.TempDir(), "abom.db")
+	ordinary := openBeside(t, path, "")
+	if _, acquired, err := ordinary.AcquireLease("coordinator", "ordinary", time.Minute); err != nil || !acquired {
+		t.Fatalf("acquiring the lease: %v, %v", acquired, err)
+	}
+	if s, err := openTestStore(t, path, Options{World: "w-1"}); err == nil {
+		defer s.Close()
+		if err := s.Migrate(); !errors.Is(err, ErrSimulatedWorld) {
+			t.Errorf("marking a database another coordinator holds: %v, want ErrSimulatedWorld", err)
+		}
+	}
+	if _, marked, err := ordinary.SimulatedWorld(); err != nil || marked {
+		t.Errorf("the database another coordinator holds was marked: %v, %v", marked, err)
+	}
+}
+
+// A coordinator that opened a database before it became a simulated world writes nothing into it after:
+// each write it makes under its lease is checked against the world the database holds now.
+func TestACoordinatorThatOpenedBeforeAWorldWasMarkedWritesNothingAfter(t *testing.T) {
+	t.Setenv(WorldEnv, "")
+	path := filepath.Join(t.TempDir(), "abom.db")
+	ordinary := openBeside(t, path, "")
+	openBeside(t, path, "w-1")
+	lease, acquired, err := ordinary.AcquireLease("coordinator", "ordinary", time.Minute)
+	if err != nil || !acquired {
+		t.Fatalf("acquiring the lease: %v, %v", acquired, err)
+	}
+	fenced, err := ordinary.WithLease(lease)
+	if err == nil {
+		_, err = fenced.UpsertRepository("octo-org/app", "https://github.com/octo-org/app")
+	}
+	if !errors.Is(err, ErrSimulatedWorld) {
+		t.Errorf("an ordinary coordinator wrote into world w-1: %v, want ErrSimulatedWorld", err)
 	}
 }
