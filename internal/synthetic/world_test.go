@@ -517,3 +517,97 @@ func TestOnlyAReferenceGitHubCouldNameIsReadAsOne(t *testing.T) {
 		}
 	}
 }
+
+// poolOf is a pool of the files given, each at its owner/repo/path.
+func poolOf(t *testing.T, files map[string]string) (*Pool, error) {
+	t.Helper()
+	root := t.TempDir()
+	for p, body := range files {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(root, p)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, p), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return LoadPool(root)
+}
+
+// GitHub expands an alias where it is written, so an anchored step written again as an alias runs, and
+// is read by ABOM, as a second use: the truth a world holds counts every use a reader of its files finds.
+func TestAnAliasedStepIsAUseWhereverItIsWritten(t *testing.T) {
+	p, err := poolOf(t, map[string]string{"acme/app/.github/workflows/ci.yml": `on: push
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - &checkout
+        uses: actions/checkout@v4
+      - run: make
+      - *checkout
+`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err := New(1, 30, DefaultProfile(), p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	aliased := 0
+	for _, r := range w.Repositories(w.Orgs()[0]) {
+		h, err := r.History()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(h) == 0 {
+			continue
+		}
+		head := h[len(h)-1]
+		for path, f := range head.Files {
+			if !strings.HasPrefix(path, ".github/workflows/") || !strings.HasSuffix(path, ".yml") || f.Mode == ModeLink {
+				continue
+			}
+			written := strings.Count(string(f.Body), "uses:") + strings.Count(string(f.Body), "*checkout")
+			aliased += strings.Count(string(f.Body), "*checkout")
+			counted := 0
+			for _, u := range head.Uses {
+				if u.Path == path {
+					counted++
+				}
+			}
+			if counted != written {
+				t.Errorf("%s %s writes %d uses and its truth counts %d:\n%s", r.FullName(), path, written, counted, f.Body)
+			}
+		}
+	}
+	if aliased == 0 {
+		t.Fatal("no repository's workflow holds the aliased step")
+	}
+}
+
+// GitHub refuses a merge key, so a template written with one is not a workflow a world could hold.
+func TestATemplateWrittenWithAMergeKeyIsNotInThePool(t *testing.T) {
+	p, err := poolOf(t, map[string]string{
+		"acme/app/.github/workflows/ci.yml": "on: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n",
+		"acme/app/.github/workflows/merged.yml": `on: push
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - &checkout
+        uses: actions/checkout@v4
+      - <<: *checkout
+        with: {fetch-depth: 0}
+`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tmpl := range p.Workflows {
+		if strings.HasSuffix(tmpl.Origin, "merged.yml") {
+			t.Errorf("the pool holds %s, which GitHub refuses", tmpl.Origin)
+		}
+	}
+	if len(p.Workflows) != 1 {
+		t.Errorf("the pool holds %d workflows; want the one without a merge key", len(p.Workflows))
+	}
+}

@@ -120,7 +120,8 @@ func yamlFiles(root string) ([]string, error) {
 // classify reads one file as a template of a kind, or as none.
 func classify(origin, inRepo string, body []byte) (*Template, string) {
 	var doc yaml.Node
-	if yaml.Unmarshal(body, &doc) != nil || len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode {
+	if yaml.Unmarshal(body, &doc) != nil || len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode ||
+		hasMergeKey(&doc) {
 		return nil, ""
 	}
 	top := doc.Content[0]
@@ -231,7 +232,65 @@ func remoteUses(n *yaml.Node) []string {
 	return out
 }
 
-// walkUses calls visit with every scalar a uses key names.
+// usesWritten are the uses a reader of body finds, in the order written, expanding each alias where it
+// is written as GitHub does: an anchored step written again as an alias is a second use. An expression
+// names nothing before it runs, and a body no reader parses makes none.
+func usesWritten(body []byte) []string {
+	var doc yaml.Node
+	if yaml.Unmarshal(body, &doc) != nil {
+		return nil
+	}
+	var out []string
+	expandUses(&doc, func(v string) {
+		if !strings.Contains(v, "${{") {
+			out = append(out, v)
+		}
+	})
+	return out
+}
+
+// expandUses calls visit with the value of every uses key, reading an alias as what it names.
+func expandUses(n *yaml.Node, visit func(string)) {
+	switch {
+	case n == nil:
+	case n.Kind == yaml.AliasNode:
+		expandUses(n.Alias, visit)
+	case n.Kind == yaml.MappingNode:
+		for i := 0; i+1 < len(n.Content); i += 2 {
+			v := n.Content[i+1]
+			if v.Kind == yaml.AliasNode {
+				v = v.Alias
+			}
+			if n.Content[i].Value == "uses" && v.Kind == yaml.ScalarNode {
+				visit(v.Value)
+				continue
+			}
+			expandUses(v, visit)
+		}
+	default:
+		for _, c := range n.Content {
+			expandUses(c, visit)
+		}
+	}
+}
+
+// hasMergeKey reports a `<<` merge key anywhere in n, which GitHub refuses.
+func hasMergeKey(n *yaml.Node) bool {
+	if n == nil {
+		return false
+	}
+	if n.Kind == yaml.MappingNode {
+		for i := 0; i+1 < len(n.Content); i += 2 {
+			if n.Content[i].ShortTag() == "!!merge" {
+				return true
+			}
+		}
+	}
+	return slices.ContainsFunc(n.Content, hasMergeKey)
+}
+
+// walkUses calls visit with every scalar written as a uses key's value. It follows no alias, so each
+// reference is visited once, where it is written; usesWritten counts the uses an alias adds.
 func walkUses(n *yaml.Node, visit func(*yaml.Node)) {
 	if n == nil {
 		return

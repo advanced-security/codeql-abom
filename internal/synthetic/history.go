@@ -515,19 +515,14 @@ func (w *World) renderWorkflow(rec *recipe) ([]byte, []string, error) {
 	if rec.shared != "" {
 		jobs.Content = append(jobs.Content, scalar("shared"), mapping("uses", rec.shared, "secrets", "inherit"))
 	}
-	var targets []string
 	walkUses(doc, func(v *yaml.Node) {
 		target, ok := w.target(v.Value)
 		if !ok {
-			if !strings.Contains(v.Value, "${{") {
-				targets = append(targets, v.Value)
-			}
 			return
 		}
 		v.Style = 0
 		if !strings.Contains(v.Value, "@") {
 			v.Value = target
-			targets = append(targets, v.Value)
 			return
 		}
 		ref := rec.refs[target]
@@ -540,10 +535,18 @@ func (w *World) renderWorkflow(rec *recipe) ([]byte, []string, error) {
 				v.LineComment = rel.Tag()
 			}
 		}
-		targets = append(targets, v.Value)
 	})
+	return written(doc)
+}
+
+// written is a rendered document and the uses a reader of it finds, counted from what was written:
+// each reference is rewritten once, where it is anchored, and every alias of it is a use of its own.
+func written(doc *yaml.Node) ([]byte, []string, error) {
 	body, err := encode(doc)
-	return body, targets, err
+	if err != nil {
+		return nil, nil, err
+	}
+	return body, usesWritten(body), nil
 }
 
 // renderTemplate renders an action or reusable workflow into the world. Inside a publisher every
@@ -553,13 +556,9 @@ func (w *World) renderWorkflow(rec *recipe) ([]byte, []string, error) {
 func (w *World) renderTemplate(t *Template, within *Publisher, rec *recipe, rng *rand.Rand) ([]byte, []string, error) {
 	w.renders.Add(1)
 	doc := clone(t.node)
-	var targets []string
 	walkUses(doc, func(v *yaml.Node) {
 		target, ok := w.target(v.Value)
 		if !ok {
-			if !strings.Contains(v.Value, "${{") {
-				targets = append(targets, v.Value)
-			}
 			return
 		}
 		p := w.publisherOf(target)
@@ -574,7 +573,6 @@ func (w *World) renderTemplate(t *Template, within *Publisher, rec *recipe, rng 
 		}
 		if !strings.Contains(v.Value, "@") {
 			v.Value = target
-			targets = append(targets, v.Value)
 			return
 		}
 		ref := "main"
@@ -589,10 +587,8 @@ func (w *World) renderTemplate(t *Template, within *Publisher, rec *recipe, rng 
 		}
 		v.Value = target + "@" + ref
 		v.Style = 0
-		targets = append(targets, v.Value)
 	})
-	body, err := encode(doc)
-	return body, targets, err
+	return written(doc)
 }
 
 // leaf is a publisher whose actions use nothing.
