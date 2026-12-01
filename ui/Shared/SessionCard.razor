@@ -46,7 +46,7 @@
         @if (Waiting)
         {
             <div class="abom-session-who" data-abom-session-waiting>
-                Waiting its turn since @TimeText.DayAndTime(Summary?.QueuedAt ?? "")@(Summary is { } queued ? $": {queued.WaitingText}" : "").
+                Waiting its turn since @TimeText.DayAndTime(QueuedAt)@WaitingPlace.
                 Asked for by @StartedBy@(Model.Length > 0 ? $" · {Model}" : "")
             </div>
         }
@@ -184,6 +184,16 @@
 
     // Past the limit of sessions at once, a session waits its turn and has not begun.
     private bool Waiting => State == "queued";
+    private string QueuedAt => Summary?.QueuedAt ?? _meta?.QueuedAt ?? "";
+
+    // Where it stands in the queue, from the request's listing or the session itself; nothing where
+    // neither says, which is not first.
+    private string WaitingPlace => (Summary is not null ? Summary.Ahead : _meta?.Ahead) switch
+    {
+        null => string.Empty,
+        > 0 and var ahead => ": " + CountText.Of(ahead, "session ahead", "sessions ahead"),
+        _ => ": next to begin",
+    };
 
     private SessionPolicyRecord? Policy => _meta?.Policies
         .OrderByDescending(e => e.RowId).Select(e => e.Capture.Policy).FirstOrDefault(p => p is not null);

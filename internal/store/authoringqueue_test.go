@@ -64,6 +64,39 @@ func TestSessionsWaitInTheOrderTheyWereAskedFor(t *testing.T) {
 	}
 }
 
+// The Audit log reads a session by itself, with nothing above it listing the request's sessions, so
+// it carries where a waiting session stands as the request's listing does: since when it waits, and
+// how many wait ahead of it. A session that never waited says nothing of either.
+func TestTheAuditLogSaysWhereAWaitingSessionStands(t *testing.T) {
+	s := newTestStore(t)
+	var sessions []int64
+	for range 2 {
+		_, session := queued(t, s, "")
+		sessions = append(sessions, session)
+	}
+	for i, session := range sessions {
+		a, err := s.AuditSession(session)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if a.State != SessionQueued || a.QueuedAt == "" || a.Ahead != i {
+			t.Errorf("the audit of session %d reads queued since %q with %d ahead; want a time and %d ahead",
+				session, a.QueuedAt, a.Ahead, i)
+		}
+	}
+	request, err := s.SaveQueryRequest(aRequest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err := s.StartAuthoringSession(request, "operator", "claude-opus-5")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a, err := s.AuditSession(session); err != nil || a.QueuedAt != "" || a.Ahead != 0 {
+		t.Errorf("the audit of a session that never waited reads queued since %q with %d ahead (%v)", a.QueuedAt, a.Ahead, err)
+	}
+}
+
 // A request has one session waiting or working at a time, whichever way it was asked for.
 func TestARequestHasOneSessionWaitingOrWorking(t *testing.T) {
 	s := newTestStore(t)

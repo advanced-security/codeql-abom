@@ -81,6 +81,12 @@ public sealed record AuditSession
     public int Events { get; init; }
     public int Refused { get; init; }
 
+    /// <summary>When it began waiting its turn, empty where it never waited or that is not known.</summary>
+    public string QueuedAt { get; init; } = "";
+
+    /// <summary>How many sessions wait ahead of it; null where the answer did not say, which is not none.</summary>
+    public int? Ahead { get; init; }
+
     /// <summary>What it spent, each null until the CLI reported it, which is not zero.</summary>
     public long? ModelCalls { get; init; }
     public long? InputTokens { get; init; }

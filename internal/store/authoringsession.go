@@ -120,9 +120,10 @@ type AuthoringSession struct {
 	Detail    string `json:"detail"`
 	Events    int    `json:"events"`
 	Refused   int    `json:"refused"`
-	// QueuedAt is when a session past the limit began waiting, and Ahead how many wait before it.
+	// QueuedAt is when a session past the limit began waiting, and Ahead how many wait before it,
+	// always said, so none ahead is not read as not known.
 	QueuedAt string `json:"queuedAt,omitempty"`
-	Ahead    int    `json:"ahead,omitempty"`
+	Ahead    int    `json:"ahead"`
 	// What the session spent, each nil until the CLI reported it.
 	ModelCalls   *int64 `json:"modelCalls"`
 	InputTokens  *int64 `json:"inputTokens"`
@@ -317,6 +318,12 @@ func (s *Store) InterruptAuthoringSessions() (int, error) {
 	return int(n), tx.Commit()
 }
 
+// queueStanding selects, for the session s, since when it waited, empty where it never did, and how many
+// sessions wait ahead of it, none unless it waits now.
+const queueStanding = `COALESCE(s.queued_at, ''),
+		       (SELECT COUNT(*) FROM abom_authoring_session q WHERE s.state = 'queued' AND q.state = 'queued'
+		          AND (q.queued_at < s.queued_at OR (q.queued_at = s.queued_at AND q.row_id < s.row_id)))`
+
 // AuthoringSessions lists a request's sessions, newest first, with how much each did and how often
 // it was refused.
 func (s *Store) AuthoringSessions(request int64) ([]AuthoringSession, error) {
@@ -324,9 +331,7 @@ func (s *Store) AuthoringSessions(request int64) ([]AuthoringSession, error) {
 		SELECT s.row_id, s.request_id, s.state, s.started_by, s.model, s.started_at,
 		       COALESCE(s.ended_at, ''), s.detail, COUNT(e.row_id),
 		       COALESCE(SUM(e.decision = 'refused'), 0),
-		       s.model_calls, s.input_tokens, s.output_tokens, s.nano_aiu, COALESCE(s.queued_at, ''),
-		       (SELECT COUNT(*) FROM abom_authoring_session q WHERE s.state = 'queued' AND q.state = 'queued'
-		          AND (q.queued_at < s.queued_at OR (q.queued_at = s.queued_at AND q.row_id < s.row_id)))
+		       s.model_calls, s.input_tokens, s.output_tokens, s.nano_aiu, `+queueStanding+`
 		FROM abom_authoring_session s
 		LEFT JOIN abom_authoring_event e ON e.session_id = s.row_id
 		WHERE s.request_id = ?

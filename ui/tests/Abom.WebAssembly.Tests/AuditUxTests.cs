@@ -101,6 +101,31 @@ public class AuditUxTests : AbomTestContext
         cut.WaitForAssertion(() => Assert.False(cut.Instance.Watching, "an ended session is still being read"));
     }
 
+    // The Audit log's card, and a run's, has no listing of the request above it: where a waiting session
+    // stands comes with the session itself. Without it the card says the time is unknown and names no
+    // place in the queue, rather than putting the session first.
+    [Theory]
+    [InlineData("\"queuedAt\":\"2026-10-14T12:50:00Z\",\"ahead\":2,", "2 sessions ahead", false)]
+    [InlineData("\"queuedAt\":\"2026-10-14T12:50:00Z\",\"ahead\":0,", "next to begin", false)]
+    [InlineData("", "", true)]
+    public void AWaitingSessionsCardSaysWhereItStandsFromTheSessionAlone(string standing, string place, bool unknown)
+    {
+        var cut = Card(Session(state: "queued", startedAt: "", endedAt: "").Replace("\"state\":\"queued\",",
+            "\"state\":\"queued\"," + standing));
+
+        var waiting = cut.Find("[data-abom-session-waiting]").TextContent;
+        Assert.Equal(unknown, waiting.Contains("an unknown time"));
+        if (place.Length > 0)
+        {
+            Assert.Contains(place, waiting);
+        }
+        else
+        {
+            Assert.DoesNotContain("ahead", waiting);
+            Assert.DoesNotContain("next to begin", waiting);
+        }
+    }
+
     // A run's related sessions are listed from one read, so a running one there is read again too,
     // and what the card read itself is not replaced by the older listing.
     [Fact]
