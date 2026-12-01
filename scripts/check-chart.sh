@@ -44,6 +44,15 @@ listed=$(helm dependency list "$chart" 2>&1 | awk 'NR > 1 && NF {print $1, $NF}'
 if [ -z "$listed" ] || grep -qv ' ok$' <<<"$listed"; then
 	note "a dependency is not in charts/ at its version: $(paste -sd ';' - <<<"${listed:-none listed}")"
 fi
+# An upgrade applies no CRD, so stress.sh and the docs apply the stack's from the chart first: helm show crds
+# prints every one the vendored kube-prometheus-stack carries.
+carried=$(tar -tzf "$chart"/charts/kube-prometheus-stack-*.tgz 2>/dev/null | grep -cE '^kube-prometheus-stack/charts/crds/crds/[^/]+[.]yaml$')
+shown=$(helm show crds "$chart" 2>/dev/null | grep -cxF 'kind: CustomResourceDefinition')
+if [ "$carried" = 0 ]; then
+	note "the vendored kube-prometheus-stack carries no CRD for an upgrade to apply"
+elif [ "$shown" != "$carried" ]; then
+	note "helm show crds prints $shown CRDs, but the vendored kube-prometheus-stack carries $carried"
+fi
 
 # render name args... — the profile must render, and only the simulation profile may read a simulated
 # GitHub: anything else reaching a private destination, or trusting another authority, reads GitHub
