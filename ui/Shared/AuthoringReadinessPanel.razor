@@ -4,15 +4,23 @@
 
 @* The server's own checks, shown as it states them: a page that guessed at readiness would say
    "ready" about a CLI it never ran. *@
+@* A read that fails keeps a way to ask again, and what was last read stays beneath it. *@
 @if (_unread is not null && Editable)
 {
-    <MudAlert Dense="true" Severity="Severity.Warning" Variant="Variant.Outlined" data-abom-readiness>
+    <MudAlert Dense="true" Severity="Severity.Warning" Variant="Variant.Outlined" Class="mb-2" data-abom-readiness>
         <MudText Typo="Typo.body2" data-abom-readiness-unread>
-            What an agent session runs on could not be read: @_unread
+            What an agent session runs on could not be read: @_unread@(_readiness is { Known: true } ? ". Below is what it said when last read." : string.Empty)
         </MudText>
+        @if (_readiness is not { Known: true })
+        {
+            <Tip Text="Ask the server to run each CLI again now.">
+                <MudButton Size="Size.Small" Variant="Variant.Text" StartIcon="@Icons.Material.Filled.Refresh"
+                           Disabled="_checking" OnClick="Recheck" data-abom-readiness-recheck>Check again</MudButton>
+            </Tip>
+        }
     </MudAlert>
 }
-else if (_loaded && Editable && _readiness is not { Known: true })
+@if (_unread is null && _loaded && Editable && _readiness is not { Known: true })
 {
     <MudAlert Dense="true" Severity="Severity.Info" Variant="Variant.Outlined" data-abom-readiness>
         <MudText Typo="Typo.body2" data-abom-readiness-unknown>
