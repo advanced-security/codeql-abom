@@ -58,7 +58,6 @@ func newBench(t *testing.T, agent Agent) bench {
 			Model:     "claude-opus-5",
 			Lock:      &runner.Lock{},
 			Limit:     time.Minute,
-			Wait:      20 * time.Millisecond,
 			Version:   func(context.Context) (string, error) { return benchCLI, nil },
 			RunTests: func(context.Context, []string) (runner.TestResult, error) {
 				if len(*next) == 0 {
@@ -1239,6 +1238,40 @@ func TestTheAgentReadsWhatQLMCPWroteAndNotTheCLIsState(t *testing.T) {
 
 // A reader asks to see the tree the agent read the fixtures as, after the session and its scratch
 // are gone; it is kept on the request, against the query and the fixtures it was printed from.
+// A worker's tests run on a copy of the pack, so the database a tree is printed from names the copy
+// where the single binary's names the pack. The tree is kept, and named, as the pack names it.
+func TestATreePrintedFromTheCopyTestsRanInIsKeptAsThePackNamesIt(t *testing.T) {
+	copied := filepath.Join(t.TempDir(), "abom-tests")
+	var printed string
+	b := newBench(t, stand(func(_ context.Context, s Setup) (string, error) {
+		bounds := s.Gate.Bounds()
+		s.Gate.PostToolUse(copilot.PostToolUseHookInput{ToolName: Server + "-codeql_query_run",
+			ToolArgs: map[string]any{"queryName": "PrintAST", "queryLanguage": "actions",
+				"database": bounds.database(), "sourceFiles": ".github/workflows/runners.yml"},
+			ToolResult: map[string]any{"textResultForLlm": printout(t, s.Scratch, printed)}},
+			copilot.HookInvocation{})
+		return "done", nil
+	}))
+	b.sessions.TestedAt = copied
+	printed = copied + "/test/SelfHostedRunner/.github/workflows/runners.yml:\n#    1| [Job] a\n"
+	b.query(t, "SelfHostedRunner", "acme/self-hosted-runner", true)
+	request := b.request(t, "acme/self-hosted-runner")
+	b.finish(t, request, "operator")
+
+	listed, err := b.store.AuthoringASTs(request)
+	if err != nil || len(listed) != 1 {
+		t.Fatalf("kept %v %v", listed, err)
+	}
+	got, err := b.store.AuthoringAST(listed[0].RowID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := b.sessions.Workspace + "/test/SelfHostedRunner/.github/workflows/runners.yml:\n#    1| [Job] a\n"
+	if got.Body != want || got.Digest != store.TreeDigest(want) {
+		t.Errorf("kept %q as %s; want %q as %s", got.Body, got.Digest, want, store.TreeDigest(want))
+	}
+}
+
 func TestAPrintedTreeOutlivesTheSessionOnTheRequest(t *testing.T) {
 	tree := "#10000 UsesStep\n  #10001 ScalarValue actions/checkout@v4\n"
 	b := newBench(t, stand(func(_ context.Context, s Setup) (string, error) {
@@ -1265,5 +1298,16 @@ func TestAPrintedTreeOutlivesTheSessionOnTheRequest(t *testing.T) {
 	if got.Body != tree || got.QueryID != "acme/self-hosted-runner" || got.TestDigest == "" ||
 		got.Database != "test/SelfHostedRunner/SelfHostedRunner.testproj" || got.CLIVersion != benchCLI {
 		t.Errorf("kept %+v", got)
+	}
+
+	// The event names the tree by what it says, which a worker can know before any store numbers it.
+	page, err := b.store.AuditEvents(store.AuditFilter{Session: got.SessionID, Hook: HookArtifact})
+	if err != nil || len(page.Items) != 1 {
+		t.Fatalf("artifact events %+v %v", page.Items, err)
+	}
+	e := page.Items[0]
+	if e.Capture.ArtifactDigest != store.TreeDigest(tree) || e.Capture.ArtifactID != 0 ||
+		!strings.Contains(e.Detail, "as printout "+store.TreeDigest(tree)[:12]) {
+		t.Errorf("the printout event names %+v with %q; want the tree's digest and no row id", e.Capture, e.Detail)
 	}
 }

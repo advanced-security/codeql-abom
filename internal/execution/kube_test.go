@@ -22,6 +22,7 @@ import (
 	k8stesting "k8s.io/client-go/testing"
 
 	"github.com/advanced-security/codeql-abom/internal/authz"
+	"github.com/advanced-security/codeql-abom/internal/harness"
 )
 
 // An attempt is one Job running the pool's ServiceAccount with its SPIFFE identity, holding no API
@@ -214,16 +215,23 @@ func TestEveryAttemptIsPlacedWhereThePoolsAreSetAside(t *testing.T) {
 	}
 }
 
-// An attempt's worker and attestor are pulled as the coordinator's image is: a tag pushed again would
-// otherwise run new code in the coordinator and a node's cached old code in its Jobs.
+// An attempt's worker and attestor, and a session's agent, are pulled as the coordinator's image is: a
+// tag pushed again would otherwise run new code in the coordinator and a node's cached old code in its
+// Jobs.
 func TestAnAttemptsContainersArePulledAsThePoolSays(t *testing.T) {
 	for _, policy := range []corev1.PullPolicy{"", corev1.PullAlways, corev1.PullIfNotPresent, corev1.PullNever} {
-		k := &Kubernetes{Client: fake.NewSimpleClientset(), Namespace: "abom", Image: "abom:1.0.0", Pool: "discovery",
-			Deadline: time.Hour, PullPolicy: policy}
-		pod := k.job("abom-discovery-0123", map[string]string{}, nil, false).Spec.Template.Spec
-		for _, c := range append(pod.InitContainers, pod.Containers...) {
-			if c.ImagePullPolicy != policy {
-				t.Errorf("with %q the %s container is pulled %q", policy, c.Name, c.ImagePullPolicy)
+		for _, agent := range []*Agent{nil, {Workspace: "/var/lib/abom/custom-queries", Image: "abom:1.0.0-authoring"}} {
+			k := &Kubernetes{Client: fake.NewSimpleClientset(), Namespace: "abom", Image: "abom:1.0.0", Pool: "discovery",
+				Deadline: time.Hour, PullPolicy: policy, Agent: agent}
+			pod := k.job("abom-discovery-0123", map[string]string{}, nil, false).Spec.Template.Spec
+			containers := append(pod.InitContainers, pod.Containers...)
+			if agent != nil && !slices.ContainsFunc(containers, func(c corev1.Container) bool { return c.Name == "agent" }) {
+				t.Fatal("a session's pod runs no agent")
+			}
+			for _, c := range containers {
+				if c.ImagePullPolicy != policy {
+					t.Errorf("with %q the %s container is pulled %q", policy, c.Name, c.ImagePullPolicy)
+				}
 			}
 		}
 	}
@@ -487,6 +495,17 @@ func TestOnlyASessionsAgentHoldsItsCopilotToken(t *testing.T) {
 	if _, ok := env["ABOM_S3_BUCKET"]; ok || env["HTTPS_PROXY"] != "http://abom-egress:3128" ||
 		!strings.Contains(env["NO_PROXY"], "127.0.0.1") {
 		t.Errorf("the agent's environment is %v", env)
+	}
+}
+
+// The agent's CLI starts ql-mcp with its own environment, and the worker's session configuration gives
+// blank each secret it names: whatever the pod hands the agent from the session's Secret must be one.
+func TestEverySecretTheAgentHoldsIsOneQLMCPIsGivenBlank(t *testing.T) {
+	_, agent, _ := sessionPod(t, false)
+	for _, e := range agent.Env {
+		if e.ValueFrom != nil && e.ValueFrom.SecretKeyRef != nil && !slices.Contains(harness.CLISecrets, e.Name) {
+			t.Errorf("the agent holds %s from the session's Secret, which ql-mcp would be handed", e.Name)
+		}
 	}
 }
 

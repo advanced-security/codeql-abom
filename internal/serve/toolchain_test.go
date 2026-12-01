@@ -87,6 +87,49 @@ func TestADiscoveryHoldingCodeQLIsReportedBeforeASessionIsRefused(t *testing.T) 
 	}
 }
 
+// In a cluster a session works in a Job whose image holds the Copilot CLI, ql-mcp and CodeQL, and
+// takes none of this process's, so what the coordinator itself runs says nothing about whether one
+// can begin: the pack it lands in and the credential its token is minted from do.
+func TestASessionElsewhereIsReadyOnThePackAndTheCredentialAlone(t *testing.T) {
+	s, _ := newServer(t)
+	s.Toolchain = &fakeToolchain{checks: []toolchain.Check{
+		{Key: toolchain.KeyPack, State: toolchain.Ready},
+		{Key: toolchain.KeyCodeQL, State: toolchain.Problem, Reason: "no CodeQL"},
+		{Key: toolchain.KeyCopilot, State: toolchain.Problem, Reason: "no Copilot CLI"},
+		{Key: toolchain.KeyQLMCP, State: toolchain.Problem, Reason: "no ql-mcp"},
+		{Key: toolchain.KeyToken, State: toolchain.Ready},
+	}}
+	s.Discovery, s.SessionsElsewhere = &crawling{state: supervisor.StateWorking}, true
+	got := readReadiness(t, s, "")
+	if !got.Ready || len(got.Checks) != 2 || got.Checks[0].Key != toolchain.KeyPack || got.Checks[1].Key != toolchain.KeyToken {
+		t.Errorf("a cluster's readiness answered %+v; want the pack and the credential, ready", got)
+	}
+}
+
+// refusingAuthoring is a cluster's sessions, which no session can work on, for why.
+type refusingAuthoring struct {
+	*fakeAuthoring
+	why error
+}
+
+func (r refusingAuthoring) Refusal() error { return r.why }
+
+// A cluster that refuses every session says why among what a session needs, so the panel says so
+// before you press Start.
+func TestAClusterThatRefusesSessionsSaysWhyInItsReadiness(t *testing.T) {
+	s, _ := newServer(t)
+	s.Toolchain = &fakeToolchain{checks: []toolchain.Check{
+		{Key: toolchain.KeyPack, State: toolchain.Ready}, {Key: toolchain.KeyToken, State: toolchain.Ready},
+	}}
+	s.SessionsElsewhere = true
+	s.Authoring = refusingAuthoring{fakeAuthoring: &fakeAuthoring{}, why: errors.New("no session can check its token from here")}
+	got := readReadiness(t, s, "")
+	if got.Ready || len(got.Checks) != 3 || got.Checks[2].State != toolchain.Problem ||
+		got.Checks[2].Reason != "no session can check its token from here" {
+		t.Errorf("a cluster refusing sessions answered %+v; want not ready, saying why", got)
+	}
+}
+
 func TestAToolPathIsSetOnlyAsAControlActAndAnUnusableOneIsRefused(t *testing.T) {
 	s, _ := newServer(t)
 	tc := &fakeToolchain{set: map[string]string{}, checks: []toolchain.Check{}}

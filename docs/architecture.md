@@ -407,7 +407,9 @@ the audit distinguishes their observations from runtime calls identified by an e
   the failing one is never answered; one evaluation at a time is also what the session's
   machine-wide lock assumes.
 - There is no shell.
-- Nothing the CLI would load from the machine is loaded.
+- Nothing the CLI would load from the machine is loaded, and no credential the server holds reaches
+  it or ql-mcp: tokens, database and cloud credentials, the tracing collector's headers and the
+  delivery relay are left out of their environment, and the CLI is handed its token directly.
 - A call that cannot be recorded is refused.
 
 A session runs the configured model where the runtime offers it to the session's credential, and the
@@ -418,6 +420,32 @@ The session holds the machine-wide CodeQL lock for its lifetime, and is refused 
 crawls. Its timeline, what it spent and every tree `PrintAST` printed are kept, append-only, and
 shown on the request. What the agent says it did is never a mark. Every step is re-derived from the
 files and from ABOM's own records.
+
+**In a cluster a session is a Job of the `authoring` pool, and the coordinator still decides what
+is kept.** The worker runs the same session code against a snapshot of what the session reads, and
+the Copilot CLI runs beside it as a native sidecar holding only a Copilot token the App minted for
+that session, revoked once the worker is done. The agent reaches the network only through ABOM's
+egress proxy, which tunnels to the hosts Copilot needs at public addresses and refuses everything
+else. Sessions beyond `--authoring-concurrency` wait their turn, and each is checked again against
+the decision that asked for it as it begins.
+
+- The worker reports what the session keeps as it keeps it, in reports it signs and chains, and a
+  call is answered only once the decision on it is written. The coordinator keeps each report as it
+  verifies and stops the worker at the first that does not.
+- A session's changes land only once its signed result verifies, every report it says it made is
+  kept, and each change passes the gate's rules again against the pack as it is. A stopped session
+  lands what it changed; a killed one lands nothing.
+- What the session left is read from the pack the agent still shares only through no link, from
+  regular files, and as exactly what the session left. What a coordinator reads of any worker is
+  bounded before it is read.
+- The CLI never runs over the pack the agent shares: the worker prepares the pack before sharing it,
+  and runs a session's tests on a copy of its regular files that only it writes, since a run follows a
+  link in a test's code into the database the agent reads. Nothing the worker reads there is read
+  through a pipe, and no pack is on the CLI's search path, where a directory can supply an extractor.
+- A draft is handed what its tools read of each picked database, by digest, where only the worker
+  container reads it, and lands no file. Its agent reads the pack and writes nowhere its worker reads.
+- A coordinator that restarts keeps what workers reported since it last read, then marks their
+  sessions interrupted; waiting sessions stay waiting.
 
 **The CodeQL Audit log is an evidence trail, not a transcript or an authorship verdict.** Requests
 and Runs link to the same paged event reader. All ten pinned SDK hooks are registered, and the
@@ -773,7 +801,7 @@ carries why it was admitted inside its signed grant, and a worker refuses one th
 admission. Each result is answered by a signed receipt, accepted or refused. Once a result has
 landed, its SARIF and the attestation that signed it are kept in the object store under fixed
 names, from the bytes that verified, where the run records them; nothing else a landed attempt left
-is kept, a landed test run included, while a refused attempt's objects stay for a day. A
+is kept, a landed test run or session included, while a refused attempt's objects stay for a day. A
 receipt's reason keeps the head and tail of what the worker said, within a kilobyte, and a failure
 in no class ABOM knows is refused.
 
@@ -790,8 +818,9 @@ query declares, and analyzes a member whose database it already holds.
 **A Job's worker holds none of its attempt's secrets.** The attestor beside every worker (see
 [what runs](deployment/kubernetes.md#what-runs)) reads only what the grant binds, signs each report
 and the result itself, lists only what was written through it, and reads nothing the worker wrote,
-since a worker reads what a repository wrote and the CLI follows a link in what it extracts. A
-report or result is accepted only signed by both the pool's identity and the attempt's key, so no worker signs for another attempt beside it; the identity must be a leaf certificate for
+since a worker reads what a repository or an agent wrote and the CLI follows a link in what it
+extracts. A report or result is accepted only signed by both the pool's identity and the attempt's
+key, so no worker signs for another attempt beside it; the identity must be a leaf certificate for
 client authentication naming exactly one SPIFFE ID. Each pool reaches out only through its own
 listener of the egress proxy, which admits the hosts that pool needs by name, and reads and writes
 the object store with credentials of its own. An attempt's CPU and peak memory are read from its
@@ -1255,6 +1284,27 @@ flowchart LR
 | `abom_comparison`, `abom_comparison_member` | A run set against the code scanning alerts, who asked and under which CodeQL its results came, and per repository whether it was compared or why not, the commit and CodeQL GitHub's analysis describes, the default branch as read and how the commit analyzed relates to it |
 | `abom_comparison_result`, `abom_comparison_alerts` | Each result compared with the alert that stands for it, and how many alerts GitHub held per rule and state, kept whole rather than pointing at the run's rows |
 | `abom_local_database` | A retained CodeQL database, keyed the way a run is: repository, commit, source filter and mode |
+
+**A custom query's components are read from the query directory, never from a stage.** They are the
+pack's manifest, lock and development suite, the query, every library of its own pack it imports
+however far away, its help, the pack's data extensions, and its tests with the test pack, the
+postprocess each names, their fixtures, `.expected` and last `.actual`, each with its SHA-256; what
+should exist and does not is named. A component is a regular file inside the directory, and a link
+is refused rather than followed, because an authoring session writes there and you download the
+bundle; one over 16 MiB is named missing rather than read, the bundle holds at most 64 MiB, and a
+query whose `@id` could not be declared is refused. The bundle is a `.tar.gz` of every component but the `.actual`, in path order with fixed
+ownership and time, so its digest stands for the files. It is source: `codeql pack create` compiles
+a plan whose bytes differ on every run, and builds your query directory only without its nested
+test pack, so CodeQL checks the bundle rather than producing it.
+
+**An export is a pull request you merge, opened by a second App that writes nowhere else.**
+The publisher App holds contents and pull requests write and metadata read, and must be installed
+on exactly one repository. One installed more broadly, or holding anything else, stops serve rather
+than leave ABOM holding a write it must not; an installation that cannot be read is asked again at
+each export. An export re-reads every component, refuses one whose digest changed since it was
+listed, signs the decision to send it, and commits the components with a record of that decision
+to a branch of their own. That repository's workflows test and publish; ABOM merges, tags and
+publishes nothing. `infra/qlaas-repo-template/` is a starting point for it.
 
 ### Derived and external
 

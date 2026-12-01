@@ -44,6 +44,9 @@ type AuditCapture struct {
 	Test             *QueryTest        `json:"test,omitempty"`
 	Inputs           map[string]string `json:"inputs,omitempty"`
 	ArtifactID       int64             `json:"artifactId,omitempty"`
+	// ArtifactDigest names a printed tree by what it says, as every event since does; ArtifactID is
+	// the row of a tree an event kept before.
+	ArtifactDigest string `json:"artifactDigest,omitempty"`
 }
 
 type AuditFilter struct {
@@ -478,10 +481,10 @@ func (s *Store) AuditSession(id int64, through ...int64) (AuditSession, error) {
 	}
 	a.Through, f.Through, f.FixedCutoff = cutoff.Through, cutoff.Through, true
 	var calls, input, output, nano sql.NullInt64
-	err = s.db.QueryRow(`SELECT row_id,COALESCE(request_id,0),COALESCE(run_id,0),query_id,state,started_by,model,started_at,COALESCE(ended_at,''),detail,
-		model_calls,input_tokens,output_tokens,nano_aiu
-		FROM abom_authoring_session WHERE row_id=?`, id).Scan(&a.RowID, &a.RequestID, &a.RunID, &a.QueryID, &a.State, &a.StartedBy, &a.Model, &a.StartedAt, &a.EndedAt, &a.Detail,
-		&calls, &input, &output, &nano)
+	err = s.db.QueryRow(`SELECT s.row_id,COALESCE(s.request_id,0),COALESCE(s.run_id,0),s.query_id,s.state,s.started_by,s.model,s.started_at,COALESCE(s.ended_at,''),s.detail,
+		s.model_calls,s.input_tokens,s.output_tokens,s.nano_aiu,`+queueStanding+`
+		FROM abom_authoring_session s WHERE s.row_id=?`, id).Scan(&a.RowID, &a.RequestID, &a.RunID, &a.QueryID, &a.State, &a.StartedBy, &a.Model, &a.StartedAt, &a.EndedAt, &a.Detail,
+		&calls, &input, &output, &nano, &a.QueuedAt, &a.Ahead)
 	if errors.Is(err, sql.ErrNoRows) {
 		return a, notRecorded{"session", id}
 	}

@@ -4,10 +4,13 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/advanced-security/codeql-abom/internal/regular"
 )
 
 // QueryVersion is the content identity of a query (`abom_query_run.query_version`): its text plus
@@ -98,9 +101,9 @@ func hashClosure(
 
 	// Read once and used twice: the closure walks every library a query imports, and a second
 	// pass over each would double the I/O for a value computed on every round.
-	source, err := os.ReadFile(path)
+	source, err := readSource(path)
 	if err != nil {
-		return fmt.Errorf("reading %s: %w", path, err)
+		return err
 	}
 	digest := sha256.Sum256(source)
 	hashed[rel] = hex.EncodeToString(digest[:])
@@ -116,6 +119,29 @@ func hashClosure(
 		}
 	}
 	return nil
+}
+
+// maxSource bounds one QL file a version reads.
+const maxSource = 16 << 20
+
+// readSource reads the QL file at path as a regular file, opened without waiting and bounded: a pack is
+// written by you and by agents, and a pipe where a library resolves would hold the read, and the
+// request waiting on it, open until something wrote to it. A link is followed, as the CLI follows one;
+// what leaves ABOM is read again by the bundle, which refuses it.
+func readSource(path string) ([]byte, error) {
+	f, err := regular.Open(path)
+	if err != nil {
+		return nil, fmt.Errorf("reading %s: %w", path, err)
+	}
+	defer func() { _ = f.Close() }()
+	source, err := io.ReadAll(io.LimitReader(f, maxSource+1))
+	switch {
+	case err != nil:
+		return nil, fmt.Errorf("reading %s: %w", path, err)
+	case len(source) > maxSource:
+		return nil, fmt.Errorf("reading %s: it is longer than the %d bytes ABOM reads of one QL file", path, maxSource)
+	}
+	return source, nil
 }
 
 // keyFor names a file in the version stably, wherever the workspace is checked out.
@@ -191,10 +217,11 @@ func importsIn(source string) []string {
 		if !ok {
 			continue
 		}
-		// `import Foo as Bar` and `import Foo::Bar` both name Foo first.
+		// `import Foo as Bar`, `import Foo::Bar` and `import Foo::Make<Baz>` all name the library Foo
+		// first, and what follows `::` is a module inside it.
 		module := strings.TrimSpace(rest)
-		if before, _, found := strings.Cut(module, " "); found {
-			module = before
+		if end := strings.IndexAny(module, " \t:<"); end >= 0 {
+			module = module[:end]
 		}
 		if module = strings.TrimSpace(module); module != "" {
 			out = append(out, module)
@@ -205,7 +232,8 @@ func importsIn(source string) []string {
 
 // resolveModule finds the library a module name refers to, against the importing file's own
 // directory first and then each library root. A dotted name is a path: `abom.actions.Edges` is
-// `abom/actions/Edges.qll`.
+// `abom/actions/Edges.qll`. Whatever is there but a directory is the library, as the CLI would take
+// it, so a pipe is refused when it is read rather than resolved elsewhere.
 func resolveModule(module, fromDir string, roots []string) (string, bool) {
 	relative := filepath.FromSlash(strings.ReplaceAll(module, ".", "/")) + ".qll"
 	for _, root := range append([]string{fromDir}, roots...) {
@@ -229,4 +257,57 @@ func within(root, path string) bool {
 		return false
 	}
 	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// Imports is what a query imports, as files of its own pack and module names from outside it.
+type Imports struct {
+	Libraries []string
+	Outside   []string
+}
+
+// QueryImports walks a query's imports as its version does: Libraries are the files of the query's
+// own pack it transitively imports, and Outside the modules it imports that its pack does not hold,
+// each sorted. A module another pack supplies is named rather than read; the pack's lock says which.
+func QueryImports(queryPath string) (Imports, error) {
+	abs, err := filepath.Abs(queryPath)
+	if err != nil {
+		return Imports{}, fmt.Errorf("resolving %s: %w", queryPath, err)
+	}
+	_, _, packDir := PackOf(abs)
+	if packDir == "" {
+		packDir = filepath.Dir(abs)
+	}
+	roots := listRoots(packDir)
+	libraries, outside := map[string]bool{}, map[string]bool{}
+	seen := map[string]bool{abs: true}
+	pending := []string{abs}
+	for len(pending) > 0 {
+		file := pending[len(pending)-1]
+		pending = pending[:len(pending)-1]
+		source, err := readSource(file)
+		if err != nil {
+			return Imports{}, err
+		}
+		for _, module := range importsIn(string(source)) {
+			next, ok := resolveModule(module, filepath.Dir(file), roots)
+			if !ok || !within(packDir, next) {
+				outside[module] = true
+				continue
+			}
+			if !seen[next] {
+				seen[next], libraries[next] = true, true
+				pending = append(pending, next)
+			}
+		}
+	}
+	out := Imports{Libraries: make([]string, 0, len(libraries)), Outside: make([]string, 0, len(outside))}
+	for file := range libraries {
+		out.Libraries = append(out.Libraries, file)
+	}
+	for module := range outside {
+		out.Outside = append(out.Outside, module)
+	}
+	sort.Strings(out.Libraries)
+	sort.Strings(out.Outside)
+	return out, nil
 }

@@ -11,6 +11,8 @@ import (
 	"sort"
 	"strings"
 	"sync"
+
+	"github.com/advanced-security/codeql-abom/internal/regular"
 )
 
 // digestedExtensions are the files that can change what a query computes.
@@ -69,7 +71,8 @@ func PackDigest(dir string) (string, error) {
 		rel = filepath.ToSlash(rel)
 		fmt.Fprintf(h, "%d:%s\x00", len(rel), rel)
 
-		f, err := os.Open(path)
+		// A pack is written by you and by agents, so a pipe here would hold the read open.
+		f, err := regular.Open(path)
 		if err != nil {
 			return "", fmt.Errorf("opening %s: %w", path, err)
 		}

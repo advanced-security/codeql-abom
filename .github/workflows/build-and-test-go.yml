@@ -15,7 +15,7 @@ on:
       # asserts and nothing re-runs to say so.
       - '**/testdata/**'
       # The checks job lints every workflow and the actions they use, and holds every pin the
-      # Dockerfile and the kind cluster name.
+      # Dockerfile, the agent's image, the query repository's template and the kind cluster name.
       - 'scripts/**'
       - '.github/actionlint.yaml'
       - '.github/actions/**'
@@ -23,8 +23,10 @@ on:
       - 'go.mod'
       - 'go.sum'
       - 'Makefile'
+      - 'docs/demo.md'
       - 'infra/docker/**'
       - 'infra/k8s/**'
+      - 'infra/qlaas-repo-template/**'
       - 'infra/tests/kind/**'
   push:
     branches: ['main']
@@ -38,8 +40,10 @@ on:
       - 'go.mod'
       - 'go.sum'
       - 'Makefile'
+      - 'docs/demo.md'
       - 'infra/docker/**'
       - 'infra/k8s/**'
+      - 'infra/qlaas-repo-template/**'
       - 'infra/tests/kind/**'
 
 permissions:

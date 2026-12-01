@@ -18,7 +18,7 @@ linters:
     - unconvert
     - copyloopvar
     - misspell
-    # A ratchet at their defaults. Tighten gocyclo's min-complexity toward 10; never raise it.
+    # Complexity is capped at 20, tests included; tighten toward 10, never raise it.
     - gocyclo
     - nestif
     - dupl
@@ -32,6 +32,8 @@ linters:
   # moving on is the correct pattern here, not an oversight.
 
   settings:
+    gocyclo:
+      min-complexity: 20
     misspell:
       # American English throughout: prose, identifiers and docs alike.
       locale: US

@@ -43,7 +43,7 @@ spec:
                     --data-binary @"$3" "$AWS_ENDPOINT_URL$2" >/dev/null
               }
               : >/tmp/empty
-              for pool in discovery qlaas-test qlaas-run; do
+              for pool in discovery qlaas-test qlaas-run authoring; do
                 user=abom-$pool
                 printf '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["s3:GetObject","s3:PutObject"],"Resource":["arn:aws:s3:::abom/attempts/%s/*"]}]}' \
                   "$pool" >/tmp/policy.json

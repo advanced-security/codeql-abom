@@ -457,6 +457,28 @@ func TestALockThatIsAPipeIsRefusedWithoutWaiting(t *testing.T) {
 	}
 }
 
+// Aligning reads the manifests and locks of your pack and its test pack, a pipe at any of which would
+// hold the read open: each is passed over without waiting, as one that cannot be read is.
+func TestAlignmentPassesOverAManifestOrLockThatIsAPipe(t *testing.T) {
+	lock := "---\nlockVersion: 1.0.0\ndependencies:\n  codeql/actions-all:\n    version: 0.6.2\ncompiled: false\n"
+	for _, piped := range []string{"qlpack.yml", packLock, "test/qlpack.yml", "test/" + packLock} {
+		root := t.TempDir()
+		for _, dir := range []string{root, filepath.Join(root, "test")} {
+			write(t, filepath.Join(dir, "qlpack.yml"),
+				"name: abom/custom-queries\nversion: 0.0.1\ndependencies:\n  codeql/actions-all: \"*\"\n")
+			write(t, filepath.Join(dir, packLock), lock)
+		}
+		path := filepath.Join(root, filepath.FromSlash(piped))
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+		if err := syscall.Mkfifo(path, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_ = waited(t, "aligning with "+piped+" a pipe", func() error { return alignActionsAll(root, "0.7.0") })
+	}
+}
+
 // A manifest found on the search path is read only as a regular file reached through no link: a pipe
 // would hold the check open, and a pack bundle carries no link, so a worker would never hold a pack
 // whose manifest is one. A dependency on either is not held.

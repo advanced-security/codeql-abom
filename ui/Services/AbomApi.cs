@@ -166,16 +166,9 @@ public sealed class AbomApi(HttpClient http, TutorialService? tutorial = null)
     public async Task<IReadOnlyList<AnalysisRun>?> GetAnalysisRunsAsync(CancellationToken ct = default) =>
         (await ReadAsync<AnalysisRunList>("api/runs", ct))?.Runs;
 
-    /// <summary>
-    /// What a run over <paramref name="predicate"/> would cover, before anything runs. The server's
-    /// refusal comes back verbatim, since it names the term a run cannot apply.
-    /// </summary>
-    public Task<(DatabaseSet? Set, string? Refusal)> GetDatabasesAsync(
-        string predicate, CancellationToken ct = default)
-    {
-        var url = "api/databases?" + predicate;
-        return ReadRefusableAsync<DatabaseSet>(url, () => http.GetAsync(url, ct), "this scope", ct);
-    }
+    /// <summary>What a run over <paramref name="predicate"/> would cover; a refusal names the term a run cannot apply.</summary>
+    public Task<ApiResult<DatabaseSet>> GetDatabasesAsync(string predicate, CancellationToken ct = default) =>
+        SendAsync<DatabaseSet>(HttpMethod.Get, "api/databases?" + predicate, null, ct);
 
     public Task<QueryRequestList?> GetQueryRequestsAsync(CancellationToken ct = default) =>
         ReadAsync<QueryRequestList>("api/query-requests", ct);
@@ -193,14 +186,9 @@ public sealed class AbomApi(HttpClient http, TutorialService? tutorial = null)
     public Task<AuthoringReadiness?> GetAuthoringReadinessAsync(bool fresh = false, CancellationToken ct = default) =>
         ReadAsync<AuthoringReadiness>(fresh ? "api/authoring/readiness?fresh=1" : "api/authoring/readiness", ct);
 
-    /// <summary>
-    /// Names the executable a tool runs, checked by the server first; empty returns it to the
-    /// flag or environment default.
-    /// </summary>
-    public Task<(AuthoringReadiness? Readiness, string? Refusal)> SetToolPathAsync(
-        string tool, string path, string by, CancellationToken ct = default) =>
-        ControlAsync<AuthoringReadiness>(HttpMethod.Put, $"api/authoring/tools/{Uri.EscapeDataString(tool)}",
-            new { path, by }, ct);
+    /// <summary>Names the executable a tool runs; empty returns it to the flag or environment default.</summary>
+    public Task<ApiResult<AuthoringReadiness>> SetToolPathAsync(string tool, string path, CancellationToken ct = default) =>
+        SendAsync<AuthoringReadiness>(HttpMethod.Put, $"api/authoring/tools/{Uri.EscapeDataString(tool)}", new { path }, ct);
 
     /// <summary>What a linked example reads as, read by the server from GitHub without keeping anything.</summary>
     public Task<ApiResult<RequestExample>> ReadRequestExampleAsync(RequestExample example, CancellationToken ct = default) =>
@@ -238,8 +226,8 @@ public sealed class AbomApi(HttpClient http, TutorialService? tutorial = null)
         ReadAsync<AuditSessionList>($"api/authoring-sessions?{query}", ct);
 
     /// <summary>The trees a request's sessions printed, without their bodies.</summary>
-    public async Task<IReadOnlyList<AuthoringAst>> GetAuthoringAstsAsync(long request, CancellationToken ct = default) =>
-        (await ReadAsync<AuthoringAstList>($"api/query-requests/{request}/asts", ct))?.Asts ?? [];
+    public async Task<IReadOnlyList<AuthoringAst>?> GetAuthoringAstsAsync(long request, CancellationToken ct = default) =>
+        (await ReadAsync<AuthoringAstList>($"api/query-requests/{request}/asts", ct))?.Asts;
 
     public Task<AuthoringAst?> GetAuthoringAstAsync(long id, CancellationToken ct = default) =>
         ReadAsync<AuthoringAst>($"api/authoring-asts/{id}", ct);
@@ -247,6 +235,21 @@ public sealed class AbomApi(HttpClient http, TutorialService? tutorial = null)
     /// <summary>The trees printed for a query, by a session or by ABOM, without their bodies.</summary>
     public async Task<IReadOnlyList<AuthoringAst>?> GetQueryAstsAsync(string queryId, CancellationToken ct = default) =>
         (await ReadAsync<AuthoringAstList>($"api/queries/asts?query={Uri.EscapeDataString(queryId)}", ct))?.Asts;
+
+    /// <summary>Everything that makes a query on disk run, and its newest test run, or why not.</summary>
+    public Task<ApiResult<QueryComponentsShown>> GetQueryComponentsAsync(string queryId, CancellationToken ct = default) =>
+        SendAsync<QueryComponentsShown>(HttpMethod.Get, $"api/queries/components?query={Uri.EscapeDataString(queryId)}", null, ct);
+
+    public Task<ApiResult<StepFile>> GetQueryComponentAsync(string queryId, string path, CancellationToken ct = default) =>
+        SendAsync<StepFile>(HttpMethod.Get,
+            $"api/queries/component?query={Uri.EscapeDataString(queryId)}&path={Uri.EscapeDataString(path)}", null, ct);
+
+    /// <summary>Opens a pull request of a query in the publisher App's one repository.</summary>
+    public Task<ApiResult<QueryExport>> ExportQueryAsync(string queryId, string bundleSha256, CancellationToken ct = default) =>
+        SendAsync<QueryExport>(HttpMethod.Post,
+            $"api/queries/export?query={Uri.EscapeDataString(queryId)}&bundle={Uri.EscapeDataString(bundleSha256)}", null, ct);
+
+    public static string QueryBundleUrl(string queryId) => $"api/queries/bundle?query={Uri.EscapeDataString(queryId)}";
 
     /// <summary>The files a step of a query on disk was read from, as they are now.</summary>
     public Task<StepShown?> GetQueryStepAsync(string queryId, string step, CancellationToken ct = default) =>
@@ -260,55 +263,21 @@ public sealed class AbomApi(HttpClient http, TutorialService? tutorial = null)
         ReadAsync<DraftSessionList>($"api/runs/{run}/drafts", ct);
 
     /// <summary>Starts an agent drafting a request from what was picked; nothing is filed by it.</summary>
-    public async Task<(AuthoringSession? Session, string? Refusal)> StartDraftAsync(
-        long run, string queryId, IReadOnlyList<RequestEvidence> evidence, string by, CancellationToken ct = default)
+    public async Task<ApiResult<AuthoringSession>> StartDraftAsync(
+        long run, string queryId, IReadOnlyList<RequestEvidence> evidence, CancellationToken ct = default)
     {
-        var result = await ControlAsync<AuthoringSession>($"api/runs/{run}/drafts", new { queryId, by, evidence }, ct);
+        var result = await SendAsync<AuthoringSession>(HttpMethod.Post, $"api/runs/{run}/drafts", new { queryId, evidence }, ct);
         if (result.Answer is { State: "running" } session)
+        {
             tutorial?.WatchWork($"session:{session.RowId}", "Finish or stop the request draft before starting a tutorial.",
                 async token => (await GetDraftsAsync(run, token))?.Drafts
                     .FirstOrDefault(s => s.RowId == session.RowId) is { } current ? current.State == "running" : null);
+        }
         return result;
     }
 
-    /// <summary>Stops the session drafting from a run.</summary>
-    public Task<(DraftSessionList? List, string? Refusal)> StopDraftAsync(long run, CancellationToken ct = default) =>
-        ControlAsync<DraftSessionList>($"api/runs/{run}/drafts/stop", null, ct);
-
-    /// <summary>A guarded POST whose refusal is the reader's to read.</summary>
-    private Task<(T? Answer, string? Refusal)> ControlAsync<T>(string path, object? body, CancellationToken ct) =>
-        ControlAsync<T>(HttpMethod.Post, path, body, ct);
-
-    private async Task<(T? Answer, string? Refusal)> ControlAsync<T>(
-        HttpMethod method, string path, object? body, CancellationToken ct,
-        string refused = "it", bool contextualFailure = false)
-    {
-        using var request = ControlRequest(method, path, body);
-        try
-        {
-            using var response = await http.SendAsync(request, ct);
-            if (response.IsSuccessStatusCode)
-            {
-                LastError = null;
-                return (await response.Content.ReadFromJsonAsync<T>(Json, ct), null);
-            }
-            var refusal = await response.Content.ReadFromJsonAsync<ApiProblem>(Json, ct);
-            return (default, refusal?.Detail is { Length: > 0 } detail ? detail : $"the server refused {refused} ({(int)response.StatusCode})");
-        }
-        catch (Exception ex) when (ex is HttpRequestException or JsonException or TaskCanceledException)
-        {
-            LastError = $"{path}: {ex.Message}";
-            return (default, contextualFailure ? LastError : ex.Message);
-        }
-    }
-
-    private static HttpRequestMessage ControlRequest(HttpMethod method, string path, object? body)
-    {
-        var request = new HttpRequestMessage(method, path);
-        request.Headers.Add("X-Abom-Control", "1");
-        if (body is not null) request.Content = JsonContent.Create(body);
-        return request;
-    }
+    public Task<ApiResult<DraftSessionList>> StopDraftAsync(long run, CancellationToken ct = default) =>
+        SendAsync<DraftSessionList>(HttpMethod.Post, $"api/runs/{run}/drafts/stop", null, ct);
 
     public Task<MemberFindings?> GetRunFindingsAsync(long id, string repository, string queryId, CancellationToken ct = default) =>
         ReadAsync<MemberFindings>(
@@ -407,27 +376,6 @@ public sealed class AbomApi(HttpClient http, TutorialService? tutorial = null)
         }
         if (predicate.Length > 0) parts.Add(predicate);
         return SendAsync<T>(HttpMethod.Get, path + "?" + string.Join("&", parts), null, ct);
-    }
-
-    private async Task<(T? Answer, string? Refusal)> ReadRefusableAsync<T>(
-        string path, Func<Task<HttpResponseMessage>> send, string refused, CancellationToken ct)
-    {
-        try
-        {
-            using var response = await send();
-            if (response.IsSuccessStatusCode)
-            {
-                LastError = null;
-                return (await response.Content.ReadFromJsonAsync<T>(Json, ct), null);
-            }
-            var refusal = await response.Content.ReadFromJsonAsync<ApiProblem>(Json, ct);
-            return (default, refusal?.Detail is { Length: > 0 } detail ? detail : $"the server refused {refused} ({(int)response.StatusCode})");
-        }
-        catch (Exception ex) when (ex is HttpRequestException or JsonException or TaskCanceledException)
-        {
-            LastError = $"{path}: {ex.Message}";
-            return (default, null);
-        }
     }
 
     // The key carries slashes of its own, so it is a path rather than escaped; `at` is the only term a node's details apply.

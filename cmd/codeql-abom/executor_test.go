@@ -95,7 +95,7 @@ func TestEveryPoolIsLaunchedAsItsFlagsSay(t *testing.T) {
 		`"tolerations":[{"key":"abom.github.com/analysis","operator":"Exists","effect":"NoSchedule"}]}`
 	own := func(flag, value string) []string {
 		var args []string
-		for _, prefix := range []string{"worker-", "test-worker-", "run-worker-"} {
+		for _, prefix := range []string{"worker-", "test-worker-", "run-worker-", "authoring-worker-"} {
 			args = append(args, "--"+prefix+flag, value+prefix)
 		}
 		return args
@@ -140,8 +140,8 @@ func TestEveryPoolIsLaunchedAsItsFlagsSay(t *testing.T) {
 				t.Fatal(err)
 			}
 			k := cluster{c: *cfg, client: fake.NewSimpleClientset(), namespace: "abom", stdout: io.Discard}
-			for _, p := range []poolFlags{cfg.analysis, cfg.tests, cfg.runs} {
-				r, err := k.newPool(context.Background(), p)
+			for _, p := range []poolFlags{cfg.analysis, cfg.tests, cfg.runs, cfg.authoring} {
+				r, err := k.newPool(context.Background(), p, nil)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -172,8 +172,8 @@ func TestEveryPoolChecksYourPackAgainstThePackageCacheNamed(t *testing.T) {
 				t.Fatal(err)
 			}
 			k := cluster{c: *cfg, client: fake.NewSimpleClientset(), namespace: "abom", stdout: io.Discard}
-			for _, p := range []poolFlags{cfg.analysis, cfg.tests, cfg.runs} {
-				r, err := k.newPool(context.Background(), p)
+			for _, p := range []poolFlags{cfg.analysis, cfg.tests, cfg.runs, cfg.authoring} {
+				r, err := k.newPool(context.Background(), p, nil)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -205,7 +205,7 @@ func TestAFlagNoPoolCanLaunchByIsRefusedUnderItsName(t *testing.T) {
 			t.Fatal(err)
 		}
 		k := cluster{c: *cfg, client: fake.NewSimpleClientset(), namespace: "abom", stdout: io.Discard}
-		if _, err := k.newPool(context.Background(), cfg.analysis); err == nil || !strings.Contains(err.Error(), "--"+c.flag) {
+		if _, err := k.newPool(context.Background(), cfg.analysis, nil); err == nil || !strings.Contains(err.Error(), "--"+c.flag) {
 			t.Errorf("--%s %q: %v; want it refused under its flag", c.flag, c.value, err)
 		}
 	}
@@ -223,7 +223,7 @@ func TestEveryPoolWatchesItsOwnJobsAndPods(t *testing.T) {
 	k := cluster{c: *c, client: client, namespace: "abom", stdout: io.Discard}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	if _, err := k.newPool(ctx, c.analysis); err != nil {
+	if _, err := k.newPool(ctx, c.analysis, nil); err != nil {
 		t.Fatal(err)
 	}
 

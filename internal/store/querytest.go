@@ -94,17 +94,31 @@ func scanQueryTest(row interface{ Scan(...any) error }) (QueryTest, error) {
 	return t, err
 }
 
-// RecordQueryTest stores what the CLI said about a version, replacing any earlier answer the same
-// CodeQL gave.
+// RecordQueryTest stores what the CLI said about a version, replacing an earlier answer the same
+// CodeQL gave and never a later one.
 //
 // Replacing rather than appending: this is the current state of one version, and a version's
-// tests can only be passing or failing now. What changed over time is in the ledger of runs.
+// tests can only be passing or failing now. What changed over time is in the ledger of runs. A
+// worker's report can arrive after the tests were run again, so a run older than the one standing
+// is kept in its session's record and changes nothing here.
 func (s *Store) RecordQueryTest(t QueryTest) error {
+	return recordQueryTest(s.db, t)
+}
+
+// CheckQueryTest refuses a test result the store would not keep.
+func CheckQueryTest(t QueryTest) error {
 	switch {
 	case t.QueryID == "" || t.QueryVersion == "":
 		return fmt.Errorf("recording a test: a result belongs to a query version, not a query")
 	case t.CLIVersion == "":
 		return fmt.Errorf("recording the tests of %s: a result names the CodeQL that ran it", t.QueryID)
+	}
+	return nil
+}
+
+func recordQueryTest(w execer, t QueryTest) error {
+	if err := CheckQueryTest(t); err != nil {
+		return err
 	}
 	var marked any
 	if t.MarkedFixtures != nil {
@@ -114,7 +128,11 @@ func (s *Store) RecordQueryTest(t QueryTest) error {
 		}
 		marked = string(body)
 	}
-	_, err := s.db.Exec(`
+	ranAt := t.RanAt
+	if ranAt == "" {
+		ranAt = time.Now().UTC().Format(time.RFC3339)
+	}
+	_, err := w.Exec(`
 INSERT INTO abom_query_test (query_id, query_version, cli_version, passed, total, failed, detail,
                              ran_at, failure_stage, test_digest, fixtures_digest, missing, unexpected,
                              marked_fixtures)
@@ -124,9 +142,10 @@ ON CONFLICT(query_id, query_version, cli_version) DO UPDATE SET
   detail = excluded.detail, ran_at = excluded.ran_at,
   failure_stage = excluded.failure_stage, test_digest = excluded.test_digest,
   fixtures_digest = excluded.fixtures_digest, missing = excluded.missing,
-  unexpected = excluded.unexpected, marked_fixtures = excluded.marked_fixtures`,
+  unexpected = excluded.unexpected, marked_fixtures = excluded.marked_fixtures
+WHERE excluded.ran_at >= abom_query_test.ran_at`,
 		t.QueryID, t.QueryVersion, t.CLIVersion, t.Passed, t.Total, t.Failed, t.Detail,
-		time.Now().UTC().Format(time.RFC3339), nullable(t.FailureStage), nullable(t.TestDigest),
+		ranAt, nullable(t.FailureStage), nullable(t.TestDigest),
 		nullable(t.FixturesDigest), t.Missing, t.Unexpected, marked)
 	if err != nil {
 		return fmt.Errorf("recording the tests of %s: %w", t.QueryID, err)
@@ -154,6 +173,11 @@ func (s *Store) QueryTestFor(queryID, version, cli string) (QueryTest, bool, err
 func (s *Store) queryTestRows(what, tail string, args ...any) ([]QueryTest, error) {
 	return queryAll(s, what, func(r *sql.Rows) (QueryTest, error) { return scanQueryTest(r) },
 		`SELECT `+queryTestColumns+` FROM abom_query_test `+tail, args...)
+}
+
+// allQueryTests is every test on record, each query's in the order QueryTestsOf reads them.
+func (s *Store) allQueryTests() ([]QueryTest, error) {
+	return s.queryTestRows("reading the tests on record", `ORDER BY query_id, ran_at, query_version, cli_version`)
 }
 
 // QueryTestsOf reads what is on record for every version of one query, under every CodeQL.

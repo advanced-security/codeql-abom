@@ -82,6 +82,67 @@ public class AuditUxTests : AbomTestContext
         cut.WaitForAssertion(() => Assert.False(cut.Instance.Watching, "an ended session is still being read"));
     }
 
+    // A session waiting its turn begins and ends on its own, and the Audit log's card is all that says
+    // so: read once, it said "Not begun" after the session had run.
+    [Fact]
+    public void AWaitingSessionACardReadsForItselfIsReadAgainUntilItBeginsAndEnds()
+    {
+        Answer("api/authoring-sessions/3", Session(state: "queued", startedAt: "", endedAt: ""));
+        var cut = Render<Shared.SessionCard>(p => p.Add(c => c.SessionId, 3));
+        cut.WaitForAssertion(() => Assert.Equal("queued", StateOf(cut)));
+        Assert.True(cut.Instance.Watching, "a waiting session's card does not read it again");
+
+        var started = DateTimeOffset.UtcNow.AddMinutes(-1).ToString("O");
+        Answer("api/authoring-sessions/3", Session(state: "running", startedAt: started, endedAt: ""));
+        cut.WaitForAssertion(() => Assert.Equal("running", StateOf(cut)), TimeSpan.FromSeconds(8));
+
+        Answer("api/authoring-sessions/3", Session(startedAt: started, endedAt: DateTimeOffset.UtcNow.ToString("O")));
+        cut.WaitForAssertion(() => Assert.Equal("finished", StateOf(cut)), TimeSpan.FromSeconds(8));
+        cut.WaitForAssertion(() => Assert.False(cut.Instance.Watching, "an ended session is still being read"));
+    }
+
+    // The Audit log's card, and a run's, has no listing of the request above it: where a waiting session
+    // stands comes with the session itself. Without it the card says the time is unknown and names no
+    // place in the queue, rather than putting the session first.
+    [Theory]
+    [InlineData("\"queuedAt\":\"2026-10-14T12:50:00Z\",\"ahead\":2,", "2 sessions ahead", false)]
+    [InlineData("\"queuedAt\":\"2026-10-14T12:50:00Z\",\"ahead\":0,", "next to begin", false)]
+    [InlineData("", "", true)]
+    public void AWaitingSessionsCardSaysWhereItStandsFromTheSessionAlone(string standing, string place, bool unknown)
+    {
+        var cut = Card(Session(state: "queued", startedAt: "", endedAt: "").Replace("\"state\":\"queued\",",
+            "\"state\":\"queued\"," + standing));
+
+        var waiting = cut.Find("[data-abom-session-waiting]").TextContent;
+        Assert.Equal(unknown, waiting.Contains("an unknown time"));
+        if (place.Length > 0)
+        {
+            Assert.Contains(place, waiting);
+        }
+        else
+        {
+            Assert.DoesNotContain("ahead", waiting);
+            Assert.DoesNotContain("next to begin", waiting);
+        }
+    }
+
+    // A session stopped while it waited ended without beginning: who asked for it and when is known,
+    // and so is that it ran for no time, which is not a duration nobody recorded.
+    [Fact]
+    public void ASessionStoppedWhileItWaitedSaysItNeverBegan()
+    {
+        var cut = Card(Session(state: "stopped", startedAt: "", endedAt: "2026-10-14T13:05:25Z")
+            .Replace("\"state\":\"stopped\",", "\"state\":\"stopped\",\"queuedAt\":\"2026-10-14T12:50:00Z\","));
+
+        var who = cut.Find("[data-abom-session-never-began]").TextContent;
+        Assert.DoesNotContain("Started by", who);
+        Assert.Contains("Asked for by data-douser", who);
+        Assert.DoesNotContain("an unknown time", who);
+        var duration = cut.Find("[data-abom-session-duration]").TextContent;
+        Assert.Contains("Never began", duration);
+        Assert.DoesNotContain("not recorded", duration);
+    }
+
     // A run's related sessions are listed from one read, so a running one there is read again too,
     // and what the card read itself is not replaced by the older listing.
     [Fact]

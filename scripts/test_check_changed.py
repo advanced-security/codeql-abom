@@ -20,6 +20,7 @@ PACKAGES = {
     M + "/cmd/codeql-abom": {M + "/internal/serve", M + "/internal/store", M + "/internal/authz"},
     M + "/internal/telemetry": set(),
     M + "/internal/synthetic": set(),
+    M + "/internal/egress": {M + "/internal/telemetry"},
     M + "/cmd/abom-sim": {M + "/internal/synthetic"},
 }
 DIRS = {path.removeprefix(M + "/"): path for path in PACKAGES}
@@ -63,9 +64,12 @@ class CheckChangedTest(unittest.TestCase):
             ".github/actions/setup-codeql/action.yml": "checks:check-versions,pins,workflows",
             ".github/actions/setup-codeql/install.sh": "checks:check-versions,pins,workflows,shellcheck",
             ".github/actionlint.yaml": "checks:check-versions,workflows",
+            "infra/qlaas-repo-template/workflows/test.yml": "checks:check-versions,workflows",
             "scripts/check-workflows.sh": "checks:check-versions,workflows,shellcheck",
             "scripts/with-postgres.py": "checks:check-versions,script-test",
             "infra/docker/Dockerfile": "checks:check-versions",
+            # check-versions holds the agent's image to the Copilot CLI this page installs.
+            "docs/demo.md": "checks:check-versions",
         }.items():
             self.assertIn(spec, chosen(path).specs(), path)
 
@@ -75,12 +79,14 @@ class CheckChangedTest(unittest.TestCase):
             self.assertIn("e2e-signin", chosen(path).groups.get("interface", []), path)
         self.assertNotIn("interface", chosen("ui/tests/e2e/specs/tips.spec.mjs").groups)
 
-    # The series guard and the knee's test read the dashboards and the chart's rules, and the
-    # generator's test reads the profiles a stress run draws from: none of them imports what it reads.
+    # The series guard and the knee's test read the dashboards and the chart's rules, the egress test
+    # the hosts the chart's values admit, and the generator's test the profiles a stress run draws
+    # from: none of them imports what it reads.
     def test_a_file_a_test_reads_runs_that_test(self):
         for path, readers in {
             "infra/k8s/dashboards/abom-change-flow.json": [M + "/cmd/abom-sim", M + "/internal/telemetry"],
             "infra/k8s/helm/codeql-abom/templates/monitoring.yaml": [M + "/cmd/abom-sim", M + "/internal/telemetry"],
+            "infra/k8s/helm/codeql-abom/values.yaml": [M + "/internal/egress"],
             "infra/tests/kind/stress.sh": [M + "/internal/telemetry"],
             "infra/tests/kind/profiles/ten-organizations.json": [M + "/internal/synthetic"],
         }.items():

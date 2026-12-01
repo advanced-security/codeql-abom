@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/advanced-security/codeql-abom/internal/authoringpool"
 	"github.com/advanced-security/codeql-abom/internal/authz"
 	"github.com/advanced-security/codeql-abom/internal/catalog"
 	"github.com/advanced-security/codeql-abom/internal/compare"
@@ -26,6 +27,7 @@ import (
 	"github.com/advanced-security/codeql-abom/internal/events"
 	"github.com/advanced-security/codeql-abom/internal/expand"
 	"github.com/advanced-security/codeql-abom/internal/ghapp"
+	"github.com/advanced-security/codeql-abom/internal/harness"
 	"github.com/advanced-security/codeql-abom/internal/layout"
 	"github.com/advanced-security/codeql-abom/internal/lockfile"
 	"github.com/advanced-security/codeql-abom/internal/loopback"
@@ -329,6 +331,7 @@ type serveConfig struct {
 	// webhookSecret is what a file or the environment holds; an App's own replaces it.
 	webhookSecret []byte
 	appDir        string
+	publisherDir  string
 	authzDir      string
 	executor      executorConfig
 	access        accessFlags
@@ -410,6 +413,9 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) (res
 	jobs, err := wireExecutor(ctx, cfg.executor, loop, decisions, cfg.authzDir, workerTokens(app), stdout)
 	if err != nil {
 		return err
+	}
+	if jobs.authoring != nil {
+		recoverSessions(ctx, s, jobs.authoring, stdout, stderr)
 	}
 	if err := primeServedStore(s, loop.Queue, stdout, stderr); err != nil {
 		return err
@@ -564,6 +570,9 @@ func parseServeArgs(args []string, stderr io.Writer) (serveConfig, error) {
 			"(default: $"+webhookSecretEnv+"; neither refuses every delivery; an App's own is used when one is configured)")
 	appDir := fs.String("app-dir", "",
 		"directory holding the GitHub App ABOM reads as (default: github-app beside --db; none there reads as you)")
+	publisherDir := fs.String("publisher-app-dir", "",
+		"directory holding the GitHub App query exports open pull requests with "+
+			"(default: github-app-publisher beside --db; none there offers no export)")
 	executor := addExecutorFlags(fs)
 	signIn := addAccessFlags(fs)
 	allowHosts := fs.String("allow-host", "",
@@ -586,6 +595,11 @@ func parseServeArgs(args []string, stderr io.Writer) (serveConfig, error) {
 	authoring.register(fs)
 	if err := fs.Parse(args); err != nil {
 		return serveConfig{}, err
+	}
+	fs.Visit(func(f *flag.Flag) { authoring.creditsGiven = authoring.creditsGiven || f.Name == "authoring-credits" })
+	executor.qlmcp = authoring.qlmcp
+	if err := authoring.check(executor.mode == "kubernetes"); err != nil {
+		return serveConfig{}, fmt.Errorf("serve: %w", err)
 	}
 	if *dbPath == "" {
 		fs.Usage()
@@ -628,6 +642,7 @@ func parseServeArgs(args []string, stderr io.Writer) (serveConfig, error) {
 		webhookSecret:  secret,
 		appDir:         cmp.Or(*appDir, readerAppDir(*dbPath)),
 		world:          store.NamedWorld(*world),
+		publisherDir:   cmp.Or(*publisherDir, ghapp.DefaultPublisherDir(*dbPath)),
 		authzDir:       cmp.Or(*authzDir, store.DefaultAuthzDir(*dbPath)),
 		executor:       *executor,
 		access:         *signIn,
@@ -710,6 +725,18 @@ func openReadPool(cfg serveConfig) (store.Backend, error) {
 		Measured: "read-pool"})
 }
 
+// recoverSessions keeps what workers reported for the sessions this server was running when it last
+// stopped and had not yet read, before those sessions are marked interrupted.
+func recoverSessions(ctx context.Context, s store.Backend, reports authoringpool.Reader, stdout, stderr io.Writer) {
+	kept, err := authoringpool.Recover(ctx, s, reports)
+	if err != nil {
+		fmt.Fprintf(stderr, "serve: reading what interrupted authoring sessions reported: %v\n", err)
+	}
+	if kept > 0 {
+		fmt.Fprintf(stdout, "serve: kept %d reports from authoring sessions this server was running when it last stopped\n", kept)
+	}
+}
+
 func primeServedStore(s store.Backend, queue store.Frontier, stdout, stderr io.Writer) error {
 	if _, err := s.LinkFindingsToNodes(); err != nil {
 		fmt.Fprintf(stderr, "serve: attributing findings: %v\n", err)
@@ -749,6 +776,31 @@ func baseServer(cfg serveConfig, s store.Backend) *serve.Server {
 	return srv
 }
 
+// wireAuthoring runs authoring sessions as Jobs of the authoring pool where there is one, and otherwise
+// beside this server, where a Copilot CLI is named.
+func wireAuthoring(o authoringOptions, st started, s store.Backend, loop *supervisor.Supervisor, jobs pools,
+	srv *serve.Server, stderr io.Writer) {
+	if jobs.authoring != nil {
+		pool := &authoringpool.Pool{Store: s, Workers: jobs.authoring, Workspace: runner.CustomPackRoot(),
+			Model: o.model, Limit: o.limit, Credits: o.credits,
+			Concurrency: o.concurrency, Mint: sessionMint(o.mint), Revoke: o.revoke, Refused: errClusterSessions}
+		srv.Authoring, srv.SessionsElsewhere = pool, true
+		fmt.Fprintf(stderr, "serve: %v\n", errClusterSessions)
+		if o.mint == nil {
+			fmt.Fprintln(stderr, "serve: no GitHub App is configured, so no authoring session can begin: "+
+				"in a cluster a session works on a token the App mints for it, never yours")
+		}
+		pool.Resume()
+		return
+	}
+	if sessions, agentFor := newAuthoring(s, o, loop.Expander, loop.Options.WorkDir, stderr); sessions != nil {
+		srv.Authoring = harness.Local{Sessions: sessions}
+		if st.toolchain != nil {
+			st.toolchain.ApplyCopilot = func(cli string) { sessions.SetAgent(agentFor(cli)) }
+		}
+	}
+}
+
 func newConfiguredServer(
 	ctx context.Context, cfg serveConfig, st started, s store.Backend, loop *supervisor.Supervisor, jobs pools,
 	stderr io.Writer,
@@ -764,6 +816,11 @@ func newConfiguredServer(
 	if srv.Access != nil {
 		fmt.Fprintf(stderr, "serve: people sign in through %s; every API request needs a session\n", through)
 	}
+	publisher, err := publisherFor(ctx, cfg.publisherDir, cfg.apiURL, stderr)
+	if err != nil {
+		return nil, err
+	}
+	srv.Publisher = publisher
 	runs := newRunExecutor(s, loop.Expander, loop.Options.WorkDir, stderr)
 	if jobs.runs != nil {
 		runs.Remote = jobs.runs
@@ -775,7 +832,7 @@ func newConfiguredServer(
 			srv.Tester = remoteTests{QueryTester: tester, pool: jobs.tests}
 		}
 	}
-	// Workers install nothing, so a Test or run of your pack is refused while it locks what they lack.
+	// Workers install nothing, so a Test, run or session of your pack is refused while it locks what they lack.
 	if jobs.tests != nil && jobs.tests.Packages != "" && srv.QueryDir != "" {
 		root, packages := srv.QueryDir, jobs.tests.Packages
 		srv.PackHeld = func() error { return runner.LocksHeld(root, packages) }
@@ -788,12 +845,7 @@ func newConfiguredServer(
 			return expand.ReadDeclarations(ctx, s, resolver, unread)
 		}
 	}
-	if sessions, agentFor := newAuthoring(s, cfg.authoring, loop.Expander, loop.Options.WorkDir, stderr); sessions != nil {
-		srv.Authoring = sessions
-		if st.toolchain != nil {
-			st.toolchain.ApplyCopilot = func(cli string) { sessions.SetAgent(agentFor(cli)) }
-		}
-	}
+	wireAuthoring(cfg.authoring, st, s, loop, jobs, srv, stderr)
 	if st.toolchain != nil {
 		srv.Toolchain = st.toolchain
 	}

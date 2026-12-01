@@ -40,8 +40,12 @@ type executorConfig struct {
 	spiffeRoots    string
 	priorityClass  string
 	// analysis is the crawl's pool; tests and runs are the pools a query's own tests and requested runs
-	// use, sized apart from it.
-	analysis, tests, runs poolFlags
+	// use, sized apart from it. authoring runs sessions, each a Job whose pod runs the Copilot CLI
+	// beside the worker.
+	analysis, tests, runs, authoring poolFlags
+	// agentCommand starts the Copilot CLI in a session's pod, from agentImage; qlmcp is the command line
+	// that starts ql-mcp there.
+	agentCommand, agentImage, qlmcp string
 	// noProxy are the hosts every pool's workers reach directly rather than through their proxy.
 	noProxy string
 	// placement is where every pool's Jobs run, as JSON naming a nodeSelector and tolerations.
@@ -91,8 +95,11 @@ func addExecutorFlags(fs *flag.FlagSet) *executorConfig {
 			serviceAccount: "abom-worker-qlaas-test", cpu: "1", memory: "2Gi", timeout: 30 * time.Minute},
 		runs: poolFlags{name: "qlaas-run", prefix: "run-worker-", what: "each Job analyzing a requested run's repository",
 			serviceAccount: "abom-worker-qlaas-run", cpu: "2", memory: "4Gi", timeout: time.Hour},
+		authoring: poolFlags{name: "authoring", prefix: "authoring-worker-",
+			what: "each session's worker, and the Copilot CLI beside it,", serviceAccount: "abom-worker-authoring",
+			cpu: "1", memory: "3Gi", timeout: time.Hour},
 	}
-	for _, p := range []*poolFlags{&c.analysis, &c.tests, &c.runs} {
+	for _, p := range []*poolFlags{&c.analysis, &c.tests, &c.runs, &c.authoring} {
 		p.register(fs)
 	}
 	fs.StringVar(&c.mode, "executor", "local", "where analysis runs: local, in this process, or kubernetes, as one Job per repository")
@@ -101,7 +108,8 @@ func addExecutorFlags(fs *flag.FlagSet) *executorConfig {
 	fs.StringVar(&c.image, "worker-image", "", "image analysis Jobs run (default: $ABOM_WORKER_IMAGE)")
 	c.image = os.Getenv("ABOM_WORKER_IMAGE")
 	fs.StringVar(&c.pullPolicy, "worker-image-pull-policy", "",
-		"when nodes pull --worker-image for every Job: Always, IfNotPresent or Never (default: Kubernetes' default for its tag)")
+		"when nodes pull --worker-image for every Job, and --authoring-agent-image for a session's: Always, IfNotPresent or Never "+
+			"(default: Kubernetes' default for its tag)")
 	fs.StringVar(&c.packages, "worker-package-cache", imagePackages(),
 		"CodeQL package cache of --worker-image, the image's own by default, which every Job resolves your pack's dependencies "+
 			"from and installs nothing into: a Test or run of your pack locking a pack not in it is refused; empty checks nothing")
@@ -110,6 +118,10 @@ func addExecutorFlags(fs *flag.FlagSet) *executorConfig {
 	fs.StringVar(&c.trustConfigMap, "worker-trust-configmap", "abom-decision-trust", "ConfigMap this server publishes its decision bundle to")
 	fs.StringVar(&c.spiffeRoots, "spiffe-roots", "/etc/abom/spiffe-roots/ca.crt", "CA certificates a worker's identity must chain to")
 	fs.StringVar(&c.priorityClass, "worker-priority-class", "", "PriorityClass analysis Jobs run at, below the coordinator's")
+	fs.StringVar(&c.agentCommand, "authoring-agent-command", "copilot",
+		"command that starts the Copilot CLI in a session's pod")
+	fs.StringVar(&c.agentImage, "authoring-agent-image", "",
+		"image the Copilot CLI runs from in a session's pod (default: --worker-image)")
 	fs.StringVar(&c.placement, "worker-placement", "",
 		`where every Job runs, as JSON: {"nodeSelector":{...},"tolerations":[...]} (default: wherever there is room)`)
 	fs.StringVar(&c.authority, "worker-authority", "",
@@ -124,9 +136,9 @@ func addExecutorFlags(fs *flag.FlagSet) *executorConfig {
 	return c
 }
 
-// pools are the Runners beside the crawl's: a query's tests and requested runs.
+// pools are the Runners beside the crawl's: a query's tests, requested runs, and authoring sessions.
 type pools struct {
-	tests, runs *execution.Runner
+	tests, runs, authoring *execution.Runner
 }
 
 // workerTokens lends each worker a read of its own repository through the App. Without an App there
@@ -176,20 +188,29 @@ func wireExecutor(ctx context.Context, c executorConfig, loop *supervisor.Superv
 		}
 	}
 
-	analysis, err := k.newPool(ctx, c.analysis)
+	analysis, err := k.newPool(ctx, c.analysis, nil)
 	if err != nil {
 		return pools{}, err
 	}
 	analysis.Tokens = tokens
 	loop.Expander.Remote = analysis
 	var out pools
-	if out.tests, err = k.newPool(ctx, c.tests); err != nil {
+	if out.tests, err = k.newPool(ctx, c.tests, nil); err != nil {
 		return pools{}, err
 	}
-	if out.runs, err = k.newPool(ctx, c.runs); err != nil {
+	if out.runs, err = k.newPool(ctx, c.runs, nil); err != nil {
 		return pools{}, err
 	}
 	out.runs.Tokens = tokens
+	if pack := runner.CustomPackRoot(); pack != "" {
+		agent := &execution.Agent{Workspace: pack, Command: strings.Fields(c.agentCommand), Image: c.agentImage,
+			Proxy: c.authoring.proxy}
+		if out.authoring, err = k.newPool(ctx, c.authoring, agent); err != nil {
+			return pools{}, err
+		}
+		fmt.Fprintf(stdout, "serve: authoring sessions run as Jobs as %s, the Copilot CLI beside each\n",
+			out.authoring.Identity)
+	}
 	fmt.Fprintf(stdout, "serve: analysis runs as Jobs in %s, each as %s under a grant this server signs\n",
 		k.namespace, analysis.Identity)
 	fmt.Fprintf(stdout, "serve: a query's tests run as Jobs as %s, and requested runs as %s\n",
@@ -250,8 +271,8 @@ type cluster struct {
 }
 
 // newPool is the Runner for one pool's Jobs, once the Jobs a previous server left running in it
-// are stopped.
-func (k cluster) newPool(ctx context.Context, p poolFlags) (*execution.Runner, error) {
+// are stopped. A pool given an agent runs sessions, the Copilot CLI beside each worker on its budget.
+func (k cluster) newPool(ctx context.Context, p poolFlags, agent *execution.Agent) (*execution.Runner, error) {
 	budget, codeqlArgs, err := p.budget()
 	if err != nil {
 		return nil, fmt.Errorf("serve: %w", err)
@@ -268,6 +289,10 @@ func (k cluster) newPool(ctx context.Context, p poolFlags) (*execution.Runner, e
 	if err != nil {
 		return nil, fmt.Errorf("serve: %w", err)
 	}
+	if agent != nil {
+		agent.Resources = budget
+		codeqlArgs = append(codeqlArgs, "--ql-mcp", k.c.qlmcp)
+	}
 	var credentials []corev1.EnvFromSource
 	if p.s3Secret != "" {
 		credentials = []corev1.EnvFromSource{{SecretRef: &corev1.SecretEnvSource{
@@ -276,7 +301,7 @@ func (k cluster) newPool(ctx context.Context, p poolFlags) (*execution.Runner, e
 	identity := fmt.Sprintf("spiffe://%s/ns/%s/sa/%s", k.c.trustDomain, k.namespace, p.serviceAccount)
 	launcher := &execution.Kubernetes{Client: k.client, Namespace: k.namespace, Instance: k.c.instance, Image: k.c.image, PullPolicy: pull, Pool: p.name,
 		ServiceAccount: p.serviceAccount, TrustConfigMap: k.c.trustConfigMap, Env: k.env, EnvFrom: credentials,
-		Deadline: p.timeout, Args: codeqlArgs, Resources: budget, PriorityClass: k.c.priorityClass, Placement: placement,
+		Deadline: p.timeout, Args: codeqlArgs, Resources: budget, PriorityClass: k.c.priorityClass, Placement: placement, Agent: agent,
 		Proxy: p.proxy, NoProxy: splitList(k.c.noProxy), Authority: k.c.authority, AttestorResources: attestor}
 	reaped, err := launcher.Reap(ctx)
 	if err != nil {

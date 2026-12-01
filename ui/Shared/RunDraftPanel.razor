@@ -5,10 +5,7 @@
 @inject NavigationManager Nav
 @inject RunDraft Draft
 
-@* One draft for every page that offers Run: the versions, whether their results are findings, the
-   size of what the host's scope resolves to, and Run. The host says what the run is over; the
-   rest is the same on each page because it is this, rather than a copy of it. *@
-@* Read in the order it is filled in: what runs, on what, what becomes of its results, then Run. *@
+@* One draft for every page that offers Run, read in the order it is filled in: what runs, on what, what becomes of its results, then Run. *@
 <MudPaper Outlined="true" Class="pa-3 mb-3 abom-run-draft" data-abom-run-draft>
     <div class="abom-run-section" data-abom-run-section="queries">
         <span class="abom-run-label">Queries</span>
@@ -18,7 +15,7 @@
                 @* A named button: MudChip's close icon cannot be named and reads as "Close". *@
                 <span class="d-inline-flex align-center" data-abom-run-picked="@q.QueryId">
                     <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Color="Color.Primary">
-                        @q.QueryId <code class="ml-1">@Short(q.QueryVersion)</code>
+                        @q.QueryId <code class="ml-1">@CommitText.Short(q.QueryVersion)</code>
                     </MudChip>
                     <Tip Text="Take this query out of the run.">
                         <MudIconButton Icon="@Icons.Material.Outlined.Close" Size="Size.Small"
@@ -35,7 +32,7 @@
                            aria-label="Add a query version to the run">
                     @foreach (var q in (_runnable ?? []).Where(r => !Draft.Queries.Any(p => SameVersion(p, r))))
                     {
-                        <MudSelectItem T="string" Value="@VersionKey(q)">@q.QueryId @Short(q.QueryVersion)</MudSelectItem>
+                        <MudSelectItem T="string" Value="@VersionKey(q)">@q.QueryId @CommitText.Short(q.QueryVersion)</MudSelectItem>
                     }
                 </MudSelect>
                 </Tip>
@@ -51,9 +48,9 @@
                 {
                     <MudText Typo="Typo.caption" Class="mud-text-secondary" data-abom-run-size>@SizeText(size)</MudText>
                 }
-                else if (_sizeRefusal is { Length: > 0 } sizeRefused)
+                else if (_sizeRefusal is { } sizeRefused)
                 {
-                    <MudText Typo="Typo.caption" Color="Color.Warning" data-abom-run-size>@sizeRefused</MudText>
+                    <MudText Typo="Typo.caption" Color="Color.Warning" data-abom-run-size>@sizeRefused.Detail</MudText>
                 }
             </div>
             @if (_size is { Outside.Count: > 0 } outside && outside.Databases.Count + outside.Gaps.Count > 0)
@@ -84,11 +81,11 @@
             <MudButton Size="Size.Small" Variant="Variant.Outlined" DropShadow="false"
                        OnClick="Discard" data-abom-run-discard>Cancel</MudButton>
         </Tip>
-        <Tip Text="@RunReason">
+        <Guarded Operation="abom/requested-run" Context="denied" Tip="@RunReason">
             <MudButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Primary" DropShadow="false"
                        StartIcon="@Icons.Material.Filled.PlayArrow"
-                       Disabled="@(!CanStartRun)" OnClick="StartRun" data-abom-run-go>Run</MudButton>
-        </Tip>
+                       Disabled="@(!CanStartRun || denied is not null)" OnClick="StartRun" data-abom-run-go>Run</MudButton>
+        </Guarded>
     </div>
 </MudPaper>
 
@@ -124,7 +121,7 @@
 
     // What the server resolved the host's scope to before anything is spent, and for which scope.
     private DatabaseSet? _size;
-    private string? _sizeRefusal;
+    private ApiProblem? _sizeRefusal;
     private string _sized = string.Empty;
 
     private bool CanStartRun => !_starting && Draft.Queries.Count > 0 && Predicate.Length > 0;
@@ -262,8 +259,6 @@
             Draft.Add(new AnalysisQueryRef { QueryId = q.QueryId, QueryVersion = q.QueryVersion });
         }
     }
-
-    private static string Short(string version) => version.Length <= 12 ? version : version[..12];
 
     private async Task Discard()
     {

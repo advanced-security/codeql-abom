@@ -134,6 +134,31 @@ if [ -z "$tested" ] || [ "$kind_pg" != "$tested" ]; then
 	note "infra/tests/kind/deps.yaml runs PostgreSQL ${kind_pg:-unpinned}, but scripts/with-postgres.py tests against ${tested:-nothing}"
 fi
 
+# An authoring session's agent runs the Copilot CLI the docs install and the ql-mcp sessions start,
+# and the image installs both from its lock, as resolved.
+agent=infra/docker/authoring
+copilot=$(sed -n 's/.*@github\/copilot@\([0-9][0-9.]*\).*/\1/p' docs/demo.md | sed -n 1p)
+for want in "@github/copilot $copilot" "codeql-development-mcp-server $cli"; do
+	read -r name version <<<"$want"
+	declared=$(sed -n "s|.*\"$name\": \"\([^\"]*\)\".*|\1|p" "$agent/package.json" | sed -n 1p)
+	if [ "$declared" != "$version" ]; then
+		note "$agent/package.json installs $name ${declared:-nothing}, but ABOM runs $version"
+	fi
+	locked=$(awk -v key="\"node_modules/$name\": {" '$0 ~ key {found=1; next} found && /"version":/ {gsub(/[",]/, "", $2); print $2; exit}' "$agent/package-lock.json")
+	if [ "$locked" != "$version" ]; then
+		note "$agent/package-lock.json resolved $name ${locked:-nothing}, but ABOM runs $version"
+	fi
+done
+
+# The query repository's workflows are copied out and locked there, so nothing here verifies them;
+# each action they use is the one this repository's lock holds, so a copy starts from audited tags.
+templates=(infra/qlaas-repo-template/workflows/*.yml infra/qlaas-repo-template/actions/*/action.yml)
+[ -f "${templates[0]}" ] || note "infra/qlaas-repo-template/workflows holds no workflow to check"
+while read -r file ref; do
+	grep -qF "'$ref'" .github/workflows/actions.lock || note "$file uses $ref, which .github/workflows/actions.lock does not hold"
+done < <(awk '$1 == "-" && $2 == "uses:" {print FILENAME, $3} $1 == "uses:" {print FILENAME, $2}' \
+	"${templates[@]}" 2>/dev/null | grep -v ' \./')
+
 if [ "$fail" -ne 0 ]; then
 	exit 1
 fi

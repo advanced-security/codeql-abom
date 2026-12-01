@@ -3,6 +3,8 @@ package runner
 import (
 	"os"
 	"path/filepath"
+	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -136,5 +138,19 @@ func TestTheDigestDoesNotDependOnWhereThePackLives(t *testing.T) {
 func TestAMissingPackIsAnError(t *testing.T) {
 	if _, err := PackDigest(filepath.Join(t.TempDir(), "absent")); err == nil {
 		t.Error("a missing pack produced a digest")
+	}
+}
+
+// A pack is written by you and by agents, so a file the digest reads may be a pipe, which a read holds
+// open until something writes to it: the digest refuses it by name, without waiting.
+func TestTheDigestRefusesAPipeWithoutWaiting(t *testing.T) {
+	dir := t.TempDir()
+	writePack(t, dir, samplePack())
+	if err := syscall.Mkfifo(filepath.Join(dir, "Piped.qll"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err := waited(t, "digesting the pack", func() error { _, err := PackDigest(dir); return err })
+	if err == nil || !strings.Contains(err.Error(), "Piped.qll") || !strings.Contains(err.Error(), "not a regular file") {
+		t.Errorf("a pack holding a pipe digested with %v; want it refused by name", err)
 	}
 }

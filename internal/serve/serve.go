@@ -118,6 +118,8 @@ type Config struct {
 	AllowRemoteControl bool
 	// AllowedHosts are names admitted beside loopback, exactly as listed.
 	AllowedHosts []string
+	// Publisher opens export pull requests; nil where no publisher App is configured.
+	Publisher Publisher
 	// Access signs people in; nil leaves whoever is at this machine the only principal.
 	Access Access
 	// Instance is what this server is, fixed at startup; the zero value is an ordinary instance.
@@ -141,8 +143,9 @@ type Config struct {
 	// Tester runs the tests of a query in QueryDir, your pack; both are empty unless you named one.
 	Tester   QueryTester
 	QueryDir string
-	// PackHeld answers a *runner.UnheldError where the workers carrying out a Test or run of your pack
-	// cannot resolve a dependency it locks; nil checks nothing, as where they run beside this server.
+	// PackHeld answers a *runner.UnheldError where the workers carrying out a Test, run or session of
+	// your pack cannot resolve a dependency it locks; nil checks nothing, as where they run beside this
+	// server.
 	PackHeld func() error
 	// Toolchain checks what an authoring session needs; nil says nothing is known.
 	Toolchain Toolchain
@@ -150,6 +153,8 @@ type Config struct {
 	Printer ASTPrinter
 	// Authoring runs agent sessions on requests, in QueryDir; nil has no pack to author in.
 	Authoring Authoring
+	// SessionsElsewhere says each session runs in its own Job, taking none of this process's CodeQL.
+	SessionsElsewhere bool
 	// ReadDeclarations records what catalog versions declare, and why each it could not; nil reads none.
 	ReadDeclarations func(ctx context.Context, unread []store.CatalogQuery) (map[string]string, error)
 	// Events receives GitHub webhook deliveries; nil, or one without a secret, refuses every one.

@@ -41,8 +41,7 @@ type SessionTask struct {
 }
 
 // SessionInputs are what a session reads beside the pack: the snapshot of the store, and for a draft
-// what it reads of each picked repository's database, as draftDatabaseArchives archives it, by
-// repository.
+// what it reads of each picked repository's database, as DraftDatabases archives it, by repository.
 type SessionInputs struct {
 	Snapshot  []byte
 	Databases map[string][]byte
@@ -59,10 +58,9 @@ func draftDatabase(db string) ([]byte, error) {
 	return archiveIn(root, ".", []string{"codeql-database.yml", "src.zip"}, databaseLimit)
 }
 
-// draftDatabaseArchives is draftDatabase of each database at where, by repository, all of them
-// together within what a coordinator hands over for one draft, naming the repository whose database
-// is not.
-func draftDatabaseArchives(where map[string]string) (map[string][]byte, error) {
+// DraftDatabases is draftDatabase of each database at where, by repository, all of them together
+// within what a coordinator hands over for one draft, naming the repository whose database is not.
+func DraftDatabases(where map[string]string) (map[string][]byte, error) {
 	return draftDatabasesWithin(where, databaseLimit)
 }
 
@@ -466,9 +464,9 @@ func CheckBeside(tests string, actuals, databases map[string][]byte) error {
 	return nil
 }
 
-// landSessionTests writes what a session's test runs left beside the test directory tests, under
-// root: each .actual, and each database whole, once CheckBeside admits them.
-func landSessionTests(root, tests string, actuals, databases map[string][]byte) error {
+// LandBeside writes what a session's test runs left beside the test directory tests, under root:
+// each .actual, and each database whole, once CheckBeside admits them.
+func LandBeside(root, tests string, actuals, databases map[string][]byte) error {
 	if err := CheckBeside(tests, actuals, databases); err != nil {
 		return err
 	}

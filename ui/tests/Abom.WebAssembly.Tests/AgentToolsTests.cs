@@ -73,7 +73,7 @@ public class AgentToolsTests : AbomTestContext
         {
             var sent = Assert.Single(Sent, r => r.Method == "PUT" && r.Url.EndsWith("api/authoring/tools/copilot"));
             Assert.Contains("\"path\":\"/Users/me/bin/copilot\"", sent.Body);
-            Assert.Contains("\"by\":\"operator\"", sent.Body);
+            Assert.DoesNotContain("\"by\"", sent.Body);
             Assert.Contains("Settings", cut.Find("[data-abom-tool-check=copilot]").TextContent);
         });
     }
@@ -117,6 +117,33 @@ public class AgentToolsTests : AbomTestContext
         var saved = cut.Find("[data-abom-tool-saved=codeql]").TextContent;
         Assert.Contains("/opt/codeql-2.27.3/codeql", saved);
         Assert.Contains("restart", saved);
+    }
+
+    /// <summary>
+    /// This panel reads only when it opens and when asked, so a read that fails keeps a way to ask
+    /// again: with nothing read yet the warning offers it, and once a check has been read, one that
+    /// fails keeps the table as last read beneath the warning, with its own.
+    /// </summary>
+    [Fact]
+    public void AFailedReadOffersToCheckAgainAndKeepsWhatWasLastRead()
+    {
+        Answer("api/accounts", SignedIn);
+        Refuse("api/authoring/readiness", HttpStatusCode.ServiceUnavailable, "the store is busy");
+        var cut = Render<Shared.AuthoringReadinessPanel>(p => p.Add(c => c.Editable, true));
+        cut.WaitForAssertion(() =>
+            Assert.Contains("the store is busy", cut.Find("[data-abom-readiness-unread]").TextContent));
+
+        Recover("api/authoring/readiness");
+        Answer("api/authoring/readiness", Readiness);
+        cut.Find("[data-abom-readiness-recheck]").Click();
+        cut.WaitForAssertion(() => cut.Find("[data-abom-tool-check=codeql]"));
+        Assert.Empty(cut.FindAll("[data-abom-readiness-unread]"));
+
+        Refuse("api/authoring/readiness", HttpStatusCode.ServiceUnavailable, "the store is busy");
+        cut.Find("[data-abom-readiness-recheck]").Click();
+        cut.WaitForAssertion(() => cut.Find("[data-abom-readiness-unread]"));
+        Assert.Contains("/opt/codeql/codeql", cut.Find("[data-abom-tool-check=codeql]").TextContent);
+        Assert.Single(cut.FindAll("[data-abom-readiness-recheck]"));
     }
 
     [Fact]

@@ -441,10 +441,10 @@ func TestWhatASessionsTestRunsLeftLandsBesideItsTest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := landSessionTests(root, "test/A", map[string][]byte{"test/B/B.actual": []byte("x")}, nil); err == nil {
+	if err := LandBeside(root, "test/A", map[string][]byte{"test/B/B.actual": []byte("x")}, nil); err == nil {
 		t.Error("a run's output beside another test landed")
 	}
-	if err := landSessionTests(root, "test/A", map[string][]byte{"test/A/A.actual": []byte("| 2 |\n")},
+	if err := LandBeside(root, "test/A", map[string][]byte{"test/A/A.actual": []byte("| 2 |\n")},
 		map[string][]byte{"test/A/A.testproj": archive}); err != nil {
 		t.Fatal(err)
 	}
@@ -1086,7 +1086,7 @@ func TestASessionsTestsRunOnACopyOfThePackTheAgentCannotWrite(t *testing.T) {
 	ran := time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC)
 	var copied string
 	var read []string
-	tests := privateTests(ws, filepath.Join(t.TempDir(), "tests"), func(_ context.Context, pack string, tests []string) (runner.TestResult, error) {
+	tests := PrivateTests(ws, filepath.Join(t.TempDir(), "tests"), func(_ context.Context, pack string, tests []string) (runner.TestResult, error) {
 		copied = pack
 		if want := filepath.Join(pack, "test", "A", "A.qlref"); !slices.Equal(tests, []string{want}) {
 			t.Errorf("the run was handed %v, want %v", tests, []string{want})
@@ -1150,7 +1150,7 @@ func TestASessionsTestsRefuseALinkOrAPipeInThePack(t *testing.T) {
 			t.Fatal(err)
 		}
 		ran := false
-		tests := privateTests(ws, filepath.Join(t.TempDir(), "tests"), func(context.Context, string, []string) (runner.TestResult, error) {
+		tests := PrivateTests(ws, filepath.Join(t.TempDir(), "tests"), func(context.Context, string, []string) (runner.TestResult, error) {
 			ran = true
 			return runner.TestResult{}, nil
 		})
@@ -1176,7 +1176,7 @@ func TestWhatASessionsTestsLeftGoesBackThroughNoLink(t *testing.T) {
 	ws := testsPack(t)
 	outside := t.TempDir()
 	write(t, outside, "tls.key", "PRIVATE KEY")
-	tests := privateTests(ws, filepath.Join(t.TempDir(), "tests"), func(_ context.Context, pack string, _ []string) (runner.TestResult, error) {
+	tests := PrivateTests(ws, filepath.Join(t.TempDir(), "tests"), func(_ context.Context, pack string, _ []string) (runner.TestResult, error) {
 		for name, target := range map[string]string{"A.testproj": outside, "A.actual": filepath.Join(outside, "tls.key")} {
 			if err := os.RemoveAll(filepath.Join(ws, "test", "A", name)); err != nil {
 				return runner.TestResult{}, err
@@ -1210,7 +1210,7 @@ func TestASessionsTestsRunOneAtATime(t *testing.T) {
 	ws := testsPack(t)
 	var mu sync.Mutex
 	running, most := 0, 0
-	tests := privateTests(ws, filepath.Join(t.TempDir(), "tests"), func(context.Context, string, []string) (runner.TestResult, error) {
+	tests := PrivateTests(ws, filepath.Join(t.TempDir(), "tests"), func(context.Context, string, []string) (runner.TestResult, error) {
 		mu.Lock()
 		running++
 		most = max(most, running)
@@ -1372,7 +1372,7 @@ func TestADraftsDatabasesTogetherAreBounded(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "octo/") {
 		t.Errorf("two databases past the bound answered %v; want the one that passed it named", err)
 	}
-	if _, err := draftDatabaseArchives(map[string]string{"octo/gone": filepath.Join(t.TempDir(), "gone")}); !errors.Is(err, fs.ErrNotExist) {
+	if _, err := DraftDatabases(map[string]string{"octo/gone": filepath.Join(t.TempDir(), "gone")}); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("a database that is gone answered %v", err)
 	}
 }

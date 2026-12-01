@@ -13,10 +13,15 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"net/url"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"gopkg.in/yaml.v3"
 
 	"github.com/advanced-security/codeql-abom/internal/waittest"
 )
@@ -361,6 +366,26 @@ func TestTheProxyHoldsNoMoreTunnelsThanItsBound(t *testing.T) {
 		c.Close()
 		return code == http.StatusOK
 	})
+}
+
+// The chart names each pool's hosts, the authoring pool's among them; a host Copilot comes to need is
+// added here, and the chart's listener for sessions must admit it too, or every session is refused it.
+func TestTheChartsAuthoringListenerAdmitsTheHostsCopilotNeeds(t *testing.T) {
+	body, err := os.ReadFile(filepath.Join("..", "..", "infra", "k8s", "helm", "codeql-abom", "values.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var values struct {
+		EgressProxy struct {
+			Allow map[string][]string `yaml:"allow"`
+		} `yaml:"egressProxy"`
+	}
+	if err := yaml.Unmarshal(body, &values); err != nil {
+		t.Fatal(err)
+	}
+	if got := values.EgressProxy.Allow["authoring"]; !slices.Equal(got, CopilotHosts) {
+		t.Errorf("the chart's authoring listener admits %v; Copilot needs %v", got, CopilotHosts)
+	}
 }
 
 // A simulated GitHub sits inside the cluster, so the proxy reaches it at a private address: only the

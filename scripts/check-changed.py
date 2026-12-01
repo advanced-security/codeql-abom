@@ -36,6 +36,9 @@ EVERYTHING_UNDER = ("testdata/",)
 # What signing in in a browser depends on: the access package, the test identity provider and the suite.
 SIGN_IN = ("internal/access/", "infra/tests/oidc-issuer/", "ui/tests/e2e/signin/", "ui/tests/e2e/playwright.signin.config.mjs")
 
+# Documentation a check reads: check-versions holds the agent's image to the Copilot CLI this page
+# installs, so it is checked before the rest of the documentation is passed over.
+VERSIONED_DOCS = ("docs/demo.md",)
 # Read by people, and by no check.
 UNCHECKED = {"LICENSE", "NOTICE", "CODEOWNERS", ".gitattributes", ".gitignore"}
 UNCHECKED_UNDER = ("docs/", "plans/", ".github/skills/", ".github/instructions/", ".github/agents/",
@@ -45,6 +48,7 @@ UNCHECKED_UNDER = ("docs/", "plans/", ".github/skills/", ".github/instructions/"
 READ_BY_TESTS = {
     "infra/k8s/dashboards/": ("internal/telemetry", "cmd/abom-sim"),
     "infra/k8s/helm/codeql-abom/templates/monitoring.yaml": ("internal/telemetry", "cmd/abom-sim"),
+    "infra/k8s/helm/codeql-abom/values.yaml": ("internal/egress",),
     "infra/tests/kind/stress.sh": ("internal/telemetry",),
     "infra/tests/kind/profiles/": ("internal/synthetic",),
 }
@@ -107,6 +111,9 @@ def plan(changed, packages, dirs):
         top = path.split("/", 1)[0]
         if path in EVERYTHING or path.startswith(EVERYTHING_UNDER):
             return None
+        if path in VERSIONED_DOCS:
+            p.add("checks", "check-versions")
+            continue
         if path in UNCHECKED or path.startswith(UNCHECKED_UNDER) or path.endswith(".md"):
             continue
         for prefix, readers in READ_BY_TESTS.items():
@@ -149,6 +156,8 @@ def plan(changed, packages, dirs):
                 p.add("checks", "check-versions", "check-release-version")
         elif path.startswith("infra/k8s/") or path in ("scripts/check-chart.sh", "scripts/setup-helm.sh"):
             p.add("checks", "chart")
+        elif path.startswith("infra/qlaas-repo-template/"):
+            p.add("checks", "check-versions", "workflows")
         elif path.startswith("infra/docker/") or path == ".dockerignore":
             p.add("checks", "check-versions")
         elif path in ("scripts/check-versions.sh", "scripts/check-release-version.sh", "scripts/release-version.sh",

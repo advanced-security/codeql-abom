@@ -14,7 +14,8 @@ registry.
 | `discovery` Jobs | One per repository the crawl analyzes. |
 | `qlaas-test` Jobs | One per Test of a query in your pack. |
 | `qlaas-run` Jobs | One per repository a requested run holds no database for. |
-| Attestor | One beside every Job's worker. It alone holds the attempt's grant, the decision bundle, the pool's SPIFFE identity, the attempt's own key and the object store's credentials; it reads only what the grant binds, signs each report and the result, and reads nothing the worker wrote. The worker reaches it over a socket only the two mount. |
+| `authoring` Jobs | One per authoring session or draft, `workers.authoring.concurrency` at once (one by default), the rest waiting their turn. The worker runs beside the Copilot CLI, from the image built with `--target authoring`. **Not yet usable:** every session and draft is refused, saying why. The Copilot CLI checks its token at `api.github.com/copilot_internal/`, and the authoring listener of the egress proxy tunnels only to Copilot's own hosts, so it doesn't reach that path. |
+| Attestor | One beside every Job's worker. It alone holds the attempt's grant, the decision bundle, the pool's SPIFFE identity, the attempt's own key and the object store's credentials; it reads only what the grant binds, signs each report and the result, and reads nothing the worker or an agent wrote. The worker reaches it over a socket only the two mount. |
 | Egress proxy | One Deployment, with a listener for each pool: the only way out of a Job's pod. Each tunnels to the hosts its pool names in `egressProxy.allow`, at public addresses, and refuses and logs everything else; a pool naming none has no listener. |
 | PostgreSQL | `DATABASE_URL` in the `database.secretName` Secret. Only the coordinator holds it. |
 | Object store | S3, or an S3-compatible store beside kind. Grants, packs and results pass through it. The coordinator's credentials (`objectStore.secretName`) reach no Job; on a store without per-pool roles, `objectStore.workerSecrets` names each pool's own. |
@@ -23,7 +24,7 @@ registry.
 Every pod runs as a non-root user with a read-only root filesystem, and none is handed the
 namespace's Services in its environment. A Job writes only to its own
 scratch volume and `/tmp`, so nothing an attempt does changes what the next one runs. The attestor
-runs as a native sidecar, so the chart needs Kubernetes 1.29 or later.
+and the Copilot CLI run as native sidecars, so the chart needs Kubernetes 1.29 or later.
 
 A Job's pod reaches DNS and its own pool's listener of the proxy, and whatever
 `networkPolicy.workerEgress` adds, and nothing directly. An object store at an `objectStore.endpoint`
@@ -35,10 +36,11 @@ only each pool's credentials confine it to its own attempts.
 
 A Job installs no pack. Your pack may lock only what the image holds: ABOM's own packs and the
 libraries they lock, `codeql/actions-all` at ABOM's pin among them, which is all a pack ABOM
-scaffolds locks. A Test of a pack that locks anything else, or starting a run of a query in it, is
-refused before any Job starts, naming each pack the image lacks at the version locked; to use one,
-build it into the image. The coordinator checks against `--worker-package-cache`, by default its own
-package cache, which is the Jobs' because the chart runs both from one image.
+scaffolds locks. A Test of a pack that locks anything else, starting a run of a query in it, or
+starting an agent session or draft on it, is refused before any Job starts, naming each pack the
+image lacks at the version locked; to use one, build it into the image. The coordinator checks
+against `--worker-package-cache`, by default its own package cache, which is the Jobs' because the
+chart runs both from one image.
 
 ## On kind
 
@@ -110,14 +112,15 @@ placeholders are `<ACCOUNT_ID>`, `<REGION>`, `<CLUSTER>`, `<ECR_REPO>`, `<RDS_EN
    Identity agent at `169.254.170.23` on port 80, directly rather than through the proxy; the rest
    of `169.254.0.0/16`, the instance metadata service among it, stays refused. With IRSA, name
    `sts.<region>.amazonaws.com` (`.amazonaws.com.cn` in China) in `egressProxy.everyPool` instead. Each Job's pod asks the
-   identity webhook to skip its worker container, so only the attestor is handed the role. One
-   role each:
+   identity webhook to skip its worker and agent containers, so only the attestor is handed the
+   role. One role each:
    - `abom-coordinator`: `s3:GetObject`, `s3:PutObject` and `s3:DeleteObject` on
      `<prefix>attempts/*`, `s3:PutObject` on `<prefix>sarif/*`, and `kms:Sign` and
      `kms:GetPublicKey` on the decision key, and nothing else.
-   - `abom-worker-discovery`, `abom-worker-qlaas-test` and `abom-worker-qlaas-run`: the same two S3
-     actions on their own pool's prefix only, `<prefix>attempts/discovery/*`,
-     `<prefix>attempts/qlaas-test/*` and `<prefix>attempts/qlaas-run/*`, and no KMS.
+   - `abom-worker-discovery`, `abom-worker-qlaas-test`, `abom-worker-qlaas-run` and
+     `abom-worker-authoring`: the same two S3 actions on their own pool's prefix only,
+     `<prefix>attempts/discovery/*`, `<prefix>attempts/qlaas-test/*`,
+     `<prefix>attempts/qlaas-run/*` and `<prefix>attempts/authoring/*`, and no KMS.
 7. **Workload PKI.** cert-manager with its default approver off, trust-manager, csi-driver-spiffe
    and approver-policy, which approves trust-manager's own certificate where kind approves it by
    hand. The CA `ClusterIssuer` and trust `Bundle` are those in
@@ -143,9 +146,10 @@ placeholders are `<ACCOUNT_ID>`, `<REGION>`, `<CLUSTER>`, `<ECR_REPO>`, `<RDS_EN
    - GitHub: `signIn.mode: github` through the reading App, with `https://<HOST>/auth/callback`
      added as a redirect URI in its settings, a client secret generated there in the Secret
      `signIn.clientSecretName` names, and `signIn.roleMap`.
-10. **GitHub App.** The reading App's directory in the Secret `githubApp.secretName` names. An
-    installation that has not approved what the App asks for, such as `members: read` for GitHub
-    sign-in, is named by `codeql-abom app installations`.
+10. **GitHub Apps.** The reading App's directory in the Secret `githubApp.secretName` names. A
+    publisher for query exports, installed on its one repository, in `publisherApp.secretName`.
+    An installation that has not approved what the App asks for, such as `members: read` for
+    GitHub sign-in, is named by `codeql-abom app installations`.
 11. **Install.** Copy the EKS profile, fill in every `<...>`, and
     `helm upgrade --install abom infra/k8s/helm/codeql-abom -n abom -f <your copy>`. Installing
     creates two cluster-wide PriorityClasses, which needs the right to, or `priority.create=false`.
@@ -218,8 +222,10 @@ These figures come from kind, against simulated enterprises of up to 100,000 rep
 ## Stop, restart and uninstall
 
 A coordinator that stops deletes the Jobs it started, their Secrets with them, and one that starts
-deletes any its predecessor left behind; what they were analyzing is asked again. Discovery that
-was running is left paused unless
+deletes any its predecessor left behind; what they were analyzing is asked again. An authoring
+session working when its coordinator stops is interrupted, keeping what its worker had reported, and
+one waiting its turn waits on. Stopping a session suspends its Job: the worker has its pod's grace
+period to report, and what it changed lands. Discovery that was running is left paused unless
 resume-on-start is on in Settings. `helm rollback` changes the image and not the database: an
 earlier image starts against the schema a later one migrated to, since migrations only add, but
 nothing promises it reads everything the later one wrote.

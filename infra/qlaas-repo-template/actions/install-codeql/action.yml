@@ -1,0 +1,20 @@
+# Installs the CodeQL CLI named in .codeql-version and puts it on the PATH. Copy to
+# .github/actions/install-codeql/ beside the workflows that use it.
+name: Install CodeQL
+description: Install the CodeQL CLI named in .codeql-version.
+
+runs:
+  using: composite
+  steps:
+    # Pinned by commit: a moved tag would change what runs in a step holding a token.
+    - name: Install CodeQL
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        GH_CODEQL_COMMIT: a6311fd2f257d5c8bf11b1d4a8702492f7c9f556
+      run: |
+        gh extension install github/gh-codeql --pin "$GH_CODEQL_COMMIT"
+        gh codeql set-version "$(cat .codeql-version)"
+        mkdir -p "$HOME/.local/bin"
+        gh codeql install-stub "$HOME/.local/bin"
+        echo "$HOME/.local/bin" >> "$GITHUB_PATH"
