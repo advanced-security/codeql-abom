@@ -177,6 +177,9 @@ type Expander struct {
 	budget func(time.Duration) <-chan time.Time
 	// claimingPaused has every round claim nothing more, while what it holds runs on.
 	claimingPaused atomic.Bool
+	// claimM is held from a round's look at claimingPaused to the end of the claim it allowed, and a
+	// pause takes it, so no claim is under way once a pause returns.
+	claimM sync.Mutex
 	// fetches counts clones across every worker, so a round can report what it spent.
 	fetches atomic.Int64
 	// treeReads counts tree listings the same way.
