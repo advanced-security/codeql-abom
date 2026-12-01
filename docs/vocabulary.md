@@ -174,6 +174,14 @@ reference stays on every count as written; what a lock selects is a second answe
 | **Not confirmed** | No recorded decision shows that saving the declaration was allowed, so discovery does not act on it |
 | **Decided by** | Who asked for a decision, by what they were called when they did. **Judged against** is the GitHub login whose roles a declaration's claims were weighed against, which is ABOM's own and need not be the same |
 
+## Queries in your pack
+
+| Word | Means |
+| --- | --- |
+| **Components** | Every file that makes one query run, as the query directory holds it now, and what is missing |
+| **Bundle** | Those files as one archive, named by the SHA-256 digest of its contents |
+| **Open a pull request** | Export the bundle you reviewed to the one repository the publisher App may write to; that repository's own workflow tests and publishes it once it is merged |
+
 ## Analysis modes
 
 | Word | Means |
