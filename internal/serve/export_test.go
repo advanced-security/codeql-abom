@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/advanced-security/codeql-abom/internal/authoring"
 	"github.com/advanced-security/codeql-abom/internal/authz"
 	"github.com/advanced-security/codeql-abom/internal/publish"
 	"github.com/advanced-security/codeql-abom/internal/store"
@@ -96,6 +97,51 @@ func TestAnExportOpensAPullRequestOfTheQueryAndItsDecision(t *testing.T) {
 	before, err := st.Assertions(seq-2, 1)
 	if err != nil || len(before) != 1 || !strings.Contains(string(d.Evidence()), `"route":"`+before[0].Digest+`"`) {
 		t.Errorf("the export's evidence %s does not cite the route decision before it (%v)", d.Evidence(), err)
+	}
+}
+
+// The version names the query and what it imports, not its tests, so a run recorded at the version
+// describes the tests exported only while they are the tests it ran: once an expected result or a
+// fixture changes, the pull request says the run is of other tests rather than counting it for these.
+func TestAnExportSaysARunOfTestsSinceChangedIsNotEvidenceForThem(t *testing.T) {
+	s, st, _ := controlServer(t, "")
+	s.QueryDir = queryWorkspace(t, []string{"A"})
+	pr := &pullRequests{}
+	s.Publisher = pr
+	q, found, err := authoring.Find(s.QueryDir, "acme/a")
+	if err != nil || !found {
+		t.Fatalf("finding acme/a: %v, %v", found, err)
+	}
+	digest, err := authoring.DigestTests(s.QueryDir, q.Tests)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.RecordQueryTest(store.QueryTest{QueryID: "acme/a", QueryVersion: q.Version, CLIVersion: "2.27.6",
+		Passed: true, Total: 3, TestDigest: digest, Detail: "3 passed"}); err != nil {
+		t.Fatal(err)
+	}
+	export := func() string {
+		t.Helper()
+		w := httptest.NewRecorder()
+		s.Handler().ServeHTTP(w, exportRequest("acme/a", reviewed(t, s, "acme/a")))
+		if w.Code != http.StatusOK {
+			t.Fatalf("export answered %d: %s", w.Code, w.Body.String())
+		}
+		return pr.opened[len(pr.opened)-1].Body
+	}
+	if body := export(); !strings.Contains(body, "- Tests: 3 of 3 passed under CodeQL 2.27.6\n") {
+		t.Errorf("the tests that ran are not counted for the tests exported:\n%s", body)
+	}
+
+	if err := os.WriteFile(filepath.Join(s.QueryDir, "test", "A", "A.expected"), []byte("| two jobs |\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if again, _, err := authoring.Find(s.QueryDir, "acme/a"); err != nil || again.Version != q.Version {
+		t.Fatalf("an expected result moved the version from %s to %s (%v)", q.Version, again.Version, err)
+	}
+	if body := export(); strings.Contains(body, "- Tests: 3 of 3 passed under CodeQL 2.27.6\n") ||
+		!strings.Contains(body, "tests that have changed since") {
+		t.Errorf("a run of tests since changed is counted for the tests exported:\n%s", body)
 	}
 }
 

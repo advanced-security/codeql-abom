@@ -31,31 +31,37 @@ type queryComponents struct {
 
 // componentsOf reads one query's components, answering for the request when it cannot.
 func (s *Server) componentsOf(w http.ResponseWriter, r *http.Request) (querypack.Manifest, bool) {
+	m, _, ok := s.queryAndComponents(w, r)
+	return m, ok
+}
+
+// queryAndComponents is componentsOf with the query they were read for.
+func (s *Server) queryAndComponents(w http.ResponseWriter, r *http.Request) (querypack.Manifest, authoring.Query, bool) {
 	id := r.URL.Query().Get("query")
 	switch {
 	case s.QueryDir == "":
 		writeProblem(w, problemNoQueryDirectory,
 			"this server has no query directory to read a query from; start it with --custom-ql-dir")
-		return querypack.Manifest{}, false
+		return querypack.Manifest{}, authoring.Query{}, false
 	case id == "":
 		writeError(w, http.StatusBadRequest, "name the query whose components to show")
-		return querypack.Manifest{}, false
+		return querypack.Manifest{}, authoring.Query{}, false
 	}
 	q, found, err := authoring.Find(s.QueryDir, id)
 	switch {
 	case err != nil:
 		writeJSON(w, nil, err)
-		return querypack.Manifest{}, false
+		return querypack.Manifest{}, authoring.Query{}, false
 	case !found:
 		writeProblem(w, problemQueryNotFound, id+" is not a query in the query directory")
-		return querypack.Manifest{}, false
+		return querypack.Manifest{}, authoring.Query{}, false
 	}
 	m, err := querypack.Read(s.QueryDir, q)
 	if err != nil {
 		writeJSON(w, nil, err)
-		return querypack.Manifest{}, false
+		return querypack.Manifest{}, authoring.Query{}, false
 	}
-	return m, true
+	return m, q, true
 }
 
 // queryComponentsList serves a query's components manifest.

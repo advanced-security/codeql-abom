@@ -43,6 +43,9 @@ type Tests struct {
 	Ran           bool
 	Passed, Total int
 	CLIVersion    string
+	// Changed says the run was of other tests than those exported: an expected result or a fixture
+	// changed since, which leaves the version as it was, or ABOM did not record which tests ran.
+	Changed bool
 }
 
 // EvidenceOf is what exporting files of m to target is decided over.
@@ -83,6 +86,9 @@ func body(m querypack.Manifest, e Evidence, decision, by string, tests Tests) st
 	switch {
 	case tests.Unread != nil:
 		fmt.Fprintf(&b, "ABOM's record of them could not be read (%v); this repository's own workflow runs them\n", tests.Unread)
+	case tests.Ran && tests.Changed:
+		fmt.Fprintf(&b, "%d of %d passed under CodeQL %s over tests that have changed since, so they say "+
+			"nothing of the tests exported; this repository's own workflow runs them\n", tests.Passed, tests.Total, tests.CLIVersion)
 	case tests.Ran:
 		fmt.Fprintf(&b, "%d of %d passed under CodeQL %s\n", tests.Passed, tests.Total, tests.CLIVersion)
 	default:

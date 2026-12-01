@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"net/http"
 
+	"github.com/advanced-security/codeql-abom/internal/authoring"
 	"github.com/advanced-security/codeql-abom/internal/authz"
 	"github.com/advanced-security/codeql-abom/internal/publish"
 	"github.com/advanced-security/codeql-abom/internal/querypack"
@@ -41,7 +42,7 @@ func (s *Server) exportQuery(w http.ResponseWriter, r *http.Request) {
 		writeProblem(w, problemBundleRequired, "name the bundle you reviewed with ?bundle=, the SHA-256 the components showed")
 		return
 	}
-	m, ok := s.componentsOf(w, r)
+	m, q, ok := s.queryAndComponents(w, r)
 	if !ok {
 		return
 	}
@@ -60,6 +61,9 @@ func (s *Server) exportQuery(w http.ResponseWriter, r *http.Request) {
 		writeProblem(w, problemUpstream, "the publisher App's installation could not be read", withUpstream(err.Error()))
 		return
 	}
+	// The tests as they are before the files are read back: reading those back refuses any that
+	// changed since the components were, so these are the tests exported.
+	tests := s.testsOf(m, q)
 	files, ok := s.exportedFiles(w, m)
 	if !ok {
 		return
@@ -73,7 +77,7 @@ func (s *Server) exportQuery(w http.ResponseWriter, r *http.Request) {
 		undecided(w, "the decision to export could not be recorded, so nothing was written", err)
 		return
 	}
-	export, err := publish.Compose(m, evidence, files, d.Digest(), asker.Principal.Called(), s.testsOf(m))
+	export, err := publish.Compose(m, evidence, files, d.Digest(), asker.Principal.Called(), tests)
 	if err != nil {
 		writeJSON(w, nil, err)
 		return
@@ -108,16 +112,25 @@ func (s *Server) exportedFiles(w http.ResponseWriter, m querypack.Manifest) ([]q
 	return nil, false
 }
 
-// testsOf is what ABOM recorded of m's tests at its version.
-func (s *Server) testsOf(m querypack.Manifest) publish.Tests {
+// testsOf is what ABOM recorded of m's tests at its version, and whether the run was of q's tests as
+// they are now: the version leaves out the tests, so an expected result or a fixture changed since
+// leaves it as it was, as Progress tells by the same digest.
+func (s *Server) testsOf(m querypack.Manifest, q authoring.Query) publish.Tests {
 	tests, err := s.Store.QueryTestsOf(m.Query)
 	if err != nil {
 		return publish.Tests{Unread: err}
 	}
 	for i := len(tests) - 1; i >= 0; i-- {
-		if t := tests[i]; t.QueryVersion == m.Version {
-			return publish.Tests{Ran: true, Passed: t.Total - t.Failed, Total: t.Total, CLIVersion: t.CLIVersion}
+		t := tests[i]
+		if t.QueryVersion != m.Version {
+			continue
 		}
+		digest, err := authoring.DigestTests(s.QueryDir, q.Tests)
+		if err != nil {
+			return publish.Tests{Unread: err}
+		}
+		return publish.Tests{Ran: true, Passed: t.Total - t.Failed, Total: t.Total, CLIVersion: t.CLIVersion,
+			Changed: t.TestDigest != digest}
 	}
 	return publish.Tests{}
 }
