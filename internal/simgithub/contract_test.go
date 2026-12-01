@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/rsa"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"maps"
@@ -11,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -120,6 +122,30 @@ func TestACloneURLInAnotherCaseClonesTheRepository(t *testing.T) {
 	h := sim.cache.get(r)
 	if want := h.ids[synthetic.Head(h.times, sim.Now())]; fetched.SHA != want {
 		t.Errorf("cloning %s in upper case checked out %s; its head is %s", r.FullName(), fetched.SHA, want)
+	}
+}
+
+// A cursor is the client's to send, so one decoding to a place before the first lists from the start,
+// as one that does not decode does, rather than panicking as a slice bound and losing the answer.
+func TestANegativeCursorListsFromTheStart(t *testing.T) {
+	sim, _, _ := simulated(t, 40)
+	org := sim.World.Orgs()[0]
+	r := httptest.NewRequest(http.MethodPost, "/api/graphql", nil)
+	start := sim.listingPage(r, caller{}, org, "PUSHED_AT", "", 10)
+	negative := base64.StdEncoding.EncodeToString([]byte("cursor:-1"))
+	if got := sim.listingPage(r, caller{}, org, "PUSHED_AT", negative, 10); !reflect.DeepEqual(got, start) {
+		t.Errorf("a negative cursor listed %v; want the first page, %v", got, start)
+	}
+}
+
+// A page number is the client's to send too: one so far past the end that it overflows the place it
+// starts at answers an empty page, not a panic.
+func TestAPageFarPastTheEndIsEmpty(t *testing.T) {
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest(http.MethodGet, "/orgs/acme/repos?per_page=100&page=9223372036854775807", nil)
+	page(w, r, []int{1, 2, 3}, nil)
+	if w.Code != http.StatusOK || strings.TrimSpace(w.Body.String()) != "[]" {
+		t.Errorf("a page past the end answered %d: %s", w.Code, w.Body.String())
 	}
 }
 

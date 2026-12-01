@@ -222,7 +222,12 @@ func page[T any](w http.ResponseWriter, r *http.Request, items []T, shape func([
 	}
 	n, _ := strconv.Atoi(q.Get("page"))
 	n = max(1, n)
-	from := min(len(items), (n-1)*per)
+	// Past the end before multiplying, so a page number near the largest int cannot overflow to a place
+	// before the first.
+	from := len(items)
+	if n-1 < len(items)/per+1 {
+		from = min(len(items), (n-1)*per)
+	}
 	to := min(len(items), from+per)
 	if to < len(items) {
 		next := *r.URL

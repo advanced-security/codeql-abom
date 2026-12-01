@@ -75,8 +75,9 @@ func (s *Server) listingPage(r *http.Request, c caller, login, field, after stri
 	}
 	visible := s.listFor(c, login, order)
 	from := 0
+	// A cursor that does not decode, or decodes to a place before the first, lists from the start.
 	if raw, err := base64.StdEncoding.DecodeString(after); err == nil {
-		if n, err := strconv.Atoi(strings.TrimPrefix(string(raw), "cursor:")); err == nil {
+		if n, err := strconv.Atoi(strings.TrimPrefix(string(raw), "cursor:")); err == nil && n > 0 {
 			from = n
 		}
 	}
