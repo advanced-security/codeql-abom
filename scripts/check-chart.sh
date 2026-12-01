@@ -60,6 +60,14 @@ render() {
 	if [ "$name" != tracing ] && grep -qE -- '--trace-endpoint' "$out"; then
 		note "the $name profile sends traces nobody asked for"
 	fi
+	# The chart expects no ServiceAccount to exist already: it renders each one a pod it renders runs as,
+	# or the coordinator is told to give a Job or expect an identity of. A pod naming one it has not got
+	# is never admitted.
+	local accounts account
+	accounts=$(awk '/^---/ {on=0} /^kind: ServiceAccount$/ {on=1} on && $1 == "name:" {print $2; on=0}' "$out")
+	while read -r account; do
+		grep -qFx -- "$account" <<<"$accounts" || note "the $name profile names the ServiceAccount $account, which it does not render"
+	done < <(grep -oE -- '(serviceAccountName: |--[a-z-]*service-account=)[a-z0-9.-]+' "$out" | sed -E 's/^.*[ =]//' | sort -u)
 }
 
 # refuse name want args... — the profile must fail to render, saying want.
@@ -179,13 +187,16 @@ render no-metrics --set metrics.enabled=false
 egress_container authoring | has -F -- '--metrics-addr=0.0.0.0:4128' || note "with metrics off the listener for sessions publishes nothing"
 grep -qF '{name: authoring-m, port: 4128, targetPort: 4128}' "$out" || note "with metrics off the listener for sessions has no port to publish on"
 # Without a listener for sessions nothing reads api.github.com or holds an identity, and the coordinator
-# expects none: every session is refused.
+# expects none: every session is refused. The proxy still runs as its own ServiceAccount, which may ask
+# for no identity.
 render no-sessions-listener --set objectStore.endpoint=https://s3.store.svc --set-json 'egressProxy.allow.authoring=[]'
 ! deployment abom-egress-proxy | has -E -- '--inspect=|--identity-dir=|spiffe.csi.cert-manager.io' ||
 	note "without a listener for sessions the egress proxy reads api.github.com or holds an identity"
 ! grep -qF -- '--authoring-egress-service-account=' "$out" || note "without a listener for sessions the coordinator expects one"
-! awk '/^---/ {on=0} /^kind: (ServiceAccount|RoleBinding)/ {on=1} on' "$out" | has -F 'name: abom-egress-proxy' ||
-	note "without a listener for sessions the egress proxy still has a ServiceAccount of its own"
+deployment abom-egress-proxy | has -F 'serviceAccountName: abom-egress-proxy' ||
+	note "without a listener for sessions the egress proxy runs as another's ServiceAccount"
+! policy abom-worker-svid | has -F 'name: abom-egress-proxy' ||
+	note "without a listener for sessions the egress proxy may still ask for an identity"
 deployment abom-egress-proxy | has -F -- '- name: discovery' || note "without a listener for sessions the other pools lose theirs"
 # Every Job is pulled as the coordinator is, or a tag pushed again runs old code in the Jobs.
 render always --set image.pullPolicy=Always
