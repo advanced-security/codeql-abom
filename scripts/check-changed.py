@@ -36,6 +36,9 @@ EVERYTHING_UNDER = ("testdata/",)
 # What signing in in a browser depends on: the access package, the test identity provider and the suite.
 SIGN_IN = ("internal/access/", "infra/tests/oidc-issuer/", "ui/tests/e2e/signin/", "ui/tests/e2e/playwright.signin.config.mjs")
 
+# Documentation a check reads: check-versions holds the agent's image to the Copilot CLI this page
+# installs, so it is checked before the rest of the documentation is passed over.
+VERSIONED_DOCS = ("docs/demo.md",)
 # Read by people, and by no check.
 UNCHECKED = {"LICENSE", "NOTICE", "CODEOWNERS", ".gitattributes", ".gitignore"}
 UNCHECKED_UNDER = ("docs/", "plans/", ".github/skills/", ".github/instructions/", ".github/agents/",
@@ -99,6 +102,9 @@ def plan(changed, packages, dirs):
         top = path.split("/", 1)[0]
         if path in EVERYTHING or path.startswith(EVERYTHING_UNDER):
             return None
+        if path in VERSIONED_DOCS:
+            p.add("checks", "check-versions")
+            continue
         if path in UNCHECKED or path.startswith(UNCHECKED_UNDER) or path.endswith(".md"):
             continue
         for prefix, readers in READ_BY_TESTS.items():

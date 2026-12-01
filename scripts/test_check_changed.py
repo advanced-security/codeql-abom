@@ -63,6 +63,8 @@ class CheckChangedTest(unittest.TestCase):
             "scripts/check-workflows.sh": "checks:check-versions,workflows,shellcheck",
             "scripts/with-postgres.py": "checks:check-versions,script-test",
             "infra/docker/Dockerfile": "checks:check-versions",
+            # check-versions holds the agent's image to the Copilot CLI this page installs.
+            "docs/demo.md": "checks:check-versions",
         }.items():
             self.assertIn(spec, chosen(path).specs(), path)
 
