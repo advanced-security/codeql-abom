@@ -513,10 +513,14 @@ func TestWorkQueuedBesideRunningSlotsIsClaimedWhenThePoolIsWoken(t *testing.T) {
 		t.Run(mode.name, func(t *testing.T) {
 			h := modeHarness(t, mode.remote)
 			release := h.holdTheFirst()
+			claims := h.watchClaims()
 			h.enqueue(item("a", "one", "", 1))
 			ended := h.roundInBackground(2, time.Hour)
-			// Claimed, so nothing but the poke has the round look again before a/one is let go.
-			waittest.Until(t, "a/one claimed", func() bool { return h.status("a/one") == store.StatusRunning })
+			// Held, not just claimed: the hold takes the first fetch, and b/two's can overtake. The round
+			// has looked again and found nothing, so nothing but the poke has it look before a/one is let go.
+			waittest.Until(t, "a/one held and the queue found empty", func() bool {
+				return h.fetchedAll("a/one") && claims.empty.Load() > 0
+			})
 			h.enqueue(item("b", "two", "", 1))
 
 			h.expander.Poke()
