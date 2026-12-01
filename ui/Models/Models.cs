@@ -929,9 +929,6 @@ public sealed record AccountIdentity
     /// server; a person's verification from before the App stays theirs until the next check.</summary>
     public bool ReadByApp { get; init; }
 
-    /// <summary>Who an action taken on this page is recorded as. Reading as an App nobody has signed
-    /// in, so the page is all that is known; the App's own login would credit it with a person's choice.</summary>
-    public string Actor => ByApp ? "interface" : Login;
 }
 
 /// <summary>A tier's size and how much of it is currently analyzed.</summary>
@@ -2738,12 +2735,28 @@ public sealed record AuthoringSession
     public long RowId { get; init; }
     public long RequestId { get; init; }
 
-    /// <summary><c>running</c>, <c>finished</c>, <c>stopped</c>, <c>failed</c> or <c>interrupted</c>.</summary>
+    /// <summary>
+    /// <c>queued</c>, <c>running</c>, <c>finished</c>, <c>stopped</c>, <c>failed</c> or <c>interrupted</c>.
+    /// </summary>
     public string State { get; init; } = string.Empty;
     public string StartedBy { get; init; } = string.Empty;
     public string Model { get; init; } = string.Empty;
+
+    /// <summary>Empty for a session that has not begun: one waiting its turn, or stopped while it waited.</summary>
     public string StartedAt { get; init; } = string.Empty;
     public string EndedAt { get; init; } = string.Empty;
+
+    /// <summary>When a session past the limit of sessions at once began waiting, and how many wait ahead of it.</summary>
+    public string QueuedAt { get; init; } = string.Empty;
+    public int Ahead { get; init; }
+
+    /// <summary>Running or waiting its turn: the one session that may be followed or stopped.</summary>
+    public bool Live => State is "running" or "queued";
+
+    /// <summary>Where a waiting session stands in the queue, in words.</summary>
+    public string WaitingText => Ahead > 0
+        ? Abom.WebAssembly.Services.CountText.Of(Ahead, "session ahead", "sessions ahead")
+        : "next to begin";
 
     /// <summary>How it ended, in words: the agent's last message, or why it stopped.</summary>
     public string Detail { get; init; } = string.Empty;
@@ -2900,6 +2913,82 @@ public sealed record StepFile
     public bool Truncated { get; init; }
 }
 
+/// <summary>Everything that makes one of the operator's queries run, with its newest test run.</summary>
+public sealed record QueryComponentsShown
+{
+    public string Query { get; init; } = string.Empty;
+    public string Version { get; init; } = string.Empty;
+    public string Pack { get; init; } = string.Empty;
+    public string PackVersion { get; init; } = string.Empty;
+
+    /// <summary>What the lock resolved; empty when there is no lock to say.</summary>
+    public IReadOnlyList<PackDependency> Dependencies { get; init; } = [];
+
+    /// <summary>Modules the query imports that its pack does not hold, which a dependency supplies.</summary>
+    public IReadOnlyList<string> Outside { get; init; } = [];
+    public bool Development { get; init; }
+    public bool Deployed { get; init; }
+    public IReadOnlyList<QueryComponent> Components { get; init; } = [];
+    public IReadOnlyList<MissingComponent> Missing { get; init; } = [];
+    public string BundleSha256 { get; init; } = string.Empty;
+
+    /// <summary>The newest test run of any version, under any CodeQL; null when nothing has tested it.</summary>
+    public ComponentTestRun? NewestTest { get; init; }
+
+    /// <summary>Whether a publisher App is configured; whether GitHub agrees is asked on export.</summary>
+    public bool Exportable { get; init; }
+
+    /// <summary>The one repository an export would open its pull request in; empty when not known.</summary>
+    public string ExportTarget { get; init; } = string.Empty;
+
+    /// <summary>Why an export cannot be opened now, as the publisher's installation says; empty when it can.</summary>
+    public string ExportBlocked { get; init; } = string.Empty;
+}
+
+/// <summary>The pull request an export opened, where, and the decision that sent it.</summary>
+public sealed record QueryExport
+{
+    public string Url { get; init; } = string.Empty;
+    public string Target { get; init; } = string.Empty;
+    public string Decision { get; init; } = string.Empty;
+    /// <summary>True when the pull request was already open for this bundle, and nothing new was opened.</summary>
+    public bool Reused { get; init; }
+}
+
+public sealed record QueryComponent
+{
+    public string Role { get; init; } = string.Empty;
+    public string Path { get; init; } = string.Empty;
+    public string Sha256 { get; init; } = string.Empty;
+    public long Size { get; init; }
+
+    /// <summary>False only for a test run's output, which describes a run rather than the query.</summary>
+    public bool Bundled { get; init; }
+}
+
+public sealed record MissingComponent
+{
+    public string Role { get; init; } = string.Empty;
+    public string Path { get; init; } = string.Empty;
+    public string Why { get; init; } = string.Empty;
+}
+
+public sealed record PackDependency
+{
+    public string Name { get; init; } = string.Empty;
+    public string Version { get; init; } = string.Empty;
+}
+
+public sealed record ComponentTestRun
+{
+    public string QueryVersion { get; init; } = string.Empty;
+    public string CliVersion { get; init; } = string.Empty;
+    public bool Passed { get; init; }
+    public int Total { get; init; }
+    public int Failed { get; init; }
+    public string RanAt { get; init; } = string.Empty;
+}
+
 /// <summary>A request an agent drafted from a run's picked results, which nobody has filed.</summary>
 public sealed record AgentDraft
 {
@@ -2921,6 +3010,17 @@ public sealed record DraftSession
     public string State { get; init; } = string.Empty;
     public string StartedBy { get; init; } = string.Empty;
     public string StartedAt { get; init; } = string.Empty;
+    /// <summary>When a draft past the limit of sessions at once began waiting, and how many wait before it.</summary>
+    public string QueuedAt { get; init; } = string.Empty;
+    public int Ahead { get; init; }
+
+    /// <summary>Running or waiting its turn: the one session that may be followed or stopped.</summary>
+    public bool Live => State is "running" or "queued";
+
+    /// <summary>Where a waiting session stands in the queue, in words.</summary>
+    public string WaitingText => Ahead > 0
+        ? Abom.WebAssembly.Services.CountText.Of(Ahead, "session ahead", "sessions ahead")
+        : "next to begin";
     public string Detail { get; init; } = string.Empty;
     public int Events { get; init; }
     public AgentDraft? Draft { get; init; }

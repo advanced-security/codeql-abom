@@ -1,11 +1,18 @@
 @using Abom.WebAssembly.Models
 @using Abom.WebAssembly.Services
 @inject AbomApi Api
-@inject AccountService Accounts
 
 @* The server's own checks, shown as it states them: a page that guessed at readiness would say
    "ready" about a CLI it never ran. *@
-@if (_loaded && Editable && _readiness is not { Known: true })
+@if (_unread is not null && Editable)
+{
+    <MudAlert Dense="true" Severity="Severity.Warning" Variant="Variant.Outlined" data-abom-readiness>
+        <MudText Typo="Typo.body2" data-abom-readiness-unread>
+            What an agent session runs on could not be read: @_unread
+        </MudText>
+    </MudAlert>
+}
+else if (_loaded && Editable && _readiness is not { Known: true })
 {
     <MudAlert Dense="true" Severity="Severity.Info" Variant="Variant.Outlined" data-abom-readiness>
         <MudText Typo="Typo.body2" data-abom-readiness-unknown>
@@ -17,13 +24,7 @@
 else if (_readiness is { Known: true } r && Editable)
 {
     <div data-abom-readiness>
-        @if (_refusal is not null)
-        {
-            <MudAlert Dense="true" Severity="Severity.Error" Variant="Variant.Outlined" Class="mb-2"
-                      ShowCloseIcon="true" CloseIconClicked="@(() => _refusal = null)">
-                <MudText Typo="Typo.body2" data-abom-tool-refusal>@_refusal</MudText>
-            </MudAlert>
-        }
+        <AbomAlert Problem="@_refusal" Class="mb-2" OnClose="@(() => _refusal = null)" data-abom-tool-refusal />
         <MudSimpleTable Dense="true" Striped="false" Class="abom-grid abom-table mb-2">
             <thead>
                 <tr>
@@ -72,19 +73,21 @@ else if (_readiness is { Known: true } r && Editable)
                                                   Immediate="true" Variant="Variant.Outlined" Margin="Margin.Dense"
                                                   Label="@($"Path to the {c.Name}")" Placeholder="@($"/absolute/path/to/{c.Key}")"
                                                   Disabled="_saving" />
-                                    <Tip Text="@($"Check this executable on the server and, if it runs, use it for the {c.Name} ahead of any flag or variable.")">
+                                    <Guarded Operation="abom/configure" Context="denied"
+                                             Tip="@($"Check this executable on the server and, if it runs, use it for the {c.Name} ahead of any flag or variable.")">
                                         <MudButton Size="Size.Small" Variant="Variant.Outlined" DropShadow="false"
-                                                   Disabled="@(_saving || EditOf(c).Trim().Length == 0)"
+                                                   Disabled="@(_saving || EditOf(c).Trim().Length == 0 || denied is not null)"
                                                    OnClick="@(() => Save(c.Key, EditOf(c).Trim()))"
                                                    data-abom-tool-save="@c.Key">Save</MudButton>
-                                    </Tip>
+                                    </Guarded>
                                     @if (c.Source == "Settings" || c.Saved.Length > 0)
                                     {
-                                        <Tip Text="Forget the path kept in Settings and go back to what the server's flags, environment or PATH name.">
-                                            <MudButton Size="Size.Small" Variant="Variant.Text" Disabled="_saving"
+                                        <Guarded Operation="abom/configure" Context="denied"
+                                                 Tip="Forget the path kept in Settings and go back to what the server's flags, environment or PATH name.">
+                                            <MudButton Size="Size.Small" Variant="Variant.Text" Disabled="@(_saving || denied is not null)"
                                                        OnClick="@(() => Save(c.Key, string.Empty))"
                                                        data-abom-tool-default="@c.Key">Use default</MudButton>
-                                        </Tip>
+                                        </Guarded>
                                     }
                                 </div>
                             }
@@ -146,14 +149,11 @@ else if (_readiness is { Known: true, Ready: false } blocked)
     private bool _loaded;
     private bool _checking;
     private bool _saving;
-    private string? _refusal;
+    private ApiProblem? _refusal;
+    private string? _unread;
     private readonly Dictionary<string, string> _edits = [];
 
-    protected override async Task OnInitializedAsync()
-    {
-        await Accounts.EnsureLoadedAsync();
-        await Read(fresh: false);
-    }
+    protected override Task OnInitializedAsync() => Read(fresh: false);
 
     private static IEnumerable<ReadinessCheck> Problems(AuthoringReadiness r) => r.Checks.Where(c => !c.IsReady);
 
@@ -170,7 +170,9 @@ else if (_readiness is { Known: true, Ready: false } blocked)
         _checking = true;
         try
         {
-            await Show(await Api.GetAuthoringReadinessAsync(fresh));
+            var readiness = await Api.GetAuthoringReadinessAsync(fresh);
+            _unread = readiness is null ? Api.LastError : null;
+            await Show(readiness ?? _readiness);
         }
         finally
         {
@@ -184,8 +186,7 @@ else if (_readiness is { Known: true, Ready: false } blocked)
         _saving = true;
         try
         {
-            var (readiness, refusal) = await Api.SetToolPathAsync(tool, path, Accounts.Identity.Actor);
-            _refusal = refusal;
+            (var readiness, _refusal) = await Api.SetToolPathAsync(tool, path);
             if (readiness is not null)
             {
                 _edits.Remove(tool);
