@@ -120,7 +120,7 @@ func TestTheOracleKeysWhatABOMKeysAndJudgesOnlyWhatGitHubAccepts(t *testing.T) {
 		"$/actions/foo":            {repo + "/actions/foo", ""},
 		"$/":                       {repo, ""},
 		"$/actions/foo@v1":         {},
-		"sim--actions/checkout@V4": {"sim--actions/checkout", "v4"},
+		"sim--actions/checkout@V4": {"sim--actions/checkout", "V4"},
 		"sim--enterprise/ci-workflows/.github/workflows/shared-1.yml@main": {
 			"sim--enterprise/ci-workflows/.github/workflows/shared-1.yml", "main"},
 		"docker://alpine:3":       {"docker://alpine:3", ""},
@@ -132,6 +132,24 @@ func TestTheOracleKeysWhatABOMKeysAndJudgesOnlyWhatGitHubAccepts(t *testing.T) {
 		if ok != (want[0] != "") || key != want[0] || ref != want[1] {
 			t.Errorf("keyOf(%q) = %q, %q, %v; want %q", target, key, ref, ok, want)
 		}
+	}
+}
+
+// A Git ref is case-sensitive, and the simulator resolves one only as written: a graph naming `@V1`
+// where the world writes `@v1` names a reference that does not resolve, so it is drawn otherwise.
+func TestTheOracleComparesAReferenceAsWritten(t *testing.T) {
+	sim, _, _ := simulated(t, 60)
+	g := drawn(t, sim, sim.World.Orgs()[0])
+	i := slices.IndexFunc(g.Edges, func(e store.GraphEdge) bool {
+		return len(e.Refs) == 1 && strings.ToUpper(e.Refs[0]) != e.Refs[0]
+	})
+	if i < 0 {
+		t.Fatal("no drawn relationship names a version with a letter in it")
+	}
+	g.Edges[i].Refs = []string{strings.ToUpper(g.Edges[i].Refs[0])}
+	report := Compare(sim.World, g, sim.Now(), nil)
+	if len(report.Discrepancies) != 1 || report.Discrepancies[0].Use.To != baseOf(g.Edges[i].Target) {
+		t.Errorf("%s drawn at %v: discrepancies %v; want that one", g.Edges[i].Target, g.Edges[i].Refs, report.Discrepancies)
 	}
 }
 

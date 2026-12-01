@@ -56,7 +56,14 @@ func (s *Server) git(w http.ResponseWriter, r *http.Request, c caller) {
 	if r.Header.Get("Git-Protocol") == "version=2" {
 		env = append(env, "GIT_PROTOCOL=version=2")
 	}
-	(&cgi.Handler{Path: git, Args: []string{"http-backend"}, Root: "/", Env: env}).ServeHTTP(w, r)
+	// http-backend finds the repository by the path it is asked for, and the cache holds it as the world
+	// spells it, which a case-sensitive file system tells apart from the URL's spelling.
+	served := r.Clone(r.Context())
+	served.URL.Path, served.URL.RawPath = "/"+repo.Owner+"/"+repo.Name+".git/git-upload-pack", ""
+	if strings.HasSuffix(r.URL.Path, "/info/refs") {
+		served.URL.Path = "/" + repo.Owner + "/" + repo.Name + ".git/info/refs"
+	}
+	(&cgi.Handler{Path: git, Args: []string{"http-backend"}, Root: "/", Env: env}).ServeHTTP(w, served)
 }
 
 // materialize is the bare repository repo is cloned from, made on its first fetch and its refs moved

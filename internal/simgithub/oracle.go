@@ -18,7 +18,8 @@ import (
 // in use, so the versions are compared as what each relationship names instead.
 type Use struct{ From, To string }
 
-// Tally is how often a relationship is written, and the versions it names, lower-cased and sorted.
+// Tally is how often a relationship is written, and the versions it names, as written and sorted: a
+// Git ref is case-sensitive, so one in another case is another ref.
 type Tally struct {
 	Count int      `json:"count"`
 	Refs  []string `json:"refs"`
@@ -29,7 +30,7 @@ func (t Tally) equal(o Tally) bool { return t.Count == o.Count && slices.Equal(t
 func (t *Tally) add(n int, refs ...string) {
 	t.Count += n
 	for _, r := range refs {
-		if r = strings.ToLower(r); r != "" && !slices.Contains(t.Refs, r) {
+		if r != "" && !slices.Contains(t.Refs, r) {
 			t.Refs = append(t.Refs, r)
 		}
 	}
@@ -116,7 +117,7 @@ func keyOf(repo, target string) (key, ref string, ok bool) {
 	if sub != "" {
 		key += "/" + strings.ToLower(sub)
 	}
-	return key, strings.ToLower(ref), true
+	return key, ref, true
 }
 
 // repositoryRelative is the node a `./` or `$/` reference names in repo, `$/` being GitHub's self

@@ -30,6 +30,9 @@ func runOracle(ctx context.Context, args []string, stdout, stderr io.Writer) err
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	if *show < 0 {
+		return fmt.Errorf("--show is how many to print, so it cannot be %d", *show)
+	}
 	if *abom == "" {
 		return errors.New("oracle needs --abom")
 	}

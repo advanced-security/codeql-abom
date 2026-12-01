@@ -103,6 +103,26 @@ func TestABOMsOwnReadersReadTheWorldAsTheSimulatorServesIt(t *testing.T) {
 	}
 }
 
+// GitHub reads an owner and a repository name in any case, and so does the simulator: a clone URL
+// spelling them otherwise than the world does is served that repository, not refused as unknown.
+func TestACloneURLInAnotherCaseClonesTheRepository(t *testing.T) {
+	sim, srv, app := simulated(t, 40)
+	i := slices.IndexFunc(sim.World.Repositories(sim.World.Orgs()[0]), func(r *synthetic.Repo) bool {
+		return !r.Archived && !r.Empty
+	})
+	r := sim.World.Repositories(sim.World.Orgs()[0])[i]
+	checkout := &expand.Checkout{BaseURL: srv.URL, Tokens: app, Timeout: time.Minute}
+	fetched, err := checkout.Fetch(context.Background(), filepath.Join(t.TempDir(), "src"),
+		strings.ToUpper(r.Owner), strings.ToUpper(r.Name), "")
+	if err != nil {
+		t.Fatalf("cloning %s as %s/%s: %v", r.FullName(), strings.ToUpper(r.Owner), strings.ToUpper(r.Name), err)
+	}
+	h := sim.cache.get(r)
+	if want := h.ids[synthetic.Head(h.times, sim.Now())]; fetched.SHA != want {
+		t.Errorf("cloning %s in upper case checked out %s; its head is %s", r.FullName(), fetched.SHA, want)
+	}
+}
+
 // listsTheWorld lists an organization over GraphQL and REST, checks both name every unarchived
 // repository the world holds, and returns the GraphQL listing by name.
 func listsTheWorld(t *testing.T, ctx context.Context, sim *Server, app *ghapp.App, org string) map[string]catalog.Repository {
