@@ -559,11 +559,13 @@ func TestACostNoAttemptCouldHaveIsUnmeasured(t *testing.T) {
 			f.launch.After = func(objects ObjectStore, attempt string) {
 				resign(t, f, objects, attempt, func(r *Result) { r.Cost = &cost })
 			}
+			// The counter is the process's, so a run counts only what it added.
+			before := counted(t, attemptsVerified, f.runner.Pool, "true")
 			if _, err := f.runner.Run(context.Background(), task(), t.TempDir()); err != nil {
 				t.Fatal(err)
 			}
 			control := name == "as a worker measures, as a control"
-			if measured := counted(t, attemptsVerified, f.runner.Pool, "true") == 1; measured != control {
+			if measured := counted(t, attemptsVerified, f.runner.Pool, "true")-before == 1; measured != control {
 				t.Errorf("a cost %s counted as measured: %v", name, measured)
 			}
 		})
