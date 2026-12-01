@@ -1,0 +1,25 @@
+{
+  "name": "ten-organizations",
+  "orgs": [
+    {"name": "sim--platform", "weight": 1},
+    {"name": "sim--payments", "weight": 1},
+    {"name": "sim--data", "weight": 1},
+    {"name": "sim--mobile", "weight": 1},
+    {"name": "sim--web", "weight": 1},
+    {"name": "sim--security", "weight": 1},
+    {"name": "sim--infra", "weight": 1},
+    {"name": "sim--ml", "weight": 1},
+    {"name": "sim--partners", "weight": 1},
+    {"name": "sim--tools", "weight": 1}
+  ],
+  "commitKinds": {
+    "source": 0.15,
+    "workflow-edit": 0.27,
+    "ref-bump": 0.27,
+    "lock-refresh": 0.09,
+    "workflow-add": 0.11,
+    "workflow-remove": 0.045,
+    "action-add": 0.065
+  },
+  "pushesPerRepoDay": 0.2
+}

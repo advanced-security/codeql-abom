@@ -30,6 +30,10 @@ func openPostgres(dsn string, opts Options) (*Store, error) {
 		_ = db.Close()
 		return nil, err
 	}
+	if err := s.refuseWorld(opts); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
 	return s, nil
 }
 

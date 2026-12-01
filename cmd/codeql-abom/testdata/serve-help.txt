@@ -83,6 +83,7 @@ run-worker-memory="4Gi"
 run-worker-s3-secret=
 run-worker-service-account="abom-worker-qlaas-run"
 run-worker-timeout=1h0m0s
+simulated-world=
 spiffe-roots="/etc/abom/spiffe-roots/ca.crt"
 spiffe-trust-domain="cluster.local"
 submit-targets=

@@ -1,0 +1,5 @@
+# The chart measured by what a stress run installs: Prometheus scrapes it and Tempo keeps its traces.
+metrics: {enabled: true, interval: 15s}
+networkPolicy:
+  scrapeFrom: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: monitoring}}}]
+tracing: {endpoint: "http://tempo.monitoring.svc:4318"}

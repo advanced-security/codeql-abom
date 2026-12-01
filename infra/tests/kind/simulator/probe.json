@@ -1,0 +1,8 @@
+{"spec": {
+  "nodeSelector": {"abom.github.com/nodes": "analysis"},
+  "tolerations": [{"key": "abom.github.com/analysis", "operator": "Exists", "effect": "NoSchedule"}],
+  "enableServiceLinks": false,
+  "securityContext": {"runAsNonRoot": true, "runAsUser": 10001, "seccompProfile": {"type": "RuntimeDefault"}},
+  "containers": [{"name": "abom-probe-controls",
+    "securityContext": {"allowPrivilegeEscalation": false, "capabilities": {"drop": ["ALL"]}}}]
+}}

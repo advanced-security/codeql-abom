@@ -38,15 +38,16 @@ filled=(-f "$eks" --set image.repository=111111111111.dkr.ecr.us-east-1.amazonaw
 	--set-string 'ingress.annotations.alb\.ingress\.kubernetes\.io/certificate-arn=arn:aws:acm:us-east-1:111111111111:certificate/c')
 helm lint "$chart" "${filled[@]}" >"$out" 2>&1 || { cat "$out"; note "the chart does not lint with $eks filled in"; }
 
-# render name args... — the profile must render, and none may read GitHub through a hole nobody asked
-# for: a private destination, or another authority.
+# render name args... — the profile must render, and only the simulation profile may read a simulated
+# GitHub: anything else reaching a private destination, or trusting another authority, reads GitHub
+# through a hole nobody asked for.
 render() {
 	local name=$1
 	shift
 	profiles=$((profiles + 1))
 	helm template abom "$chart" -n abom "$@" >"$out" 2>&1 || { cat "$out"; note "the $name profile does not render"; }
-	if grep -qE -- '--private=|--worker-authority|/etc/abom/authority' "$out"; then
-		note "the $name profile reads GitHub other than at its public addresses"
+	if [ "$name" != simulation ] && grep -qE -- '--private=|ABOM_SIMULATED_WORLD|--worker-authority|/etc/abom/authority' "$out"; then
+		note "the $name profile reads a simulated GitHub"
 	fi
 	# A trace leaves the cluster only for a collector somebody named.
 	if [ "$name" != tracing ] && grep -qE -- '--trace-endpoint' "$out"; then
@@ -179,6 +180,27 @@ render sessions --set workers.authoring.concurrency=2 --set-json workers.authori
 for want in --authoring-concurrency=2 --authoring-credits=0 --authoring-agent-image=registry.example/agent:1; do
 	grep -qF -- "$want" "$out" || note "the sessions profile does not render $want"
 done
+# A simulated GitHub is read as GitHub is: every listener that reaches GitHub reaches it, at its
+# private address alone, and no other does; the coordinator and every worker trust its authority, and
+# the coordinator refuses any other world.
+simulation=(-f infra/tests/kind/values.yaml -f infra/tests/kind/simulator/values.yaml --set image.tag=dev-0123456789ab
+	--set githubApp.secretName=abom-github-app --set simulation.world=w-0123456789ab)
+render simulation "${simulation[@]}"
+for pool in discovery qlaas-run; do
+	listener "$pool" | grep -qF -- '--private=abom-sim.abom-sim.svc:443' || note "the $pool listener does not reach the simulated GitHub"
+done
+for pool in qlaas-test authoring; do
+	! listener "$pool" | grep -qF -- '--private=' || note "the $pool listener reaches the simulated GitHub, which it never reads"
+done
+for want in '{name: ABOM_SIMULATED_WORLD, value: "w-0123456789ab"}' \
+	'{name: GITHUB_API_URL, value: "https://abom-sim.abom-sim.svc/api/v3"}' \
+	'{name: SSL_CERT_DIR, value: /etc/ssl/certs:/etc/abom/authority}' '{name: GIT_SSL_CAINFO, value: /etc/abom/authority/ca.crt}' \
+	'--worker-authority=abom-sim-ca' '{name: authority, mountPath: /etc/abom/authority, readOnly: true}' \
+	'configMap: {name: abom-sim-ca}'; do
+	grep -qF -- "$want" "$out" || note "the simulation profile does not render $want"
+done
+policy abom-egress-proxy | grep -A1 -F 'kubernetes.io/metadata.name: abom-sim}' | grep -qF 'ports: [{port: 8443, protocol: TCP}]' ||
+	note "the egress proxy cannot reach the simulated GitHub's pods"
 # The coordinator alone traces, to the collector named; each listener serves what it did on a port of
 # its own, which what scrapes the coordinator alone may reach.
 render tracing --set tracing.endpoint=http://tempo.monitoring.svc:4318 --set 'networkPolicy.scrapeFrom[0].namespaceSelector.matchLabels.name=monitoring'
@@ -243,6 +265,13 @@ refuse "a listener for a pool the chart has not got" "additional properties 'oth
 refuse "a credit limit that is not a number" "does not match pattern" --set-string workers.authoring.credits=lots
 refuse "a toleration the scheduler would not read" "additional properties 'keys' not allowed" \
 	--set 'placement.workers.tolerations[0].keys=abom.github.com/analysis'
+refuse "a simulation naming no world" "simulation.world is required" "${simulation[@]}" --set simulation.world=
+refuse "a simulation naming something other than a world" "does not match pattern" "${simulation[@]}" \
+	--set simulation.world=github
+refuse "a simulation read in the clear" "simulation.apiUrl must be https" "${simulation[@]}" \
+	--set simulation.apiUrl=http://abom-sim.abom-sim.svc/api/v3
+refuse "a simulation whose authority nobody is given" "simulation.caConfigMap is required" "${simulation[@]}" \
+	--set simulation.caConfigMap=
 refuse "a share of changes traced above all of them" "maximum: got 2, want 1" --set tracing.ratio=2
 refuse "a collector named without a scheme" "does not match pattern" --set tracing.endpoint=tempo:4318
 refuse "a collector read in the clear beyond the cluster" "does not match pattern" --set tracing.endpoint=http://tempo.example:4318

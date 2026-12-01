@@ -90,6 +90,21 @@ placement:
   control: {nodeSelector: {}, tolerations: []}
   workers: {nodeSelector: {}, tolerations: []}
 
+# abom-sim read in GitHub's place, for scale tests: nothing it serves is real, so it is off wherever ABOM reads
+# GitHub, and only the pools that read GitHub reach it.
+simulation:
+  enabled: false
+  # The world abom-sim serves, as its /_sim/identity names it.
+  world: ""
+  # Its REST base over HTTPS, such as https://abom-sim.abom-sim.svc/api/v3.
+  apiUrl: ""
+  # A ConfigMap in this namespace holding ca.crt, the authority abom-sim's certificate chains to.
+  caConfigMap: ""
+  # Where abom-sim's pods run, which the egress proxy alone of ABOM's pods may reach.
+  namespace: abom-sim
+  podLabels: {app.kubernetes.io/name: abom-sim}
+  podPort: 8443
+
 # A ServiceMonitor and the coverage alerts, created only where the Prometheus Operator's CRDs exist.
 metrics:
   enabled: true

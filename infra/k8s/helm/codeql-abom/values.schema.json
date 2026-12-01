@@ -356,6 +356,39 @@
         }
       }
     },
+    "simulation": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "world": {
+          "type": "string",
+          "pattern": "^(w-[0-9a-f]{12})?$"
+        },
+        "apiUrl": {
+          "type": "string"
+        },
+        "caConfigMap": {
+          "type": "string"
+        },
+        "namespace": {
+          "type": "string"
+        },
+        "podLabels": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "podPort": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        }
+      }
+    },
     "metrics": {
       "type": "object",
       "additionalProperties": false,

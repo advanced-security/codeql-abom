@@ -119,6 +119,9 @@ spec:
             {{- with include "abom.egressDirect" . }}
             - --worker-no-proxy={{ . }}
             {{- end }}
+            {{- if include "abom.simulated" . }}
+            - --worker-authority={{ .Values.simulation.caConfigMap }}
+            {{- end }}
             - --authoring-agent-image={{ include "abom.agentImage" . }}
             # Installed in the agent's image, so nothing is fetched when a session starts.
             - --ql-mcp=codeql-development-mcp-server
@@ -174,6 +177,14 @@ spec:
             - {name: ABOM_AUTHZ_DIR, value: /var/lib/abom/authz}
             # The lock every CodeQL invocation takes is made in the user's cache directory.
             - {name: XDG_CACHE_HOME, value: /tmp/cache}
+            {{- if include "abom.simulated" . }}
+            # A simulated GitHub: serve refuses any other world, and trusts its authority beside the
+            # image's for every read and alone for git, which reaches no other host.
+            - {name: ABOM_SIMULATED_WORLD, value: {{ .Values.simulation.world | quote }}}
+            - {name: GITHUB_API_URL, value: {{ .Values.simulation.apiUrl | quote }}}
+            - {name: SSL_CERT_DIR, value: /etc/ssl/certs:/etc/abom/authority}
+            - {name: GIT_SSL_CAINFO, value: /etc/abom/authority/ca.crt}
+            {{- end }}
             {{- if .Values.githubApp.secretName }}
             - {name: ABOM_APP_DIR, value: /run/abom/github-app}
             {{- end }}
@@ -214,6 +225,9 @@ spec:
             - {name: state, mountPath: /var/lib/abom}
             - {name: scratch, mountPath: /tmp}
             - {name: spiffe-roots, mountPath: /etc/abom/spiffe-roots, readOnly: true}
+            {{- if include "abom.simulated" . }}
+            - {name: authority, mountPath: /etc/abom/authority, readOnly: true}
+            {{- end }}
             {{- range $apps }}
             - {name: {{ .dir }}, mountPath: /run/abom/{{ .dir }}}
             {{- end }}
@@ -222,6 +236,10 @@ spec:
           persistentVolumeClaim: {claimName: {{ include "abom.name" . }}-state}
         - name: spiffe-roots
           configMap: {name: {{ .Values.spiffe.rootsConfigMap }}}
+        {{- if include "abom.simulated" . }}
+        - name: authority
+          configMap: {name: {{ .Values.simulation.caConfigMap }}}
+        {{- end }}
         - name: scratch
           emptyDir: {medium: Memory, sizeLimit: 256Mi}
         {{- range $apps }}

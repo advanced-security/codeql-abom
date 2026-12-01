@@ -121,13 +121,13 @@ done < <(awk '$1 == "FROM" {for (i = 2; i <= NF; i++) if ($i !~ /^--/) {if (!($i
               $1 == "FROM" && toupper($(NF-1)) == "AS" {stage[$NF] = 1}' infra/docker/Dockerfile 2>/dev/null)
 
 # What the kind cluster runs beside ABOM is pinned by digest, and its PostgreSQL is the one the store's
-# PostgreSQL tests run against.
+# PostgreSQL tests run against. abom-sim is built where it runs, and stress.sh names that build.
 while read -r file image; do
 	case "$image" in
-	*@sha256:*) ;;
+	*@sha256:* | abom-sim) ;;
 	*) note "$file runs $image, which is not pinned by digest" ;;
 	esac
-done < <(grep -Ho 'image: *[^ ,}]*' infra/tests/kind/*.yaml 2>/dev/null | sed 's/:image: */ /')
+done < <(grep -Ho 'image: *[^ ,}]*' infra/tests/kind/*.yaml infra/tests/kind/*/*.yaml 2>/dev/null | sed 's/:image: */ /')
 tested=$(sed -n 's/^IMAGE = "postgres@\(sha256:[0-9a-f]*\)".*/\1/p' scripts/with-postgres.py)
 kind_pg=$(sed -n 's/.*image: postgres:[^@]*@\(sha256:[0-9a-f]*\).*/\1/p' infra/tests/kind/deps.yaml)
 if [ -z "$tested" ] || [ "$kind_pg" != "$tested" ]; then

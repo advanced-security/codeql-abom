@@ -1,0 +1,4 @@
+# Tempo, keeping the coordinator's slow and sampled traces for the dashboards' exemplars.
+nodeSelector: {abom.github.com/nodes: system}
+priorityClassName: abom-monitoring
+tempo: {retention: 72h}

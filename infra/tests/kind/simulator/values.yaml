@@ -1,0 +1,6 @@
+# The chart reading the simulator in GitHub's place; stress.sh adds the world it serves and the relay
+# the coordinator reads it on.
+simulation:
+  enabled: true
+  apiUrl: https://abom-sim.abom-sim.svc/api/v3
+  caConfigMap: abom-sim-ca

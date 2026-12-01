@@ -116,3 +116,13 @@ spec:
         - podSelector: {}
         - {namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: abom}}, podSelector: {matchLabels: {app.kubernetes.io/instance: abom}}}
       ports: [{port: 9000}]
+---
+# The store's exporter, which a stress run installs, is read by what measures the run alone.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: postgres-exporter, namespace: abom-deps}
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/name: prometheus-postgres-exporter}}
+  policyTypes: [Ingress]
+  ingress:
+    - from: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: monitoring}}}]

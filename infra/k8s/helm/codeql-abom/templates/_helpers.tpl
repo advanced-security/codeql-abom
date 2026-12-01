@@ -64,6 +64,19 @@ s3.{{ .region }}.{{ include "abom.awsDomain" .region }}
 {{- define "abom.agentImage" -}}
 {{- with .Values.workers.authoring.image }}{{ . }}{{ else }}{{ include "abom.image" . }}-authoring{{ end -}}
 {{- end -}}
+{{- /* The host:port a simulated GitHub is reached at, from simulation.apiUrl, refusing a simulation
+   that names no world, no authority, or a base read in the clear; empty where none is simulated. */ -}}
+{{- define "abom.simulated" -}}
+{{- with .Values.simulation }}{{ if .enabled }}
+{{- $_ := required "simulation.world is required: the world abom-sim serves, as /_sim/identity names it" .world -}}
+{{- $_ := required "simulation.caConfigMap is required: a ConfigMap holding the ca.crt abom-sim's certificate chains to" .caConfigMap -}}
+{{- if not (hasPrefix "https://" .apiUrl) -}}
+{{- fail "simulation.apiUrl must be https: the egress proxy only tunnels, and every worker verifies what it reaches" -}}
+{{- end -}}
+{{- $host := (urlParse .apiUrl).host -}}
+{{- $host }}{{ if not (regexMatch ":[0-9]+$" $host) }}:443{{ end -}}
+{{- end }}{{ end -}}
+{{- end -}}
 {{- /* What selects the egress proxy's pod: its Deployment, its Service and the NetworkPolicies. */ -}}
 {{- define "abom.egressSelector" -}}
 {app.kubernetes.io/instance: {{ .Release.Name }}, app.kubernetes.io/component: egress-proxy}

@@ -1,0 +1,21 @@
+# What measures a stress run ranks below ABOM's control pods and above every analysis Job, so a full
+# node evicts analysis before what measures it.
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata: {name: abom-monitoring}
+value: 50000
+description: What measures a stress run, below ABOM's control pods and above its analysis Jobs.
+---
+# Prometheus keeps its admin API on, so nothing outside this namespace reaches it: the coordinator sends
+# Tempo its traces, the API server calls the operator's webhook, and you reach the rest by port-forward.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: monitoring, namespace: monitoring}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+  ingress:
+    - from: [{podSelector: {}}]
+    - from: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: abom}}, podSelector: {matchLabels: {app.kubernetes.io/component: coordinator}}}]
+      ports: [{port: 4318}]
+    - ports: [{port: 10250}]

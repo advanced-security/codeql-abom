@@ -19,7 +19,9 @@ PACKAGES = {
     M + "/internal/serve": {M + "/internal/expand", M + "/internal/failure", M + "/internal/store", M + "/internal/authz"},
     M + "/cmd/codeql-abom": {M + "/internal/serve", M + "/internal/store", M + "/internal/authz"},
     M + "/internal/telemetry": set(),
+    M + "/internal/synthetic": set(),
     M + "/internal/egress": {M + "/internal/telemetry"},
+    M + "/cmd/abom-sim": {M + "/internal/synthetic"},
 }
 DIRS = {path.removeprefix(M + "/"): path for path in PACKAGES}
 
@@ -31,7 +33,9 @@ def chosen(*paths):
 class CheckChangedTest(unittest.TestCase):
     def test_a_go_change_runs_its_package_and_everything_that_imports_it(self):
         p = chosen("internal/failure/failure.go")
-        self.assertEqual(p.packages, [M + "/internal/expand", M + "/internal/failure", M + "/internal/serve"])
+        # And the series guard, which reads every non-test Go file.
+        self.assertEqual(p.packages, [M + "/internal/expand", M + "/internal/failure", M + "/internal/serve",
+                                      M + "/internal/telemetry"])
         self.assertEqual(p.specs(), ["go:go-test", "checks:check-corrupt,check-versions,fmt,vet,lint"])
 
     def test_a_file_a_package_reads_is_a_change_to_that_package(self):
@@ -52,6 +56,7 @@ class CheckChangedTest(unittest.TestCase):
             "ql/actions/lib/abom/actions/LockCoverage.qll": "ql:ql",
             "infra/k8s/helm/codeql-abom/values.yaml": "checks:check-versions,chart",
             "infra/tests/kind/values.yaml": "checks:check-versions,chart",
+            "infra/tests/kind/simulator/values.yaml": "checks:check-versions,chart",
             "infra/tests/kind/deps.yaml": "checks:check-versions",
             "infra/tests/kind/up.sh": "checks:check-versions,shellcheck",
             "scripts/verify.sh": "checks:check-versions,shellcheck,script-test",
@@ -74,15 +79,28 @@ class CheckChangedTest(unittest.TestCase):
             self.assertIn("e2e-signin", chosen(path).groups.get("interface", []), path)
         self.assertNotIn("interface", chosen("ui/tests/e2e/specs/tips.spec.mjs").groups)
 
-    # The egress test reads the chart's values, the hosts its authoring listener admits, without
-    # importing them.
+    # The series guard and the knee's test read the dashboards and the chart's rules, the egress test
+    # the hosts the chart's values admit, and the generator's test the profiles a stress run draws
+    # from: none of them imports what it reads.
     def test_a_file_a_test_reads_runs_that_test(self):
         for path, readers in {
+            "infra/k8s/dashboards/abom-change-flow.json": [M + "/cmd/abom-sim", M + "/internal/telemetry"],
+            "infra/k8s/helm/codeql-abom/templates/monitoring.yaml": [M + "/cmd/abom-sim", M + "/internal/telemetry"],
             "infra/k8s/helm/codeql-abom/values.yaml": [M + "/internal/egress"],
+            "infra/tests/kind/stress.sh": [M + "/internal/telemetry"],
+            "infra/tests/kind/profiles/ten-organizations.json": [M + "/internal/synthetic"],
         }.items():
             p = chosen(path)
             self.assertEqual(p.packages, readers, path)
             self.assertIn("go:go-test", p.specs(), path)
+
+    # The series guard reads the series the code declares and abom-sim's report reads from the Go source
+    # itself: a change to any of it runs the guard, and a change to a test, which the guard skips, does not.
+    def test_a_change_to_what_declares_or_reads_a_series_runs_the_series_guard(self):
+        for path in ("internal/serve/coveragemetrics.go", "cmd/abom-sim/report.go", "internal/failure/failure.go"):
+            self.assertIn(M + "/internal/telemetry", chosen(path).packages, path)
+        for path in ("internal/serve/coveragemetrics_test.go", "ui/Pages/Settings.razor"):
+            self.assertNotIn(M + "/internal/telemetry", chosen(path).packages, path)
 
     def test_what_only_people_read_runs_nothing(self):
         p = chosen("docs/architecture.md", "plans/next.md", ".github/skills/x/SKILL.md", "infra/tests/kind/README.md")

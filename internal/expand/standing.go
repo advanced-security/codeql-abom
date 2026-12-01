@@ -129,6 +129,11 @@ func (e *Expander) standingFor(ctx context.Context, opts Options) (*standing, er
 		idle: make(chan struct{}, 1), quit: make(chan struct{}), done: make(chan struct{})}
 	// Its stages belong to no one cycle, whose trace would otherwise keep growing after it was sent.
 	ctx = telemetry.WithTimeline(ctx, nil)
+	// Standing before its feeder claims: a poke that follows the first claim would otherwise find no
+	// pool, and the work it was for would wait for a slot to free.
+	e.standingM.Lock()
+	e.standing = s
+	e.standingM.Unlock()
 	jobs := make(chan work.Job)
 	fed := make(chan error, 1)
 	go func() { fed <- e.feed(ctx, s, jobs) }()
@@ -137,9 +142,6 @@ func (e *Expander) standingFor(ctx context.Context, opts Options) (*standing, er
 		s.err = errors.Join(err, <-fed)
 		close(s.done)
 	}()
-	e.standingM.Lock()
-	e.standing = s
-	e.standingM.Unlock()
 	return s, nil
 }
 

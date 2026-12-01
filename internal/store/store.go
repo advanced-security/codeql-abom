@@ -26,6 +26,9 @@ type Store struct {
 	// snapshot views.
 	decisions *decisionKeys
 	borrowed  bool
+	// world is the simulated world this process names, none for an ordinary one: migrating an unmarked
+	// database marks it, and every write made under a lease is checked against the world it holds.
+	world string
 	// renewal is the PostgreSQL connection the coordinator's lease is renewed on, opened when first
 	// renewed.
 	renewal   *sql.DB
@@ -47,6 +50,10 @@ type Options struct {
 
 	// Demo admits a database marked as Demo practice data, which every other open refuses.
 	Demo bool
+
+	// World is the simulated world this process reads; empty is $ABOM_SIMULATED_WORLD. A database
+	// marked with a world opens only for the process naming it.
+	World string
 
 	// AuthzDir holds the key decisions are signed with and the bundle that verifies them. Empty is
 	// DefaultAuthzDir: beside a SQLite file, and none for PostgreSQL, which then declares nothing.
@@ -96,6 +103,10 @@ func Open(path string, opts Options) (*Store, error) {
 		return nil, err
 	}
 	if err := s.refuseDemo(opts); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	if err := s.refuseWorld(opts); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
@@ -182,11 +193,20 @@ var createTables = []struct {
 	{"who wrote the queue's closure", queueClosureWriterDDL},
 	{"the signed-in session table", sessionDDL},
 	{"the demo dataset marker", demoDatasetDDL},
+	{"the simulated world marker", simulatedWorldDDL},
 }
 
-// Migrate creates all tables and adds any columns introduced since the database was created.
-// It is safe to call on an existing database.
+// Migrate creates all tables and adds any columns introduced since the database was created, and
+// marks the database with the simulated world its process names. It is safe to call on an existing
+// database.
 func (s *Store) Migrate() error {
+	if err := s.migrate(); err != nil {
+		return err
+	}
+	return s.markNamed()
+}
+
+func (s *Store) migrate() error {
 	if s.db.readOnly {
 		return fmt.Errorf("migrations are unavailable on a read-only backend")
 	}

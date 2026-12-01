@@ -189,6 +189,51 @@ numbers — nodes, edges, max degree, depth — and then measure it, because the
 itself the finding. Count allocations and map builds, not only time: seven maps built over the
 same node set is a structure problem that a faster machine hides.
 
+### On PostgreSQL, where the single writer's time goes
+
+The coordinator holds one writing connection, so its time is the crawl's ceiling. Sample it from the
+server's side rather than guessing from the client's:
+
+```sql
+CREATE TEMP TABLE s(pid int, state text, q text);
+DO $$ BEGIN FOR i IN 1..3000 LOOP
+  PERFORM pg_stat_clear_snapshot();
+  INSERT INTO s SELECT pid, state, left(regexp_replace(COALESCE(query, ''), '\s+', ' ', 'g'), 90)
+    FROM pg_stat_activity WHERE datname = 'abom' AND pid <> pg_backend_pid() AND client_addr IS NOT NULL;
+  PERFORM pg_sleep(0.02);
+END LOOP; END $$;
+SELECT pid, state, count(*) FROM s GROUP BY 1, 2 ORDER BY 1, 3 DESC;
+```
+
+`idle` is the connection free, `active` the server working, `idle in transaction` the client
+holding a transaction between statements. Group the busiest pid's samples by statement: at 10,000
+simulated repositories, COMMIT was 45% of the writer's executing time, a WAL flush each.
+
+Planning is invisible until `pg_stat_statements.track_planning` is on; turn it on with
+`ALTER SYSTEM` and a reload for a few minutes, and compare `total_plan_time` with
+`total_exec_time`. The setup view cost 6.5 ms to plan and 0.4 ms to run.
+
+- **Count with `pg_stat_statements` deltas, not a statement log.** Logging every statement wrote
+  20 MB in seconds, the container's log rotated, and `kubectl logs` returned an eighth of it.
+- **A prepared statement can be the slower one.** After five custom plans PostgreSQL may choose a
+  generic plan that cannot use the parameter: the setup view's read every repository, 314 ms against
+  0.6. `EXECUTE` it more than five times and time the sixth before preparing anything.
+- **A written `CROSS JOIN` is only an order in SQLite.** The translation makes it a join PostgreSQL may
+  reorder, and a skewed key turns the other end into a fan-out: the lock walk went from each lock
+  entry to every edge naming `actions/checkout`, 17 million probes for 5,000 rows. Statistics a test
+  can build did not reproduce the choice, so materialize what must be reached one way and assert
+  which CTE reads the table in the JSON plan, not which index.
+- **Every `DESC` is translated `NULLS LAST`, SQLite's null order, which a key's index does not serve.**
+  `ORDER BY seq DESC LIMIT 1` sorted the whole authorization log once a decision; for a key that is
+  never null, read `MAX()` instead.
+- **A `GROUP BY` over a `UNION ALL` is estimated at 200 groups, whatever it holds.** The frontier
+  rollup had 190,000; PostgreSQL rescanned it for each of 150,000 nodes and a whole-graph export ran
+  past 30 minutes. Group each arm on its own, by a column or an indexed expression it has statistics
+  for, and assert `Plan Rows` in the JSON plan, which a fixture reproduces where the join type did not.
+- **A filter that is almost never true still scans for its rows.** Reviving removed nodes looked for
+  `removed_at IS NOT NULL` among 118,000 nodes every settle, and none were removed; a partial index of
+  the rare rows makes the common case free.
+
 ---
 
 ## Phase 3 — Growth: what it will cost, and what breaks first

@@ -14,7 +14,7 @@ var readsForTests = map[string]bool{
 	"KeptObjects": true, "LedgerCounts": true, "ListedFactsOf": true, "LockCoverageCounts": true,
 	"LockGraphAt": true, "PropertyValues": true, "RecentWorkflowRuns": true, "RecordRefResolution": true,
 	"RefsCovered": true, "RepositoriesOverview": true, "RetainedDatabaseAt": true, "RetainedDatabases": true,
-	"SHAForTag": true, "SemverForSHA": true, "SetupLedger": true,
+	"SHAForTag": true, "SemverForSHA": true, "SetupLedger": true, "SimulatedWorld": true,
 }
 
 func TestTheBackendContractIncludesEverySQLiteStorageOperation(t *testing.T) {

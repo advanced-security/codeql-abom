@@ -1,0 +1,11 @@
+# The store's own view of where its time goes, scraped beside ABOM's.
+nodeSelector: {abom.github.com/nodes: system}
+priorityClassName: abom-monitoring
+serviceMonitor: {enabled: true, interval: 15s}
+config:
+  datasource:
+    host: postgres.abom-deps.svc
+    user: abom
+    database: abom
+    sslmode: disable
+    passwordSecret: {name: postgres, key: POSTGRES_PASSWORD}
