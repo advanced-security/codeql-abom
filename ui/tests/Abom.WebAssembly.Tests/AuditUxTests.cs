@@ -82,6 +82,25 @@ public class AuditUxTests : AbomTestContext
         cut.WaitForAssertion(() => Assert.False(cut.Instance.Watching, "an ended session is still being read"));
     }
 
+    // A session waiting its turn begins and ends on its own, and the Audit log's card is all that says
+    // so: read once, it said "Not begun" after the session had run.
+    [Fact]
+    public void AWaitingSessionACardReadsForItselfIsReadAgainUntilItBeginsAndEnds()
+    {
+        Answer("api/authoring-sessions/3", Session(state: "queued", startedAt: "", endedAt: ""));
+        var cut = Render<Shared.SessionCard>(p => p.Add(c => c.SessionId, 3));
+        cut.WaitForAssertion(() => Assert.Equal("queued", StateOf(cut)));
+        Assert.True(cut.Instance.Watching, "a waiting session's card does not read it again");
+
+        var started = DateTimeOffset.UtcNow.AddMinutes(-1).ToString("O");
+        Answer("api/authoring-sessions/3", Session(state: "running", startedAt: started, endedAt: ""));
+        cut.WaitForAssertion(() => Assert.Equal("running", StateOf(cut)), TimeSpan.FromSeconds(8));
+
+        Answer("api/authoring-sessions/3", Session(startedAt: started, endedAt: DateTimeOffset.UtcNow.ToString("O")));
+        cut.WaitForAssertion(() => Assert.Equal("finished", StateOf(cut)), TimeSpan.FromSeconds(8));
+        cut.WaitForAssertion(() => Assert.False(cut.Instance.Watching, "an ended session is still being read"));
+    }
+
     // A run's related sessions are listed from one read, so a running one there is read again too,
     // and what the card read itself is not replaced by the older listing.
     [Fact]

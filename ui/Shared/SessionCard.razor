@@ -329,16 +329,19 @@
     };
 
     // A running session's time moves while nothing else on the page does, and one that nothing
-    // above the card follows is read again until it ends: read once, it said "running" for ever.
+    // above the card follows is read again until it ends: read once, it said "running" for ever. A
+    // waiting one is read again too, since it begins and ends with nothing on the page asking; under
+    // its request, the request's own listing follows it, and nothing on the card moves while it waits.
     private void ArmClock()
     {
+        var follow = Running || Waiting && Summary is null;
         // Never after disposal: a read in flight when the card goes would otherwise start a clock
         // nothing stops.
-        if (Running && _clock is null && !_disposed)
+        if (follow && _clock is null && !_disposed)
         {
             _clock = new Timer(_ => _ = InvokeAsync(Tick), null, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1));
         }
-        else if (!Running && _clock is not null)
+        else if (!follow && _clock is not null)
         {
             _clock.Dispose();
             _clock = null;
@@ -373,7 +376,7 @@
         StateHasChanged();
     }
 
-    /// <summary>Whether this card reads its session again: while it runs, unless a listing above it is followed.</summary>
+    /// <summary>Whether this card reads its session again: while it runs or waits, unless a listing above it is followed.</summary>
     public bool Watching => _clock is not null && Summary is null;
 
     public void Dispose()
