@@ -85,6 +85,14 @@ func principalOf(r *http.Request) authz.Principal {
 	return authz.Remote(r.Host)
 }
 
+// requester is who asked, with the route decision that admitted them where one did.
+func requester(r *http.Request) authz.Requester {
+	if who, ok := authz.RequesterOf(r.Context()); ok {
+		return who
+	}
+	return authz.Requester{Principal: principalOf(r)}
+}
+
 // undecided answers a decision that could not be recorded: for want of a key, or of the log.
 func undecided(w http.ResponseWriter, what string, err error) {
 	if errors.Is(err, store.ErrNoDecisionKey) {

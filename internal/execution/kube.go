@@ -51,8 +51,8 @@ type Kubernetes struct {
 	Client    kubernetes.Interface
 	Namespace string
 	Image     string
-	// PullPolicy is when a node pulls Image for the worker and the attestor; empty is Kubernetes'
-	// default for its tag.
+	// PullPolicy is when a node pulls Image for the worker and the attestor, and a session's agent its
+	// own; empty is Kubernetes' default for its tag.
 	PullPolicy corev1.PullPolicy
 	Pool       string
 	// Instance is the release the Jobs belong to, so two releases in one namespace each reap and
@@ -309,7 +309,7 @@ func (k *Kubernetes) withAgent(pod *corev1.PodSpec, secret string, sealed bool) 
 		{Name: "COPILOT_HOME", Value: podTemp + "/copilot"}, {Name: "COPILOT_DISABLE_KEYTAR", Value: "1"},
 		{Name: "XDG_CACHE_HOME", Value: podTemp + "/cache"}}, proxyEnv(k.Agent.Proxy)...)
 	pod.InitContainers = append(pod.InitContainers, corev1.Container{
-		Name: "agent", Image: image, Command: command[:1], Args: args, Env: env,
+		Name: "agent", Image: image, ImagePullPolicy: k.PullPolicy, Command: command[:1], Args: args, Env: env,
 		Resources: k.Agent.Resources, RestartPolicy: &always,
 		TerminationMessagePolicy: corev1.TerminationMessageFallbackToLogsOnError,
 		StartupProbe: &corev1.Probe{ProbeHandler: corev1.ProbeHandler{TCPSocket: &corev1.TCPSocketAction{
