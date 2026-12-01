@@ -23,6 +23,7 @@ import (
 	"github.com/advanced-security/codeql-abom/internal/compare"
 	"github.com/advanced-security/codeql-abom/internal/coordination"
 	"github.com/advanced-security/codeql-abom/internal/declare"
+	"github.com/advanced-security/codeql-abom/internal/egress"
 	"github.com/advanced-security/codeql-abom/internal/enumerate"
 	"github.com/advanced-security/codeql-abom/internal/events"
 	"github.com/advanced-security/codeql-abom/internal/expand"
@@ -601,6 +602,12 @@ func parseServeArgs(args []string, stderr io.Writer) (serveConfig, error) {
 	if err := authoring.check(executor.mode == "kubernetes"); err != nil {
 		return serveConfig{}, fmt.Errorf("serve: %w", err)
 	}
+	// A session trusts the authorities its listener published as it launched for one period, and no longer.
+	if timeout := executor.authoring.timeout; executor.mode == "kubernetes" && timeout > egress.RotationPeriod {
+		return serveConfig{}, fmt.Errorf("serve: --authoring-worker-timeout %v is longer than the %v a session's agent "+
+			"trusts the authorities of the listener it is pinned to; a session would outlive what it trusts", timeout,
+			egress.RotationPeriod)
+	}
 	if *dbPath == "" {
 		fs.Usage()
 		return serveConfig{}, errors.New("serve: --db is required")
@@ -781,12 +788,14 @@ func baseServer(cfg serveConfig, s store.Backend) *serve.Server {
 func wireAuthoring(o authoringOptions, st started, s store.Backend, loop *supervisor.Supervisor, jobs pools,
 	srv *serve.Server, stderr io.Writer) {
 	if jobs.authoring != nil {
+		listeners := jobs.egress
+		if listeners == nil {
+			listeners = refusedEgress{errors.New("no session can reach Copilot: no listener of the egress proxy is watched for sessions")}
+		}
 		pool := &authoringpool.Pool{Store: s, Workers: jobs.authoring, Workspace: runner.CustomPackRoot(),
 			Model: o.model, Limit: o.limit, Credits: o.credits,
-			Concurrency: o.concurrency, Mint: sessionMint(o.mint), Revoke: o.revoke,
-			Egress: refusedEgress{errClusterSessions}}
+			Concurrency: o.concurrency, Mint: sessionMint(o.mint), Revoke: o.revoke, Egress: listeners}
 		srv.Authoring, srv.SessionsElsewhere = pool, true
-		fmt.Fprintf(stderr, "serve: %v\n", errClusterSessions)
 		if o.mint == nil {
 			fmt.Fprintln(stderr, "serve: no GitHub App is configured, so no authoring session can begin: "+
 				"in a cluster a session works on a token the App mints for it, never yours")

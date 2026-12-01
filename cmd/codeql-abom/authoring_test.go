@@ -1,17 +1,21 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"io"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"k8s.io/client-go/kubernetes/fake"
+
+	"github.com/advanced-security/codeql-abom/internal/agentnet"
 	"github.com/advanced-security/codeql-abom/internal/authoringpool"
 	"github.com/advanced-security/codeql-abom/internal/execution"
 	"github.com/advanced-security/codeql-abom/internal/serve"
+	"github.com/advanced-security/codeql-abom/internal/spiffetest"
 	"github.com/advanced-security/codeql-abom/internal/store/storetest"
 )
 
@@ -47,19 +51,54 @@ func TestSessionCreditsAreBoundedInAClusterAndNeverBelowWhatTheCLITakes(t *testi
 	}
 }
 
-// A session's agent in a cluster cannot reach where the Copilot CLI checks its token, so a server whose
-// sessions work in Jobs refuses each one, saying why, and says so as it starts.
-func TestASessionInAClusterIsRefusedSayingWhy(t *testing.T) {
+// A cluster's sessions reach Copilot through the authoring listeners and nowhere else: its pool asks
+// them whether a session can begin, and without them every session is refused, naming what to set.
+func TestAClustersSessionsReachCopilotOnlyThroughItsListeners(t *testing.T) {
+	ca := spiffetest.NewCA(t)
+	k := cluster{c: executorConfig{trustDomain: "cluster.local", egressServiceAccount: "abom-egress-proxy",
+		authoring: poolFlags{name: "authoring", proxy: "http://abom-egress-proxy:3128"}},
+		client: fake.NewSimpleClientset(), namespace: "abom", roots: ca.Pool(), stdout: io.Discard}
+	listeners, ok := k.listeners(t.Context()).(*agentnet.Listeners)
+	if !ok || listeners.Service != "abom-egress-proxy" || listeners.Port != "authoring" || listeners.Publishing != "authoring-m" ||
+		listeners.Identity != "spiffe://cluster.local/ns/abom/sa/abom-egress-proxy" ||
+		!slices.Equal(listeners.Hosts, []string{"api.github.com"}) {
+		t.Fatalf("a cluster's sessions are pinned to %+v", listeners)
+	}
 	srv := &serve.Server{}
-	var stderr bytes.Buffer
 	mint := func(context.Context, bool) (string, time.Time, error) { return "", time.Time{}, errors.New("unused") }
 	wireAuthoring(authoringOptions{concurrency: 1, mint: mint}, started{}, storetest.Open(t), nil,
-		pools{authoring: &execution.Runner{}}, srv, &stderr)
+		pools{authoring: &execution.Runner{}, egress: listeners}, srv, io.Discard)
 	pool, ok := srv.Authoring.(*authoringpool.Pool)
-	if !ok || pool.Refusal() == nil || !strings.Contains(pool.Refusal().Error(), "api.github.com/copilot_internal/") {
-		t.Fatalf("a cluster's sessions are %T, refused %v; want each refused, naming where the token is checked", srv.Authoring, pool)
+	if !ok || pool.Egress != listeners {
+		t.Fatalf("a cluster's sessions are %T, reaching Copilot through %v", srv.Authoring, pool)
 	}
-	if !strings.Contains(stderr.String(), pool.Refusal().Error()) {
-		t.Errorf("serve started saying %q; want why no session can work", stderr.String())
+	if err := pool.Refusal(); err == nil || !strings.Contains(err.Error(), "no listener of the egress proxy for authoring sessions is ready") {
+		t.Errorf("with no listener ready a session is refused as %v", err)
+	}
+	for _, proxy := range []string{"", "http://abom-egress-proxy.abom.svc:3128", "http://10.244.1.5:3128", "https://abom-egress-proxy:3128",
+		"http://abom-egress-proxy"} {
+		k.c.authoring.proxy = proxy
+		err := k.listeners(t.Context()).Refusal()
+		if err == nil || !strings.Contains(err.Error(), "--authoring-worker-egress-proxy") {
+			t.Errorf("with --authoring-worker-egress-proxy=%q sessions are refused as %v", proxy, err)
+		}
+	}
+}
+
+// A session in a cluster trusts the authorities its listener published as it launched for a period, so
+// a session allowed longer than that would outlive what its agent trusts, and is refused as serve starts.
+func TestASessionInAClusterLastsNoLongerThanItsListenersAuthoritiesAreTrusted(t *testing.T) {
+	for _, tc := range []struct {
+		args    []string
+		refused bool
+	}{
+		{args: []string{"--executor", "kubernetes", "--authoring-worker-timeout", "8h"}},
+		{args: []string{"--executor", "kubernetes", "--authoring-worker-timeout", "8h1s"}, refused: true},
+		{args: []string{"--authoring-worker-timeout", "9h"}},
+	} {
+		_, err := parseServeArgs(append([]string{"--db", "abom.db"}, tc.args...), io.Discard)
+		if tc.refused != (err != nil) || err != nil && !strings.Contains(err.Error(), "8h0m0s") {
+			t.Errorf("%v answered %v; refused %v", tc.args, err, tc.refused)
+		}
 	}
 }

@@ -99,11 +99,6 @@ func sessionMint(mint func(ctx context.Context, refresh bool) (string, time.Time
 	return func(ctx context.Context) (string, time.Time, error) { return mint(ctx, true) }
 }
 
-// errClusterSessions is why no session works in a cluster yet: its agent's egress listener tunnels only
-// to Copilot's own hosts, and cannot read requests to api.github.com to forward Copilot's alone.
-var errClusterSessions = errors.New("agent sessions cannot run on Kubernetes workers yet: the Copilot CLI " +
-	"checks its token at api.github.com/copilot_internal/, which the authoring pool's egress listener does not reach")
-
 // refusedEgress is nowhere a session can reach Copilot from, saying why.
 type refusedEgress struct{ why error }
 

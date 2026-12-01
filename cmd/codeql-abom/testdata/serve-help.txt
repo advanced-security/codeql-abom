@@ -17,6 +17,7 @@ authoring-agent-command="copilot"
 authoring-agent-image=
 authoring-concurrency=1
 authoring-credits=
+authoring-egress-service-account="abom-egress-proxy"
 authoring-limit=45m0s
 authoring-model="claude-opus-5"
 authoring-org=
