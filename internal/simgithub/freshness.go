@@ -58,6 +58,7 @@ func (s *Server) readFreshness(w http.ResponseWriter, r *http.Request) {
 	for repo, sha := range read.Analyzed {
 		analyzed[strings.ToLower(repo)] = strings.ToLower(sha)
 	}
+	positions := s.positions(analyzed)
 	now := s.wall()
 	s.mu.Lock()
 	f := &s.fresh
@@ -71,7 +72,8 @@ func (s *Server) readFreshness(w http.ResponseWriter, r *http.Request) {
 			f.unanalyzed++
 			continue
 		}
-		at := slices.IndexFunc(landed, func(l landing) bool { return l.sha == sha })
+		position, placed := positions[repo]
+		at := caughtUpTo(landed, sha, position, placed)
 		// Every change up to the one analyzed is caught up, timed once, at the first reading to see it.
 		for k := f.caughtUp[repo]; k <= at; k++ {
 			lag := now.Sub(landed[k].at).Seconds()
@@ -97,6 +99,38 @@ func (s *Server) readFreshness(w http.ResponseWriter, r *http.Request) {
 		CaughtUp: f.count, CaughtUpLagSum: f.sum}
 	s.mu.Unlock()
 	writeJSON(w, http.StatusOK, out)
+}
+
+// positions are where each changed repository's analyzed commit stands in its history, -1 for one the
+// world never held. Read outside s.mu, since a history may have to be rendered again.
+func (s *Server) positions(analyzed map[string]string) map[string]int {
+	s.mu.Lock()
+	changed := slices.Collect(maps.Keys(s.landed))
+	s.mu.Unlock()
+	out := make(map[string]int, len(changed))
+	for _, repo := range changed {
+		sha := analyzed[repo]
+		r, ok := s.World.Repo(repo)
+		if sha == "" || !ok {
+			continue
+		}
+		out[repo] = slices.Index(s.cache.get(r).ids, sha)
+	}
+	return out
+}
+
+// caughtUpTo is the last of landed that the analyzed commit sha is or follows, -1 for none. A head is
+// served as the clock reaches it, which can be before the delivery loop records it, so a commit placed
+// in its history follows every landing before its place; one not placed, as in a repository first
+// changed since the places were read, is found among those recorded.
+func caughtUpTo(landed []landing, sha string, position int, placed bool) int {
+	at := -1
+	for k, l := range landed {
+		if l.sha == sha || placed && position >= 0 && l.index <= position {
+			at = k
+		}
+	}
+	return at
 }
 
 // quantile is the q-th of sorted values, or 0 when there are none.

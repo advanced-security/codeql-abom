@@ -346,6 +346,41 @@ func TestACommitIsOneDeliveryHoweverOftenSentAndALostOneIsCounted(t *testing.T) 
 	}
 }
 
+// REST and GraphQL serve a head as the clock reaches it, which can be before the delivery loop records
+// it: an analyzed commit the loop has not recorded yet still follows every one it has, so the repository
+// is fresh and caught up with each of them.
+func TestAnAnalyzedCommitNotYetRecordedIsCaughtUpWithEveryOneBefore(t *testing.T) {
+	sim, _, _ := simulated(t, 40)
+	wall := &wallClock{now: time.Unix(1_800_000_000, 0)}
+	sim.Wall = wall.Now
+	control := controls(t, sim)
+	busy := synthetictest.WithCommits(sim.World, 4)
+	if len(busy) == 0 {
+		t.Fatal("the world holds no repository with four commits")
+	}
+	a := busy[0]
+	sim.pushed(a, 1)
+	wall.Add(time.Minute)
+	sim.pushed(a, 2)
+	wall.Add(time.Minute)
+	body := fmt.Sprintf(`{"analyzed": {%q: %q}}`, a.FullName(), sim.cache.get(a).ids[3])
+	if code := post(t, control+"/_sim/freshness", body); code != http.StatusOK {
+		t.Fatalf("reading freshness answered %d", code)
+	}
+	m := simMetrics(t, control)
+	for _, line := range []string{
+		`abom_sim_changed_repositories{state="fresh"} 1`,
+		`abom_sim_changed_repositories{state="stale"} 0`,
+		// Both changes caught up, two minutes and one after landing.
+		`abom_sim_change_lag_seconds_count 2`,
+		`abom_sim_change_lag_seconds_sum 180`,
+	} {
+		if !strings.Contains(m, line+"\n") {
+			t.Errorf("the simulator's metrics lack %q:\n%s", line, m)
+		}
+	}
+}
+
 // Freshness is read against the commits delivered during the run: a repository whose analyzed commit
 // is the last delivered is fresh, one behind is stale from the first change it has not analyzed, one
 // analyzed at none of them is stale from the first, and each change caught up with is timed once, from

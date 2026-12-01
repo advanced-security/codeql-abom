@@ -18,6 +18,8 @@ type landing struct {
 	sha  string
 	kind string
 	at   time.Time
+	// index is the commit's place in its repository's history.
+	index int
 }
 
 // pending is a repository's next commit, ordered by when the clock reaches it. Its times are read
@@ -120,6 +122,6 @@ func (s *Server) pushed(repo *synthetic.Repo, i int) {
 		s.landed, s.commits = map[string][]landing{}, map[string]int64{}
 	}
 	key := strings.ToLower(repo.FullName())
-	s.landed[key] = append(s.landed[key], landing{sha: h.ids[i], kind: h.rendered[i].Kind, at: s.wall()})
+	s.landed[key] = append(s.landed[key], landing{sha: h.ids[i], kind: h.rendered[i].Kind, at: s.wall(), index: i})
 	s.commits[cmp.Or(h.rendered[i].Kind, "other")]++
 }
