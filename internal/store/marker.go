@@ -1,9 +1,11 @@
 package store
 
 import (
+	"cmp"
 	"database/sql"
 	"errors"
 	"fmt"
+	"os"
 	"time"
 )
 
@@ -16,9 +18,24 @@ CREATE TABLE IF NOT EXISTS abom_demo_dataset (
   marked_at  TEXT NOT NULL
 );`
 
+// simulatedWorldDDL marks a database as built from a simulated GitHub. At most one row, written once.
+const simulatedWorldDDL = `
+CREATE TABLE IF NOT EXISTS abom_simulated_world (
+  singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+  world_id  TEXT NOT NULL CHECK (world_id <> ''),
+  marked_at TEXT NOT NULL
+);`
+
 // ErrDemoDatabase is an ordinary open of a database marked as Demo practice data.
 var ErrDemoDatabase = errors.New("this database holds Demo practice data; " +
 	"only `codeql-abom demo serve` opens it, and an ordinary setup needs its own database")
+
+// WorldEnv names the simulated world every command in a process reads, as ABOM_DB names its database.
+const WorldEnv = "ABOM_SIMULATED_WORLD"
+
+// ErrSimulatedWorld is a database built from one simulated GitHub, opened by a process naming another
+// world or none.
+var ErrSimulatedWorld = errors.New("this database is built from a simulated GitHub")
 
 // DemoDataset identifies the practice data a Demo instance serves.
 type DemoDataset struct {
@@ -26,6 +43,18 @@ type DemoDataset struct {
 	Scenario string `json:"scenario"`
 	MarkedAt string `json:"markedAt"`
 }
+
+// SimulatedWorld identifies the simulated GitHub a database was built from.
+type SimulatedWorld struct {
+	ID       string `json:"id"`
+	MarkedAt string `json:"markedAt"`
+}
+
+// worldHeld are the tables only something read from a GitHub fills: a database holding a row in any
+// of them was built from one already.
+var worldHeld = []string{"repository", "abom_node", "abom_frontier", "abom_owned_scope", "abom_account",
+	"abom_listed_repository", "abom_app_installation", "abom_query_run", "abom_commit_content",
+	"abom_event_delivery", "abom_advisory"}
 
 // mark writes a marker's one row, reporting false where one is there already.
 func (s *Store) mark(insert string, args ...any) (bool, error) {
@@ -76,6 +105,71 @@ func (s *Store) DemoDataset() (DemoDataset, bool, error) {
 	return d, ok, err
 }
 
+// SimulatedWorld reports the world this database was built from, and false for an ordinary one.
+func (s *Store) SimulatedWorld() (SimulatedWorld, bool, error) {
+	var w SimulatedWorld
+	ok, err := s.readMarker("abom_simulated_world", "world_id, marked_at", &w.ID, &w.MarkedAt)
+	return w, ok, err
+}
+
+// markWorld records that this database is built from world id, once, and only while it holds nothing
+// read from any GitHub: marking would otherwise relabel real repositories as simulated ones.
+func (s *Store) markWorld(id string) error {
+	if id == "" {
+		return errors.New("a simulated world needs an identity")
+	}
+	current, marked, err := s.SimulatedWorld()
+	if err != nil {
+		return err
+	}
+	if marked {
+		if current.ID == id {
+			return nil
+		}
+		return fmt.Errorf("%w: it holds world %s, not %s", ErrSimulatedWorld, current.ID, id)
+	}
+	if err := s.refuseHeld(id); err != nil {
+		return err
+	}
+	if _, err := s.mark(`INSERT INTO abom_simulated_world (singleton, world_id, marked_at) VALUES (1, ?, ?)`, id); err != nil {
+		return fmt.Errorf("marking the simulated world: %w", err)
+	}
+	if got, _, err := s.SimulatedWorld(); err != nil || got.ID != id {
+		return errors.Join(err, fmt.Errorf("%w: it holds world %s, not %s", ErrSimulatedWorld, got.ID, id))
+	}
+	return nil
+}
+
+// markNamed marks a migrated database with the world its process names, where it is not marked yet.
+func (s *Store) markNamed() error {
+	if s.world == "" || s.db.readOnly {
+		return nil
+	}
+	return s.markWorld(s.world)
+}
+
+// refuseHeld refuses to make a database holding anything read from a GitHub into world id: the mark
+// would relabel real repositories as simulated ones. A table not yet made holds nothing.
+func (s *Store) refuseHeld(id string) error {
+	for _, table := range worldHeld {
+		if ok, err := s.hasTable(table); err != nil || !ok {
+			if err != nil {
+				return err
+			}
+			continue
+		}
+		var held bool
+		if err := s.db.raw.QueryRow(`SELECT COUNT(*) > 0 FROM (SELECT 1 FROM ` + table + ` LIMIT 1) AS held`).Scan(&held); err != nil {
+			return fmt.Errorf("checking %s before marking a simulated world: %w", table, err)
+		}
+		if held {
+			return fmt.Errorf("%w: this database already holds %s read from a GitHub, so it cannot become "+
+				"simulated world %s; a simulated world needs a database of its own", ErrSimulatedWorld, table, id)
+		}
+	}
+	return nil
+}
+
 // refuseDemo keeps every ordinary command away from practice data, whichever subcommand opened it.
 func (s *Store) refuseDemo(opts Options) error {
 	if opts.Demo {
@@ -89,6 +183,30 @@ func (s *Store) refuseDemo(opts Options) error {
 		return ErrDemoDatabase
 	}
 	return nil
+}
+
+// refuseWorld opens a database built from a simulated world only for a process naming that world, so
+// neither a simulated world's data nor a real GitHub's is ever read as the other's.
+func (s *Store) refuseWorld(opts Options) error {
+	world := cmp.Or(opts.World, os.Getenv(WorldEnv))
+	marked, ok, err := s.SimulatedWorld()
+	if err != nil {
+		return err
+	}
+	if !ok {
+		if world == "" {
+			return nil
+		}
+		s.world = world
+		return s.refuseHeld(world)
+	}
+	if marked.ID == world {
+		return nil
+	}
+	if world == "" {
+		return fmt.Errorf("%w, world %s; only a process naming it with $%s opens it", ErrSimulatedWorld, marked.ID, WorldEnv)
+	}
+	return fmt.Errorf("%w, world %s, and this process reads world %s", ErrSimulatedWorld, marked.ID, world)
 }
 
 // hasTable is asked before migrating, when an older database has no such table.

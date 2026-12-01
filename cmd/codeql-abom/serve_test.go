@@ -403,7 +403,7 @@ func TestALocalDeclarationTheRoleCannotSupportIsSkippedAndServingGoesOn(t *testi
 // serveFlags is every flag serve parses, each with the default -help prints, or "" where it prints none.
 func serveFlags(t *testing.T) map[string]string {
 	t.Helper()
-	for _, name := range []string{"ABOM_DB", "ABOM_WORKER_IMAGE", "COPILOT_CLI_PATH", "GITHUB_API_URL"} {
+	for _, name := range []string{"ABOM_DB", "ABOM_WORKER_IMAGE", "COPILOT_CLI_PATH", "GITHUB_API_URL", store.WorldEnv} {
 		t.Setenv(name, "")
 	}
 	// The image's home, so --worker-package-cache shows the default a coordinator in it takes.
@@ -565,6 +565,10 @@ func TestAPrintedURLCarriesNoCredential(t *testing.T) {
 		if got := redactURL(raw); got != want {
 			t.Errorf("redactURL(%q) = %q, want %q", raw, got, want)
 		}
+	}
+	world := serveConfig{world: "w-0123456789ab", apiURL: "ftp://abom:" + secret + "@sim.example.test"}
+	if err := readsWorld(context.Background(), world); err == nil || strings.Contains(err.Error(), secret) {
+		t.Errorf("a simulated world named at an unreadable URL said: %v", err)
 	}
 	if err := absoluteURL("--events-relay", "ftp://abom:"+secret+"@smee.example"); err == nil || strings.Contains(err.Error(), secret) {
 		t.Errorf("a relay named at an unreadable URL said: %v", err)

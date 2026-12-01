@@ -337,8 +337,10 @@ type serveConfig struct {
 	waitForLease   time.Duration
 	appPublicReads string
 	eventsRelay    string
-	discovery      discoveryOptions
-	authoring      authoringOptions
+	// world is the simulated world this server reads, or empty for a GitHub.
+	world     string
+	discovery discoveryOptions
+	authoring authoringOptions
 	// tracing is where the traces of slow changes and of every cycle go; no endpoint sends none.
 	tracing telemetry.Tracing
 }
@@ -475,6 +477,10 @@ func beforeServing(ctx context.Context, cfg serveConfig, stdout, stderr io.Write
 	if reason := volatileDatabase(cfg.dbPath); reason != "" {
 		fmt.Fprintf(stderr, "serve: %s\n", reason)
 	}
+	if err := readsWorld(ctx, cfg); err != nil {
+		stop()
+		return "", nil, err
+	}
 	return graphviz, stop, nil
 }
 
@@ -569,6 +575,9 @@ func parseServeArgs(args []string, stderr io.Writer) (serveConfig, error) {
 		"directory holding the key decisions are signed with and the bundle that verifies them (default: authz beside --db)")
 	eventsRelay := envFlag(fs, "events-relay", eventsRelayEnv,
 		"relay channel to read deliveries from, such as https://smee.io/<channel> (default: $"+eventsRelayEnv+")")
+	world := envFlag(fs, "simulated-world", store.WorldEnv,
+		"simulated world this server reads, from the simulated GitHub at --api-url and through the App it issued "+
+			"(default: $"+store.WorldEnv+")")
 	appPublicReads := fs.String("app-public-reads", "",
 		"account whose installation reads owners the App is not installed on (default: the earliest installation)")
 	var d discoveryOptions
@@ -618,6 +627,7 @@ func parseServeArgs(args []string, stderr io.Writer) (serveConfig, error) {
 		enableAccounts: splitList(*enableAccounts),
 		webhookSecret:  secret,
 		appDir:         cmp.Or(*appDir, readerAppDir(*dbPath)),
+		world:          *world,
 		authzDir:       cmp.Or(*authzDir, store.DefaultAuthzDir(*dbPath)),
 		executor:       *executor,
 		access:         *signIn,
@@ -678,13 +688,17 @@ func refuseFlagsThatCannotApply(dbPath, addr string, readPool, allowRemote, diag
 }
 
 func openServeStore(cfg serveConfig, stdout, stderr io.Writer) (store.Backend, error) {
-	s, err := store.OpenBackend(cfg.dbPath, store.Options{AuthzDir: cfg.authzDir, Measured: "primary"})
+	s, err := store.OpenBackend(cfg.dbPath, store.Options{AuthzDir: cfg.authzDir, World: cfg.world, Measured: "primary"})
 	if err != nil {
 		return nil, fmt.Errorf("opening %s: %w", store.DatabaseLabel(cfg.dbPath), err)
 	}
 	if err := s.Migrate(); err != nil {
 		_ = s.Close()
 		return nil, fmt.Errorf("migrating %s: %w", store.DatabaseLabel(cfg.dbPath), err)
+	}
+	if cfg.world != "" {
+		fmt.Fprintf(stdout, "serve: reading simulated world %s from %s; nothing here is a real repository\n",
+			cfg.world, redactURL(cfg.apiURL))
 	}
 	migratePolicyScopes(s, cfg.groupProperty, stdout, stderr)
 	return s, nil
