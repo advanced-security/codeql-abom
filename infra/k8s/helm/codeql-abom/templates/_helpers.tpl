@@ -32,9 +32,20 @@ app.kubernetes.io/instance: {{ .Release.Name }}
    such as one with a dot. The region's host serves every bucket in it. */ -}}
 {{- define "abom.s3Host" -}}
 {{- if and (not .pathStyle) (regexMatch "^[a-z0-9-]{3,63}$" .bucket) -}}
-{{ .bucket }}.s3.{{ .region }}.amazonaws.com
+{{ .bucket }}.s3.{{ .region }}.{{ include "abom.awsDomain" .region }}
 {{- else -}}
-s3.{{ .region }}.amazonaws.com
+s3.{{ .region }}.{{ include "abom.awsDomain" .region }}
+{{- end -}}
+{{- end -}}
+{{- /* The DNS domain of a region's AWS partition, as the SDK's partitions name it: China's and each
+   closed partition's are their own, and every other region is under amazonaws.com. */ -}}
+{{- define "abom.awsDomain" -}}
+{{- if hasPrefix "cn-" . -}}amazonaws.com.cn
+{{- else if hasPrefix "us-isob-" . -}}sc2s.sgov.gov
+{{- else if hasPrefix "us-isof-" . -}}csp.hci.ic.gov
+{{- else if hasPrefix "us-iso-" . -}}c2s.ic.gov
+{{- else if hasPrefix "eu-isoe-" . -}}cloud.adc-e.uk
+{{- else -}}amazonaws.com
 {{- end -}}
 {{- end -}}
 {{- /* Non-empty when any pool has a listener of the egress proxy: without one there is no proxy. */ -}}

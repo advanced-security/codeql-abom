@@ -32,7 +32,7 @@ signIn:
 # if one scrapes the probe port. A worker's attestor gets its pool's S3 credentials from the node's
 # EKS Pod Identity agent at a link-local address, directly rather than through the egress proxy; the
 # rest of that range, the instance metadata service among it, stays refused. With IRSA instead, name
-# sts.<region>.amazonaws.com in egressProxy.everyPool.
+# sts.<region>.amazonaws.com (amazonaws.com.cn in China) in egressProxy.everyPool.
 networkPolicy:
   webFrom:
     - ipBlock: {cidr: <alb-subnets-cidr>}

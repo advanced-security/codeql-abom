@@ -28,9 +28,10 @@ runs as a native sidecar, so the chart needs Kubernetes 1.29 or later.
 A Job's pod reaches DNS and its own pool's listener of the proxy, and whatever
 `networkPolicy.workerEgress` adds, and nothing directly. An object store at an `objectStore.endpoint`
 of its own is reached directly, as are the hosts named in `egressProxy.direct`; on S3, every listener
-admits the bucket's own host and no other bucket's. With `objectStore.pathStyle`, or a bucket whose
-name has a dot, S3 is reached at the region's host instead, which serves every bucket in the region:
-the listeners admit that host, and only each pool's credentials confine it to its own attempts.
+admits the bucket's own host, under its region's partition (`amazonaws.com.cn` in China), and no other
+bucket's. With `objectStore.pathStyle`, or a bucket whose name has a dot, S3 is reached at the
+region's host instead, which serves every bucket in the region: the listeners admit that host, and
+only each pool's credentials confine it to its own attempts.
 
 ## On kind
 
@@ -92,7 +93,7 @@ placeholders are `<ACCOUNT_ID>`, `<REGION>`, `<CLUSTER>`, `<ECR_REPO>`, `<RDS_EN
    `serviceAccounts.<name>.annotations`. The EKS profile lets a Job's attestor reach the Pod
    Identity agent at `169.254.170.23` on port 80, directly rather than through the proxy; the rest
    of `169.254.0.0/16`, the instance metadata service among it, stays refused. With IRSA, name
-   `sts.<region>.amazonaws.com` in `egressProxy.everyPool` instead. Each Job's pod asks the
+   `sts.<region>.amazonaws.com` (`.amazonaws.com.cn` in China) in `egressProxy.everyPool` instead. Each Job's pod asks the
    identity webhook to skip its worker container, so only the attestor is handed the role. One
    role each:
    - `abom-coordinator`: `s3:GetObject`, `s3:PutObject` and `s3:DeleteObject` on

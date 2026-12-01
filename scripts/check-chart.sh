@@ -12,6 +12,8 @@ cd "$(dirname "$0")/.." || exit 1
 chart=infra/k8s/helm/codeql-abom
 eks=infra/k8s/eks/values.yaml
 fail=0
+profiles=0
+refusals=0
 note() {
 	echo "check-chart: $1"
 	fail=1
@@ -41,6 +43,7 @@ helm lint "$chart" "${filled[@]}" >"$out" 2>&1 || { cat "$out"; note "the chart 
 render() {
 	local name=$1
 	shift
+	profiles=$((profiles + 1))
 	helm template abom "$chart" -n abom "$@" >"$out" 2>&1 || { cat "$out"; note "the $name profile does not render"; }
 	if grep -qE -- '--private=|--worker-authority|/etc/abom/authority' "$out"; then
 		note "the $name profile reads GitHub other than at its public addresses"
@@ -55,6 +58,7 @@ render() {
 refuse() {
 	local name=$1 want=$2
 	shift 2
+	refusals=$((refusals + 1))
 	if helm template abom "$chart" -n abom "$@" >"$out" 2>&1; then
 		note "$name rendered, and the chart should refuse it"
 	elif ! grep -qF -- "$want" "$out"; then
@@ -131,6 +135,15 @@ listener discovery | grep -qF -- '--allow=github.com,s3.us-east-1.amazonaws.com'
 render dotted-bucket --set objectStore.bucket=abom.state --set objectStore.region=eu-west-1
 listener qlaas-test | grep -qF -- '--allow=s3.eu-west-1.amazonaws.com' ||
 	note "a bucket named with a dot is not admitted at the region's S3 host"
+# Each partition reaches S3 under a domain of its own, as the SDK names it: a listener admitting the
+# commercial one in China or a closed region admits nothing the attestors there reach.
+for want in cn-north-1:amazonaws.com.cn us-gov-west-1:amazonaws.com us-iso-east-1:c2s.ic.gov \
+	us-isob-east-1:sc2s.sgov.gov eu-isoe-west-1:cloud.adc-e.uk us-isof-south-1:csp.hci.ic.gov; do
+	region=${want%%:*} domain=${want#*:}
+	render "$region" --set objectStore.region="$region"
+	listener qlaas-test | grep -qE -- "--allow=abom[.]s3[.]${region}[.]${domain//./[.]}\$" ||
+		note "in $region the listeners do not admit the bucket under $domain"
+done
 # A store at an endpoint of its own, and pools with nothing else to reach, need no proxy: a Deployment
 # without a container and a Service without a port are what Kubernetes refuses.
 render private --set objectStore.endpoint=https://s3.store.svc \
@@ -221,6 +234,6 @@ refuse "a collector read in the clear beyond the cluster" "does not match patter
 refuse "a lag objective no analysis could meet" "minimum: got 5, want 60" --set metrics.lagObjectiveSeconds=5
 
 if [ $fail -eq 0 ]; then
-	echo "check-chart: the chart lints, renders 12 profiles and refuses 16"
+	echo "check-chart: the chart lints, renders $profiles profiles and refuses $refusals"
 fi
 exit $fail
