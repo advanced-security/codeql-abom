@@ -710,6 +710,39 @@ func TestTheListenersAreTheReadyEndpointsOfTheirService(t *testing.T) {
 	})
 }
 
+// Reading what a listener publishes leaves no connection open: reads come once a period, or every half
+// minute while it is refused, and a connection left idle by each would have the listener, on its small
+// memory, holding thousands a day.
+func TestReadingAListenerLeavesNoConnectionOpen(t *testing.T) {
+	var mu sync.Mutex
+	open := map[net.Conn]bool{}
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("{}"))
+	}))
+	srv.Config.ConnState = func(c net.Conn, state http.ConnState) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch state {
+		case http.StateNew:
+			open[c] = true
+		case http.StateClosed, http.StateHijacked:
+			delete(open, c)
+		}
+	}
+	srv.Start()
+	defer srv.Close()
+	for range 20 {
+		if _, err := fetchHTTP(context.Background(), srv.URL+"/authority"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	waittest.Until(t, "every connection 20 reads made to be closed", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(open) == 0
+	})
+}
+
 // A coordinator the API server will not let watch the listeners refuses every session, saying so,
 // rather than waiting for ever on a watch that retries quietly.
 func TestACoordinatorNotAllowedToWatchTheListenersRefusesSessionsSayingSo(t *testing.T) {

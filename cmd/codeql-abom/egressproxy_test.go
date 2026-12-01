@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"crypto/ecdsa"
 	"crypto/sha256"
@@ -14,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/advanced-security/codeql-abom/internal/egress"
 	"github.com/advanced-security/codeql-abom/internal/spiffetest"
@@ -64,7 +66,7 @@ func TestTheEgressProxyServesItsMetricsOnAPortOfItsOwn(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- serveEgressMetrics(ctx, l, nil) }()
+	go func() { done <- serveEgressMetrics(ctx, l, nil, metricsIdle) }()
 	for path, want := range map[string]string{"/metrics": "abom_egress_tunnels_open", "/healthz": "ok"} {
 		resp, err := http.Get("http://" + l.Addr().String() + path)
 		if err != nil {
@@ -79,6 +81,45 @@ func TestTheEgressProxyServesItsMetricsOnAPortOfItsOwn(t *testing.T) {
 	cancel()
 	if err := <-done; err != nil {
 		t.Errorf("the metrics listener stopped with %v", err)
+	}
+}
+
+// The metrics port closes a connection left idle, whoever left it: a client that never closes what it
+// opened, as the coordinator once did on every read of the authorities, cannot leave the listener
+// holding connections until it runs out of memory.
+func TestTheEgressProxysMetricsPortClosesWhatIsLeftIdle(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { _ = serveEgressMetrics(ctx, l, nil, 50*time.Millisecond) }()
+	left := make([]*bufio.Reader, 8)
+	for i := range left {
+		c, err := net.Dial("tcp", l.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+		if _, err := io.WriteString(c, "GET /healthz HTTP/1.1\r\nHost: listener\r\n\r\n"); err != nil {
+			t.Fatal(err)
+		}
+		left[i] = bufio.NewReader(c)
+		resp, err := http.ReadResponse(left[i], nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = io.Copy(io.Discard, resp.Body)
+		resp.Body.Close()
+		if err := c.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i, r := range left {
+		if _, err := io.Copy(io.Discard, r); err != nil {
+			t.Errorf("connection %d of %d, left idle, was still open five seconds later: %v", i+1, len(left), err)
+		}
 	}
 }
 
@@ -152,7 +193,7 @@ func TestTheEgressProxyPublishesItsAuthoritiesWhereItServesItsMetrics(t *testing
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	go func() { _ = serveEgressMetrics(ctx, listener, publish) }()
+	go func() { _ = serveEgressMetrics(ctx, listener, publish, metricsIdle) }()
 	get := func(path string) (int, []byte) {
 		t.Helper()
 		resp, err := http.Get("http://" + listener.Addr().String() + path)
@@ -199,7 +240,7 @@ func TestTheEgressProxyPublishesItsAuthoritiesWhereItServesItsMetrics(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	go func() { _ = serveEgressMetrics(ctx, plain, nil) }()
+	go func() { _ = serveEgressMetrics(ctx, plain, nil, metricsIdle) }()
 	resp, err := http.Get("http://" + plain.Addr().String() + "/authority")
 	if err != nil {
 		t.Fatal(err)

@@ -52,7 +52,7 @@ func runEgressProxy(ctx context.Context, args []string, stdout, stderr io.Writer
 		go func() {
 			listener, err := net.Listen("tcp", l.metrics)
 			if err == nil {
-				err = serveEgressMetrics(ctx, listener, publish)
+				err = serveEgressMetrics(ctx, listener, publish, metricsIdle)
 			}
 			if err != nil {
 				fmt.Fprintf(stderr, "egress-proxy: metrics on %s: %v\n", l.metrics, err)
@@ -201,16 +201,21 @@ func (l egressListener) said() string {
 		"identity in %s", said, strings.Join(reads, ", and "), l.metrics, l.identity)
 }
 
+// metricsIdle is how long the metrics port keeps a connection nobody is using: long enough for a
+// scraper to come back on it.
+const metricsIdle = 90 * time.Second
+
 // serveEgressMetrics serves what the listener did on a port of its own, for a scraper rather than a
-// tunnel's client, and the authorities it reads with where publish is given, until ctx ends.
-func serveEgressMetrics(ctx context.Context, l net.Listener, publish http.Handler) error {
+// tunnel's client, and the authorities it reads with where publish is given, until ctx ends. A
+// connection left idle for idle is closed.
+func serveEgressMetrics(ctx context.Context, l net.Listener, publish http.Handler, idle time.Duration) error {
 	mux := http.NewServeMux()
 	mux.Handle("GET /metrics", telemetry.Handler())
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ok\n") })
 	if publish != nil {
 		mux.Handle("GET /authority", publish)
 	}
-	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
+	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 10 * time.Second, IdleTimeout: idle}
 	go func() {
 		<-ctx.Done()
 		_ = srv.Close()

@@ -364,14 +364,17 @@ func (l *Listeners) verified(e *listener, bundle Bundle, err error) {
 	e.bundle, e.given, e.refused = &bundle, &bundle, nil
 }
 
-// fetchHTTP reads what a listener publishes at url, never through a proxy.
+// reads reads what listeners publish, never through a proxy, and keeps no connection open between reads:
+// they come once a period, or every half minute while a listener is refused.
+var reads = &http.Client{Transport: &http.Transport{Proxy: nil, DisableKeepAlives: true}}
+
+// fetchHTTP reads what a listener publishes at url.
 func fetchHTTP(ctx context.Context, url string) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return nil, err
 	}
-	client := &http.Client{Transport: &http.Transport{Proxy: nil}}
-	resp, err := client.Do(req)
+	resp, err := reads.Do(req)
 	if err != nil {
 		return nil, err
 	}
