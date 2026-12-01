@@ -22,6 +22,14 @@ const (
 	problemUnregistered         problemCode = "unregistered-operation"
 	problemDecisionUnrecorded   problemCode = "decision-unrecorded"
 	problemNoDecisionKey        problemCode = "decision-key-missing"
+	problemNoQueryDirectory     problemCode = "query-directory-missing"
+	problemQueryNotFound        problemCode = "query-not-found"
+	problemComponentChanged     problemCode = "component-changed"
+	problemBundleRequired       problemCode = "bundle-required"
+	problemBundleChanged        problemCode = "bundle-changed"
+	problemNoPublisher          problemCode = "publisher-missing"
+	problemPublisherMisinstall  problemCode = "publisher-misinstalled"
+	problemUpstream             problemCode = "upstream-failed"
 	problemScopeUndecided       problemCode = "scope-undecided"
 	problemDeclarationRefused   problemCode = "declaration-refused"
 	problemRoleCannotDeclare    problemCode = "declaration-refused-by-role"
@@ -64,6 +72,14 @@ var problems = map[problemCode]problemSpec{
 	problemUnregistered:         {status: http.StatusForbidden, title: "Nothing can decide this"},
 	problemDecisionUnrecorded:   {status: http.StatusServiceUnavailable, title: "The decision could not be recorded"},
 	problemNoDecisionKey:        {status: http.StatusServiceUnavailable, title: "No decision key"},
+	problemNoQueryDirectory:     {status: http.StatusServiceUnavailable, title: "No query directory"},
+	problemQueryNotFound:        {status: http.StatusNotFound, title: "No such query"},
+	problemComponentChanged:     {status: http.StatusConflict, title: "A file changed since it was read"},
+	problemBundleRequired:       {status: http.StatusBadRequest, title: "Name the bundle you reviewed"},
+	problemBundleChanged:        {status: http.StatusConflict, title: "Not the bundle you reviewed"},
+	problemNoPublisher:          {status: http.StatusServiceUnavailable, title: "No publisher App"},
+	problemPublisherMisinstall:  {status: http.StatusConflict, title: "The publisher App is installed wrongly"},
+	problemUpstream:             {status: http.StatusBadGateway, title: "GitHub refused the request"},
 	problemScopeUndecided:       {status: http.StatusConflict, title: "The declared scope is not confirmed"},
 	problemDeclarationRefused:   {status: http.StatusBadRequest, title: "Not a declaration ABOM accepts"},
 	problemRoleCannotDeclare:    {status: http.StatusForbidden, title: "Your role cannot declare this"},
@@ -85,20 +101,23 @@ var problems = map[problemCode]problemSpec{
 	problemUnavailable:     {status: http.StatusServiceUnavailable, title: "Unavailable", generic: true},
 }
 
-// problem is an RFC 9457 problem detail. Login is where to sign in.
+// problem is an RFC 9457 problem detail. Upstream is a provider's own words where it refused, and
+// Login where to sign in.
 type problem struct {
-	Type   string      `json:"type"`
-	Title  string      `json:"title"`
-	Status int         `json:"status"`
-	Detail string      `json:"detail"`
-	Code   problemCode `json:"code"`
-	Login  string      `json:"login,omitempty"`
+	Type     string      `json:"type"`
+	Title    string      `json:"title"`
+	Status   int         `json:"status"`
+	Detail   string      `json:"detail"`
+	Code     problemCode `json:"code"`
+	Upstream string      `json:"upstream,omitempty"`
+	Login    string      `json:"login,omitempty"`
 }
 
 // problemExtra adds what one kind of problem carries beside its detail.
 type problemExtra func(*problem)
 
-func withLogin(path string) problemExtra { return func(p *problem) { p.Login = path } }
+func withUpstream(text string) problemExtra { return func(p *problem) { p.Upstream = text } }
+func withLogin(path string) problemExtra    { return func(p *problem) { p.Login = path } }
 
 // writeProblem answers a refusal of the kind code names, which a constant above names.
 func writeProblem(w http.ResponseWriter, code problemCode, detail string, extra ...problemExtra) {

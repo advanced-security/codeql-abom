@@ -38,6 +38,7 @@ const (
 	OpSavedView        = "abom/saved-view"
 	OpPrune            = "abom/prune"
 	OpSubmitSnapshot   = "abom/submit-snapshot"
+	OpExportQuery      = "abom/export-query"
 )
 
 // The roles an operation can require, least to most.
@@ -87,6 +88,7 @@ var registry = map[string]Operation{
 	OpSavedView:        {Role: RoleViewer, Words: "Save named views"},
 	OpPrune:            {Role: RoleOperator, Words: "Remove what the declared scope no longer reaches"},
 	OpSubmitSnapshot:   {Role: RoleOperator, Words: "Submit dependency snapshots"},
+	OpExportQuery:      {Role: RoleOperator, Words: "Export a query as a pull request"},
 }
 
 // Operations lists the registry, by name.
@@ -167,8 +169,9 @@ func Remote(host string) Principal {
 	return Principal{Kind: principalOperator, ID: "operator via " + host}
 }
 
-func RouteSubject(pattern string) string { return "abom/route:" + pattern }
-func CommandSubject(name string) string  { return "abom/command:" + name }
+func RouteSubject(pattern string) string         { return "abom/route:" + pattern }
+func ExportSubject(query, version string) string { return "abom/export:" + query + "@" + version }
+func CommandSubject(name string) string          { return "abom/command:" + name }
 func ScopeSubject(declarationDigest string) string {
 	return "abom/owned-scope@sha256:" + declarationDigest
 }

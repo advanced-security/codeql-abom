@@ -1,0 +1,41 @@
+# On a published release, tests the tagged tree again with read access alone, then compiles the pack
+# and attaches it to the release. Copy to .github/workflows/ beside test.yml and lock both with
+# `gh actions-lock`.
+name: Publish queries
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    uses: ./.github/workflows/test.yml
+
+  # Runs nothing the tests ran: the write is for attaching the compiled pack, and nothing else.
+  publish:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/install-codeql
+
+      - name: Compile the pack
+        run: |
+          codeql pack install .
+          codeql pack create --output="$RUNNER_TEMP/pack" .
+          tar -C "$RUNNER_TEMP/pack" -czf "$RUNNER_TEMP/queries.tgz" .
+          sha256sum "$RUNNER_TEMP/queries.tgz"
+
+      - name: Attach it to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload "$TAG" "$RUNNER_TEMP/queries.tgz" --repo "$GITHUB_REPOSITORY"

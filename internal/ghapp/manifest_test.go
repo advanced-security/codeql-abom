@@ -4,7 +4,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"os"
+	"maps"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -16,7 +16,7 @@ import (
 // sourceOf locates the packages a Use may name.
 var sourceOf = map[string]string{
 	"catalog": "../catalog", "expand": "../expand", "events": "../events", "harness": "../harness",
-	"ghapp": ".",
+	"publish": "../publish", "ghapp": ".",
 }
 
 // writes reports whether a call, as the table names it, changes something on GitHub.
@@ -183,16 +183,17 @@ func checkAccessIsWhatItsCallsDo(t *testing.T, g Grant) {
 	}
 }
 
-// Each requested permission and event names an existing call that makes the request; a write would be
-// requested only for a call that writes, and nothing is requested that no call needs.
-func TestEveryRequestedPermissionAndEventIsTracedToANamedCall(t *testing.T) {
+// checkGrantsAreTraced holds every grant to an existing call that makes its request, a write to a
+// call that writes, and each to something that needs it, answering what the grants request.
+func checkGrantsAreTraced(t *testing.T, grants []Grant, events []Subscription) map[string]bool {
+	t.Helper()
 	requested := map[string]bool{}
 	neededByEvent := map[string]bool{}
-	for _, s := range Events {
+	for _, s := range events {
 		neededByEvent[s.Permission] = true
 		neededByEvent[s.Also] = true
 	}
-	for _, g := range Permissions {
+	for _, g := range grants {
 		if requested[g.Permission] {
 			t.Errorf("%s is listed twice", g.Permission)
 		}
@@ -215,6 +216,22 @@ func TestEveryRequestedPermissionAndEventIsTracedToANamedCall(t *testing.T) {
 			}
 		}
 	}
+	return requested
+}
+
+// The publisher is traced as the reader is: each permission it asks for names the call that needs
+// it, and its tokens carry exactly those.
+func TestEveryPermissionThePublisherRequestsIsTracedToANamedCall(t *testing.T) {
+	checkGrantsAreTraced(t, publisherGrants, nil)
+	if want := permissionSetOf(publisherGrants); !maps.Equal(PublisherPermissions, want) {
+		t.Errorf("publisher tokens carry %v; want the traced grants %v", PublisherPermissions, want)
+	}
+}
+
+// Each requested permission and event names an existing call that makes the request; a write would be
+// requested only for a call that writes, and nothing is requested that no call needs.
+func TestEveryRequestedPermissionAndEventIsTracedToANamedCall(t *testing.T) {
+	requested := checkGrantsAreTraced(t, Permissions, Events)
 
 	routes := processorRoutes(t)
 	subscribed := map[string]bool{}
@@ -271,33 +288,43 @@ func covers(use, path string) bool {
 	return strings.Contains(path, use)
 }
 
-// A REST path added to the reader without a permission fails here, not as a 403 on the first installation.
-func TestEveryPathTheReaderBuildsIsCoveredByARequestedPermission(t *testing.T) {
-	var uses []Use
-	for _, g := range Permissions {
-		for _, u := range g.Uses {
-			if strings.HasPrefix(u.Caller, "catalog.") {
-				uses = append(uses, u)
+// A REST path added to either App without a permission fails here, not as a 403 on the first
+// installation: every path the reader or the publisher builds is covered by a call its App requests for.
+func TestEveryPathAnAppBuildsIsCoveredByAPermissionItRequests(t *testing.T) {
+	for _, app := range []struct {
+		name, pkg string
+		grants    []Grant
+		isPath    func(string) bool
+	}{
+		{"reader", "catalog", Permissions, func(lit string) bool {
+			return strings.Contains(lit, "/repos/") || strings.Contains(lit, "/orgs/") || strings.Contains(lit, "/users/")
+		}},
+		// A lone "/" joins the owner to the repository; it names no request.
+		{"publisher", "publish", publisherGrants, func(lit string) bool { return strings.HasPrefix(lit, "/") && lit != "/" }},
+	} {
+		var uses []Use
+		for _, g := range app.grants {
+			for _, u := range g.Uses {
+				if strings.HasPrefix(u.Caller, app.pkg+".") {
+					uses = append(uses, u)
+				}
 			}
 		}
-	}
-	checked := 0
-	for _, f := range parsePackage(t, "catalog") {
-		for _, lit := range stringLiterals(f) {
-			if !strings.Contains(lit, "/repos/") && !strings.Contains(lit, "/orgs/") && !strings.Contains(lit, "/users/") {
-				continue
-			}
-			checked++
-			if !slices.ContainsFunc(uses, func(u Use) bool { return covers(u.Literal, lit) }) {
-				t.Errorf("the reader builds %q, and no requested permission covers it", lit)
+		checked := 0
+		for _, f := range parsePackage(t, app.pkg) {
+			for _, lit := range stringLiterals(f) {
+				if !app.isPath(lit) {
+					continue
+				}
+				checked++
+				if !slices.ContainsFunc(uses, func(u Use) bool { return covers(u.Literal, lit) }) {
+					t.Errorf("the %s builds %q, and no permission it requests covers it", app.name, lit)
+				}
 			}
 		}
-	}
-	if checked == 0 {
-		t.Fatal("found no REST paths in the catalog; the scan is looking in the wrong place")
-	}
-	if _, err := os.Stat(sourceOf["catalog"]); err != nil {
-		t.Fatal(err)
+		if checked == 0 {
+			t.Errorf("found no REST paths in %s; the scan is looking in the wrong place", app.pkg)
+		}
 	}
 }
 
@@ -309,7 +336,7 @@ func TestEveryMintedPermissionSetIsWithinTheManifestAndUsesAllOfIt(t *testing.T)
 		manifest[g.Permission] = g.Access
 	}
 	sets := map[string]PermissionSet{"crawl": CrawlPermissions, "copilot": CopilotPermissions,
-		"sign-in": MembersPermissions}
+		"sign-in": MembersPermissions, "worker": workerPermissions}
 	minted := map[string]string{}
 	for name, set := range sets {
 		if missing := set.missingFrom(manifest); len(missing) > 0 {

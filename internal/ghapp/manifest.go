@@ -181,6 +181,31 @@ func NewManifest(name, homepage, webhookURL, redirectURL string) Manifest {
 	return m
 }
 
+// publisherGrants is everything the publisher, a second App so the reader writes nothing, requests to
+// write one repository's contents and pull requests.
+var publisherGrants = []Grant{
+	{Permission: "contents", Access: "write",
+		Doc: docPermissions + "#repository-permissions-for-contents",
+		Uses: []Use{
+			{"publish.Publisher.Open", "GET /repos/{owner}/{repo}/git/ref/{ref}", "/git/ref/heads/"},
+			{"publish.commit", "POST /repos/{owner}/{repo}/git/trees", "/git/trees"},
+			{"publish.commit", "POST /repos/{owner}/{repo}/git/commits", "/git/commits"},
+			{"publish.commit", "POST /repos/{owner}/{repo}/git/refs", "/git/refs"},
+		}},
+	{Permission: "pull_requests", Access: "write",
+		Doc: docPermissions + "#repository-permissions-for-pull-requests",
+		Uses: []Use{
+			{"publish.Publisher.Open", "POST /repos/{owner}/{repo}/pulls", "/pulls"},
+			{"publish.Publisher.Open", "GET /repos/{owner}/{repo}/pulls", "/pulls?"},
+		}},
+	{Permission: "metadata", Access: "read",
+		Doc:  docPermissions + `#repository-permissions-for-metadata (GitHub grants it to every App)`,
+		Uses: []Use{{"publish.Publisher.Open", "GET /repos/{owner}/{repo}", "/repos/"}}},
+}
+
+// PublisherPermissions is what each of the publisher's tokens carries: its grants, as a set.
+var PublisherPermissions = permissionSetOf(publisherGrants)
+
 // readerPermissions is everything the reader App requests, as a set.
 var readerPermissions = permissionSetOf(Permissions)
 
@@ -190,6 +215,21 @@ func permissionSetOf(grants []Grant) PermissionSet {
 		out[g.Permission] = g.Access
 	}
 	return out
+}
+
+// newPublisherManifest is the manifest for the publisher: PublisherPermissions, no events, and no
+// deliveries, because it reads nothing and is told nothing.
+func newPublisherManifest(name, homepage, redirectURL string) Manifest {
+	m := Manifest{
+		Name: name, URL: homepage, RedirectURL: redirectURL,
+		Description: "Opens pull requests of codeql-abom query exports in the one repository it is " +
+			"installed on. Install it on that repository only; it is refused anywhere else.",
+		HookAttributes:     HookAttributes{URL: homepage, Active: false},
+		DefaultPermissions: map[string]string{},
+		DefaultEvents:      []string{},
+	}
+	maps.Copy(m.DefaultPermissions, PublisherPermissions)
+	return m
 }
 
 // NewAppURL is the organization's new-App page, or the signed-in user's for a personal account.
@@ -219,15 +259,16 @@ func Convert(ctx context.Context, hc *http.Client, apiURL, code string) (Convers
 	return out, nil
 }
 
-// requested renders the table for the operator to read before creating the App.
-func requested() []map[string]string {
-	var out []map[string]string
-	for _, g := range Permissions {
+// requestedFrom is what the setup page lists for grants: each permission, and every call and event
+// that needs it.
+func requestedFrom(grants []Grant, events []Subscription) []map[string]string {
+	out := []map[string]string{}
+	for _, g := range grants {
 		var calls []string
 		for _, u := range g.Uses {
 			calls = append(calls, u.Calls)
 		}
-		for _, s := range Events {
+		for _, s := range events {
 			if s.Permission == g.Permission || s.Also == g.Permission {
 				calls = append(calls, s.Event+" events")
 			}
