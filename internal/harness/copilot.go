@@ -16,6 +16,8 @@ import (
 
 	copilot "github.com/github/copilot-sdk/go"
 	"github.com/github/copilot-sdk/go/rpc"
+
+	"github.com/advanced-security/codeql-abom/internal/childenv"
 )
 
 // Setup is everything one session starts with.
@@ -83,15 +85,25 @@ type Copilot struct {
 	Packs []string
 	// Credits bounds what one session may spend, in AI credits; zero sets no bound.
 	Credits float64
+	// Remote is a CLI serving beside the session, which alone holds its token; the session connects
+	// to it and authenticates nothing itself.
+	Remote *RemoteCLI
+}
+
+// RemoteCLI is where a CLI serving beside a session listens, and the token it admits connections with.
+type RemoteCLI struct {
+	URL, Token string
 }
 
 // Run starts the CLI, works the session until the agent goes idle or ctx ends, and stops the CLI.
 func (c *Copilot) Run(ctx context.Context, s Setup) (string, error) {
-	if c.CLI == "" || len(c.QLMCP) == 0 || (c.Token == nil && c.Mint == nil) {
+	if len(c.QLMCP) == 0 || c.Remote == nil && (c.CLI == "" || (c.Token == nil && c.Mint == nil)) {
 		return "", ErrNoAgent
 	}
 	var token string
-	if c.Mint != nil {
+	switch {
+	case c.Remote != nil:
+	case c.Mint != nil:
 		// Minted before the CLI starts, so a missing grant refuses the session rather than its first
 		// turn, and minted fresh, so the session has the token's whole hour rather than a cached remainder.
 		minted, expires, err := c.Mint(ctx, true)
@@ -102,7 +114,7 @@ func (c *Copilot) Run(ctx context.Context, s Setup) (string, error) {
 		var cancel context.CancelFunc
 		ctx, cancel = untilExpiry(ctx, expires)
 		defer cancel()
-	} else {
+	default:
 		var err error
 		if token, err = c.Token(ctx); err != nil {
 			return "", fmt.Errorf("reading the GitHub credential: %w", err)
@@ -121,22 +133,8 @@ func (c *Copilot) Run(ctx context.Context, s Setup) (string, error) {
 		s.Runtime["copilot-cli"] = status.Version
 	}
 	cfg := c.config(s)
-	var listed []string
-	models, listErr := client.ListModels(ctx)
-	for _, m := range models {
-		listed = append(listed, m.ID)
-	}
-	model, err := modelFor(cfg.Model, listed, listErr)
-	if err != nil {
+	if err := pickModel(ctx, client, s, cfg); err != nil {
 		return "", err
-	}
-	if model != cfg.Model {
-		_, why := chooseModel(cfg.Model, listed)
-		cfg.Model = model
-		s.Runtime["model"] = why
-		if err := s.Gate.ranOn(model); err != nil {
-			return "", fmt.Errorf("recording the session's model: %w", err)
-		}
 	}
 	if err := s.Gate.startPolicy(ctx, s, cfg, c); err != nil {
 		return "", err
@@ -153,12 +151,38 @@ func (c *Copilot) Run(ctx context.Context, s Setup) (string, error) {
 		_, _ = session.RPC.UI.HandlePendingSessionLimitsExhausted(answer, &r)
 	}}
 	cfg.OnEvent = func(e copilot.SessionEvent) { s.Gate.Observe(e); limit.observe(e) }
-	session, err = client.CreateSession(ctx, cfg)
+	session, err := client.CreateSession(ctx, cfg)
 	close(ready)
 	if err != nil {
 		return "", fmt.Errorf("creating the session: %w", err)
 	}
 	defer func() { _ = session.Disconnect() }()
+	return converse(ctx, session, s, limit)
+}
+
+// pickModel settles cfg.Model on one the runtime offers this credential, recording where it is not the
+// configured one.
+func pickModel(ctx context.Context, client *copilot.Client, s Setup, cfg *copilot.SessionConfig) error {
+	models, listErr := client.ListModels(ctx)
+	listed := make([]string, len(models))
+	for i, m := range models {
+		listed[i] = m.ID
+	}
+	model, err := modelFor(cfg.Model, listed, listErr)
+	if err != nil || model == cfg.Model {
+		return err
+	}
+	_, why := chooseModel(cfg.Model, listed)
+	cfg.Model = model
+	s.Runtime["model"] = why
+	if err := s.Gate.ranOn(model); err != nil {
+		return fmt.Errorf("recording the session's model: %w", err)
+	}
+	return nil
+}
+
+// converse sends the prompt and then what Next says at each idle, and answers what the agent said last.
+func converse(ctx context.Context, session *copilot.Session, s Setup, limit *creditLimit) (string, error) {
 	var last string
 	for send := s.Prompt; send != ""; {
 		reply, err := session.SendAndWait(ctx, copilot.MessageOptions{Prompt: send})
@@ -192,12 +216,19 @@ func (c *Copilot) Run(ctx context.Context, s Setup) (string, error) {
 	return last, nil
 }
 
-// clientOptions starts the CLI with the operator's token, or, with Mint, with the installation token
-// minted for the session, no logged-in user and an environment holding no GitHub credential, so the
-// minted token is the only one the child can find.
+// clientOptions starts the CLI with the operator's token or, with Mint, the installation token minted
+// for the session and no logged-in user, in an environment holding no credential, so the token it is
+// handed is the only one the child can find.
 func (c *Copilot) clientOptions(s Setup, token string) *copilot.ClientOptions {
+	if c.Remote != nil {
+		return &copilot.ClientOptions{
+			Connection: copilot.URIConnection{URL: c.Remote.URL, ConnectionToken: c.Remote.Token},
+			Mode:       copilot.ModeEmpty,
+			ClientInfo: &copilot.ClientInfo{ApplicationName: "codeql-abom"},
+		}
+	}
 	opts := &copilot.ClientOptions{
-		Connection:       copilot.StdioConnection{Path: c.CLI},
+		Connection:       copilot.StdioConnection{Path: c.CLI, Env: childenv.Without(os.Environ())},
 		Mode:             copilot.ModeEmpty,
 		BaseDirectory:    s.Home,
 		WorkingDirectory: s.Workspace,
@@ -207,19 +238,17 @@ func (c *Copilot) clientOptions(s Setup, token string) *copilot.ClientOptions {
 	}
 	if c.Mint != nil {
 		opts.UseLoggedInUser = copilot.Bool(false)
-		opts.Connection = copilot.StdioConnection{Path: c.CLI, Env: withoutGitHubTokens(os.Environ())}
 	}
 	return opts
 }
 
-// tokenMargin is how long before an installation token ends that a session working on it stops. The
-// CLI takes no refresh for a client token, and its token provider refuses an installation token for
-// naming no account, so a session lives inside the one hour the token minted for it is good.
-const tokenMargin = 5 * time.Minute
+// TokenMargin is how long before its installation token ends that a session stops, since the CLI
+// cannot refresh the token it was started with.
+const TokenMargin = 5 * time.Minute
 
 // untilExpiry ends ctx a margin before the token the session started on expires.
 func untilExpiry(ctx context.Context, expires time.Time) (context.Context, context.CancelFunc) {
-	return context.WithDeadline(ctx, expires.Add(-tokenMargin))
+	return context.WithDeadline(ctx, expires.Add(-TokenMargin))
 }
 
 // modelFor is the model a session runs on, from the list the runtime offers its credential. A list
@@ -256,23 +285,6 @@ func chooseModel(want string, listed []string) (model, why string) {
 	return model, want + " is not offered to this credential, so " + model + " ran; offered: " + strings.Join(listed, ", ")
 }
 
-// gitHubTokenVariables are where the Copilot CLI, or gh beneath it, would find a credential to use.
-var gitHubTokenVariables = []string{
-	"COPILOT_GITHUB_TOKEN", "COPILOT_SDK_AUTH_TOKEN", "GH_TOKEN", "GITHUB_TOKEN",
-	"GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN",
-}
-
-func withoutGitHubTokens(env []string) []string {
-	out := make([]string, 0, len(env))
-	for _, kv := range env {
-		name, _, _ := strings.Cut(kv, "=")
-		if !slices.ContainsFunc(gitHubTokenVariables, func(v string) bool { return strings.EqualFold(v, name) }) {
-			out = append(out, kv)
-		}
-	}
-	return out
-}
-
 // config is the session: the gate on every call, the loop's tools and nothing else, and none of
 // what the CLI would otherwise read from the machine or keep between sessions.
 func (c *Copilot) config(s Setup) *copilot.SessionConfig {
@@ -299,6 +311,11 @@ func (c *Copilot) config(s Setup) *copilot.SessionConfig {
 	}
 	if c.CodeQL != "" {
 		env["CODEQL_PATH"] = c.CodeQL
+	}
+	// The CLI hands every MCP server its own environment, the session's token among it, and a name
+	// given here wins, so each credential is given blank.
+	for _, name := range childenv.GitHubTokens {
+		env[name] = ""
 	}
 	var command string
 	var args []string
@@ -364,10 +381,8 @@ func credits(v float64) string {
 	return strconv.FormatFloat(math.Round(v*10)/10, 'f', -1, 64)
 }
 
-// creditLimit is what a session learns when its runtime stops it at its credit limit. Copilot CLI
-// 1.0.88 blocks the model call and reports it in a limits status; the documented flow instead holds
-// the call until it is answered, and the answer is always to spend nothing more: the limit is the
-// operator's to raise, never the session's.
+// creditLimit answers a session its runtime stopped at its credit limit, always by spending nothing
+// more: raising the limit is yours, never the session's.
 type creditLimit struct {
 	answer func(rpc.UIHandlePendingSessionLimitsExhaustedRequest)
 	mu     sync.Mutex

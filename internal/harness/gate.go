@@ -102,7 +102,7 @@ type Gate struct {
 
 	// scratch is where ql-mcp prints, and keepPrinted keeps what it printed there.
 	scratch     string
-	keepPrinted func(Printed) (int64, error)
+	keepPrinted func(Printed) (string, error)
 
 	// keepSpend keeps what each model call cost.
 	keepSpend func(Spend) error
@@ -363,42 +363,14 @@ func (g *Gate) Observe(e copilot.SessionEvent) {
 			g.mu.Unlock()
 		}
 	case *copilot.ToolExecutionCompleteData:
-		event.Hook, event.Tool = "tool-complete", "runtime"
-		event.Capture.CallID = d.ToolCallID
-		event.Decision = DecisionFailed
-		if d.Success {
-			event.Decision = DecisionSucceeded
-		}
-		event.Detail = detail(map[string]any{"success": d.Success, "result": "[omitted: opaque tool result]"})
-		g.mu.Lock()
-		i := slices.IndexFunc(g.flights, func(f Flight) bool { return d.ToolCallID != "" && f.CallID == d.ToolCallID })
-		if i >= 0 {
-			f := g.flights[i]
-			event.Tool, event.Subject, event.Took = f.Tool, f.Subject, g.Now().Sub(f.Since)
-			g.flights = slices.Delete(g.flights, i, i+1)
-		}
-		g.mu.Unlock()
+		g.finish(&event, d)
 	case *copilot.SessionLimitsExhaustedRequestedData:
 		event.Hook, event.Tool = "credit-limit", "session"
 		event.Detail = detail(map[string]any{"maxAiCredits": d.MaxAiCredits, "usedAiCredits": d.UsedAiCredits, "outcome": "limit reported by runtime"})
 	case *copilot.RawSessionEventData:
-		if d.EventType != "model.response_limits_status" {
-			return
+		if fields, ok := creditStatus(d); ok {
+			event.Hook, event.Tool, event.Detail = "credit-status", "session", detail(fields)
 		}
-		var status struct {
-			Status map[string]any `json:"status"`
-		}
-		if json.Unmarshal(d.Raw, &status) != nil {
-			return
-		}
-		event.Hook, event.Tool = "credit-status", "session"
-		fields := map[string]any{}
-		for _, key := range []string{"maxAiCredits", "aiCreditsUsed", "isLimitsExhausted"} {
-			if value, ok := status.Status[key]; ok {
-				fields[key] = value
-			}
-		}
-		event.Detail = detail(fields)
 	default:
 		if e.Data == nil {
 			return
@@ -412,6 +384,42 @@ func (g *Gate) Observe(e copilot.SessionEvent) {
 	if event.Hook != "" {
 		_ = g.keep(event, Verdict{})
 	}
+}
+
+// finish fills in a tool's outcome, with how long it ran when the gate saw it start.
+func (g *Gate) finish(event *Event, d *copilot.ToolExecutionCompleteData) {
+	event.Hook, event.Tool = "tool-complete", "runtime"
+	event.Capture.CallID = d.ToolCallID
+	event.Decision = DecisionFailed
+	if d.Success {
+		event.Decision = DecisionSucceeded
+	}
+	event.Detail = detail(map[string]any{"success": d.Success, "result": "[omitted: opaque tool result]"})
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	i := slices.IndexFunc(g.flights, func(f Flight) bool { return d.ToolCallID != "" && f.CallID == d.ToolCallID })
+	if i >= 0 {
+		f := g.flights[i]
+		event.Tool, event.Subject, event.Took = f.Tool, f.Subject, g.Now().Sub(f.Since)
+		g.flights = slices.Delete(g.flights, i, i+1)
+	}
+}
+
+// creditStatus is the runtime's credit figures from a limits-status event, and false for any other.
+func creditStatus(d *copilot.RawSessionEventData) (map[string]any, bool) {
+	var status struct {
+		Status map[string]any `json:"status"`
+	}
+	if d.EventType != "model.response_limits_status" || json.Unmarshal(d.Raw, &status) != nil {
+		return nil, false
+	}
+	fields := map[string]any{}
+	for _, key := range []string{"maxAiCredits", "aiCreditsUsed", "isLimitsExhausted"} {
+		if value, ok := status.Status[key]; ok {
+			fields[key] = value
+		}
+	}
+	return fields, true
 }
 
 // Say records what ABOM told the agent, beside what the agent said.

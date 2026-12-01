@@ -1,6 +1,7 @@
 package harness
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"path/filepath"
@@ -11,6 +12,8 @@ import (
 
 	copilot "github.com/github/copilot-sdk/go"
 	"github.com/github/copilot-sdk/go/rpc"
+
+	"github.com/advanced-security/codeql-abom/internal/childenv"
 )
 
 func aCopilot() *Copilot {
@@ -131,11 +134,44 @@ func TestQLMCPResolvesPacksAndWritesScratchWhereABOMSays(t *testing.T) {
 	}
 }
 
+// The CLI hands every MCP server it starts its own environment, the session's token among it, and a
+// name given in the server's configuration wins. So ql-mcp, and every CodeQL it runs, is given each
+// GitHub credential blank: it needs none, and what it runs reads what the agent wrote.
+func TestQLMCPHoldsNoGitHubCredential(t *testing.T) {
+	server, ok := aCopilot().config(aSetup(t)).MCPServers[Server].(copilot.MCPStdioServerConfig)
+	if !ok {
+		t.Fatal("ql-mcp is not a stdio server")
+	}
+	for _, name := range childenv.GitHubTokens {
+		if value, given := server.Env[name]; !given || value != "" {
+			t.Errorf("ql-mcp is given %s as %q (given: %v), want it blank", name, value, given)
+		}
+	}
+}
+
 // Everything the CLI would otherwise read from the machine or keep between sessions is off: the
 // agent's instructions are ABOM's, and nothing it learns outlives the session.
 func TestASessionReadsNoInstructionsAndKeepsNothing(t *testing.T) {
 	s := aSetup(t)
 	cfg := aCopilot().config(s)
+	theRuntimeReadsAndKeepsNothing(t, cfg)
+	if cfg.WorkingDirectory != s.Workspace || cfg.Model != "claude-opus-5" {
+		t.Errorf("works in %s with %s", cfg.WorkingDirectory, cfg.Model)
+	}
+	if cfg.SystemMessage == nil || cfg.SystemMessage.Mode != "append" || cfg.SystemMessage.Content != "the rules" {
+		t.Errorf("system message %+v, want the rules appended to the SDK's own", cfg.SystemMessage)
+	}
+	if cfg.OnPermissionRequest == nil || cfg.Hooks == nil || cfg.Hooks.OnPreToolUse == nil {
+		t.Error("the gate is not wired")
+	}
+	if cfg.SessionLimits == nil || cfg.SessionLimits.MaxAiCredits == nil || *cfg.SessionLimits.MaxAiCredits != 25 {
+		t.Errorf("credits %+v, want the configured 25", cfg.SessionLimits)
+	}
+}
+
+// theRuntimeReadsAndKeepsNothing fails for each way the CLI could read the machine or keep anything between sessions.
+func theRuntimeReadsAndKeepsNothing(t *testing.T, cfg *copilot.SessionConfig) {
+	t.Helper()
 	off := map[string]*bool{
 		"config discovery":   cfg.EnableConfigDiscovery,
 		"skills":             cfg.EnableSkills,
@@ -157,18 +193,6 @@ func TestASessionReadsNoInstructionsAndKeepsNothing(t *testing.T) {
 	}
 	if cfg.InfiniteSessions == nil || cfg.InfiniteSessions.Enabled == nil || *cfg.InfiniteSessions.Enabled {
 		t.Error("infinite sessions are on")
-	}
-	if cfg.WorkingDirectory != s.Workspace || cfg.Model != "claude-opus-5" {
-		t.Errorf("works in %s with %s", cfg.WorkingDirectory, cfg.Model)
-	}
-	if cfg.SystemMessage == nil || cfg.SystemMessage.Mode != "append" || cfg.SystemMessage.Content != "the rules" {
-		t.Errorf("system message %+v, want the rules appended to the SDK's own", cfg.SystemMessage)
-	}
-	if cfg.OnPermissionRequest == nil || cfg.Hooks == nil || cfg.Hooks.OnPreToolUse == nil {
-		t.Error("the gate is not wired")
-	}
-	if cfg.SessionLimits == nil || cfg.SessionLimits.MaxAiCredits == nil || *cfg.SessionLimits.MaxAiCredits != 25 {
-		t.Errorf("credits %+v, want the configured 25", cfg.SessionLimits)
 	}
 }
 
@@ -261,5 +285,28 @@ func TestASessionTheRuntimeBlockedAtItsCreditLimitRemembersWhatItSpent(t *testin
 	var spent *CreditLimitError
 	if err := limit.reached(); !errors.As(err, &spent) || spent.Limit != 30 || spent.Spent != 33.07655 {
 		t.Errorf("remembered %v", err)
+	}
+}
+
+// In a cluster the CLI already serves in the session pod's agent container, which alone holds the
+// session's token: the harness connects to it with the pod's connection token, and starts and
+// authenticates nothing itself.
+func TestASessionReachesACLIServingBesideIt(t *testing.T) {
+	c := aCopilot()
+	c.CLI, c.Token, c.Mint = "", nil, nil
+	c.Remote = &RemoteCLI{URL: "127.0.0.1:7777", Token: "pod-secret"}
+	opts := c.clientOptions(aSetup(t), "")
+	conn, ok := opts.Connection.(copilot.URIConnection)
+	if !ok || conn.URL != "127.0.0.1:7777" || conn.ConnectionToken != "pod-secret" {
+		t.Errorf("the session connects over %#v", opts.Connection)
+	}
+	if opts.GitHubToken != "" || opts.UseLoggedInUser != nil || opts.BaseDirectory != "" {
+		t.Errorf("a session connecting to a CLI beside it authenticates it itself: %+v", opts)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	c.Remote.URL = "127.0.0.1:1"
+	if _, err := c.Run(ctx, aSetup(t)); errors.Is(err, ErrNoAgent) {
+		t.Error("a session with a CLI beside it and no credential of its own was refused as having no agent")
 	}
 }

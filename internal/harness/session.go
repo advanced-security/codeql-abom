@@ -26,7 +26,8 @@ var ErrBusy = errors.New("CodeQL is in use by a crawl, a run or a test on this m
 
 // Sessions starts authoring sessions, one per request, and keeps each one's timeline.
 type Sessions struct {
-	Store store.Backend
+	// Store is what sessions read and keep: the store itself, or a worker's snapshot and journal.
+	Store Records
 	// Workspace is the operator's pack, the only place a session writes.
 	Workspace string
 	// Libraries are read-only roots a query is written against: the CodeQL package cache.
@@ -42,12 +43,17 @@ type Sessions struct {
 	Lock *runner.Lock
 	// Limit is how long one session may run; zero takes DefaultLimit.
 	Limit time.Duration
-	// Wait is how long a start waits for CodeQL to be free before refusing.
-	Wait time.Duration
+	// Databases are where a worker unpacked what a draft reads of each picked repository's database,
+	// by repository; nil reads each where its run keeps it.
+	Databases map[string]string
 	// Version is the CodeQL ql-mcp and ABOM run, which every tree and test result names.
 	Version func(context.Context) (string, error)
 	// RunTests runs a query's own tests for a session, which already holds Lock.
 	RunTests authoring.Tests
+	// TestedAt is where RunTests runs them when it is not in Workspace: in a worker, a copy of the pack
+	// the agent beside it cannot write. A tree printed from a database built there names the copy, and
+	// is kept as the pack names it.
+	TestedAt string
 	// Prepare installs what the pack depends on wherever it has no lock, before the agent has
 	// control: ABOM's act and never the session's, which cannot install packs. Called holding Lock;
 	// nil installs nothing.
@@ -104,6 +110,18 @@ type startedAuthoring struct {
 func (s *Sessions) Start(request int64, by string) (store.AuthoringSession, error) {
 	session, _, err := s.start(request, by)
 	return session, err
+}
+
+// Local is Sessions as a server asks for them: the single binary acts on the decision that asked for
+// a session as that decision is made, so it keeps no digest of it.
+type Local struct{ *Sessions }
+
+func (l Local) Start(request int64, by, _ string) (store.AuthoringSession, error) {
+	return l.Sessions.Start(request, by)
+}
+
+func (l Local) Draft(run int64, queryID string, picked []Picked, by, _ string) (store.AuthoringSession, error) {
+	return l.Sessions.Draft(run, queryID, picked, by)
 }
 
 func (s *Sessions) start(request int64, by string) (store.AuthoringSession, <-chan struct{}, error) {
@@ -337,12 +355,11 @@ func (s *Sessions) running(request int64) (*live, bool) {
 	return l, ok
 }
 
+// acquireWait is how long a start waits for CodeQL to be free before refusing.
+const acquireWait = 2 * time.Second
+
 func (s *Sessions) acquire() (func(), error) {
-	wait := s.Wait
-	if wait <= 0 {
-		wait = 2 * time.Second
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), wait)
+	ctx, cancel := context.WithTimeout(context.Background(), acquireWait)
 	defer cancel()
 	unlock, err := s.Lock.Acquire(ctx)
 	if err != nil {
@@ -394,11 +411,11 @@ func (s *Sessions) observedVersion(request int64) (string, string, error) {
 
 // keeper keeps a printout against the request's query as it stands, the fixtures it was printed
 // from and the CodeQL that printed it, so a tree printed before either changed reads as old.
-func (s *Sessions) keeper(session, request int64) func(Printed) (int64, error) {
-	return func(p Printed) (int64, error) {
+func (s *Sessions) keeper(session, request int64) func(Printed) (string, error) {
+	return func(p Printed) (string, error) {
 		req, err := s.requestNamed(request)
 		if err != nil {
-			return 0, err
+			return "", err
 		}
 		var digest string
 		if req.QueryID != "" {
@@ -408,13 +425,20 @@ func (s *Sessions) keeper(session, request int64) func(Printed) (int64, error) {
 		}
 		cli, err := s.codeQL(context.Background())
 		if err != nil {
-			return 0, err
+			return "", err
 		}
-		return s.Store.RecordAuthoringAST(store.AuthoringAST{
+		if s.TestedAt != "" {
+			p.Body = strings.ReplaceAll(p.Body, s.TestedAt+string(filepath.Separator), s.Workspace+string(filepath.Separator))
+		}
+		named := store.TreeDigest(p.Body)
+		if _, err := s.Store.RecordAuthoringAST(store.AuthoringAST{
 			SessionID: session, QueryID: req.QueryID, PrintedAt: p.At.UTC().Format(time.RFC3339Nano),
 			Query: p.Query, Database: p.Database, SourceFiles: p.SourceFiles, TestDigest: digest,
-			Body: p.Body, Truncated: p.Truncated, CLIVersion: cli,
-		})
+			Body: p.Body, Truncated: p.Truncated, CLIVersion: cli, Digest: named,
+		}); err != nil {
+			return "", err
+		}
+		return named, nil
 	}
 }
 
@@ -428,11 +452,7 @@ func (s *Sessions) codeQL(ctx context.Context) (string, error) {
 }
 
 // firstChange keeps the target query as it is until everything it is judged by is on record: its
-// help, its .expected, its tests failing on a result the fixtures mark, and a tree printed from
-// the fixtures as they are.
-//
-// Once the query has changed there is nothing left to hold: the first change could only get past
-// this with all of them on record.
+// help, its .expected, its tests failing on a marked result, and a tree printed from its fixtures.
 func (s *Sessions) firstChange(request int64) func() string {
 	var mu sync.Mutex
 	var start string
@@ -628,11 +648,8 @@ func (s *Sessions) session(request, id int64) (store.AuthoringSession, error) {
 	return store.AuthoringSession{}, fmt.Errorf("session %d is not on record", id)
 }
 
-// sessionDir is where session state is kept: under --work-dir, which the operator names relative to
-// where the server started, never to the pack. Where that is inside the pack, a session could read
-// its own state there, so it is kept outside the pack instead, in a private directory made once for
-// the server's run, as its default scratch is. Never a fixed name under a directory the environment
-// names: a link planted ahead of it would carry every write and every cleanup somewhere else.
+// sessionDir is where session state is kept: under --work-dir, or, where that is inside the pack the
+// session could read, a private directory made once per run, never a fixed name a link could precede.
 func (s *Sessions) sessionDir() (string, error) {
 	if s.WorkDir == "" {
 		return "", errors.New("no directory is configured for session state")
@@ -746,8 +763,28 @@ func requested(r store.QueryRequest) customql.Requested {
 
 // locate finds a query in the pack by id, and the one test directory that is its alone, laying
 // one out if it has none.
-func (s *Sessions) locate(id string) (string, string, error) {
-	queries, err := authoring.Workspace(s.Workspace)
+func (s *Sessions) locate(id string) (string, string, error) { return bindIn(s.Workspace, id) }
+
+// bindIn is locate in the pack at workspace.
+func bindIn(workspace, id string) (string, string, error) {
+	query, tests, err := boundTo(workspace, id)
+	if err != nil || tests != "" {
+		return query, tests, err
+	}
+	rel, _ := filepath.Rel(workspace, query)
+	name := strings.TrimSuffix(filepath.Base(query), ".ql")
+	if filepath.Dir(rel) != "src" || !customql.ValidQueryName(name) {
+		return "", "", fmt.Errorf("%s has no test, and one is laid out only for a query directly "+
+			"under src/ with a plain name", filepath.ToSlash(rel))
+	}
+	tests, err = customql.ScaffoldTest(workspace, name)
+	return query, tests, err
+}
+
+// boundTo finds a query in the pack at workspace by id, and the one test directory that is its alone,
+// or none where it has no test: the query and test a session working on id is bound to.
+func boundTo(workspace, id string) (string, string, error) {
+	queries, err := authoring.Workspace(workspace)
 	if err != nil {
 		return "", "", err
 	}
@@ -760,7 +797,7 @@ func (s *Sessions) locate(id string) (string, string, error) {
 	switch len(found) {
 	case 0:
 		return "", "", fmt.Errorf("%s is not a query in the pack at %s, and a session writes nowhere else",
-			id, s.Workspace)
+			id, workspace)
 	case 1:
 	default:
 		return "", "", fmt.Errorf("%s is declared by both %s and %s", id, found[0].Rel, found[1].Rel)
@@ -772,15 +809,9 @@ func (s *Sessions) locate(id string) (string, string, error) {
 			dirs = append(dirs, dir)
 		}
 	}
-	name := strings.TrimSuffix(filepath.Base(q.Path), ".ql")
 	switch len(dirs) {
 	case 0:
-		if filepath.Dir(filepath.FromSlash(q.Rel)) != "src" || !customql.ValidQueryName(name) {
-			return "", "", fmt.Errorf("%s has no test, and one is laid out only for a query directly "+
-				"under src/ with a plain name", q.Rel)
-		}
-		tests, err := customql.ScaffoldTest(s.Workspace, name)
-		return q.Path, tests, err
+		return q.Path, "", nil
 	case 1:
 	default:
 		return "", "", fmt.Errorf("%s is tested in %d directories, and a session writes one", q.Rel, len(dirs))
@@ -1037,11 +1068,8 @@ func (s *Sessions) taken(id, name string) (string, error) {
 	return "", nil
 }
 
-// libraryText names the library sources a query is written against: each pack the pack's lock
-// resolves, where it is on disk, codeql/actions-all first. The package cache holds every language
-// at every version, so it is named only while nothing is locked; a search of all of it timed out.
-// The lock is a file in the pack, so each name in it is looked up through a root at the cache: one
-// that climbs out of it names nothing.
+// libraryText names the library sources a query is written against: each pack the lock resolves,
+// looked up through a root at the cache so no name climbs out, or the whole cache while nothing is locked.
 func libraryText(workspace string, roots []string) string {
 	packs, _ := authoring.Locked(filepath.Join(workspace, "codeql-pack.lock.yml"))
 	var found []string

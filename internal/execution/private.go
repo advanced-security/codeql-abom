@@ -17,7 +17,7 @@ import (
 	"github.com/advanced-security/codeql-abom/internal/runner"
 )
 
-// privateTests runs a session's tests on a copy of the pack at workspace, in dir, which only this
+// PrivateTests runs a session's tests on a copy of the pack at workspace, in dir, which only this
 // process writes, one run at a time: run is handed the copy and the tests within it.
 //
 // The agent beside a session's worker shares the pack, and the CLI follows a link in a test's code,
@@ -25,7 +25,7 @@ import (
 // The copy holds the pack's regular files, less what a run leaves; a link or a pipe anywhere else in
 // the pack refuses the run. What the run leaves beside each test goes back beside it in the pack as
 // the run left it, through no link, and what the run says names the pack rather than the copy.
-func privateTests(workspace, dir string,
+func PrivateTests(workspace, dir string,
 	run func(ctx context.Context, pack string, tests []string) (runner.TestResult, error)) func(context.Context, []string) (runner.TestResult, error) {
 	var mu sync.Mutex
 	return func(ctx context.Context, tests []string) (runner.TestResult, error) {
