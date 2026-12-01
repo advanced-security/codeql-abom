@@ -2,6 +2,7 @@
 @using Abom.WebAssembly.Services
 @inject AbomApi Api
 @inject IJSRuntime JS
+@inject InstanceService Instance
 
 @* Everything that makes one query run, as the query directory holds it now. A file is listed because
    it is on disk, and named missing because it is not. The summary and the actions stay in place;
@@ -43,13 +44,22 @@ else
         </div>
 
         <MudToolBar Dense="true" Gutters="false" Class="abom-components-actions">
-            <Tip Text="Download every file but the tests' last output, as one .tar.gz.">
-                <MudButton Href="@AbomApi.QueryBundleUrl(shown.Query)" Variant="Variant.Outlined" Size="Size.Small"
-                           StartIcon="@Icons.Material.Filled.Download"
-                           UserAttributes="@(new Dictionary<string, object> { ["download"] = "", ["data-abom-component-bundle"] = "" })">
-                    Download bundle
-                </MudButton>
-            </Tip>
+            @if (Instance.IsDemo)
+            {
+                <MudText Typo="Typo.caption" Class="mud-text-secondary" data-abom-demo-withheld>
+                    This Demo does not download practice data.
+                </MudText>
+            }
+            else
+            {
+                <Tip Text="Download every file but the tests' last output, as one .tar.gz.">
+                    <MudButton Href="@AbomApi.QueryBundleUrl(shown.Query)" Variant="Variant.Outlined" Size="Size.Small"
+                               StartIcon="@Icons.Material.Filled.Download"
+                               UserAttributes="@(new Dictionary<string, object> { ["download"] = "", ["data-abom-component-bundle"] = "" })">
+                        Download bundle
+                    </MudButton>
+                </Tip>
+            }
             <Tip Text="@($"SHA-256 {shown.BundleSha256} of the archive the download compresses: check it with gunzip -c bundle.tar.gz | sha256sum.")">
                 <MudChip T="string" Size="Size.Small" Variant="Variant.Text" Class="abom-path"
                          OnClick="@(() => Copy(shown.BundleSha256))"

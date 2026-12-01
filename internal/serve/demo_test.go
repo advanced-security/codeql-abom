@@ -61,6 +61,10 @@ func TestDemoWithholdsDownloadsButNotTheReadsBehindThem(t *testing.T) {
 		"/api/node/acme-corp%2Fci/-/closure":      false,
 		"/api/bom?format=summary":                 false,
 		"/api/summary":                            false,
+		// A query's bundle is its practice files and fixtures as one archive; the dialog reads them.
+		"/api/queries/bundle?query=acme/a":                    true,
+		"/api/queries/components?query=acme/a":                false,
+		"/api/queries/component?query=acme/a&path=src%2FA.ql": false,
 	} {
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, localRequest(http.MethodGet, path, nil))

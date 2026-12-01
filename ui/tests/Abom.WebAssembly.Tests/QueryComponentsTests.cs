@@ -1,5 +1,7 @@
+using Abom.WebAssembly.Services;
 using Abom.WebAssembly.Shared;
 using Bunit;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace Abom.WebAssembly.Tests;
@@ -179,5 +181,27 @@ public class QueryComponentsTests : AbomTestContext
         panel.WaitForAssertion(() =>
             Assert.Contains("every repository of acme", panel.Find("[data-abom-component-export-refused]").TextContent));
         Assert.Empty(panel.FindAll("[data-abom-component-exported]"));
+    }
+
+    // Demo never helps share practice data: the server refuses the bundle, and the dialog does not
+    // offer a download that can only fail.
+    [Fact]
+    public async Task ADemoOffersNoBundleDownload()
+    {
+        Answer("api/instance", """{"mode":"demo","dataset":"demo-abc","scenario":"corpus-1","repositories":"simulated"}""");
+        await Services.GetRequiredService<InstanceService>().LoadAsync();
+        var panel = Panel();
+
+        Assert.Contains("Demo", panel.Find("[data-abom-demo-withheld]").TextContent);
+        Assert.Empty(panel.FindAll("[data-abom-component-bundle]"));
+    }
+
+    [Fact]
+    public void AnOrdinaryInstanceOffersTheBundle()
+    {
+        var panel = Panel();
+
+        Assert.NotEmpty(panel.FindAll("[data-abom-component-bundle]"));
+        Assert.Empty(panel.FindAll("[data-abom-demo-withheld]"));
     }
 }
