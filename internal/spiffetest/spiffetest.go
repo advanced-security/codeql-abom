@@ -64,6 +64,12 @@ func (ca *CA) Mount(t testing.TB, id string) string {
 // csi-driver-spiffe renews one.
 func (ca *CA) MountIn(t testing.TB, dir, id string) {
 	t.Helper()
+	ca.MountLasting(t, dir, id, time.Hour)
+}
+
+// MountLasting is MountIn for an identity valid for lasting, for a test whose clock moves past an hour.
+func (ca *CA) MountLasting(t testing.TB, dir, id string, lasting time.Duration) {
+	t.Helper()
 	u, err := url.Parse(id)
 	if err != nil {
 		t.Fatal(err)
@@ -73,7 +79,7 @@ func (ca *CA) MountIn(t testing.TB, dir, id string) {
 		t.Fatal(err)
 	}
 	template := &x509.Certificate{SerialNumber: serial(), URIs: []*url.URL{u},
-		NotBefore: time.Now().Add(-time.Minute), NotAfter: time.Now().Add(time.Hour),
+		NotBefore: time.Now().Add(-time.Minute), NotAfter: time.Now().Add(lasting),
 		KeyUsage:    x509.KeyUsageDigitalSignature,
 		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth, x509.ExtKeyUsageServerAuth}}
 	der, err := x509.CreateCertificate(rand.Reader, template, ca.cert, &key.PublicKey, ca.key)
