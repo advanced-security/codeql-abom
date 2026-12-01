@@ -297,6 +297,13 @@ doc DaemonSet monitoring-node-exporter | grep -q . || note "the stack profile ru
 doc Prometheus monitoring-prometheus | grep -qxF '  enableAdminAPI: false' || note "the stack profile's Prometheus serves its admin API"
 doc ConfigMap monitoring-grafana | grep -A1 -xF '    [auth.anonymous]' | grep -qxF '    enabled = false' ||
 	note "the stack profile's Grafana admits anonymous viewers"
+# As a stress run measures with it: everything above, but a node exporter reporting the whole VM as each node.
+kind_monitoring=(-f infra/tests/kind/values.yaml -f infra/tests/kind/monitoring/values.yaml)
+helm lint "$chart" "${kind_monitoring[@]}" >"$out" 2>&1 || { cat "$out"; note "the chart does not lint with kind's monitoring"; }
+render kind-monitoring "${kind_monitoring[@]}" --set image.tag=dev-0123456789ab --set githubApp.secretName=abom-github-app \
+	--api-versions monitoring.coreos.com/v1
+monitored kind-monitoring
+! doc DaemonSet monitoring-node-exporter | grep -q . || note "on kind a node exporter reports the whole VM as each node"
 github=(--set signIn.mode=github --set signIn.clientSecretName=abom-github-signin
 	--set signIn.redirectUrl=https://abom.example/auth/callback --set 'signIn.roleMap=acme/abom-operators=operator\,acme:owners=admin'
 	--set githubApp.secretName=abom-github-app)
