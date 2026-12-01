@@ -37,6 +37,7 @@ func (s *Store) withLease(lease Lease) *Store {
 	return &Store{
 		db:       &database{raw: s.db.raw, postgres: s.db.postgres, fence: &lease, ownerStore: s},
 		bulkMode: s.bulkMode, dsn: s.dsn, borrowed: true, decisions: s.decisions, closure: s.closure,
+		world: s.world,
 	}
 }
 

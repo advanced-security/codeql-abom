@@ -170,3 +170,27 @@ func TestACoordinatorThatOpenedBeforeAWorldWasMarkedWritesNothingAfter(t *testin
 		t.Errorf("an ordinary coordinator wrote into world w-1: %v, want ErrSimulatedWorld", err)
 	}
 }
+
+// The coordinator of a simulated world ingests through its leased store, which reads the world its
+// process names: a receipt begun and completed there, and a write made there, are its own world's.
+func TestTheLeasedStoreOfASimulatedWorldIngestsIntoIt(t *testing.T) {
+	t.Setenv(WorldEnv, "")
+	s := openBeside(t, filepath.Join(t.TempDir(), "abom.db"), "w-1")
+	lease, acquired, err := s.AcquireLease("coordinator", "sim", time.Minute)
+	if err != nil || !acquired {
+		t.Fatalf("acquiring the lease: %v, %v", acquired, err)
+	}
+	fenced, err := s.WithLease(lease)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if began, err := fenced.BeginReceipt("attempt", "digest", lease); err != nil || !began {
+		t.Fatalf("beginning a receipt in world w-1: %v, %v", began, err)
+	}
+	if err := fenced.CompleteReceipt("attempt", "digest", lease); err != nil {
+		t.Errorf("completing a receipt in world w-1: %v", err)
+	}
+	if _, err := fenced.UpsertRepository("sim--org/app", "https://github.example/sim--org/app"); err != nil {
+		t.Errorf("writing in world w-1 under its lease: %v", err)
+	}
+}
