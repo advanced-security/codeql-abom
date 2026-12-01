@@ -406,23 +406,27 @@ func TestAPauseWaitsForAClaimAlreadyUnderWay(t *testing.T) {
 	h.enqueue(item("a", "one", "", 1))
 	ended := h.roundInBackground(1, time.Hour)
 	waittest.Until(t, "a claim under way", func() bool { return claims.underWay.Load() == 1 })
-	pausing, underWay := make(chan struct{}), make(chan int32, 1)
+	paused := make(chan struct{})
 	go func() {
-		close(pausing)
 		h.expander.PauseClaiming()
-		underWay <- claims.underWay.Load()
+		close(paused)
 	}()
-	<-pausing
 
+	// The claim cannot end while it is held at the queue, so a pause that returns now returned with it
+	// under way. The window only bounds how long a wrong pause has to show itself: a right one never
+	// returns within it.
+	select {
+	case <-paused:
+		t.Fatalf("the pause returned with %d claims still under way, free to take what is queued after it",
+			claims.underWay.Load())
+	case <-time.After(250 * time.Millisecond):
+	}
 	claims.letThrough()
 
 	select {
-	case n := <-underWay:
-		if n != 0 {
-			t.Errorf("the pause returned with %d claims still under way, free to take what is queued after it", n)
-		}
+	case <-paused:
 	case <-time.After(30 * time.Second):
-		t.Fatal("the pause never returned")
+		t.Fatal("the pause never returned once the claim under way was done")
 	}
 	h.roundEnds(ended)
 	if status := h.status("a/one"); status != store.StatusDone {
