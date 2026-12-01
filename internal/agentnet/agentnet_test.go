@@ -19,6 +19,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -29,6 +30,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
+	kwatch "k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
 
@@ -674,12 +676,24 @@ func TestTheListenersAreTheReadyEndpointsOfTheirService(t *testing.T) {
 	b.replica(t, "10.244.9.9", listenerID)
 	client := fake.NewSimpleClientset(slice("listeners", service, endpoint{"10.244.1.5", true, false}),
 		slice("other", "abom", endpoint{"10.244.9.9", true, false}))
+	// The fake sends a watch only what is written after it, so each change below is made once, after it.
+	var watching atomic.Bool
+	client.PrependWatchReactor("endpointslices", func(action k8stesting.Action) (bool, kwatch.Interface, error) {
+		var opts metav1.ListOptions
+		if a, ok := action.(k8stesting.WatchActionImpl); ok {
+			opts = a.ListOptions
+		}
+		w, err := client.Tracker().Watch(action.GetResource(), action.GetNamespace(), opts)
+		watching.Store(err == nil)
+		return true, w, err
+	})
 	b.net.Client = client
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	if err := b.net.Watch(ctx); err != nil {
 		t.Fatal(err)
 	}
+	waittest.Until(t, "the listeners to be watched", watching.Load)
 	waittest.Until(t, "the listener's authorities to be verified", func() bool { return b.net.Refusal() == nil })
 	b.mu.Lock()
 	urls := strings.Join(b.urls, " ")
@@ -697,17 +711,14 @@ func TestTheListenersAreTheReadyEndpointsOfTheirService(t *testing.T) {
 	_, restarted, release := pinned(t, b.net)
 	defer release()
 	b.replica(t, "10.244.1.5", listenerID)
-	waittest.Until(t, "the pin to close once its listener restarted", func() bool {
-		update(endpoint{"10.244.1.5", false, false})
-		update(endpoint{"10.244.1.5", true, false})
-		return closed(restarted)
-	})
+	update(endpoint{"10.244.1.5", false, false})
+	update(endpoint{"10.244.1.5", true, false})
+	waittest.Until(t, "the pin to close once its listener restarted", func() bool { return closed(restarted) })
+	waittest.Until(t, "the restarted listener's authorities to be verified", func() bool { return b.net.Refusal() == nil })
 	_, gone, release := pinned(t, b.net)
 	defer release()
-	waittest.Until(t, "the pin to close once its listener is terminating", func() bool {
-		update(endpoint{"10.244.1.5", false, true})
-		return closed(gone)
-	})
+	update(endpoint{"10.244.1.5", false, true})
+	waittest.Until(t, "the pin to close once its listener is terminating", func() bool { return closed(gone) })
 }
 
 // Reading what a listener publishes leaves no connection open: reads come once a period, or every half
