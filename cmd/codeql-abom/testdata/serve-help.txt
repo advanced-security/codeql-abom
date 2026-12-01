@@ -93,6 +93,7 @@ worker-authority=
 worker-cpu-limit=
 worker-cpu="2"
 worker-egress-proxy=
+worker-image-pull-policy=
 worker-image=
 worker-instance=
 worker-memory="4Gi"

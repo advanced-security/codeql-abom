@@ -34,6 +34,7 @@ type executorConfig struct {
 	namespace      string
 	instance       string
 	image          string
+	pullPolicy     string
 	trustDomain    string
 	trustConfigMap string
 	spiffeRoots    string
@@ -97,6 +98,8 @@ func addExecutorFlags(fs *flag.FlagSet) *executorConfig {
 	fs.StringVar(&c.instance, "worker-instance", "", "the release analysis Jobs are labeled with, so releases sharing a namespace reap only their own")
 	fs.StringVar(&c.image, "worker-image", "", "image analysis Jobs run (default: $ABOM_WORKER_IMAGE)")
 	c.image = os.Getenv("ABOM_WORKER_IMAGE")
+	fs.StringVar(&c.pullPolicy, "worker-image-pull-policy", "",
+		"when nodes pull --worker-image for every Job: Always, IfNotPresent or Never (default: Kubernetes' default for its tag)")
 	fs.StringVar(&c.analysis.name, "worker-pool", "discovery", "the worker pool analysis Jobs belong to")
 	fs.StringVar(&c.trustDomain, "spiffe-trust-domain", "cluster.local", "SPIFFE trust domain workload identities are issued in")
 	fs.StringVar(&c.trustConfigMap, "worker-trust-configmap", "abom-decision-trust", "ConfigMap this server publishes its decision bundle to")
@@ -256,13 +259,17 @@ func (k cluster) newPool(ctx context.Context, p poolFlags) (*execution.Runner, e
 	if err != nil {
 		return nil, fmt.Errorf("serve: %w", err)
 	}
+	pull, err := k.c.pull()
+	if err != nil {
+		return nil, fmt.Errorf("serve: %w", err)
+	}
 	var credentials []corev1.EnvFromSource
 	if p.s3Secret != "" {
 		credentials = []corev1.EnvFromSource{{SecretRef: &corev1.SecretEnvSource{
 			LocalObjectReference: corev1.LocalObjectReference{Name: p.s3Secret}}}}
 	}
 	identity := fmt.Sprintf("spiffe://%s/ns/%s/sa/%s", k.c.trustDomain, k.namespace, p.serviceAccount)
-	launcher := &execution.Kubernetes{Client: k.client, Namespace: k.namespace, Instance: k.c.instance, Image: k.c.image, Pool: p.name,
+	launcher := &execution.Kubernetes{Client: k.client, Namespace: k.namespace, Instance: k.c.instance, Image: k.c.image, PullPolicy: pull, Pool: p.name,
 		ServiceAccount: p.serviceAccount, TrustConfigMap: k.c.trustConfigMap, Env: k.env, EnvFrom: credentials,
 		Deadline: p.timeout, Args: codeqlArgs, Resources: budget, PriorityClass: k.c.priorityClass, Placement: placement,
 		Proxy: p.proxy, NoProxy: splitList(k.c.noProxy), Authority: k.c.authority, AttestorResources: attestor}
@@ -307,6 +314,15 @@ func publishTrust(ctx context.Context, client kubernetes.Interface, namespace, n
 		return fmt.Errorf("serve: publishing the decision bundle: %w", err)
 	}
 	return nil
+}
+
+// pull is when nodes pull the worker image, refusing a policy Kubernetes would not read.
+func (c executorConfig) pull() (corev1.PullPolicy, error) {
+	switch p := corev1.PullPolicy(c.pullPolicy); p {
+	case "", corev1.PullAlways, corev1.PullIfNotPresent, corev1.PullNever:
+		return p, nil
+	}
+	return "", fmt.Errorf("--worker-image-pull-policy %q is Always, IfNotPresent or Never", c.pullPolicy)
 }
 
 // attestor is what the attestor beside every Job's worker is given, as the flags size it.

@@ -125,6 +125,10 @@ func TestEveryPoolIsLaunchedAsItsFlagsSay(t *testing.T) {
 			func(_ poolFlags, k *execution.Kubernetes) bool { return k.Authority == "" }},
 		"with the attestor's requests": {[]string{"--attestor-cpu", "20m", "--attestor-memory", "48Mi"},
 			func(_ poolFlags, k *execution.Kubernetes) bool { return attestorIs(k, "20m", "48Mi", "1Gi") }},
+		"pulled as the coordinator's image is": {[]string{"--worker-image-pull-policy", "Always"},
+			func(_ poolFlags, k *execution.Kubernetes) bool { return k.PullPolicy == corev1.PullAlways }},
+		"pulled as the cluster's default for the tag": {nil,
+			func(_ poolFlags, k *execution.Kubernetes) bool { return k.PullPolicy == "" }},
 		"with the attestor's limit": {[]string{"--attestor-memory-limit", "512Mi"},
 			func(_ poolFlags, k *execution.Kubernetes) bool { return attestorIs(k, "10m", "32Mi", "512Mi") }},
 	} {
@@ -160,7 +164,7 @@ func TestAFlagNoPoolCanLaunchByIsRefusedUnderItsName(t *testing.T) {
 	for _, c := range []struct{ flag, value string }{
 		{"worker-placement", "nodes=analysis"}, {"worker-placement", `{"nodeSelecter":{"a":"b"}}`},
 		{"worker-placement", `{"tolerations":{}}`}, {"attestor-cpu", "lots"}, {"attestor-memory", "1 gig"},
-		{"attestor-memory-limit", "0"},
+		{"attestor-memory-limit", "0"}, {"worker-image-pull-policy", "Sometimes"},
 	} {
 		fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 		cfg := addExecutorFlags(fs)

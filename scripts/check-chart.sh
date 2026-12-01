@@ -121,6 +121,9 @@ render numbers --set-json workers.discovery.cpuLimit=0 --set-json priority.contr
 for want in --worker-cpu-limit=0 'value: 2000000' --attestor-memory-limit=512Mi; do
 	grep -qF -- "$want" "$out" || note "numeric values do not render $want"
 done
+# Every Job is pulled as the coordinator is, or a tag pushed again runs old code in the Jobs.
+render always --set image.pullPolicy=Always
+grep -qF -- '--worker-image-pull-policy=Always' "$out" || note "Jobs are not pulled as the coordinator is"
 render kind -f infra/tests/kind/values.yaml --set image.tag=dev-0123456789ab --set githubApp.secretName=abom-github-app
 # An object store in the cluster is reached directly, and a pool with nothing else to reach has no listener.
 grep -qF -- '--worker-no-proxy=s3.abom-deps' "$out" || note "on kind a worker reaches its object store through the proxy"

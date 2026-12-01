@@ -214,6 +214,21 @@ func TestEveryAttemptIsPlacedWhereThePoolsAreSetAside(t *testing.T) {
 	}
 }
 
+// An attempt's worker and attestor are pulled as the coordinator's image is: a tag pushed again would
+// otherwise run new code in the coordinator and a node's cached old code in its Jobs.
+func TestAnAttemptsContainersArePulledAsThePoolSays(t *testing.T) {
+	for _, policy := range []corev1.PullPolicy{"", corev1.PullAlways, corev1.PullIfNotPresent, corev1.PullNever} {
+		k := &Kubernetes{Client: fake.NewSimpleClientset(), Namespace: "abom", Image: "abom:1.0.0", Pool: "discovery",
+			Deadline: time.Hour, PullPolicy: policy}
+		pod := k.job("abom-discovery-0123", map[string]string{}, nil, false).Spec.Template.Spec
+		for _, c := range append(pod.InitContainers, pod.Containers...) {
+			if c.ImagePullPolicy != policy {
+				t.Errorf("with %q the %s container is pulled %q", policy, c.Name, c.ImagePullPolicy)
+			}
+		}
+	}
+}
+
 // A worker writes only where a volume is mounted: its scratch directory, and /tmp, where CodeQL's JVM
 // keeps its own files. Everything else, HOME and the packs the image installed beneath it included,
 // is read-only as the coordinator's is, so no attempt changes what the next one in its pod runs.

@@ -72,7 +72,8 @@ placeholders are `<ACCOUNT_ID>`, `<REGION>`, `<CLUSTER>`, `<ECR_REPO>`, `<RDS_EN
    policy enabled, so the chart's NetworkPolicies are enforced. IMDSv2 with a hop limit of 1, so a
    pod cannot borrow its node's role.
 2. **Image.** `docker buildx build --platform linux/<arch> -f infra/docker/Dockerfile`, pushed to
-   `<ECR_REPO>`, and set `image.repository` and `image.tag`. Prefer the digest the push prints.
+   `<ECR_REPO>`, and set `image.repository` and `image.tag`. Prefer the digest the push prints;
+   `image.pullPolicy` applies to every Job as it does to the coordinator.
 3. **Database.** RDS PostgreSQL 17 at `<RDS_ENDPOINT>`, private, with
    `sslmode=verify-full`. Put its URL in the `abom-database` Secret under `DATABASE_URL`; only the
    coordinator mounts it.

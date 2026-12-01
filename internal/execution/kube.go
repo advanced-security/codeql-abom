@@ -51,7 +51,10 @@ type Kubernetes struct {
 	Client    kubernetes.Interface
 	Namespace string
 	Image     string
-	Pool      string
+	// PullPolicy is when a node pulls Image for the worker and the attestor; empty is Kubernetes'
+	// default for its tag.
+	PullPolicy corev1.PullPolicy
+	Pool       string
 	// Instance is the release the Jobs belong to, so two releases in one namespace each reap and
 	// admit only their own; empty labels none.
 	Instance       string
@@ -197,7 +200,7 @@ func (k *Kubernetes) job(name string, labels map[string]string, secrets map[stri
 	args := append([]string{"worker", "--attestor", podAttestor, "--work-dir", podWork}, k.Args...)
 	always := corev1.ContainerRestartPolicyAlways
 	attestor := corev1.Container{
-		Name: "attestor", Image: k.Image, RestartPolicy: &always,
+		Name: "attestor", Image: k.Image, ImagePullPolicy: k.PullPolicy, RestartPolicy: &always,
 		Args: []string{"attestor", "--grant", podGrant + "/grant.json", "--trust", podTrust, "--svid", podSVID,
 			"--socket", podAttestor},
 		Env:                      append(append(slices.Clone(k.Env), proxyEnv(k.Proxy, k.NoProxy...)...), fromSecret(name, AttemptKeySecret)),
@@ -232,7 +235,8 @@ func (k *Kubernetes) job(name string, labels map[string]string, secrets map[stri
 						FSGroup: &uid, SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault}},
 					InitContainers: []corev1.Container{attestor},
 					Containers: []corev1.Container{{
-						Name: "worker", Image: k.Image, Args: args, Env: env, Resources: k.Resources,
+						Name: "worker", Image: k.Image, ImagePullPolicy: k.PullPolicy, Args: args, Env: env,
+						Resources:                k.Resources,
 						TerminationMessagePolicy: corev1.TerminationMessageFallbackToLogsOnError,
 						SecurityContext:          restricted(),
 						VolumeMounts: []corev1.VolumeMount{

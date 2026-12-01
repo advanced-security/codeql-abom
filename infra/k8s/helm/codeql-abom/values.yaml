@@ -1,6 +1,7 @@
 image:
   repository: codeql-abom
   tag: dev
+  # When nodes pull the image: for the coordinator, the egress proxy and every Job alike.
   pullPolicy: IfNotPresent
 
 # A Secret holding DATABASE_URL, the PostgreSQL URL only the coordinator holds; no worker opens it.

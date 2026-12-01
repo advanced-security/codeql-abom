@@ -76,6 +76,7 @@ spec:
             - --read-pool
             {{- end }}
             - --worker-image={{ include "abom.image" . }}
+            - --worker-image-pull-policy={{ .Values.image.pullPolicy }}
             - --worker-instance={{ .Release.Name }}
             - --worker-trust-configmap={{ include "abom.name" . }}-decision-trust
             - --spiffe-trust-domain={{ .Values.spiffe.trustDomain }}
