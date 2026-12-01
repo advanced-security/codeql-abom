@@ -84,7 +84,7 @@ class CheckChangedTest(unittest.TestCase):
     # from: none of them imports what it reads.
     def test_a_file_a_test_reads_runs_that_test(self):
         for path, readers in {
-            "infra/k8s/dashboards/abom-change-flow.json": [M + "/cmd/abom-sim", M + "/internal/telemetry"],
+            "infra/k8s/helm/codeql-abom/dashboards/abom-change-flow.json": [M + "/cmd/abom-sim", M + "/internal/telemetry"],
             "infra/k8s/helm/codeql-abom/templates/monitoring.yaml": [M + "/cmd/abom-sim", M + "/internal/telemetry"],
             "infra/k8s/helm/codeql-abom/values.yaml": [M + "/internal/egress"],
             "infra/tests/kind/stress.sh": [M + "/internal/telemetry"],

@@ -159,11 +159,12 @@ placeholders are `<ACCOUNT_ID>`, `<REGION>`, `<CLUSTER>`, `<ECR_REPO>`, `<RDS_EN
     alert on coverage, and on changes that wait longer than `metrics.lagObjectiveSeconds` to be
     analyzed or that arrive faster than they are analyzed. `tracing.endpoint` names an OTLP/HTTP
     collector, such as Tempo, over https, or plain http only inside the cluster (`*.svc`), which receives a trace of each slow change and each discovery cycle.
-    The dashboards in `infra/k8s/dashboards` read these series, for the namespace and release you
-    pick. Every analysis is a pod of its own, so a stock kubelet and kube-state-metrics scrape adds
-    about 350 series an analysis. Keep each container's CPU and working-set memory and each pod's
-    phase, which the dashboards read, and drop the rest for pods named `abom-<pool>-<16 hex>`, as the
-    kind harness's monitoring values do: about 9 series an analysis.
+    The dashboards in `infra/k8s/helm/codeql-abom/dashboards` read these series, for the namespace
+    and release you pick. Every analysis is a pod of its own, so a stock kubelet and
+    kube-state-metrics scrape adds about 350 series an analysis. Keep each container's CPU and
+    working-set memory and each pod's phase, which the dashboards read, and drop the rest for pods
+    named `abom-<pool>-<16 hex>`, as the kind harness's monitoring values do: about 9 series an
+    analysis.
 
 ## Check it
 
@@ -203,7 +204,7 @@ These figures come from kind, against simulated enterprises of up to 100,000 rep
   of a second; 80 Jobs on 24 cores ran about 4,000 analyses an hour, with the workers' CPU the limit.
 - **The store's one writer is the next limit.** Each cycle's derivation of reach still reads the
   whole graph: about 4 seconds at 3,500 of 100,000 analyzed, and a full recompute about 9, holding the
-  writer. Watch *Deriving reach, by step* in `infra/k8s/dashboards/abom-where-time-goes.json`.
+  writer. Watch *Deriving reach, by step* in `infra/k8s/helm/codeql-abom/dashboards/abom-where-time-goes.json`.
 - **The interface reads through connections of its own** ([`database.readPool`](configuration.md#the-read-pool)),
   so a write never holds a page back. A full recompute of reach waits nine times as long as the last
   one took.

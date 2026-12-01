@@ -46,7 +46,7 @@ UNCHECKED_UNDER = ("docs/", "plans/", ".github/skills/", ".github/instructions/"
 
 # Files Go tests read without importing them: a change to one runs the tests of each package named.
 READ_BY_TESTS = {
-    "infra/k8s/dashboards/": ("internal/telemetry", "cmd/abom-sim"),
+    "infra/k8s/helm/codeql-abom/dashboards/": ("internal/telemetry", "cmd/abom-sim"),
     "infra/k8s/helm/codeql-abom/templates/monitoring.yaml": ("internal/telemetry", "cmd/abom-sim"),
     "infra/k8s/helm/codeql-abom/values.yaml": ("internal/egress",),
     "infra/tests/kind/stress.sh": ("internal/telemetry",),

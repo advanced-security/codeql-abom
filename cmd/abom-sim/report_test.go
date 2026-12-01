@@ -416,7 +416,7 @@ func TestTheKneeAndDashboardsReadTheChartsRules(t *testing.T) {
 	for _, r := range readings(step{name: "1", start: 0, end: 900}) {
 		readers["the knee"] += r.expr + "\n"
 	}
-	dashboards, err := filepath.Glob(filepath.Join(root, "infra", "k8s", "dashboards", "*.json"))
+	dashboards, err := filepath.Glob(filepath.Join(root, "infra", "k8s", "helm", "codeql-abom", "dashboards", "*.json"))
 	if err != nil || len(dashboards) == 0 {
 		t.Fatalf("no dashboards (%v)", err)
 	}

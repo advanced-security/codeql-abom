@@ -179,7 +179,7 @@ h upgrade --install monitoring prometheus-community/kube-prometheus-stack -n mon
   -f "$here/monitoring/kube-prometheus-stack.yaml" --wait --timeout 15m
 h upgrade --install tempo grafana/tempo -n monitoring --version 1.24.4 -f "$here/monitoring/tempo.yaml" --wait --timeout 10m
 k apply -f "$here/simulator/servicemonitor.yaml" >/dev/null
-k -n monitoring create configmap abom-dashboards --from-file=infra/k8s/dashboards --dry-run=client -o yaml |
+k -n monitoring create configmap abom-dashboards --from-file=infra/k8s/helm/codeql-abom/dashboards --dry-run=client -o yaml |
   k label --local -f - grafana_dashboard=1 -o yaml | apply
 
 # The simulator builds no code scanning database and runs no code scanning, so a push held for code
