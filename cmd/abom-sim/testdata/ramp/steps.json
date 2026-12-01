@@ -1,0 +1,420 @@
+{
+ "steps": [
+  {
+   "step": "settle",
+   "accel": 0.0,
+   "minutes": 7.9,
+   "arriving": null,
+   "settling": null,
+   "arrived": [
+    null,
+    null
+   ],
+   "settled": [
+    null,
+    null
+   ],
+   "backlog": [
+    null,
+    0.0,
+    0.0
+   ],
+   "lag_p95": [
+    null,
+    null
+   ],
+   "oldest": [
+    null,
+    null
+   ],
+   "in_queued": null,
+   "in_running": null,
+   "truth_stale_p95": 0.0,
+   "truth_lag_p95": null,
+   "commits": null,
+   "lost_deliveries": null,
+   "full": {},
+   "use": {
+    "analysis slots": 0.826,
+    "analysis slots left idle while work was queued": 0.047,
+    "analysis consumer": 0.211,
+    "primary store connections": 0.406,
+    "Kubernetes client limiter (p95 seconds)": 0.005,
+    "analysis GitHub tokens (p95 seconds)": 0.005,
+    "enumeration GitHub tokens (p95 seconds)": 0.005,
+    "fetching GitHub tokens (p95 seconds)": 0.005,
+    "analysis nodes (pods waiting for one)": 0.281,
+    "analysis nodes' CPU": 0.652
+   },
+   "most_time": [
+    [
+     "discovery",
+     "findings",
+     4230
+    ],
+    [
+     "discovery",
+     "database",
+     2075
+    ],
+    [
+     "discovery",
+     "evaluate",
+     1912
+    ]
+   ],
+   "grew": false,
+   "longer": false
+  },
+  {
+   "step": "1",
+   "accel": 20.0,
+   "minutes": 15.0,
+   "arriving": 0.10607805754724958,
+   "settling": 0.08469849301252352,
+   "arrived": [
+    48.50660952380952,
+    45.51703210559952
+   ],
+   "settled": [
+    16.9375,
+    46.20672929719053
+   ],
+   "backlog": [
+    0.0,
+    27.0,
+    0.0
+   ],
+   "lag_p95": [
+    48.04411764705877,
+    410.9999999999998
+   ],
+   "oldest": [
+    326.26799988746643,
+    null
+   ],
+   "in_queued": 161.628084343716,
+   "in_running": 11.60302368714334,
+   "truth_stale_p95": 743.451060171,
+   "truth_lag_p95": 481.71428571428567,
+   "commits": 0.10647785701877156,
+   "lost_deliveries": null,
+   "full": {
+    "analysis slots left idle while work was queued": 0.897
+   },
+   "use": {
+    "analysis slots": 0.076,
+    "analysis slots left idle while work was queued": 0.897,
+    "analysis consumer": 0.024,
+    "primary store connections": 0.271,
+    "Kubernetes client limiter (p95 seconds)": 0.005,
+    "event follow-up GitHub tokens (p95 seconds)": 0.005,
+    "enumeration GitHub tokens (p95 seconds)": 0.005,
+    "analysis GitHub tokens (p95 seconds)": 0.005,
+    "fetching GitHub tokens (p95 seconds)": 0.005,
+    "reference polling GitHub tokens (p95 seconds)": 0.005,
+    "analysis nodes (pods waiting for one)": 0.0,
+    "analysis nodes' CPU": 0.038
+   },
+   "most_time": [
+    [
+     "discovery",
+     "findings",
+     471
+    ],
+    [
+     "discovery",
+     "evaluate",
+     210
+    ],
+    [
+     "discovery",
+     "database",
+     206
+    ]
+   ],
+   "grew": false,
+   "longer": true
+  },
+  {
+   "step": "2",
+   "accel": 60.0,
+   "minutes": 15.2,
+   "arriving": 0.29667391869579035,
+   "settling": 0.2944516421512526,
+   "arrived": [
+    153.35536389314217,
+    117.66463830951335
+   ],
+   "settled": [
+    150.30856858400688,
+    118.71521543727685
+   ],
+   "backlog": [
+    0.0,
+    5.0,
+    1.0
+   ],
+   "lag_p95": [
+    54.214285714285715,
+    54.63461538461537
+   ],
+   "oldest": [
+    94.28900003433228,
+    40.29099988937378
+   ],
+   "in_queued": 11.914339127745128,
+   "in_running": 11.524617754407672,
+   "truth_stale_p95": 1658.918705129,
+   "truth_lag_p95": 74.08695652173915,
+   "commits": 0.30112833082262114,
+   "lost_deliveries": null,
+   "full": {
+    "analysis slots left idle while work was queued": 0.894
+   },
+   "use": {
+    "analysis slots": 0.104,
+    "analysis slots left idle while work was queued": 0.894,
+    "analysis consumer": 0.066,
+    "primary store connections": 0.246,
+    "Kubernetes client limiter (p95 seconds)": 0.005,
+    "analysis GitHub tokens (p95 seconds)": 0.005,
+    "fetching GitHub tokens (p95 seconds)": 0.005,
+    "advisory reads GitHub tokens (p95 seconds)": 0.005,
+    "reference polling GitHub tokens (p95 seconds)": 0.005,
+    "event follow-up GitHub tokens (p95 seconds)": 0.005,
+    "analysis nodes (pods waiting for one)": 0.082,
+    "analysis nodes' CPU": 0.098
+   },
+   "most_time": [
+    [
+     "discovery",
+     "findings",
+     1252
+    ],
+    [
+     "discovery",
+     "evaluate",
+     561
+    ],
+    [
+     "discovery",
+     "database",
+     553
+    ]
+   ],
+   "grew": false,
+   "longer": false
+  },
+  {
+   "step": "3",
+   "accel": 180.0,
+   "minutes": 15.1,
+   "arriving": 0.8910764581377392,
+   "settling": 0.8755215074969307,
+   "arrived": [
+    421.7942706539348,
+    382.154580310595
+   ],
+   "settled": [
+    403.6742303871786,
+    385.2784597136789
+   ],
+   "backlog": [
+    1.0,
+    23.0,
+    15.0
+   ],
+   "lag_p95": [
+    53.55357142857142,
+    59.374999999999986
+   ],
+   "oldest": [
+    52.28399991989136,
+    85.25099992752075
+   ],
+   "in_queued": 8.71861315566836,
+   "in_running": 11.555017872250422,
+   "truth_stale_p95": 2564.361429041,
+   "truth_lag_p95": 78.52247191011236,
+   "commits": 0.901077070421784,
+   "lost_deliveries": null,
+   "full": {
+    "analysis slots left idle while work was queued": 0.635
+   },
+   "use": {
+    "analysis slots": 0.352,
+    "analysis slots left idle while work was queued": 0.635,
+    "analysis consumer": 0.243,
+    "primary store connections": 0.433,
+    "Kubernetes client limiter (p95 seconds)": 0.005,
+    "event follow-up GitHub tokens (p95 seconds)": 0.005,
+    "analysis GitHub tokens (p95 seconds)": 0.005,
+    "fetching GitHub tokens (p95 seconds)": 0.005,
+    "advisory reads GitHub tokens (p95 seconds)": 0.005,
+    "reference polling GitHub tokens (p95 seconds)": 0.005,
+    "analysis nodes (pods waiting for one)": 0.167,
+    "analysis nodes' CPU": 0.313
+   },
+   "most_time": [
+    [
+     "discovery",
+     "findings",
+     3818
+    ],
+    [
+     "discovery",
+     "evaluate",
+     1674
+    ],
+    [
+     "discovery",
+     "database",
+     1618
+    ]
+   ],
+   "grew": false,
+   "longer": false
+  },
+  {
+   "step": "4",
+   "accel": 540.0,
+   "minutes": 15.0,
+   "arriving": 2.2915772107844243,
+   "settling": 1.9853556012565257,
+   "arrived": [
+    1111.029374577588,
+    952.8046181539798
+   ],
+   "settled": [
+    948.6163282007898,
+    854.5240115040036
+   ],
+   "backlog": [
+    15.0,
+    178.0,
+    282.0
+   ],
+   "lag_p95": [
+    97.32352941176454,
+    396.46153846153845
+   ],
+   "oldest": [
+    299.1840000152588,
+    522.0439999103546
+   ],
+   "in_queued": 62.776327452096375,
+   "in_running": 12.449490988427241,
+   "truth_stale_p95": 395.201425346,
+   "truth_lag_p95": 353.03571428571416,
+   "commits": 2.8147465146183763,
+   "lost_deliveries": null,
+   "full": {
+    "analysis slots left idle while work was queued": 0.137
+   },
+   "use": {
+    "analysis slots": 0.863,
+    "analysis slots left idle while work was queued": 0.137,
+    "analysis consumer": 0.651,
+    "primary store connections": 0.783,
+    "Kubernetes client limiter (p95 seconds)": 0.005,
+    "event follow-up GitHub tokens (p95 seconds)": 0.005,
+    "analysis GitHub tokens (p95 seconds)": 0.005,
+    "fetching GitHub tokens (p95 seconds)": 0.005,
+    "reference polling GitHub tokens (p95 seconds)": 0.005,
+    "analysis nodes (pods waiting for one)": 0.55,
+    "analysis nodes' CPU": 0.747
+   },
+   "most_time": [
+    [
+     "discovery",
+     "findings",
+     9053
+    ],
+    [
+     "discovery",
+     "evaluate",
+     4098
+    ],
+    [
+     "discovery",
+     "database",
+     3871
+    ]
+   ],
+   "grew": false,
+   "longer": true
+  },
+  {
+   "step": "5",
+   "accel": 1620.0,
+   "minutes": 15.1,
+   "arriving": 2.2564946254298017,
+   "settling": 1.5310717163031455,
+   "arrived": [
+    1401.686884918035,
+    632.1172413793104
+   ],
+   "settled": [
+    887.2490534548037,
+    486.32413793103456
+   ],
+   "backlog": [
+    282.0,
+    760.0,
+    943.0
+   ],
+   "lag_p95": [
+    432.3428571428567,
+    1057.0408163265306
+   ],
+   "oldest": [
+    843.2269999980927,
+    1160.1470000743866
+   ],
+   "in_queued": 446.43592880105064,
+   "in_running": 16.007398161235848,
+   "truth_stale_p95": 924.908730004,
+   "truth_lag_p95": 835.3238866396761,
+   "commits": 8.294896508708456,
+   "lost_deliveries": 12.518433543776373,
+   "full": {
+    "analysis slots left idle while work was queued": 0.123
+   },
+   "use": {
+    "analysis slots": 0.877,
+    "analysis slots left idle while work was queued": 0.123,
+    "analysis consumer": 0.568,
+    "primary store connections": 0.833,
+    "Kubernetes client limiter (p95 seconds)": 0.005,
+    "enumeration GitHub tokens (p95 seconds)": 0.005,
+    "analysis GitHub tokens (p95 seconds)": 0.005,
+    "fetching GitHub tokens (p95 seconds)": 0.005,
+    "reference polling GitHub tokens (p95 seconds)": 0.005,
+    "event follow-up GitHub tokens (p95 seconds)": 0.005,
+    "analysis nodes (pods waiting for one)": 0.426,
+    "analysis nodes' CPU": 0.742
+   },
+   "most_time": [
+    [
+     "discovery",
+     "findings",
+     8694
+    ],
+    [
+     "discovery",
+     "evaluate",
+     3945
+    ],
+    [
+     "discovery",
+     "database",
+     3732
+    ]
+   ],
+   "grew": true,
+   "longer": true
+  }
+ ],
+ "knee": "5"
+}

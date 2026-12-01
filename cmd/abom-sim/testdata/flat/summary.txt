@@ -1,0 +1,12 @@
+world w-93526ae7610a (seed 1, 100000 repositories, profile infra/tests/kind/profiles/ten-organizations.json, GitHub answering after 100ms with limits off, losing 0.02 of deliveries and holding the rest up to 30s) analyzed by codeql-abom:dev-9d8861005900
+summary_seconds: median 1.131s, p95 1.673s, max 1.982s, 2 unanswered of 121
+status_seconds: median 1.532s, p95 2.276s, max 3.363s, 2 unanswered of 121
+graph_seconds: median 0.051s, p95 0.164s, max 0.259s, 2 unanswered of 121
+Jobs running against slots: mean 96%, most 125%
+analysis nodes used 18.9 of 14 cores they offer: mean 135%, p95 163%
+host CPU busy: mean 85%, p95 94%
+most Jobs running at once: 100
+most worker pods pending at once: 32
+analyses an hour: 3306
+coordinator restarts: 0
+no steps ran
