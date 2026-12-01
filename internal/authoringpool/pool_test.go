@@ -664,6 +664,47 @@ func TestARestartedPoolTakesUpWhatWaited(t *testing.T) {
 	}
 }
 
+// A pool that refuses sessions says why before anything is asked for, and a session left waiting from
+// before ends with that reason: no token is minted for it and no worker launched.
+func TestARefusingPoolAsksForNothingAndEndsWhatWaitedWithWhy(t *testing.T) {
+	b := newBench(t, 1)
+	first, decision := b.asked(t)
+	b.start(t, first, decision)
+	b.workers.next(t)
+	request, decision := b.asked(t)
+	waiting := b.start(t, request, decision)
+	if _, err := b.store.InterruptAuthoringSessions(); err != nil {
+		t.Fatal(err)
+	}
+	b.workers.mu.Lock()
+	minted, launched := *b.mints, len(b.workers.tasks)
+	b.workers.mu.Unlock()
+
+	refused := errors.New("no session can check its token from here")
+	pool := b.newPool(1)
+	pool.Refused = refused
+	another, decision := b.asked(t)
+	if _, err := pool.Start(another, "operator", decision); !errors.Is(err, refused) {
+		t.Errorf("a refusing pool started a session: %v", err)
+	}
+	if _, err := pool.Draft(1, "acme/self-hosted-runner", nil, "operator", decision); !errors.Is(err, refused) {
+		t.Errorf("a refusing pool drafted: %v", err)
+	}
+	if asked, err := b.store.AuthoringSessions(another); err != nil || len(asked) != 0 {
+		t.Errorf("a refusing pool queued %d sessions: %v", len(asked), err)
+	}
+	pool.Resume()
+	if a := b.over(t, request, waiting); a.State != store.SessionFailed || !strings.Contains(a.Detail, refused.Error()) ||
+		a.StartedAt != "" {
+		t.Errorf("the session that waited ended %s at start %q: %q; want failed unbegun, saying why", a.State, a.StartedAt, a.Detail)
+	}
+	b.workers.mu.Lock()
+	defer b.workers.mu.Unlock()
+	if *b.mints != minted || len(b.workers.tasks) != launched {
+		t.Errorf("a refusing pool minted %d tokens and launched %d workers", *b.mints-minted, len(b.workers.tasks)-launched)
+	}
+}
+
 // reader stands in for the object store a restarted coordinator reads workers' reports from.
 type reader map[string][]execution.Reported
 

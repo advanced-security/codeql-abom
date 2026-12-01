@@ -98,13 +98,10 @@ func sessionMint(mint func(ctx context.Context, refresh bool) (string, time.Time
 	return func(ctx context.Context) (string, time.Time, error) { return mint(ctx, true) }
 }
 
-// creditLimit says what a session may spend, as the startup line names it.
-func creditLimit(credits float64) string {
-	if credits == 0 {
-		return "no AI credit limit"
-	}
-	return fmt.Sprintf("%v AI credits", credits)
-}
+// errClusterSessions is why no session works in a cluster yet: its agent's egress listener tunnels only
+// to Copilot's own hosts, and cannot read requests to api.github.com to forward Copilot's alone.
+var errClusterSessions = errors.New("agent sessions cannot run on Kubernetes workers yet: the Copilot CLI " +
+	"checks its token at api.github.com/copilot_internal/, which the authoring pool's egress listener does not reach")
 
 // newAuthoring runs sessions over the operator's pack, or nothing when no pack is configured, and
 // says how to build the agent for a Copilot CLI named later.

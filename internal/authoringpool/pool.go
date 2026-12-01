@@ -55,6 +55,9 @@ type Pool struct {
 	// Revoke ends a session's token once its worker is done; nil leaves it to expire.
 	Revoke func(ctx context.Context, token string) error
 	Now    func() time.Time
+	// Refused, where set, is why no session can work here: Start and Draft answer it before anything is
+	// asked for, and a session left waiting ends with it before a token is minted.
+	Refused error
 
 	mu      sync.Mutex
 	running map[int64]*work
@@ -85,9 +88,15 @@ func (p *Pool) now() time.Time {
 	return time.Now()
 }
 
+// Refusal is why no session can work here, nil where one can.
+func (p *Pool) Refusal() error { return p.Refused }
+
 // Start asks for a session on a request, kept with the digest of the signed decision that asked for
 // it. It begins now if fewer than the limit are working, and otherwise waits its turn.
 func (p *Pool) Start(request int64, by, decision string) (store.AuthoringSession, error) {
+	if p.Refused != nil {
+		return store.AuthoringSession{}, p.Refused
+	}
 	return p.queue(func() (int64, error) { return p.Store.QueueAuthoringSession(request, by, p.Model, decision) },
 		func() ([]store.AuthoringSession, error) { return p.Store.AuthoringSessions(request) })
 }
@@ -96,6 +105,9 @@ func (p *Pool) Start(request int64, by, decision string) (store.AuthoringSession
 // with the picks and the digest of the signed decision that asked for it. It waits its turn with the
 // sessions on requests.
 func (p *Pool) Draft(run int64, queryID string, picked []harness.Picked, by, decision string) (store.AuthoringSession, error) {
+	if p.Refused != nil {
+		return store.AuthoringSession{}, p.Refused
+	}
 	picks := make([]store.DraftPick, 0, len(picked))
 	for _, pick := range picked {
 		picks = append(picks, store.DraftPick(pick))
@@ -199,6 +211,9 @@ func (p *Pool) next() (*work, bool) {
 // recheck reads a waiting session's request or run, and its decision, as it is about to begin,
 // answering the decision's digest, or how the session ends instead and why.
 func (p *Pool) recheck(q store.QueuedSession) (decision, state, why string) {
+	if p.Refused != nil {
+		return "", store.SessionFailed, p.Refused.Error()
+	}
 	if q.RunID != 0 {
 		if _, err := p.Store.AnalysisRun(q.RunID); err != nil {
 			return "", store.SessionFailed, fmt.Sprintf("run %d is no longer on record", q.RunID)

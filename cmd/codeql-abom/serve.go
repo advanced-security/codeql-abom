@@ -763,10 +763,9 @@ func wireAuthoring(o authoringOptions, st started, s store.Backend, loop *superv
 	if jobs.authoring != nil {
 		pool := &authoringpool.Pool{Store: s, Workers: jobs.authoring, Workspace: runner.CustomPackRoot(),
 			Model: o.model, Limit: o.limit, Credits: o.credits,
-			Concurrency: o.concurrency, Mint: sessionMint(o.mint), Revoke: o.revoke}
+			Concurrency: o.concurrency, Mint: sessionMint(o.mint), Revoke: o.revoke, Refused: errClusterSessions}
 		srv.Authoring, srv.SessionsElsewhere = pool, true
-		fmt.Fprintf(stderr, "serve: %d authoring session(s) work at once, each for up to %s and %s\n",
-			o.concurrency, o.limit, creditLimit(o.credits))
+		fmt.Fprintf(stderr, "serve: %v\n", errClusterSessions)
 		if o.mint == nil {
 			fmt.Fprintln(stderr, "serve: no GitHub App is configured, so no authoring session can begin: "+
 				"in a cluster a session works on a token the App mints for it, never yours")

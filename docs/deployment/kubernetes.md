@@ -14,7 +14,7 @@ registry.
 | `discovery` Jobs | One per repository the crawl analyzes. |
 | `qlaas-test` Jobs | One per Test of a query in your pack. |
 | `qlaas-run` Jobs | One per repository a requested run holds no database for. |
-| `authoring` Jobs | One per authoring session or draft, `workers.authoring.concurrency` at once (one by default), the rest waiting their turn. The worker runs beside the Copilot CLI, from the image built with `--target authoring`. |
+| `authoring` Jobs | One per authoring session or draft, `workers.authoring.concurrency` at once (one by default), the rest waiting their turn. The worker runs beside the Copilot CLI, from the image built with `--target authoring`. **Not yet usable:** every session and draft is refused, saying why. The Copilot CLI checks its token at `api.github.com/copilot_internal/`, and the authoring listener of the egress proxy tunnels only to Copilot's own hosts, so it doesn't reach that path. |
 | Attestor | One beside every Job's worker. It alone holds the attempt's grant, the decision bundle, the pool's SPIFFE identity, the attempt's own key and the object store's credentials; it reads only what the grant binds, signs each report and the result, and reads nothing the worker or an agent wrote. The worker reaches it over a socket only the two mount. |
 | Egress proxy | One Deployment, with a listener for each pool: the only way out of a Job's pod. Each tunnels to the hosts its pool names in `egressProxy.allow`, at public addresses, and refuses and logs everything else; a pool naming none has no listener. |
 | PostgreSQL | `DATABASE_URL` in the `database.secretName` Secret. Only the coordinator holds it. |

@@ -106,6 +106,30 @@ func TestASessionElsewhereIsReadyOnThePackAndTheCredentialAlone(t *testing.T) {
 	}
 }
 
+// refusingAuthoring is a cluster's sessions, which no session can work on, for why.
+type refusingAuthoring struct {
+	*fakeAuthoring
+	why error
+}
+
+func (r refusingAuthoring) Refusal() error { return r.why }
+
+// A cluster that refuses every session says why among what a session needs, so the panel says so
+// before you press Start.
+func TestAClusterThatRefusesSessionsSaysWhyInItsReadiness(t *testing.T) {
+	s, _ := newServer(t)
+	s.Toolchain = &fakeToolchain{checks: []toolchain.Check{
+		{Key: toolchain.KeyPack, State: toolchain.Ready}, {Key: toolchain.KeyToken, State: toolchain.Ready},
+	}}
+	s.SessionsElsewhere = true
+	s.Authoring = refusingAuthoring{fakeAuthoring: &fakeAuthoring{}, why: errors.New("no session can check its token from here")}
+	got := readReadiness(t, s, "")
+	if got.Ready || len(got.Checks) != 3 || got.Checks[2].State != toolchain.Problem ||
+		got.Checks[2].Reason != "no session can check its token from here" {
+		t.Errorf("a cluster refusing sessions answered %+v; want not ready, saying why", got)
+	}
+}
+
 func TestAToolPathIsSetOnlyAsAControlActAndAnUnusableOneIsRefused(t *testing.T) {
 	s, _ := newServer(t)
 	tc := &fakeToolchain{set: map[string]string{}, checks: []toolchain.Check{}}

@@ -20,6 +20,12 @@ type Toolchain interface {
 // keyCodeQLFree is the check that no crawl holds CodeQL, which a session needs for its whole length.
 const keyCodeQLFree = "codeql-free"
 
+// keySessionsHere is the check that sessions can work where this server runs them.
+const keySessionsHere = "sessions-here"
+
+// refusing is sessions that can say why none of them can work, nil where one can.
+type refusing interface{ Refusal() error }
+
 // crawlHoldingCodeQL names the discovery state that would refuse a session, or "" when none would.
 func (s *Server) crawlHoldingCodeQL() string {
 	if s.Discovery == nil {
@@ -46,6 +52,10 @@ func (s *Server) authoringReadiness(w http.ResponseWriter, r *http.Request) {
 		checks = slices.DeleteFunc(checks, func(c toolchain.Check) bool {
 			return c.Key != toolchain.KeyPack && c.Key != toolchain.KeyToken
 		})
+		if r, ok := s.Authoring.(refusing); ok && r.Refusal() != nil {
+			checks = append(checks, toolchain.Check{Key: keySessionsHere, Name: "Sessions on this cluster",
+				State: toolchain.Problem, Reason: r.Refusal().Error()})
+		}
 	}
 	if s.Discovery != nil && !s.SessionsElsewhere {
 		free := toolchain.Check{Key: keyCodeQLFree, Name: "CodeQL free for a session", State: toolchain.Ready}
