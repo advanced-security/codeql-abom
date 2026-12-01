@@ -22,8 +22,16 @@ fail-on-severity: 'high'
 # codeql-development-mcp-server -> @modelcontextprotocol/sdk (^7.0.5). The authoring image runs
 # Linux, and no fixed release is published (npm's latest is 7.0.6). Remove this entry, and refresh
 # that lock, once cross-spawn 7.1.0 is published.
+#
+# GHSA-mrhx-c7xc-m3w5: zod before 4.6.6 can exhaust memory validating an oversized constrained
+# collection. It reaches the same lock through codeql-development-mcp-server, which requires
+# zod ^3.25.76 in every release, so no fix fits it. There zod validates what the Copilot agent sends
+# ql-mcp inside one session's authoring pod, whose agent container has a memory limit, so exhausting
+# it ends that session alone. Remove this entry, and refresh the lock, once ql-mcp is released on
+# zod 4.6.6 or later.
 allow-ghsas:
   - GHSA-ghv9-86vm-4v8m
+  - GHSA-mrhx-c7xc-m3w5
 
 # Licenses are left to the enterprise License compliance check, which already reports on
 # every pull request here. A second policy in this file would be a second place to keep
