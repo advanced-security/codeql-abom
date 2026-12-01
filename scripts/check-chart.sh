@@ -20,6 +20,13 @@ note() {
 	echo "check-chart: $1"
 	fail=1
 }
+# has [grep options] pattern — whether what is piped in holds the pattern. It reads its input whole first: grep -q
+# stopping at the first match ends the pipe while the writer is still writing, which pipefail reads as a failure.
+has() {
+	local text
+	text=$(cat)
+	grep -q "$@" <<<"$text"
+}
 
 command -v helm >/dev/null || {
 	echo "check-chart: helm is not installed; run scripts/setup-helm.sh"
@@ -66,7 +73,7 @@ render() {
 		note "the $name profile reads a simulated GitHub"
 	fi
 	# A trace leaves the cluster only for a collector somebody named; the release's own Tempo keeps it inside.
-	if [ "$name" != tracing ] && grep -- '--trace-endpoint' "$out" | grep -qvF -- "--trace-endpoint=$tempo"; then
+	if [ "$name" != tracing ] && grep -- '--trace-endpoint' "$out" | has -vF -- "--trace-endpoint=$tempo"; then
 		note "the $name profile sends traces nobody asked for"
 	fi
 }
@@ -265,7 +272,7 @@ monitored() {
 		grep -vE '@sha256:[0-9a-f]{64}"?$')
 	[ -z "$unpinned" ] || note "the $name profile runs images not pinned by digest: $(tr -s ' ' <<<"$unpinned" | paste -sd ';' -)"
 	for object in ServiceMonitor:abom PrometheusRule:abom-coverage ServiceMonitor:monitoring-postgres-exporter; do
-		doc "${object%%:*}" "${object#*:}" | grep -qxF '    release: abom' ||
+		doc "${object%%:*}" "${object#*:}" | has -xF '    release: abom' ||
 			note "the $name profile's ${object%%:*} ${object#*:} is not labelled for the release's Prometheus"
 	done
 	# Read whole: grep stopping at the first match ends the pipe while a large document is still written.
@@ -276,18 +283,18 @@ monitored() {
 			note "the $name profile's dashboards leave out $(basename "$dashboard")"
 	done
 	grep -qF -- "--trace-endpoint=$tempo" "$out" || note "the $name profile's coordinator does not trace to the release's Tempo"
-	doc NetworkPolicy abom-coordinator | grep -qF '{app.kubernetes.io/name: prometheus, operator.prometheus.io/name: monitoring-prometheus}' ||
+	doc NetworkPolicy abom-coordinator | has -F '{app.kubernetes.io/name: prometheus, operator.prometheus.io/name: monitoring-prometheus}' ||
 		note "the $name profile's Prometheus cannot read the coordinator's probe port"
-	doc PriorityClass abom-monitoring | grep -qxF 'value: 50000' || note "the $name profile does not rank the stack between the coordinator and analysis"
+	doc PriorityClass abom-monitoring | has -xF 'value: 50000' || note "the $name profile does not rank the stack between the coordinator and analysis"
 	unranked=$(awk 'function flush() { if (source ~ /^codeql-abom\/charts\// && k ~ /^(Deployment|StatefulSet|DaemonSet|Prometheus)$/ && !ranked) print n; source = k = n = ""; ranked = 0 }
 		/^---/ {flush(); next} /^# Source: / {source = $3} /^kind: / {k = $2} /^  name: / && n == "" {n = $2}
 		/priorityClassName: abom-monitoring$/ {ranked = 1} END {flush()}' "$out")
 	[ -z "$unranked" ] || note "the $name profile runs $(paste -sd ' ' - <<<"$unranked") at another priority than the stack's"
-	doc NetworkPolicy abom-monitoring | grep -qF 'matchExpressions: [{key: app.kubernetes.io/name, operator: In, values: ["prometheus",' ||
+	doc NetworkPolicy abom-monitoring | has -F 'matchExpressions: [{key: app.kubernetes.io/name, operator: In, values: ["prometheus",' ||
 		note "the $name profile's NetworkPolicy does not select the stack's pods by name"
-	! doc NetworkPolicy abom-monitoring | grep -qF 'podSelector: {}' || note "the $name profile's NetworkPolicy selects every pod in ABOM's namespace"
+	! doc NetworkPolicy abom-monitoring | has -F 'podSelector: {}' || note "the $name profile's NetworkPolicy selects every pod in ABOM's namespace"
 	for want in 'app.kubernetes.io/component: coordinator}}}]' 'ports: [{port: 4318, protocol: TCP}]' '- ports: [{port: 10250, protocol: TCP}]'; do
-		doc NetworkPolicy abom-monitoring | grep -qF -- "$want" || note "the $name profile's NetworkPolicy does not admit $want"
+		doc NetworkPolicy abom-monitoring | has -F -- "$want" || note "the $name profile's NetworkPolicy does not admit $want"
 	done
 	[ "$(doc NetworkPolicy abom-monitoring | grep -c -- '- ')" = 3 ] || note "the $name profile's NetworkPolicy admits more than the stack, traces and the webhook"
 	# The operator writes Prometheus's configuration into a Secret, and its hook makes the webhook's certificate:
@@ -301,10 +308,10 @@ monitored() {
 	wide=$(awk 'function flush() { if (k ~ /^ClusterRole(Binding)?$/ && text ~ /grafana/) print n; text = k = n = "" }
 		/^---/ {flush(); next} {text = text $0 "\n"} /^kind: / {k = $2} /^  name: / && n == "" {n = $2} END {flush()}' "$out")
 	[ -z "$wide" ] || note "the $name profile lets Grafana read beyond the release's namespace, through $(paste -sd ' ' - <<<"$wide")"
-	doc Role abom-monitoring-grafana | grep -qxF '  - {apiGroups: [""], resources: [configmaps], verbs: [get, list, watch]}' ||
+	doc Role abom-monitoring-grafana | has -xF '  - {apiGroups: [""], resources: [configmaps], verbs: [get, list, watch]}' ||
 		note "the $name profile's Grafana cannot read the ConfigMaps of the release's namespace"
 	[ "$(doc Role abom-monitoring-grafana | grep -c '^  - ')" = 1 ] || note "the $name profile's Grafana reads more than ConfigMaps"
-	doc RoleBinding abom-monitoring-grafana | grep -qF '{kind: ServiceAccount, name: monitoring-grafana, namespace: abom}' ||
+	doc RoleBinding abom-monitoring-grafana | has -F '{kind: ServiceAccount, name: monitoring-grafana, namespace: abom}' ||
 		note "the $name profile's Grafana is not bound to its Role"
 	grafana=$(doc Deployment monitoring-grafana)
 	if [ "$(grep -c -- '- name: NAMESPACE$' <<<"$grafana")" != 2 ] ||
@@ -316,17 +323,17 @@ render stack "${stack[@]}"
 monitored stack
 # Production's: no node exporter, which the restricted namespace the docs give ABOM refuses, Alertmanager off
 # with the rules still loaded, nobody in Grafana without signing in, and no admin API on Prometheus.
-! doc DaemonSet monitoring-node-exporter | grep -q . || note "the stack profile runs a node exporter, which ABOM's namespace refuses"
-! doc Alertmanager monitoring-alertmanager | grep -q . || note "the stack profile runs an Alertmanager"
-doc Prometheus monitoring-prometheus | grep -qxF '  enableAdminAPI: false' || note "the stack profile's Prometheus serves its admin API"
-doc ConfigMap monitoring-grafana | grep -A1 -xF '    [auth.anonymous]' | grep -qxF '    enabled = false' ||
+! doc DaemonSet monitoring-node-exporter | has . || note "the stack profile runs a node exporter, which ABOM's namespace refuses"
+! doc Alertmanager monitoring-alertmanager | has . || note "the stack profile runs an Alertmanager"
+doc Prometheus monitoring-prometheus | has -xF '  enableAdminAPI: false' || note "the stack profile's Prometheus serves its admin API"
+doc ConfigMap monitoring-grafana | grep -A1 -xF '    [auth.anonymous]' | has -xF '    enabled = false' ||
 	note "the stack profile's Grafana admits anonymous viewers"
 # Node exporter where you turn it on, in the namespace you name for it, ranked and pinned as the rest of the stack.
 render node-exporter "${stack[@]}" --set kube-prometheus-stack.nodeExporter.enabled=true \
 	--set kube-prometheus-stack.prometheus-node-exporter.namespaceOverride=abom-nodes
 monitored node-exporter
 for object in DaemonSet:monitoring-node-exporter ServiceMonitor:monitoring-node-exporter; do
-	doc "${object%%:*}" "${object#*:}" | grep -qxF '  namespace: abom-nodes' ||
+	doc "${object%%:*}" "${object#*:}" | has -xF '  namespace: abom-nodes' ||
 		note "the node-exporter profile's ${object%%:*} is not in the namespace namespaceOverride names"
 done
 # As a stress run measures with it, and still no node exporter: every kind node is a container reading the whole
@@ -336,7 +343,7 @@ helm lint "$chart" "${kind_monitoring[@]}" >"$out" 2>&1 || { cat "$out"; note "t
 render kind-monitoring "${kind_monitoring[@]}" --set image.tag=dev-0123456789ab --set githubApp.secretName=abom-github-app \
 	--api-versions monitoring.coreos.com/v1
 monitored kind-monitoring
-! doc DaemonSet monitoring-node-exporter | grep -q . || note "on kind a node exporter reports the whole VM as each node"
+! doc DaemonSet monitoring-node-exporter | has . || note "on kind a node exporter reports the whole VM as each node"
 github=(--set signIn.mode=github --set signIn.clientSecretName=abom-github-signin
 	--set signIn.redirectUrl=https://abom.example/auth/callback --set 'signIn.roleMap=acme/abom-operators=operator\,acme:owners=admin'
 	--set githubApp.secretName=abom-github-app)
