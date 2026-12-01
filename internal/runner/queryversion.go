@@ -4,10 +4,13 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/advanced-security/codeql-abom/internal/regular"
 )
 
 // QueryVersion is the content identity of a query (`abom_query_run.query_version`): its text plus
@@ -98,9 +101,9 @@ func hashClosure(
 
 	// Read once and used twice: the closure walks every library a query imports, and a second
 	// pass over each would double the I/O for a value computed on every round.
-	source, err := os.ReadFile(path)
+	source, err := readSource(path)
 	if err != nil {
-		return fmt.Errorf("reading %s: %w", path, err)
+		return err
 	}
 	digest := sha256.Sum256(source)
 	hashed[rel] = hex.EncodeToString(digest[:])
@@ -116,6 +119,29 @@ func hashClosure(
 		}
 	}
 	return nil
+}
+
+// maxSource bounds one QL file a version reads.
+const maxSource = 16 << 20
+
+// readSource reads the QL file at path as a regular file, opened without waiting and bounded: a pack is
+// written by you and by agents, and a pipe where a library resolves would hold the read, and the
+// request waiting on it, open until something wrote to it. A link is followed, as the CLI follows one;
+// what leaves ABOM is read again by the bundle, which refuses it.
+func readSource(path string) ([]byte, error) {
+	f, err := regular.Open(path)
+	if err != nil {
+		return nil, fmt.Errorf("reading %s: %w", path, err)
+	}
+	defer func() { _ = f.Close() }()
+	source, err := io.ReadAll(io.LimitReader(f, maxSource+1))
+	switch {
+	case err != nil:
+		return nil, fmt.Errorf("reading %s: %w", path, err)
+	case len(source) > maxSource:
+		return nil, fmt.Errorf("reading %s: it is longer than the %d bytes ABOM reads of one QL file", path, maxSource)
+	}
+	return source, nil
 }
 
 // keyFor names a file in the version stably, wherever the workspace is checked out.
@@ -205,7 +231,8 @@ func importsIn(source string) []string {
 
 // resolveModule finds the library a module name refers to, against the importing file's own
 // directory first and then each library root. A dotted name is a path: `abom.actions.Edges` is
-// `abom/actions/Edges.qll`.
+// `abom/actions/Edges.qll`. Whatever is there but a directory is the library, as the CLI would take
+// it, so a pipe is refused when it is read rather than resolved elsewhere.
 func resolveModule(module, fromDir string, roots []string) (string, bool) {
 	relative := filepath.FromSlash(strings.ReplaceAll(module, ".", "/")) + ".qll"
 	for _, root := range append([]string{fromDir}, roots...) {
@@ -256,9 +283,9 @@ func QueryImports(queryPath string) (Imports, error) {
 	for len(pending) > 0 {
 		file := pending[len(pending)-1]
 		pending = pending[:len(pending)-1]
-		source, err := os.ReadFile(file)
+		source, err := readSource(file)
 		if err != nil {
-			return Imports{}, fmt.Errorf("reading %s: %w", file, err)
+			return Imports{}, err
 		}
 		for _, module := range importsIn(string(source)) {
 			next, ok := resolveModule(module, filepath.Dir(file), roots)

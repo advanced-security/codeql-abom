@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -302,5 +304,55 @@ func TestAQuerysImportsAreTheLibrariesOfItsPackItReachesAndTheModulesOutsideIt(t
 	}
 	if want := []string{"actions", "codeql.actions.Ast"}; !slices.Equal(got.Outside, want) {
 		t.Errorf("outside = %v, want %v", got.Outside, want)
+	}
+}
+
+// Your pack is written by you and by agents, so a library a query imports may be a pipe, which a read
+// holds open until something writes to it, or past what ABOM reads of one file. Versioning the query
+// and listing its imports refuse either by name, without waiting; the components, bundle and export
+// of the query are read through both. A link is followed, as the CLI follows one, and listed, so the
+// bundle can name it as a file it refuses.
+func TestAnImportedLibraryThatIsAPipeOrTooLongIsRefusedWithoutWaiting(t *testing.T) {
+	for name, c := range map[string]struct {
+		plant func(lib string) error
+		why   string
+	}{
+		"a pipe": {func(lib string) error { return syscall.Mkfifo(lib, 0o600) }, "not a regular file"},
+		"a library past the bound": {func(lib string) error {
+			return os.WriteFile(lib, []byte(strings.Repeat("/", maxSource+1)), 0o600)
+		}, "longer than"},
+	} {
+		dir := versionPack(t, map[string]string{
+			"src/Q.ql":          "import lib.Lib\nfrom int i select i\n",
+			"src/lib/Other.qll": "class B extends int {}\n",
+		})
+		if err := c.plant(filepath.Join(dir, "src", "lib", "Lib.qll")); err != nil {
+			t.Fatal(err)
+		}
+		query := filepath.Join(dir, "src", "Q.ql")
+		for what, read := range map[string]func() error{
+			"versioning the query":        func() error { _, err := QueryVersion(query); return err },
+			"listing the query's imports": func() error { _, err := QueryImports(query); return err },
+		} {
+			if err := waited(t, what, read); err == nil || !strings.Contains(err.Error(), "Lib.qll") ||
+				!strings.Contains(err.Error(), c.why) {
+				t.Errorf("with %s imported, %s answered %v; want it refused by name", name, what, err)
+			}
+		}
+	}
+
+	outside := filepath.Join(t.TempDir(), "Lib.qll")
+	write(t, outside, "class A extends int {}\n")
+	dir := versionPack(t, map[string]string{"src/Q.ql": "import lib.Lib\nfrom int i select i\n"})
+	linked := filepath.Join(dir, "src", "lib", "Lib.qll")
+	if err := os.MkdirAll(filepath.Dir(linked), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, linked); err != nil {
+		t.Fatal(err)
+	}
+	imports, err := QueryImports(filepath.Join(dir, "src", "Q.ql"))
+	if err != nil || !slices.Equal(imports.Libraries, []string{linked}) {
+		t.Errorf("a linked library listed %+v, %v; want it listed for the bundle to refuse", imports, err)
 	}
 }
