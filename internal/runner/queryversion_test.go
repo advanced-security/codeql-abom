@@ -356,3 +356,21 @@ func TestAnImportedLibraryThatIsAPipeOrTooLongIsRefusedWithoutWaiting(t *testing
 		t.Errorf("a linked library listed %+v, %v; want it listed for the bundle to refuse", imports, err)
 	}
 }
+
+// Finding the pack a query is in reads its manifest, which you and agents write too: a pipe at either
+// name is passed over without waiting, as a manifest that cannot be read is.
+func TestAPackManifestThatIsAPipeIsPassedOverWithoutWaiting(t *testing.T) {
+	for _, manifest := range []string{"codeql-pack.yml", "qlpack.yml"} {
+		dir := versionPack(t, map[string]string{"src/Q.ql": "from int i select i\n"})
+		if err := syscall.Mkfifo(filepath.Join(dir, "src", manifest), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		query := filepath.Join(dir, "src", "Q.ql")
+		for what, read := range map[string]func() error{
+			"versioning the query":        func() error { _, err := QueryVersion(query); return err },
+			"listing the query's imports": func() error { _, err := QueryImports(query); return err },
+		} {
+			_ = waited(t, "with "+manifest+" a pipe, "+what, read)
+		}
+	}
+}
