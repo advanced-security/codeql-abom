@@ -372,9 +372,16 @@ func TestAWatchRefusedOnceItHasStartedWatchesAgainOnceAllowed(t *testing.T) {
 	client := fake.NewSimpleClientset()
 	first := kwatch.NewFakeWithChanSize(4, false)
 	var watches, lists atomic.Int32
-	var refusing atomic.Bool
-	client.PrependWatchReactor("pods", func(k8stesting.Action) (bool, kwatch.Interface, error) {
-		return watches.Add(1) == 1, first, nil
+	var refusing, rewatched atomic.Bool
+	client.PrependWatchReactor("pods", func(action k8stesting.Action) (bool, kwatch.Interface, error) {
+		if watches.Add(1) == 1 {
+			return true, first, nil
+		}
+		// The fake sends a watch only what is written after it, where a server resumes from the list:
+		// the attempt below starts once the watch that replaced the first is registered.
+		w, err := client.Tracker().Watch(action.GetResource(), action.GetNamespace())
+		rewatched.Store(err == nil)
+		return true, w, err
 	})
 	client.PrependReactor("list", "pods", func(k8stesting.Action) (bool, runtime.Object, error) {
 		lists.Add(1)
@@ -397,6 +404,7 @@ func TestAWatchRefusedOnceItHasStartedWatchesAgainOnceAllowed(t *testing.T) {
 	refusing.Store(false)
 	refused := lists.Load()
 	waittest.Until(t, "the watch to list its pods again once allowed", func() bool { return lists.Load() != refused })
+	waittest.Until(t, "the watch to watch its pods again once allowed", rewatched.Load)
 	attempt := "7777aaaa8888bbbb9999cccc"
 	pod := startWatched(t, k, client, ctx, attempt)
 	done := waitFor(k, ctx, attempt)
