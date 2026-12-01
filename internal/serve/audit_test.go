@@ -130,6 +130,26 @@ func TestReproductionIsAHumanGuideWithEveryMeasuredIteration(t *testing.T) {
 	}
 }
 
+// A session stopped while it waited was asked for and never started: its guide says who asked for it
+// and that it never began, never that somebody started it.
+func TestReproductionOfASessionStoppedWhileItWaitedSaysItNeverBegan(t *testing.T) {
+	s, st, _, request := authoringServer(t)
+	session, err := st.QueueAuthoringSession(request, "operator", "test", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.EndAuthoringSession(session, store.SessionStopped, "stopped while it waited, so it never began"); err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, localRequest("GET", fmt.Sprintf("/api/authoring-sessions/%d/reproduction?download=1", session), nil))
+	body := rendered(w.Body.String())
+	if strings.Contains(body, "Started by") || !strings.Contains(body, "Asked for by: operator") ||
+		!strings.Contains(body, "It never began") {
+		t.Errorf("a session that never began reads:\n%s", body)
+	}
+}
+
 func TestAuditSearchAndExportIncludeTheWholeFilteredSnapshot(t *testing.T) {
 	s, st, _, request := authoringServer(t)
 	session, err := st.StartAuthoringSession(request, "operator", "test")

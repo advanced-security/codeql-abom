@@ -126,6 +126,23 @@ public class AuditUxTests : AbomTestContext
         }
     }
 
+    // A session stopped while it waited ended without beginning: who asked for it and when is known,
+    // and so is that it ran for no time, which is not a duration nobody recorded.
+    [Fact]
+    public void ASessionStoppedWhileItWaitedSaysItNeverBegan()
+    {
+        var cut = Card(Session(state: "stopped", startedAt: "", endedAt: "2026-10-14T13:05:25Z")
+            .Replace("\"state\":\"stopped\",", "\"state\":\"stopped\",\"queuedAt\":\"2026-10-14T12:50:00Z\","));
+
+        var who = cut.Find("[data-abom-session-never-began]").TextContent;
+        Assert.DoesNotContain("Started by", who);
+        Assert.Contains("Asked for by data-douser", who);
+        Assert.DoesNotContain("an unknown time", who);
+        var duration = cut.Find("[data-abom-session-duration]").TextContent;
+        Assert.Contains("Never began", duration);
+        Assert.DoesNotContain("not recorded", duration);
+    }
+
     // A run's related sessions are listed from one read, so a running one there is read again too,
     // and what the card read itself is not replaced by the older listing.
     [Fact]

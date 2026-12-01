@@ -50,6 +50,13 @@
                 Asked for by @StartedBy@(Model.Length > 0 ? $" · {Model}" : "")
             </div>
         }
+        else if (NeverBegan)
+        {
+            <div class="abom-session-who" data-abom-session-never-began>
+                Asked for by @StartedBy @TimeText.DayAndTime(QueuedAt)@(Model.Length > 0 ? $" · {Model}" : "").
+                It ended while it waited its turn, so it never began.
+            </div>
+        }
         else
         {
             <div class="abom-session-who">
@@ -186,6 +193,10 @@
     private bool Waiting => State == "queued";
     private string QueuedAt => Summary?.QueuedAt ?? _meta?.QueuedAt ?? "";
 
+    // A session is given its start as it begins, so one that ended with none ended while it waited:
+    // that it ran for no time is known, not unrecorded.
+    private bool NeverBegan => !Waiting && StartedAt.Length == 0 && EndedAt.Length > 0;
+
     // Where it stands in the queue, from the request's listing or the session itself; nothing where
     // neither says, which is not first.
     private string WaitingPlace => (Summary is not null ? Summary.Ahead : _meta?.Ahead) switch
@@ -284,6 +295,10 @@
             if (Waiting)
             {
                 return "Not begun";
+            }
+            if (NeverBegan)
+            {
+                return "Never began";
             }
             if (Elapsed is not { } elapsed)
             {
