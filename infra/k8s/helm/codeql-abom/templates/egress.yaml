@@ -102,4 +102,18 @@ spec:
     {{- end }}
     {{- end }}
     {{- end }}
+{{- if gt (int .Values.egressProxy.replicas) 1 }}
+---
+# A drain takes one replica at a time, so the pools never lose every listener at once. It covers only
+# such voluntary disruptions: a replica taken any way ends the sessions pinned to it.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "abom.name" . }}-egress-proxy
+  labels: {{- include "abom.labels" . | nindent 4 }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels: {{ include "abom.egressSelector" . }}
+{{- end }}
 {{- end }}

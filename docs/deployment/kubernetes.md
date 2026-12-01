@@ -72,11 +72,16 @@ header or a query. It tunnels to Copilot's own hosts as every listener does.
   ConfigMap or variable holds an authority's key. Sessions spread over `egressProxy.replicas`.
 - **How long a session may run.** A session trusts the pair it was given for at least eight hours, so
   `serve` refuses an `--authoring-worker-timeout` (`workers.authoring.timeout`) longer than that.
-- **What ends a session.** A replica's authorities live only in its memory, so a replica that is
-  deleted or evicted, or whose container restarts, takes them with it: every session pinned to it ends
-  failed, saying its egress listener went away. Sessions pinned to other replicas go on, and new ones
-  are pinned to replicas whose authorities verify. Until one does, Settings → *What agent sessions run
-  on* says why, and Start and Draft are refused saying so.
+- **What ends a session.** A replica's authorities live only in its memory, so any rollout or restart
+  of an authoring listener ends every session pinned to it, failed, saying its egress listener went
+  away: a `helm upgrade` or `kubectl rollout restart` that replaces the proxy's pods, a crash, an
+  eviction, a drain, or the loss of its node. Sessions pinned to other replicas go on, and new ones are
+  pinned to replicas whose authorities verify. Until one does, Settings → *What agent sessions run on*
+  says why, and Start and Draft are refused saying so.
+- **Drains.** With `egressProxy.replicas` above one, the chart adds a PodDisruptionBudget allowing one
+  replica down at a time, so a node drain never takes every listener at once. A budget covers only
+  voluntary disruptions such as drains: it holds back no rollout, crash or lost node, and a replica a
+  drain does take still ends the sessions pinned to it.
 - **No DNS.** A session's pod is given no DNS, with `127.0.0.1` as its only nameserver, so a lookup
   fails at once rather than being a way out the proxy never sees; its NetworkPolicy reaches no DNS
   either. It reaches its replica by address. The hosts every Job reaches directly, an object store at an
@@ -284,8 +289,9 @@ A coordinator that stops deletes the Jobs it started, their Secrets with them, a
 deletes any its predecessor left behind; what they were analyzing is asked again. An authoring
 session working when its coordinator stops is interrupted, keeping what its worker had reported, and
 one waiting its turn waits on. Stopping a session suspends its Job: the worker has its pod's grace
-period to report, and what it changed lands. A replica of the egress proxy that stops or restarts ends
-the sessions pinned to it. Discovery that was running is left paused unless
+period to report, and what it changed lands. Any rollout or restart of the egress proxy, a
+`helm upgrade` that changes its pods included, ends the sessions pinned to the replicas it replaces,
+so make one while no session works. Discovery that was running is left paused unless
 resume-on-start is on in Settings. `helm rollback` changes the image and not the database: an
 earlier image starts against the schema a later one migrated to, since migrations only add, but
 nothing promises it reads everything the later one wrote.

@@ -134,6 +134,7 @@ policy abom-egress-proxy | grep -A1 -F 'app.kubernetes.io/component: coordinator
 	note "the coordinator cannot read the authorities the listener for sessions publishes"
 grep -A1 -F 'resources: ["endpointslices"]' "$out" | grep -qF 'verbs: ["list", "watch"]' ||
 	note "the coordinator may not watch which listeners for sessions are ready"
+! grep -qF 'kind: PodDisruptionBudget' "$out" || note "a single egress proxy replica is given a disruption budget"
 ! grep -qE -- 'nodeSelector:|tolerations:|--worker-placement' "$out" || note "pods are placed with nothing asking"
 # The coordinator watches the Jobs and pods it waits on: asking for each Job in turn spends the client's
 # whole budget of requests at a hundred attempts, and a coordinator refused the watch will not start.
@@ -159,6 +160,12 @@ done
 # Each session is pinned to one replica's listener, so several replicas share the sessions.
 render replicas --set egressProxy.replicas=2
 deployment abom-egress-proxy | grep -qF 'replicas: 2' || note "the egress proxy does not run the replicas asked for"
+# A drain takes one replica at a time, so it never takes every listener at once.
+budget=$(awk '/^---/ {on=0} /^kind: PodDisruptionBudget/ {on=1} on' "$out")
+for want in 'name: abom-egress-proxy' 'maxUnavailable: 1' \
+	'matchLabels: {app.kubernetes.io/instance: abom, app.kubernetes.io/component: egress-proxy}'; do
+	grep -qF -- "$want" <<<"$budget" || note "with two egress proxy replicas the disruption budget does not render $want"
+done
 # The listener for sessions publishes its authorities beside its metrics whether or not they are scraped.
 render no-metrics --set metrics.enabled=false
 [ "$(grep -c -- '--metrics-addr=' "$out")" = 1 ] || note "with metrics off a listener other than the one for sessions serves metrics"
