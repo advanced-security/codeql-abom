@@ -284,7 +284,11 @@ checks them. PostgreSQL now shares the store contract with SQLite, with fenced c
 ownership and independent readers; that removes the requirement that every reader share the
 single-binary process, not the need to measure its queries. Analysis runs in pools of Kubernetes
 Jobs, described in [Deploy on Kubernetes](deployment/kubernetes.md). Efficiency at enterprise scale is
-measured on real organizations as they become available, never extrapolated from this corpus.
+measured against a simulated enterprise served in GitHub's place: real CodeQL over synthetic Actions
+code drawn from real templates, checked edge for edge against the world it came from, at up to
+100,000 repositories. Numbers are measured again on each run, never carried
+forward. A run steps how fast the simulated world changes, and names the first step whose changes
+analysis did not keep up with and what was full then.
 
 ## Deliberately not on the roadmap
 

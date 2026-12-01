@@ -40,10 +40,19 @@ SIGN_IN = ("internal/access/", "infra/tests/oidc-issuer/", "ui/tests/e2e/signin/
 UNCHECKED = {"LICENSE", "NOTICE", "CODEOWNERS", ".gitattributes", ".gitignore"}
 UNCHECKED_UNDER = ("docs/", "plans/", ".github/skills/", ".github/instructions/", ".github/agents/",
                    ".github/codeql/")
+
+# Files Go tests read without importing them: a change to one runs the tests of each package named.
+READ_BY_TESTS = {
+    "infra/k8s/dashboards/": ("internal/telemetry", "cmd/abom-sim"),
+    "infra/k8s/helm/codeql-abom/templates/monitoring.yaml": ("internal/telemetry", "cmd/abom-sim"),
+    "infra/tests/kind/stress.sh": ("internal/telemetry",),
+    "infra/tests/kind/profiles/": ("internal/synthetic",),
+}
 # The scripts shellcheck reads.
 SHELL_SCRIPTS = ("scripts/", ".github/actions/", "infra/tests/kind/")
 # The values files check-chart renders the chart with.
-CHART_VALUES = ("infra/tests/kind/values.yaml",)
+CHART_VALUES = ("infra/tests/kind/values.yaml", "infra/tests/kind/simulator/values.yaml",
+                "infra/tests/kind/monitoring/values.yaml")
 
 STORE = "/internal/store"
 
@@ -89,13 +98,18 @@ def plan(changed, packages, dirs):
     maps a package's directory, relative to the repository, to the package.
     """
     p = Plan()
-    touched = set()
+    touched, read = set(), set()
     for path in changed:
         top = path.split("/", 1)[0]
         if path in EVERYTHING or path.startswith(EVERYTHING_UNDER):
             return None
         if path in UNCHECKED or path.startswith(UNCHECKED_UNDER) or path.endswith(".md"):
             continue
+        for prefix, readers in READ_BY_TESTS.items():
+            if path.startswith(prefix):
+                if any(d not in dirs for d in readers):
+                    return None
+                read.update(dirs[d] for d in readers)
         if path.endswith(".sh") and path.startswith(SHELL_SCRIPTS):
             p.add("checks", "shellcheck")
         if path in CHART_VALUES:
@@ -149,8 +163,8 @@ def plan(changed, packages, dirs):
             p.add("checks", "js")
         else:
             return None
-    if touched:
-        p.packages = sorted(pkg for pkg, deps in packages.items() if pkg in touched or deps & touched)
+    if touched or read:
+        p.packages = sorted(pkg for pkg, deps in packages.items() if pkg in touched or deps & touched or pkg in read)
         p.add("go", "go-test")
         if any(pkg.endswith(STORE) for pkg in p.packages):
             p.add("postgres", "test-postgres")

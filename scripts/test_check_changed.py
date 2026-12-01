@@ -18,6 +18,9 @@ PACKAGES = {
     M + "/internal/expand": {M + "/internal/failure"},
     M + "/internal/serve": {M + "/internal/expand", M + "/internal/failure", M + "/internal/store", M + "/internal/authz"},
     M + "/cmd/codeql-abom": {M + "/internal/serve", M + "/internal/store", M + "/internal/authz"},
+    M + "/internal/telemetry": set(),
+    M + "/internal/synthetic": set(),
+    M + "/cmd/abom-sim": {M + "/internal/synthetic"},
 }
 DIRS = {path.removeprefix(M + "/"): path for path in PACKAGES}
 
@@ -50,6 +53,7 @@ class CheckChangedTest(unittest.TestCase):
             "ql/actions/lib/abom/actions/LockCoverage.qll": "ql:ql",
             "infra/k8s/helm/codeql-abom/values.yaml": "checks:check-versions,chart",
             "infra/tests/kind/values.yaml": "checks:check-versions,chart",
+            "infra/tests/kind/simulator/values.yaml": "checks:check-versions,chart",
             "infra/tests/kind/deps.yaml": "checks:check-versions",
             "infra/tests/kind/up.sh": "checks:check-versions,shellcheck",
             "scripts/verify.sh": "checks:check-versions,shellcheck,script-test",
@@ -68,6 +72,19 @@ class CheckChangedTest(unittest.TestCase):
                      "internal/access/access.go"):
             self.assertIn("e2e-signin", chosen(path).groups.get("interface", []), path)
         self.assertNotIn("interface", chosen("ui/tests/e2e/specs/tips.spec.mjs").groups)
+
+    # The series guard and the knee's test read the dashboards and the chart's rules, and the
+    # generator's test reads the profiles a stress run draws from: none of them imports what it reads.
+    def test_a_file_a_test_reads_runs_that_test(self):
+        for path, readers in {
+            "infra/k8s/dashboards/abom-change-flow.json": [M + "/cmd/abom-sim", M + "/internal/telemetry"],
+            "infra/k8s/helm/codeql-abom/templates/monitoring.yaml": [M + "/cmd/abom-sim", M + "/internal/telemetry"],
+            "infra/tests/kind/stress.sh": [M + "/internal/telemetry"],
+            "infra/tests/kind/profiles/ten-organizations.json": [M + "/internal/synthetic"],
+        }.items():
+            p = chosen(path)
+            self.assertEqual(p.packages, readers, path)
+            self.assertIn("go:go-test", p.specs(), path)
 
     def test_what_only_people_read_runs_nothing(self):
         p = chosen("docs/architecture.md", "plans/next.md", ".github/skills/x/SKILL.md", "infra/tests/kind/README.md")
