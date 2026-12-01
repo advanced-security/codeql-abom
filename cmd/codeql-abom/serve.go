@@ -330,6 +330,7 @@ type serveConfig struct {
 	webhookSecret []byte
 	appDir        string
 	authzDir      string
+	executor      executorConfig
 	access        accessFlags
 	allowHosts    []string
 	// waitForLease is how long to wait for a coordinator that died holding the lease; zero refuses at once.
@@ -404,11 +405,15 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) (res
 	wireTrees(ctx, loop, cfg.apiURL, st.tokens)
 	wireSourcePolicy(ctx, loop.Expander, s, cfg.apiURL, st.tokens)
 	wireCodeScanning(ctx, loop, s, cfg, st.tokens)
+	jobs, err := wireExecutor(ctx, cfg.executor, loop, decisions, cfg.authzDir, workerTokens(app), stdout)
+	if err != nil {
+		return err
+	}
 	if err := primeServedStore(s, loop.Queue, stdout, stderr); err != nil {
 		return err
 	}
 
-	srv, err := newConfiguredServer(ctx, cfg, st, s, loop, stderr)
+	srv, err := newConfiguredServer(ctx, cfg, st, s, loop, jobs, stderr)
 	if err != nil {
 		return err
 	}
@@ -553,6 +558,7 @@ func parseServeArgs(args []string, stderr io.Writer) (serveConfig, error) {
 			"(default: $"+webhookSecretEnv+"; neither refuses every delivery; an App's own is used when one is configured)")
 	appDir := fs.String("app-dir", "",
 		"directory holding the GitHub App ABOM reads as (default: github-app beside --db; none there reads as you)")
+	executor := addExecutorFlags(fs)
 	signIn := addAccessFlags(fs)
 	allowHosts := fs.String("allow-host", "",
 		"comma-separated request hosts admitted beside loopback, exactly as written, such as the name a Codespace "+
@@ -611,8 +617,9 @@ func parseServeArgs(args []string, stderr io.Writer) (serveConfig, error) {
 		enableTargets:  splitList(*enableTargets),
 		enableAccounts: splitList(*enableAccounts),
 		webhookSecret:  secret,
-		appDir:         cmp.Or(*appDir, ghapp.DefaultDir(*dbPath)),
+		appDir:         cmp.Or(*appDir, readerAppDir(*dbPath)),
 		authzDir:       cmp.Or(*authzDir, store.DefaultAuthzDir(*dbPath)),
+		executor:       *executor,
 		access:         *signIn,
 		allowHosts:     splitList(*allowHosts),
 		waitForLease:   *waitForLease,
@@ -723,7 +730,8 @@ func baseServer(cfg serveConfig, s store.Backend) *serve.Server {
 }
 
 func newConfiguredServer(
-	ctx context.Context, cfg serveConfig, st started, s store.Backend, loop *supervisor.Supervisor, stderr io.Writer,
+	ctx context.Context, cfg serveConfig, st started, s store.Backend, loop *supervisor.Supervisor, jobs pools,
+	stderr io.Writer,
 ) (*serve.Server, error) {
 	srv := baseServer(cfg, s)
 	srv.Graphviz, srv.Discovery, srv.Log = st.graphviz, loop, stderr
@@ -736,9 +744,21 @@ func newConfiguredServer(
 	if srv.Access != nil {
 		fmt.Fprintf(stderr, "serve: people sign in through %s; every API request needs a session\n", through)
 	}
-	srv.Executor = newRunExecutor(s, loop.Expander, loop.Options.WorkDir, stderr)
+	runs := newRunExecutor(s, loop.Expander, loop.Options.WorkDir, stderr)
+	if jobs.runs != nil {
+		runs.Remote = jobs.runs
+	}
+	srv.Executor = runs
 	if tester, ok := loop.Expander.Resolver.(serve.QueryTester); ok {
 		srv.Tester, srv.QueryDir = tester, runner.CustomPackRoot()
+		if jobs.tests != nil {
+			srv.Tester = remoteTests{QueryTester: tester, pool: jobs.tests}
+		}
+	}
+	// Workers install nothing, so a Test or run of your pack is refused while it locks what they lack.
+	if jobs.tests != nil && jobs.tests.Packages != "" && srv.QueryDir != "" {
+		root, packages := srv.QueryDir, jobs.tests.Packages
+		srv.PackHeld = func() error { return runner.LocksHeld(root, packages) }
 	}
 	if printer, ok := loop.Expander.Resolver.(serve.ASTPrinter); ok && srv.QueryDir != "" {
 		srv.Printer = printer

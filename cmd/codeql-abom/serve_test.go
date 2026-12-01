@@ -403,9 +403,11 @@ func TestALocalDeclarationTheRoleCannotSupportIsSkippedAndServingGoesOn(t *testi
 // serveFlags is every flag serve parses, each with the default -help prints, or "" where it prints none.
 func serveFlags(t *testing.T) map[string]string {
 	t.Helper()
-	for _, name := range []string{"ABOM_DB", "COPILOT_CLI_PATH", "GITHUB_API_URL"} {
+	for _, name := range []string{"ABOM_DB", "ABOM_WORKER_IMAGE", "COPILOT_CLI_PATH", "GITHUB_API_URL"} {
 		t.Setenv(name, "")
 	}
+	// The image's home, so --worker-package-cache shows the default a coordinator in it takes.
+	t.Setenv("HOME", "/home/abom")
 	var help bytes.Buffer
 	if _, err := parseServeArgs([]string{"-help"}, &help); !errors.Is(err, flag.ErrHelp) {
 		t.Fatalf("serve -help: %v", err)
@@ -442,6 +444,61 @@ func TestServesFlagsAndTheirDefaultsChangeOnlyOnPurpose(t *testing.T) {
 	slices.Sort(got)
 	if shown := strings.Join(got, "\n") + "\n"; shown != string(want) {
 		t.Errorf("serve's flags differ from testdata/serve-help.txt:\n%s", shown)
+	}
+}
+
+// The chart is written against serve's flags, and a flag it renders that serve does not parse stops
+// the coordinator at its first start in a cluster, which nothing before an install would show.
+func TestEveryFlagTheChartRendersIsOneServeParses(t *testing.T) {
+	templates := filepath.Join(repoRoot(t), "infra", "k8s", "helm", "codeql-abom", "templates")
+	read := func(name string) string {
+		b, err := os.ReadFile(filepath.Join(templates, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	helpers, coordinator := read("_helpers.tpl"), read("coordinator.yaml")
+	listed := func(define, key string) []string {
+		_, body, _ := strings.Cut(helpers, `define "`+define+`"`)
+		body, _, _ = strings.Cut(body, "{{- end -}}")
+		var out []string
+		for _, m := range regexp.MustCompile(key+`: ([a-z-]+)`).FindAllStringSubmatch(body, -1) {
+			out = append(out, m[1])
+		}
+		if len(out) == 0 {
+			t.Fatalf("%s lists no %s; the chart no longer reads as this test expects", define, key)
+		}
+		return out
+	}
+	expand := map[string][]string{
+		"{{ $pool.flags }}": listed("abom.pools", "flags"), "{{ .flag }}": listed("abom.apps", "flag"),
+	}
+	_, args, _ := strings.Cut(coordinator, "- serve\n")
+	args, _, _ = strings.Cut(args, "\n          env:")
+	var rendered []string
+	for _, m := range regexp.MustCompile(`--((?:\{\{ [$.a-zA-Z]+ \}\}|[a-z0-9-])+)`).FindAllStringSubmatch(args, -1) {
+		names := []string{m[1]}
+		for template, values := range expand {
+			if prefix, suffix, ok := strings.Cut(m[1], template); ok {
+				names = nil
+				for _, v := range values {
+					names = append(names, prefix+v+suffix)
+				}
+			}
+		}
+		rendered = append(rendered, names...)
+	}
+	if len(rendered) < 30 {
+		t.Fatalf("read only %d flags from the coordinator's arguments", len(rendered))
+	}
+	flags := serveFlags(t)
+	for _, name := range rendered {
+		if strings.Contains(name, "{{") {
+			t.Errorf("--%s is rendered from a template this test cannot expand", name)
+		} else if _, ok := flags[name]; !ok {
+			t.Errorf("the chart renders --%s, which serve does not parse", name)
+		}
 	}
 }
 

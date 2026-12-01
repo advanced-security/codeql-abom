@@ -1,0 +1,505 @@
+{
+  "$schema": "https://json-schema.org/draft-07/schema#",
+  "$defs": {
+    "named": {
+      "type": "string",
+      "pattern": "^[^<>]*$",
+      "description": "A value written out in full: a <...> placeholder left in is refused."
+    },
+    "required": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[^<>]*$"
+    },
+    "duration": {
+      "type": "string",
+      "pattern": "^[0-9]+(s|m|h)$"
+    },
+    "secret": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "secretName": {
+          "$ref": "#/$defs/named"
+        }
+      }
+    },
+    "account": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "annotations": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/named"
+          }
+        }
+      }
+    },
+    "pool": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "cpu": {
+          "type": [
+            "string",
+            "number"
+          ]
+        },
+        "cpuLimit": {
+          "type": [
+            "string",
+            "number"
+          ]
+        },
+        "memory": {
+          "type": "string"
+        },
+        "timeout": {
+          "$ref": "#/$defs/duration"
+        }
+      }
+    },
+    "placement": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "nodeSelector": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "tolerations": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "key": {
+                "type": "string"
+              },
+              "operator": {
+                "enum": [
+                  "Exists",
+                  "Equal"
+                ]
+              },
+              "value": {
+                "type": "string"
+              },
+              "effect": {
+                "enum": [
+                  "",
+                  "NoSchedule",
+                  "PreferNoSchedule",
+                  "NoExecute"
+                ]
+              },
+              "tolerationSeconds": {
+                "type": "integer"
+              }
+            }
+          }
+        }
+      }
+    },
+    "hosts": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^\\.?[A-Za-z0-9.-]+$"
+      }
+    },
+    "peers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "ipBlock": {
+            "type": "object",
+            "properties": {
+              "cidr": {
+                "$ref": "#/$defs/named"
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "image": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "repository",
+        "tag"
+      ],
+      "properties": {
+        "repository": {
+          "$ref": "#/$defs/required"
+        },
+        "tag": {
+          "$ref": "#/$defs/required"
+        },
+        "pullPolicy": {
+          "enum": [
+            "Always",
+            "IfNotPresent",
+            "Never"
+          ]
+        }
+      }
+    },
+    "database": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "secretName"
+      ],
+      "properties": {
+        "secretName": {
+          "$ref": "#/$defs/required"
+        },
+        "readPool": {
+          "type": "boolean"
+        }
+      }
+    },
+    "objectStore": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "bucket"
+      ],
+      "properties": {
+        "endpoint": {
+          "$ref": "#/$defs/named"
+        },
+        "region": {
+          "$ref": "#/$defs/required"
+        },
+        "bucket": {
+          "$ref": "#/$defs/required"
+        },
+        "prefix": {
+          "$ref": "#/$defs/named"
+        },
+        "pathStyle": {
+          "type": "boolean"
+        },
+        "secretName": {
+          "$ref": "#/$defs/named"
+        },
+        "workerSecrets": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "discovery": {
+              "$ref": "#/$defs/named"
+            },
+            "qlaasTest": {
+              "$ref": "#/$defs/named"
+            },
+            "qlaasRun": {
+              "$ref": "#/$defs/named"
+            }
+          }
+        }
+      }
+    },
+    "decisions": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "kmsKey": {
+          "type": "string",
+          "pattern": "^$|^(arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]+:key/[^<>]+|alias/[^<>]+)$"
+        }
+      }
+    },
+    "serviceAccounts": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "coordinator": {
+          "$ref": "#/$defs/account"
+        },
+        "discovery": {
+          "$ref": "#/$defs/account"
+        },
+        "qlaasTest": {
+          "$ref": "#/$defs/account"
+        },
+        "qlaasRun": {
+          "$ref": "#/$defs/account"
+        }
+      }
+    },
+    "ingress": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "className": {
+          "type": "string"
+        },
+        "host": {
+          "$ref": "#/$defs/named"
+        },
+        "annotations": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/named"
+          }
+        }
+      }
+    },
+    "githubApp": {
+      "$ref": "#/$defs/secret"
+    },
+    "customQueries": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "dir": {
+          "type": "string"
+        }
+      }
+    },
+    "signIn": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mode": {
+          "enum": [
+            "none",
+            "oidc",
+            "github"
+          ]
+        },
+        "issuer": {
+          "$ref": "#/$defs/named"
+        },
+        "clientId": {
+          "$ref": "#/$defs/named"
+        },
+        "redirectUrl": {
+          "$ref": "#/$defs/named"
+        },
+        "rolesClaim": {
+          "type": "string"
+        },
+        "roleMap": {
+          "type": "string",
+          "pattern": "^$|^[^=,]+=(viewer|analyst|operator|admin)(,\\s*[^=,]+=(viewer|analyst|operator|admin))*$"
+        },
+        "roleRefresh": {
+          "type": "string",
+          "pattern": "^$|^[0-9]+(s|m|h)$"
+        },
+        "clientSecretName": {
+          "$ref": "#/$defs/named"
+        }
+      }
+    },
+    "spiffe": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "trustDomain": {
+          "$ref": "#/$defs/required"
+        },
+        "rootsConfigMap": {
+          "$ref": "#/$defs/required"
+        }
+      }
+    },
+    "priority": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "create": {
+          "type": "boolean"
+        },
+        "control": {
+          "type": "integer"
+        },
+        "worker": {
+          "type": "integer"
+        }
+      }
+    },
+    "placement": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "control": {
+          "$ref": "#/$defs/placement"
+        },
+        "workers": {
+          "$ref": "#/$defs/placement"
+        }
+      }
+    },
+    "metrics": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "interval": {
+          "$ref": "#/$defs/duration"
+        },
+        "lagObjectiveSeconds": {
+          "type": "integer",
+          "minimum": 60
+        }
+      }
+    },
+    "tracing": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "endpoint": {
+          "type": "string",
+          "pattern": "^(https://[^\\s]+|http://(localhost|127\\.[0-9.]+|\\[::1\\]|[A-Za-z0-9.-]+\\.svc)(:[0-9]+)?(/[^\\s]*)?)?$"
+        },
+        "slow": {
+          "$ref": "#/$defs/duration"
+        },
+        "ratio": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        }
+      }
+    },
+    "networkPolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "webFrom": {
+          "$ref": "#/$defs/peers"
+        },
+        "scrapeFrom": {
+          "$ref": "#/$defs/peers"
+        },
+        "workerEgressExcept": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "workerEgress": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        }
+      }
+    },
+    "coordinator": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "concurrency": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "maxDepth": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "storage": {
+          "type": "string"
+        },
+        "resources": {
+          "type": "object"
+        },
+        "extraArgs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "workers": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "discovery": {
+          "$ref": "#/$defs/pool"
+        },
+        "qlaasTest": {
+          "$ref": "#/$defs/pool"
+        },
+        "qlaasRun": {
+          "$ref": "#/$defs/pool"
+        },
+        "attestor": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "cpu": {
+              "type": [
+                "string",
+                "number"
+              ]
+            },
+            "memory": {
+              "type": "string"
+            },
+            "memoryLimit": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "egressProxy": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "allow": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "discovery": {
+              "$ref": "#/$defs/hosts"
+            },
+            "qlaasTest": {
+              "$ref": "#/$defs/hosts"
+            },
+            "qlaasRun": {
+              "$ref": "#/$defs/hosts"
+            }
+          }
+        },
+        "resources": {
+          "type": "object"
+        },
+        "everyPool": {
+          "$ref": "#/$defs/hosts"
+        },
+        "direct": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9.:-]+$"
+          }
+        }
+      }
+    }
+  }
+}

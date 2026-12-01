@@ -1,0 +1,118 @@
+# What the chart requires and does not provision: PostgreSQL for the store and an S3-compatible
+# store (RustFS) for attempt artifacts, in their own namespace on the system node, as a cluster's
+# administrators would run them beside ABOM. Their credentials are the Secrets up.sh writes here.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: abom-deps
+---
+# The store outranks analysis as the coordinator does; both requested at their limits, so a busy
+# node evicts workers before either.
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata: {name: abom-dependencies}
+value: 100000
+globalDefault: false
+description: The database and object store ABOM depends on.
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: postgres, namespace: abom-deps}
+spec: {accessModes: [ReadWriteOnce], resources: {requests: {storage: 5Gi}}}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: s3, namespace: abom-deps}
+spec: {accessModes: [ReadWriteOnce], resources: {requests: {storage: 10Gi}}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: postgres, namespace: abom-deps}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: postgres}}
+  template:
+    metadata: {labels: {app: postgres}}
+    spec:
+      nodeSelector: {abom.github.com/nodes: system}
+      priorityClassName: abom-dependencies
+      enableServiceLinks: false
+      containers:
+        - name: postgres
+          # The image the store's PostgreSQL tests run against; check-versions holds the two together.
+          image: postgres:17.6@sha256:f3bd19c606e442c3d7bdfa8002e03fe260a1023351e0ea4598032022b68dd6e3
+          envFrom: [{secretRef: {name: postgres}}]
+          # Sized for the load, and saying where its time goes, as a real one would.
+          args: ["-c", "max_connections=200", "-c", "shared_buffers=2GB", "-c", "effective_cache_size=6GB",
+            "-c", "work_mem=32MB", "-c", "shared_preload_libraries=pg_stat_statements", "-c", "pg_stat_statements.track=all"]
+          ports: [{containerPort: 5432}]
+          env: [{name: PGDATA, value: /var/lib/postgresql/data/pgdata}]
+          resources: {requests: {cpu: "2", memory: 8Gi}, limits: {cpu: "2", memory: 8Gi}}
+          readinessProbe: {exec: {command: ["pg_isready", "-U", "abom"]}, periodSeconds: 3}
+          volumeMounts: [{name: data, mountPath: /var/lib/postgresql/data}]
+      volumes: [{name: data, persistentVolumeClaim: {claimName: postgres}}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: postgres, namespace: abom-deps}
+spec: {selector: {app: postgres}, ports: [{port: 5432, targetPort: 5432}]}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: s3, namespace: abom-deps}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: s3}}
+  template:
+    metadata: {labels: {app: s3}}
+    spec:
+      nodeSelector: {abom.github.com/nodes: system}
+      priorityClassName: abom-dependencies
+      enableServiceLinks: false
+      securityContext: {fsGroup: 10001}
+      containers:
+        - name: s3
+          image: rustfs/rustfs:1.0.6@sha256:ee717072290bec9b11abfc0365f8310b00df1cd9b3639943edae47bdef05044a
+          env:
+            - {name: RUSTFS_VOLUMES, value: /data}
+            - {name: RUSTFS_ADDRESS, value: ":9000"}
+          envFrom: [{secretRef: {name: s3}}]
+          ports: [{containerPort: 9000}]
+          # A day of attempts is kept as files, and the store's working set grows with them.
+          resources: {requests: {cpu: "1", memory: 2Gi}, limits: {cpu: "1", memory: 2Gi}}
+          readinessProbe: {tcpSocket: {port: 9000}, periodSeconds: 3}
+          volumeMounts: [{name: data, mountPath: /data}]
+      volumes: [{name: data, persistentVolumeClaim: {claimName: s3}}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: s3, namespace: abom-deps}
+spec: {selector: {app: s3}, ports: [{port: 9000, targetPort: 9000}]}
+---
+# The store is reached by the coordinator, and by what runs beside it here.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: postgres, namespace: abom-deps}
+spec:
+  podSelector: {matchLabels: {app: postgres}}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {}
+        - {namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: abom}}, podSelector: {matchLabels: {app.kubernetes.io/component: coordinator}}}
+      ports: [{port: 5432}]
+---
+# The object store is reached by ABOM's own pods, workers among them, and by what runs beside it here.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: s3, namespace: abom-deps}
+spec:
+  podSelector: {matchLabels: {app: s3}}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {}
+        - {namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: abom}}, podSelector: {matchLabels: {app.kubernetes.io/instance: abom}}}
+      ports: [{port: 9000}]

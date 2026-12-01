@@ -73,6 +73,11 @@ jobs:
           contains(format(' {0} ', inputs.targets), ' lint ')
         uses: $/.github/actions/setup-verify-tools
 
+      # The pinned Helm, for `make chart`, rather than whatever the runner image ships.
+      - name: Test - Setup Helm
+        if: contains(format(' {0} ', inputs.targets), ' chart ')
+        run: scripts/setup-helm.sh "$RUNNER_TEMP/helm"
+
       # Target names only: an option or a variable assignment would change what make runs.
       - name: Test - Run make
         env:

@@ -74,7 +74,7 @@ func TestTheServedCrawlClaimsSettlesAndMeasuresInsideOneWalk(t *testing.T) {
 		t.Errorf("the claims and the settles' walk read the organization's dependency edges %d times; want once", n)
 	}
 
-	srv, err := newConfiguredServer(context.Background(), serveConfig{}, started{}, s, loop, io.Discard)
+	srv, err := newConfiguredServer(context.Background(), serveConfig{}, started{}, s, loop, pools{}, io.Discard)
 	if err != nil {
 		t.Fatalf("newConfiguredServer: %v", err)
 	}

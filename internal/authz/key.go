@@ -29,7 +29,7 @@ type Signer interface {
 
 const (
 	keyFile = "decision.key"
-	// BundleFile is the trust bundle's name in a key directory.
+	// BundleFile is the trust bundle's name in a key directory, and in the ConfigMap workers read it from.
 	BundleFile = "trust.json"
 )
 
@@ -178,8 +178,8 @@ func OpenLocal(dir string, now time.Time) (*ECDSAKey, error) {
 }
 
 // RotateLocal replaces the decision key with a new one. The old key stays trusted for overlap for
-// what is presented now, such as an envelope it signed before the rotation, and for the log up to its
-// head; the new key checkpoints that head.
+// what is presented now, such as a grant a worker already holds, and for the log up to its head;
+// the new key checkpoints that head.
 func RotateLocal(dir string, ledger Ledger, overlap time.Duration, now time.Time) (*ECDSAKey, error) {
 	old, err := OpenLocal(dir, now)
 	if err != nil {

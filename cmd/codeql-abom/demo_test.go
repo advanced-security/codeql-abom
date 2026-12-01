@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/advanced-security/codeql-abom/internal/demo"
+	"github.com/advanced-security/codeql-abom/internal/egress"
 	"github.com/advanced-security/codeql-abom/internal/expand"
 	"github.com/advanced-security/codeql-abom/internal/runner"
 	"github.com/advanced-security/codeql-abom/internal/serve"
@@ -136,6 +137,7 @@ func TestDemoConfinesItsEnvironment(t *testing.T) {
 	env := map[string]string{
 		"PATH": "/usr/bin", "GITHUB_TOKEN": "ghu_x", "GH_TOKEN": "gho_x", "COPILOT_GITHUB_TOKEN": "x",
 		"GH_ENTERPRISE_TOKEN": "x", "GITHUB_CODESPACE_TOKEN": "x", "MY_SECRET": "x", "HTTPS_PROXY": "http://elsewhere",
+		"PGPASSFILE": "x", "OTEL_EXPORTER_OTLP_HEADERS": "x", "ABOM_EVENTS_RELAY": "x", "DATABASE_URL": "x",
 	}
 	var environ []string
 	for k, v := range env {
@@ -147,7 +149,7 @@ func TestDemoConfinesItsEnvironment(t *testing.T) {
 		t.Fatal(err)
 	}
 	for k := range env {
-		if strings.Contains(k, "TOKEN") || strings.Contains(k, "SECRET") || strings.Contains(k, "PROXY") {
+		if k != "PATH" && !strings.HasPrefix(k, "GIT_") && !strings.HasPrefix(k, "GH_") {
 			t.Errorf("%s survived", k)
 		}
 	}
@@ -224,7 +226,7 @@ func TestDemoAuthoringNeedsTheEgressProxy(t *testing.T) {
 func TestDemoChildrenTrustTheEgressAuthorityOnlyThroughTheProxy(t *testing.T) {
 	root := demoWorkspace(t)
 	ca := filepath.Join(t.TempDir(), "egress-ca.pem")
-	authority, err := demo.NewAuthority([]string{"api.github.com"})
+	authority, err := egress.NewAuthority([]string{"api.github.com"})
 	if err != nil {
 		t.Fatal(err)
 	}

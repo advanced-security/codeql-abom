@@ -96,7 +96,45 @@ if [ "$scaffold" != "$lib" ]; then
 	note "internal/customql/customql.go scaffolds codeql/actions-all ${scaffold:-nothing}, but ql/actions/lib pins $lib"
 fi
 
+# The image builds with the Go the module names, pinned by digest like every base it starts from.
+# The module names it by its toolchain line, or without one by its go line.
+toolchain=$(awk '$1 == "toolchain" {sub(/^go/, "", $2); t = $2} $1 == "go" {g = $2} END {print (t != "" ? t : g)}' go.mod 2>/dev/null || true)
+image_go=$(sed -n 's/^FROM .*golang:\([0-9.]*\)-.*/\1/p' infra/docker/Dockerfile 2>/dev/null | sed -n 1p)
+if [ -z "$toolchain" ]; then
+	note "go.mod names no Go to build the image with"
+elif [ "$image_go" != "$toolchain" ]; then
+	note "infra/docker/Dockerfile builds with Go ${image_go:-unpinned}, but go.mod names go$toolchain"
+fi
+# A pod's home is read-only, so the tool pack PrintAST runs is downloaded into the image rather than on
+# first use: the pack printast.go names, at the CLI's version, as its pin above is.
+tools_pack=$(sed -n 's/^const toolsPackName = "\([^"]*\)".*/\1/p' internal/runner/printast.go)
+if ! grep -F 'pack download' infra/docker/Dockerfile 2>/dev/null | grep -F "${tools_pack:-?}@" | grep -qF .codeql-version; then
+	note "infra/docker/Dockerfile does not download ${tools_pack:-the tool pack} at .codeql-version's release, which PrintAST runs"
+fi
+# A stage built from an earlier stage of the file is pinned by that stage's base.
+while read -r base; do
+	case "$base" in
+	*@sha256:*) ;;
+	*) note "infra/docker/Dockerfile starts from $base, which is not pinned by digest" ;;
+	esac
+done < <(awk '$1 == "FROM" {for (i = 2; i <= NF; i++) if ($i !~ /^--/) {if (!($i in stage)) print $i; break}}
+              $1 == "FROM" && toupper($(NF-1)) == "AS" {stage[$NF] = 1}' infra/docker/Dockerfile 2>/dev/null)
+
+# What the kind cluster runs beside ABOM is pinned by digest, and its PostgreSQL is the one the store's
+# PostgreSQL tests run against.
+while read -r file image; do
+	case "$image" in
+	*@sha256:*) ;;
+	*) note "$file runs $image, which is not pinned by digest" ;;
+	esac
+done < <(grep -Ho 'image: *[^ ,}]*' infra/tests/kind/*.yaml 2>/dev/null | sed 's/:image: */ /')
+tested=$(sed -n 's/^IMAGE = "postgres@\(sha256:[0-9a-f]*\)".*/\1/p' scripts/with-postgres.py)
+kind_pg=$(sed -n 's/.*image: postgres:[^@]*@\(sha256:[0-9a-f]*\).*/\1/p' infra/tests/kind/deps.yaml)
+if [ -z "$tested" ] || [ "$kind_pg" != "$tested" ]; then
+	note "infra/tests/kind/deps.yaml runs PostgreSQL ${kind_pg:-unpinned}, but scripts/with-postgres.py tests against ${tested:-nothing}"
+fi
+
 if [ "$fail" -ne 0 ]; then
 	exit 1
 fi
-echo "versions: consistent (CodeQL $cli)"
+echo "versions: consistent (CodeQL $cli, Go $toolchain)"

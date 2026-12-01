@@ -141,6 +141,9 @@ type Config struct {
 	// Tester runs the tests of a query in QueryDir, your pack; both are empty unless you named one.
 	Tester   QueryTester
 	QueryDir string
+	// PackHeld answers a *runner.UnheldError where the workers carrying out a Test or run of your pack
+	// cannot resolve a dependency it locks; nil checks nothing, as where they run beside this server.
+	PackHeld func() error
 	// Toolchain checks what an authoring session needs; nil says nothing is known.
 	Toolchain Toolchain
 	// Printer prints a query's tree over its test database; nil where there is no pack.

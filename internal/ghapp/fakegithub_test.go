@@ -98,7 +98,9 @@ type fakeGitHub struct {
 	calls         map[string]int
 	tokens        map[string]int64
 	// carries is the permissions GitHub gave each token: what was asked for, or everything granted.
-	carries     map[string]map[string]string
+	carries map[string]map[string]string
+	// scopedTo is the repositories each token was asked for; absent is every one the installation covers.
+	scopedTo    map[string][]string
 	minted      int
 	listStatus  int
 	mintStatus  map[int64]int
@@ -131,6 +133,7 @@ var level = map[string]int{"read": 1, "write": 2, "admin": 3}
 func newFakeGitHub(t *testing.T, key *rsa.PrivateKey, now func() time.Time, inst ...fakeInstallation) *fakeGitHub {
 	f := &fakeGitHub{t: t, key: key, appID: testAppID, now: now, installations: inst,
 		calls: map[string]int{}, tokens: map[string]int64{}, carries: map[string]map[string]string{},
+		scopedTo:   map[string][]string{},
 		mintStatus: map[int64]int{}, reposStatus: map[int64]int{},
 		codes: map[string]string{}, people: map[string]fakePerson{}, members: map[string]map[string]string{}}
 	f.srv = httptest.NewServer(http.HandlerFunc(f.serve))
@@ -384,12 +387,22 @@ func (f *fakeGitHub) mint(w http.ResponseWriter, r *http.Request) {
 	}
 	granted := f.installations[at].granted()
 	var body struct {
-		Permissions map[string]string `json:"permissions"`
+		Permissions  map[string]string `json:"permissions"`
+		Repositories []string          `json:"repositories"`
 	}
 	if r.ContentLength != 0 {
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			f.fail(w, r, http.StatusBadRequest, "Problems parsing JSON")
 			return
+		}
+	}
+	if f.installations[at].Selection == "selected" {
+		for _, repo := range body.Repositories {
+			if !slices.Contains(f.installations[at].Repos, repo) {
+				f.fail(w, r, http.StatusUnprocessableEntity,
+					"There is at least one repository that does not exist or is not accessible to the parent installation.")
+				return
+			}
 		}
 	}
 	carries := granted
@@ -407,6 +420,9 @@ func (f *fakeGitHub) mint(w http.ResponseWriter, r *http.Request) {
 	token := fmt.Sprintf("ghs_test_%d_%d", id, f.minted)
 	f.tokens[token] = id
 	f.carries[token] = carries
+	if body.Repositories != nil {
+		f.scopedTo[token] = body.Repositories
+	}
 	w.WriteHeader(http.StatusCreated)
 	_ = json.NewEncoder(w).Encode(map[string]any{"token": token,
 		"expires_at": f.now().Add(time.Hour).Format(time.RFC3339)})

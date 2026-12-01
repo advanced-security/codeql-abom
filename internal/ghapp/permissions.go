@@ -84,10 +84,13 @@ func (p PermissionSet) within(granted map[string]string) PermissionSet {
 	return out
 }
 
-// TokenWith is owner's own installation token carrying exactly perms, never lent from another
-// installation, as a Copilot session's is; fresh mints a new one even where one is cached. A permission the installation has
-// not approved refuses the call before GitHub is asked.
+// TokenWith is owner's own installation token carrying exactly perms, never lent, minted anew when
+// fresh; a permission the installation has not approved refuses the call before GitHub is asked.
 func (a *App) TokenWith(ctx context.Context, owner string, perms PermissionSet, fresh bool) (string, time.Time, error) {
+	return a.tokenWith(ctx, owner, "", perms, fresh)
+}
+
+func (a *App) tokenWith(ctx context.Context, owner, repo string, perms PermissionSet, fresh bool) (string, time.Time, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	id, err := a.installationFor(ctx, owner)
@@ -111,7 +114,7 @@ func (a *App) TokenWith(ctx context.Context, owner string, perms PermissionSet, 
 			return "", time.Time{}, &NotGrantedError{Owner: owner, Missing: missing}
 		}
 	}
-	t, err := a.mint(ctx, id, owner, perms, fresh)
+	t, err := a.mint(ctx, id, owner, perms, repo, fresh)
 	return t.token, t.expires, err
 }
 
@@ -132,4 +135,18 @@ func (a *App) granted(id int64) map[string]string {
 		}
 	}
 	return nil
+}
+
+// workerPermissions is what a worker analyzing one repository reads: its contents, and the metadata
+// every token carries.
+var workerPermissions = PermissionSet{"contents": "read", "metadata": "read"}
+
+// RepositoryToken lends a worker a read of one repository and nothing else, and nothing for an owner
+// without an installation: a public repository needs no token, and a lent one reads private ones too.
+func (a *App) RepositoryToken(ctx context.Context, owner, repo string) (string, error) {
+	token, _, err := a.tokenWith(ctx, owner, repo, workerPermissions, false)
+	if errors.Is(err, ErrNotInstalled) || errors.Is(err, errNotSelected) {
+		return "", nil
+	}
+	return token, err
 }

@@ -2,7 +2,10 @@ package telemetry
 
 import (
 	"context"
+	"os"
 	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -31,10 +34,48 @@ var stageSeconds = promauto.With(Registry).NewHistogramVec(prometheus.HistogramO
 	Buckets: StageBuckets,
 }, []string{"pool", "stage"})
 
+var stageCPUSeconds = promauto.With(Registry).NewHistogramVec(prometheus.HistogramOpts{
+	Name:    "abom_stage_cpu_seconds",
+	Help:    "CPU one stage of a job spent, by the pool it ran in and the stage, where the job measured it.",
+	Buckets: StageBuckets,
+}, []string{"pool", "stage"})
+
+// StageCPU records the CPU a stage of work in pool spent.
+func StageCPU(pool, stage string, seconds float64) {
+	stageCPUSeconds.WithLabelValues(pool, stage).Observe(seconds)
+}
+
 // StageTime is one stage a job went through: where it ran, which stage, and when.
 type StageTime struct {
 	Pool, Stage string
 	Start, End  time.Time
+	// CPU is the CPU the stage spent, where its timeline reads CPU; nil is unmeasured.
+	CPU *float64
+}
+
+// CPUReader reads the CPU spent so far by what a timeline measures, in seconds, and whether it could.
+type CPUReader func() (float64, bool)
+
+// CgroupCPU reads the CPU a cgroup v2 group has spent from its cpu.stat. Inside a container the
+// group is the container's own, so it counts every process in it, children not yet reaped among
+// them, where a count of exited children would not.
+func CgroupCPU(path string) CPUReader {
+	return func() (float64, bool) {
+		body, err := os.ReadFile(path)
+		if err != nil {
+			return 0, false
+		}
+		for line := range strings.SplitSeq(string(body), "\n") {
+			if v, ok := strings.CutPrefix(line, "usage_usec "); ok {
+				n, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64)
+				if err != nil || n < 0 {
+					return 0, false
+				}
+				return float64(n) / 1e6, true
+			}
+		}
+		return 0, false
+	}
 }
 
 // Timeline keeps the stages of one job in the order they ended, for whoever reports the job as a
@@ -45,6 +86,20 @@ type Timeline struct {
 	// open is a stage begun and not yet ended, ended by whatever reports the job, such as the
 	// consuming a change settles part way through.
 	open *StageTime
+	// cpu, when set, reads the CPU spent so far; spent is its reading when the last stage ended, and
+	// measuring stops at the first reading that fails.
+	cpu       CPUReader
+	spent     float64
+	measuring bool
+}
+
+// NewCPUTimeline is a timeline that also keeps each stage's CPU: what read counts between the end of
+// the stage before, or the timeline's start, and the stage's end. Its stages must follow one another,
+// as a worker's do, or two would count the same CPU.
+func NewCPUTimeline(read CPUReader) *Timeline {
+	tl := &Timeline{cpu: read}
+	tl.spent, tl.measuring = read()
+	return tl
 }
 
 // Open marks a stage begun at start that ends when the job is reported.
@@ -82,6 +137,13 @@ func (tl *Timeline) Stages() []StageTime {
 func (tl *Timeline) add(s StageTime) {
 	tl.mu.Lock()
 	defer tl.mu.Unlock()
+	if tl.measuring {
+		now, ok := tl.cpu()
+		if tl.measuring = ok && now >= tl.spent; tl.measuring {
+			spent := now - tl.spent
+			s.CPU, tl.spent = &spent, now
+		}
+	}
 	tl.stages = append(tl.stages, s)
 }
 

@@ -16,7 +16,9 @@ import (
 	"time"
 
 	"github.com/advanced-security/codeql-abom/internal/catalog"
+	"github.com/advanced-security/codeql-abom/internal/childenv"
 	"github.com/advanced-security/codeql-abom/internal/demo"
+	"github.com/advanced-security/codeql-abom/internal/egress"
 	"github.com/advanced-security/codeql-abom/internal/expand"
 	"github.com/advanced-security/codeql-abom/internal/ghauth"
 	"github.com/advanced-security/codeql-abom/internal/harness"
@@ -310,22 +312,14 @@ func readCopilotToken(path string) (string, error) {
 	return token, nil
 }
 
-// credentialNames are environment names that carry, or lead to, a credential.
-var credentialNames = []string{"TOKEN", "SECRET", "PASSWORD", "PASSWD", "CREDENTIAL", "PRIVATE_KEY",
-	"ASKPASS", "AUTH", "PROXY"}
-
 // confineEnvironment removes every credential and proxy from the environment Demo and its children
 // share, and gives git and gh nothing of the machine's configuration to fall back to.
 func confineEnvironment(environ []string, home string, set func(k, v string) error, unset func(string) error) error {
 	for _, kv := range environ {
 		name, _, _ := strings.Cut(kv, "=")
-		upper := strings.ToUpper(name)
-		for _, c := range credentialNames {
-			if strings.Contains(upper, c) {
-				if err := unset(name); err != nil {
-					return err
-				}
-				break
+		if childenv.Credential(name) || strings.Contains(strings.ToUpper(name), "PROXY") {
+			if err := unset(name); err != nil {
+				return err
 			}
 		}
 	}
@@ -388,7 +382,7 @@ func runDemoEgress(ctx context.Context, args []string, stdout, stderr io.Writer)
 	fs := flag.NewFlagSet("demo egress", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	addr := fs.String("addr", "127.0.0.1:8098", "loopback address to listen on")
-	allow := fs.String("allow", strings.Join(demo.CopilotHosts, ","),
+	allow := fs.String("allow", strings.Join(egress.CopilotHosts, ","),
 		"comma-separated hosts tunnels may reach; a leading dot allows a suffix")
 	caOut := fs.String("ca-out", "",
 		"write the certificate this proxy presents for api.github.com here, and forward only Copilot's "+
@@ -399,29 +393,29 @@ func runDemoEgress(ctx context.Context, args []string, stdout, stderr io.Writer)
 	if fs.NArg() > 0 {
 		return errors.New("demo egress: takes no arguments")
 	}
-	var hosts []string
-	for _, h := range strings.Split(*allow, ",") {
-		if h = strings.TrimSpace(h); h != "" {
-			hosts = append(hosts, h)
-		}
+	if _, _, err := net.SplitHostPort(*addr); err != nil || !loopback.Is(*addr) {
+		return fmt.Errorf("demo egress: the proxy listens on loopback only, not %q", *addr)
 	}
-	e := &demo.Egress{Allow: hosts, Log: stdout}
+	hosts := splitList(*allow)
+	// The Demo runs on this machine, so it reaches an allowed name wherever this machine resolves it.
+	e := &egress.Proxy{Allow: hosts, Log: stdout, Admit: loopback.Is,
+		Dial: (&net.Dialer{Timeout: 15 * time.Second}).DialContext}
 	if *caOut != "" {
-		inspected := make([]string, 0, len(demo.CopilotPaths))
-		for host := range demo.CopilotPaths {
+		inspected := make([]string, 0, len(egress.CopilotPaths))
+		for host := range egress.CopilotPaths {
 			inspected = append(inspected, host)
 		}
-		authority, err := demo.NewAuthority(inspected)
+		authority, err := egress.NewAuthority(inspected)
 		if err != nil {
 			return err
 		}
 		if err := os.WriteFile(*caOut, authority.CertPEM(), 0o644); err != nil {
 			return fmt.Errorf("demo egress: %w", err)
 		}
-		e.Inspect, e.Authority = demo.CopilotPaths, authority
+		e.Inspect, e.Authority = egress.CopilotPaths, authority
 		fmt.Fprintf(stdout, "demo egress: reads %s and forwards only Copilot's paths there\n",
 			strings.Join(inspected, ", "))
 	}
 	fmt.Fprintf(stdout, "demo egress: tunnels from %s reach only %s\n", *addr, strings.Join(hosts, ", "))
-	return demo.ListenEgress(ctx, *addr, e)
+	return egress.Listen(ctx, *addr, e)
 }

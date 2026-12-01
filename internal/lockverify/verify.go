@@ -15,10 +15,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/advanced-security/codeql-abom/internal/childenv"
 )
 
 // Modes a verification runs in.
@@ -187,23 +188,14 @@ func (r Runner) verifyTree(ctx context.Context, tree string) (string, error) {
 	return work, nil
 }
 
-// tokenVariables are where gh would find a credential other than the one it is handed.
-var tokenVariables = []string{"GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"}
-
-// environment is the tool's: the operator's own without Token, or with Token none of the
-// operator's credentials and, for a network check, the token minted for owner.
+// environment is the tool's: none of the server's credentials, and either your gh credential or, with
+// Token, for a network check, the token minted for owner and no other.
 func (r Runner) environment(ctx context.Context, owner, mode string) ([]string, error) {
 	env := append(os.Environ(), "GH_PROMPT_DISABLED=1", "GIT_TERMINAL_PROMPT=0")
 	if r.Token == nil {
-		return env, nil
+		return childenv.Without(env, childenv.GitHubTokens...), nil
 	}
-	kept := env[:0:0]
-	for _, kv := range env {
-		name, _, _ := strings.Cut(kv, "=")
-		if !slices.Contains(tokenVariables, strings.ToUpper(name)) {
-			kept = append(kept, kv)
-		}
-	}
+	kept := childenv.Without(env)
 	if mode != ModeNetwork {
 		return kept, nil
 	}

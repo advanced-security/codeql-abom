@@ -48,6 +48,10 @@ class CheckChangedTest(unittest.TestCase):
     def test_each_kind_of_file_reaches_the_check_that_reads_it(self):
         for path, spec in {
             "ql/actions/lib/abom/actions/LockCoverage.qll": "ql:ql",
+            "infra/k8s/helm/codeql-abom/values.yaml": "checks:check-versions,chart",
+            "infra/tests/kind/values.yaml": "checks:check-versions,chart",
+            "infra/tests/kind/deps.yaml": "checks:check-versions",
+            "infra/tests/kind/up.sh": "checks:check-versions,shellcheck",
             "scripts/verify.sh": "checks:check-versions,shellcheck,script-test",
             ".github/workflows/self-audit.yml": "checks:check-versions,pins,workflows",
             ".github/actions/setup-codeql/action.yml": "checks:check-versions,pins,workflows",
@@ -55,6 +59,7 @@ class CheckChangedTest(unittest.TestCase):
             ".github/actionlint.yaml": "checks:check-versions,workflows",
             "scripts/check-workflows.sh": "checks:check-versions,workflows,shellcheck",
             "scripts/with-postgres.py": "checks:check-versions,script-test",
+            "infra/docker/Dockerfile": "checks:check-versions",
         }.items():
             self.assertIn(spec, chosen(path).specs(), path)
 

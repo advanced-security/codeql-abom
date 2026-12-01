@@ -4,4 +4,4 @@ interface:ui,ui-test,e2e,e2e-signin
 go:test-sqlite
 postgres:test-postgres
 ql:ql
-checks:check-corrupt,check-versions,check-release-version,pins,workflows,shellcheck,fmt,vet,lint,script-test,js,style
+checks:check-corrupt,check-versions,check-release-version,pins,workflows,shellcheck,chart,fmt,vet,lint,script-test,js,style

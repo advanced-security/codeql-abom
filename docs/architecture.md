@@ -768,13 +768,45 @@ be read: public, or declared owned with evidence that code scanning is licensed 
 GitHub cannot confirm is refused, and a read that failed transiently is asked again within minutes.
 A repository's eligibility is read once a day rather than for every analysis; a `repository` or
 `security_and_analysis` delivery has it read again at once, so only a change whose delivery was lost
-waits for the day to pass.
+waits for the day to pass. A remote task
+carries why it was admitted inside its signed grant, and a worker refuses one that names no
+admission. Each result is answered by a signed receipt, accepted or refused. Once a result has
+landed, its SARIF and the attestation that signed it are kept in the object store under fixed
+names, from the bytes that verified, where the run records them; nothing else a landed attempt left
+is kept, a landed test run included, while a refused attempt's objects stay for a day. A
+receipt's reason keeps the head and tail of what the worker said, within a kilobyte, and a failure
+in no class ABOM knows is refused.
 
-**A round's work runs in a standing pool.** The pool claims as slots free, what settles between
-rounds is counted in the next, and a claim the pool still holds is never taken back as abandoned,
-however old. A pause claims nothing more at once and lets what is held settle. Analysis on this
-machine retires the pool at each round's end, so the checkout cache is trimmed only while nothing
-reads it.
+**A query's tests and requested runs have pools of their own.** With `--executor=kubernetes`,
+pressing Test grants a Job in the `qlaas-test` pool, and each repository a run holds no database
+for is admitted and granted to a Job in the `qlaas-run` pool, each pool under an identity apart from
+discovery's. A query from your pack travels as its pack, a `.tar.gz` bound by digest and without a
+previous run's `.actual` or database, and a worker refuses a pack that is not the one granted. What
+a test returns lands only as what a run of the granted tests writes, each `.actual` and the
+directory's database, beside those tests. What a run member returns is ingested or held exactly as
+a member analyzed here. The coordinator still installs the pack's dependencies and reads what a
+query declares, and analyzes a member whose database it already holds.
+
+**A Job's worker holds none of its attempt's secrets.** The attestor beside every worker (see
+[what runs](deployment/kubernetes.md#what-runs)) reads only what the grant binds, signs each report
+and the result itself, lists only what was written through it, and reads nothing the worker wrote,
+since a worker reads what a repository wrote and the CLI follows a link in what it extracts. A
+report or result is accepted only signed by both the pool's identity and the attempt's key, so no worker signs for another attempt beside it; the identity must be a leaf certificate for
+client authentication naming exactly one SPIFFE ID. Each pool reaches out only through its own
+listener of the egress proxy, which admits the hosts that pool needs by name, and reads and writes
+the object store with credentials of its own. An attempt's CPU and peak memory are read from its
+container's cgroup, query servers included; a kernel that keeps no peak leaves the attempt unmeasured.
+
+**A round handed to workers does not drain.** Its Jobs need nothing the coordinator holds, so a
+round ends at its budget with the slowest still running and the cycle's bookkeeping runs beside
+them, while the pool goes on claiming as slots free; what settles between rounds is counted in the
+next, and a claim the pool still holds is never taken back as abandoned, however old. A pause claims
+nothing more at once and lets what is held settle. Analysis on this machine claims through the same
+pool, retired at each round's end so the checkout cache is trimmed only while nothing reads it. The
+coordinator watches its pools' Jobs and pods
+rather than asking for each, retrying a refusal once the watch has started, and an attempt is done
+when its worker's container ends, since the attestor wrote the attestation before it answered the
+worker.
 
 ### The queue
 
@@ -856,11 +888,13 @@ pending work began and what began it: first queued, a webhook, the poller, the r
 resync, or one of ABOM's own requeues. A claim, a retry or a release keeps the spell, and settling
 ends it. `/metrics` reports the wait by tier, cause and outcome, with arrivals, settles and the
 oldest change still waiting; a spell begun before the ledger existed has no start and is counted
-apart. Each pool's stages and slots are reported too, along with the store's connection wait and
-GitHub's allowance. No series names a repository, a reference or an attempt, so the number of series does not
+apart. Each pool's stages and slots are reported too, along with the store's connection wait, the
+Kubernetes client's limiter, GitHub's allowance, object-store bytes and every egress listener's
+tunnels. No series names a repository, a reference or an attempt, so the number of series does not
 grow with the organization, and a scrape reads no store. With `--trace-endpoint`, each slow,
 retried or unavailable change, and a share of the rest, is also sent as an OpenTelemetry trace built
-from those recorded times.
+from those recorded times. A worker's stages come from its signed result, so workers never send
+telemetry themselves.
 
 ### Locks
 

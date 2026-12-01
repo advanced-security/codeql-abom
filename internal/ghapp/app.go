@@ -50,6 +50,8 @@ type App struct {
 type tokenKey struct {
 	id    int64
 	perms string
+	// repo narrows the token to one repository; empty is every one the installation covers.
+	repo string
 }
 
 type minted struct {
@@ -179,13 +181,13 @@ func (a *App) remember(list []installation) {
 
 // tokenFor is installation id's crawl token: every read it granted, and nothing else.
 func (a *App) tokenFor(ctx context.Context, id int64, owner string) (string, error) {
-	t, err := a.mint(ctx, id, owner, a.crawlSet(id), false)
+	t, err := a.mint(ctx, id, owner, a.crawlSet(id), "", false)
 	return t.token, err
 }
 
 // mint reuses id's cached token carrying exactly perms until near expiry, unless fresh.
-func (a *App) mint(ctx context.Context, id int64, owner string, perms PermissionSet, fresh bool) (minted, error) {
-	key := tokenKey{id: id, perms: perms.key()}
+func (a *App) mint(ctx context.Context, id int64, owner string, perms PermissionSet, repo string, fresh bool) (minted, error) {
+	key := tokenKey{id: id, perms: perms.key(), repo: repo}
 	if t, ok := a.tokens[key]; ok && !fresh && a.now().Before(t.expires.Add(-refreshBefore)) {
 		return t, nil
 	}
@@ -198,6 +200,9 @@ func (a *App) mint(ctx context.Context, id int64, owner string, perms Permission
 		ExpiresAt time.Time `json:"expires_at"`
 	}
 	body := map[string]any{"permissions": perms}
+	if repo != "" {
+		body["repositories"] = []string{repo}
+	}
 	err = a.Do(ctx, http.MethodPost, fmt.Sprintf("/app/installations/%d/access_tokens", id), jwt, body, &out)
 	if refused := new(StatusError); errors.As(err, &refused) {
 		switch refused.Code {
@@ -205,6 +210,11 @@ func (a *App) mint(ctx context.Context, id int64, owner string, perms Permission
 			a.forget(id, owner)
 			return minted{}, fmt.Errorf("%w: %s (installation %d is gone)", ErrNotInstalled, owner, id)
 		case http.StatusUnprocessableEntity:
+			// The one repository named is outside the installation only where GitHub says so: a listing
+			// older than a withdrawn approval would otherwise read every refusal as the repository's.
+			if repo != "" && namesTheRepository(refused) {
+				return minted{}, fmt.Errorf("%w: %s/%s", errNotSelected, owner, repo)
+			}
 			// The listing reported an approval GitHub no longer holds, so the next request reads it again.
 			// GitHub does not say which permission it refused, so none is named.
 			a.forget(id, owner)
@@ -223,6 +233,14 @@ func (a *App) mint(ctx context.Context, id int64, owner string, perms Permission
 	t := minted{token: out.Token, expires: out.ExpiresAt}
 	a.tokens[key] = t
 	return t, nil
+}
+
+// namesTheRepository reports whether GitHub refused a token because a repository it names is outside
+// the installation ("There is at least one repository that does not exist or is not accessible to the
+// parent installation."), rather than for a permission the installation has not approved.
+func namesTheRepository(refused *StatusError) bool {
+	message := strings.ToLower(refused.Message)
+	return strings.Contains(message, "repositor") && !strings.Contains(message, "permission")
 }
 
 // Reject drops token from the cache, since GitHub answered 401 to it: it was revoked before it

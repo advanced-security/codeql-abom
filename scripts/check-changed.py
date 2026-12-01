@@ -3,8 +3,8 @@
 
 A change is every file that differs from the merge base with main, committed or not, and every
 untracked file git does not ignore. Each file names the checks that can see it: Go code its package
-and everything that imports it, the interface its component tests. A file nothing here can place
-runs `make verify` whole, so a selection can only ever be too wide.
+and everything that imports it, the interface its component tests, the chart its renders. A file
+nothing here can place runs `make verify` whole, so a selection can only ever be too wide.
 """
 
 import os
@@ -41,7 +41,9 @@ UNCHECKED = {"LICENSE", "NOTICE", "CODEOWNERS", ".gitattributes", ".gitignore"}
 UNCHECKED_UNDER = ("docs/", "plans/", ".github/skills/", ".github/instructions/", ".github/agents/",
                    ".github/codeql/")
 # The scripts shellcheck reads.
-SHELL_SCRIPTS = ("scripts/", ".github/actions/")
+SHELL_SCRIPTS = ("scripts/", ".github/actions/", "infra/tests/kind/")
+# The values files check-chart renders the chart with.
+CHART_VALUES = ("infra/tests/kind/values.yaml",)
 
 STORE = "/internal/store"
 
@@ -96,6 +98,9 @@ def plan(changed, packages, dirs):
             continue
         if path.endswith(".sh") and path.startswith(SHELL_SCRIPTS):
             p.add("checks", "shellcheck")
+        if path in CHART_VALUES:
+            p.add("checks", "chart")
+            continue
         if path.endswith(".go") or top in ("cmd", "internal"):
             pkg = package_of(path, dirs)
             if pkg is None:
@@ -120,11 +125,18 @@ def plan(changed, packages, dirs):
             p.add("ql", "ql")
             if path.endswith(("codeql-pack.yml", "codeql-pack.lock.yml", ".qls")) or path == "codeql-workspace.yml":
                 p.add("checks", "check-versions", "check-release-version")
+        elif path.startswith("infra/k8s/") or path in ("scripts/check-chart.sh", "scripts/setup-helm.sh"):
+            p.add("checks", "chart")
+        elif path.startswith("infra/docker/") or path == ".dockerignore":
+            p.add("checks", "check-versions")
         elif path in ("scripts/check-versions.sh", "scripts/check-release-version.sh", "scripts/release-version.sh",
                       "scripts/upgrade-packs.sh", "scripts/update-release-version.sh"):
             p.add("checks", "check-versions", "check-release-version")
         elif path in ("scripts/check-workflows.sh", ".github/actionlint.yaml"):
             p.add("checks", "workflows")
+        elif path.startswith("infra/tests/kind/"):
+            # Every image it runs is pinned, which check-versions holds it to.
+            p.add("checks", "check-versions")
         elif top in ("scripts", ".devcontainer"):
             p.add("checks", "script-test")
         elif path.startswith((".github/workflows/", ".github/actions/")):

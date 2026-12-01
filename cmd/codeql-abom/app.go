@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -38,9 +39,11 @@ func runApp(ctx context.Context, args []string, stdout, stderr io.Writer) error 
 	return fmt.Errorf("app: unknown action %q", args[0])
 }
 
-// appDir resolves the App directory: named outright, or beside the database it serves.
+// appDir resolves the App directory: named outright or by the environment, as in a pod, or beside the
+// database it serves.
 func appDir(fs *flag.FlagSet) func() (string, error) {
-	dir := fs.String("dir", "", "directory holding the App's identity and key (default: github-app beside --db)")
+	dir := fs.String("dir", os.Getenv(appDirEnv),
+		"directory holding the App's identity and key (default: $"+appDirEnv+", else github-app beside --db)")
 	db := databaseFlag(fs)
 	return func() (string, error) {
 		switch {
@@ -215,10 +218,7 @@ func runAppInstallations(ctx context.Context, args []string, stdout, stderr io.W
 	if *dbPath == "" {
 		return errors.New("app installations: name the database to record them in with --db")
 	}
-	dir := *dirFlag
-	if dir == "" {
-		dir = ghapp.DefaultDir(*dbPath)
-	}
+	dir := cmp.Or(*dirFlag, readerAppDir(*dbPath))
 	creds, err := ghapp.Load(dir)
 	if err != nil {
 		return fmt.Errorf("app installations: %w", err)

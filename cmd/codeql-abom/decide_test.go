@@ -8,6 +8,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -118,10 +119,20 @@ func TestACommandsDecisionIsLoggedBeforeItActs(t *testing.T) {
 	}
 }
 
-// The declaration a command makes cites the command's decision, as one made through the interface
-// cites the route's.
-func TestACommandsDeclarationCitesItsDecision(t *testing.T) {
+// In a pod the command line is whichever ServiceAccount the pod runs as, so its decisions say so, and
+// the declaration it makes cites the command's decision as one made through the interface cites the
+// route's.
+func TestACommandInAPodNamesItsServiceAccountAndItsDeclarationCitesIt(t *testing.T) {
+	claims := base64.RawURLEncoding.EncodeToString([]byte(`{"sub":"system:serviceaccount:abom:abom-coordinator"}`))
+	token := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(token, []byte("e30."+claims+".sig"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	was := serviceAccountToken
+	serviceAccountToken = token
+	t.Cleanup(func() { serviceAccountToken = was })
 	db := ownDB(t)
+
 	runOwn(t, "--db", db, "--org", "acme")
 
 	decisions := decisionsIn(t, db)
@@ -129,7 +140,7 @@ func TestACommandsDeclarationCitesItsDecision(t *testing.T) {
 		t.Fatalf("logged %d decisions; want the command's and the declaration's", len(decisions))
 	}
 	command, declaration := decisions[len(decisions)-2], decisions[len(decisions)-1]
-	want := authz.Local("command line")
+	want := authz.Local("command line as system:serviceaccount:abom:abom-coordinator")
 	if command.Principal() != want || declaration.Principal() != want {
 		t.Errorf("decisions name %+v and %+v; want %+v", command.Principal(), declaration.Principal(), want)
 	}

@@ -1,0 +1,158 @@
+image:
+  repository: codeql-abom
+  tag: dev
+  # When nodes pull the image: for the coordinator, the egress proxy and every Job alike.
+  pullPolicy: IfNotPresent
+
+# A Secret holding DATABASE_URL, the PostgreSQL URL only the coordinator holds; no worker opens it.
+database:
+  secretName: abom-database
+  # The interface reads through a connection of its own, so no write holds a read back.
+  readPool: true
+
+# Where each analysis attempt's outputs go: S3 on EKS, an S3-compatible store beside kind.
+objectStore:
+  endpoint: ""
+  region: us-east-1
+  bucket: abom
+  prefix: ""
+  # Path-style addressing, at the endpoint's or the region's host rather than the bucket's own. On S3 the
+  # listeners then admit the region's host, as they do for a bucket whose name has a dot.
+  pathStyle: false
+  # A Secret holding AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY; empty uses the SDK's own chain.
+  secretName: ""
+  # The same for each pool's attestors, which should reach only attempts/<pool>/; empty uses the SDK's
+  # own chain, such as the pool's ServiceAccount role on EKS.
+  workerSecrets: {discovery: "", qlaasTest: "", qlaasRun: ""}
+
+# An ECC_NIST_P256 AWS KMS key decisions are signed with, in the region its ARN names, which retires
+# every other key; empty signs with the key beside the database.
+decisions:
+  kmsKey: ""
+
+# Annotations on each ServiceAccount, such as eks.amazonaws.com/role-arn, so each pool holds only its own role.
+serviceAccounts:
+  coordinator: {annotations: {}}
+  discovery: {annotations: {}}
+  qlaasTest: {annotations: {}}
+  qlaasRun: {annotations: {}}
+
+# An Ingress to the interface, refused unless people sign in, on the sign-in redirect's host alone.
+ingress:
+  enabled: false
+  className: ""
+  host: ""
+  annotations: {}
+
+# A Secret holding the GitHub App directory ABOM reads as; empty reads public repositories only.
+githubApp:
+  secretName: ""
+
+# Your own query pack, kept on the coordinator's volume; empty offers no custom queries.
+customQueries:
+  dir: /var/lib/abom/custom-queries
+
+# none: loopback only, reached by a port-forward; oidc: an identity provider's roles or groups; github:
+# organization and team memberships, through the reading App.
+signIn:
+  mode: none
+  # oidc only: the provider and this deployment's client with it.
+  issuer: ""
+  clientId: ""
+  rolesClaim: ""
+  # This deployment's /auth/callback, as the provider or the reading App has it registered.
+  redirectUrl: ""
+  # Claims or memberships as ABOM roles, such as acme/abom-operators=operator,acme=viewer; required for github.
+  roleMap: ""
+  # github only: how old a role may be before a change reads it again, such as 5m.
+  roleRefresh: ""
+  # A Secret holding the provider's, or the reading App's, client secret under the key client-secret.
+  clientSecretName: ""
+
+spiffe:
+  trustDomain: cluster.local
+  # The ConfigMap trust-manager writes the workload CA into, which worker results must chain to.
+  rootsConfigMap: abom-spiffe-roots
+
+# The coordinator outranks analysis Jobs; turn off only where your administrators assign PriorityClasses.
+priority:
+  create: true
+  control: 100000
+  worker: 1000
+
+# The nodeSelector and tolerations of the coordinator and egress proxy, and of every Job.
+placement:
+  control: {nodeSelector: {}, tolerations: []}
+  workers: {nodeSelector: {}, tolerations: []}
+
+# A ServiceMonitor and the coverage alerts, created only where the Prometheus Operator's CRDs exist.
+metrics:
+  enabled: true
+  interval: 60s
+  # Seconds a change may wait to be analyzed before the lag alerts fire.
+  lagObjectiveSeconds: 3600
+
+# An OTLP/HTTP collector the coordinator's traces go to, https or a cluster Service; empty traces nothing.
+tracing:
+  endpoint: ""
+  slow: 30m
+  ratio: 0.01
+
+# Workers accept no connections, and the coordinator only from these peers, where the CNI enforces it.
+networkPolicy:
+  enabled: true
+  # Peers that may reach the interface with sign-in on, such as the ingress controller; required with an ingress.
+  webFrom: []
+  # Peers that may read the probe port's metrics, such as Prometheus's namespace.
+  scrapeFrom: []
+  # Ranges the egress proxy never tunnels to: the cluster, its database and instance metadata sit inside them.
+  workerEgressExcept: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16]
+  # Egress rules added for workers, such as an object store reached at a private address.
+  workerEgress: []
+
+coordinator:
+  # Discovery Jobs at once: the analysis nodes' cores over what each Job requests.
+  concurrency: 12
+  # Hops beyond a seed repository: this bounds the closure the cluster crawls.
+  maxDepth: 2
+  storage: 5Gi
+  # Memory is requested at its limit, so the kubelet evicts analysis first; CPU is uncapped, as workers are capped.
+  resources:
+    requests: {cpu: "1", memory: 2Gi}
+    limits: {memory: 2Gi}
+  extraArgs: []
+
+# Each pool's Jobs: a CPU request and, in cpuLimit, what they may use (empty is the request, "0" uncapped).
+workers:
+  discovery:
+    cpu: "1"
+    cpuLimit: ""
+    memory: 2Gi
+    timeout: 1h
+  qlaasTest:
+    cpu: "1"
+    memory: 2Gi
+    timeout: 30m
+  qlaasRun:
+    cpu: "2"
+    memory: 4Gi
+    timeout: 1h
+  # The attestor beside every worker, whose memory limit holds the largest output it signs.
+  attestor:
+    cpu: 10m
+    memory: 32Mi
+    memoryLimit: 1Gi
+
+# The only way out of a worker's pod: a listener per pool tunneling to its hosts, where a leading dot allows a suffix.
+egressProxy:
+  allow:
+    discovery: [github.com]
+    qlaasTest: []
+    qlaasRun: [github.com]
+  # Hosts every pool's listener admits; the bucket's own host is one without objectStore.endpoint.
+  everyPool: []
+  # Hosts every worker reaches directly, such as a credential agent on the node.
+  direct: []
+  resources:
+    requests: {cpu: 50m, memory: 64Mi}
+    limits: {memory: 128Mi}

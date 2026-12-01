@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/advanced-security/codeql-abom/internal/authoring"
 	"github.com/advanced-security/codeql-abom/internal/store"
 )
 
@@ -250,6 +251,17 @@ func (s *Server) executeRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Workers that install nothing are handed your pack only for a query in it, so only then is what
+	// it locks checked; a pack locked since the run was recorded is checked as it is now.
+	if s.PackHeld != nil && s.runsYourPack(found.Queries) {
+		if err := s.PackHeld(); err != nil {
+			if !writeUnheld(w, err) {
+				writeError(w, http.StatusInternalServerError, err.Error())
+			}
+			return
+		}
+	}
+
 	executor := s.Executor
 	ctx, cancel := context.WithCancel(context.Background())
 	s.holdRun(id, cancel)
@@ -260,6 +272,20 @@ func (s *Server) executeRun(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 	writeJSON(w, found, nil)
+}
+
+// runsYourPack reports whether any of queries is in your pack. One that cannot be looked for is taken
+// to be, so the check it guards is made rather than skipped.
+func (s *Server) runsYourPack(queries []store.AnalysisQuery) bool {
+	if s.QueryDir == "" {
+		return false
+	}
+	for _, q := range queries {
+		if _, found, err := authoring.Find(s.QueryDir, q.QueryID); err != nil || found {
+			return true
+		}
+	}
+	return false
 }
 
 // cancelRun stops a run that is under way.

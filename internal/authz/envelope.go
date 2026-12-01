@@ -9,6 +9,7 @@ package authz
 
 import (
 	"context"
+	"crypto/ecdsa"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -26,9 +27,13 @@ const (
 
 // The predicates ABOM signs, one type per kind of assertion.
 const (
-	predicateBase       = "https://github.com/advanced-security/codeql-abom/authz/"
-	PredicateDecision   = predicateBase + "Decision/v1"
-	PredicateCheckpoint = predicateBase + "Checkpoint/v1"
+	predicateBase              = "https://github.com/advanced-security/codeql-abom/authz/"
+	PredicateDecision          = predicateBase + "Decision/v1"
+	PredicateTaskGrant         = predicateBase + "TaskGrant/v1"
+	PredicateResultAttestation = predicateBase + "ResultAttestation/v1"
+	PredicateIngestionReceipt  = predicateBase + "IngestionReceipt/v1"
+	PredicateSessionReport     = predicateBase + "SessionReport/v1"
+	PredicateCheckpoint        = predicateBase + "Checkpoint/v1"
 )
 
 // Subject is what a statement is about, by name and digest.
@@ -112,6 +117,23 @@ func (e Envelope) Unverified() (Statement, error) {
 	var st Statement
 	if err := json.Unmarshal(payload, &st); err != nil {
 		return Statement{}, fmt.Errorf("authz: the payload is not a statement: %w", err)
+	}
+	return st, nil
+}
+
+// OpenBy verifies an envelope as signed by every one of keys, as SealBy signs one.
+func OpenBy(e Envelope, keys ...*ecdsa.PublicKey) (Statement, error) {
+	if len(keys) == 0 {
+		return Statement{}, errors.New("authz: an envelope is opened by at least one key")
+	}
+	var st Statement
+	for i, key := range keys {
+		var err error
+		st, _, err = open(e, func(string) (*ecdsa.PublicKey, bool) { return key, true },
+			fmt.Sprintf("no signature verifies with key %d of %d", i+1, len(keys)))
+		if err != nil {
+			return Statement{}, err
+		}
 	}
 	return st, nil
 }

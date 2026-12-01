@@ -282,8 +282,8 @@ An enterprise still has a derivation ceiling: finding what changed reads the who
 exposure are derived for the changed inputs, with the wholesale recompute kept as the oracle that
 checks them. PostgreSQL now shares the store contract with SQLite, with fenced coordinator
 ownership and independent readers; that removes the requirement that every reader share the
-single-binary process, not the need to measure its queries. Distributed analysis and orchestration
-remain in the [deployment plan](../plans/tools/deployment.md). Efficiency at enterprise scale is
+single-binary process, not the need to measure its queries. Analysis runs in pools of Kubernetes
+Jobs, described in [Deploy on Kubernetes](deployment/kubernetes.md). Efficiency at enterprise scale is
 measured on real organizations as they become available, never extrapolated from this corpus.
 
 ## Deliberately not on the roadmap

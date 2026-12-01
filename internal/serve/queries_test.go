@@ -404,6 +404,36 @@ func TestAPackThatCannotBeInstalledAnswersATestWithWhy(t *testing.T) {
 	}
 }
 
+// Where your pack's tests run in Jobs that install nothing, a pack locking a dependency their image
+// does not hold is refused as a problem naming it, once the pack is locked and before any test runs
+// or a result is recorded. Once the image holds what it locks, the same Test runs.
+func TestATestOfAPackLockingWhatWorkersDoNotHoldIsRefused(t *testing.T) {
+	s, st := newServer(t)
+	root := queryWorkspace(t, []string{"A"})
+	tester := &fakeTester{}
+	s.Tester, s.QueryDir = tester, root
+	var held error = &runner.UnheldError{Missing: []string{"acme/helpers@1.2.3"}}
+	s.PackHeld = func() error { return held }
+
+	version := versionOf(t, root, "A")
+	w := runQueryTest(t, s, "acme/a", version)
+	if p := problemOf(t, w); p.Code != problemPackUnheld || w.Code != http.StatusConflict ||
+		!strings.Contains(p.Detail, "acme/helpers@1.2.3") {
+		t.Errorf("answered %d %+v, want 409 %s naming acme/helpers@1.2.3", w.Code, p, problemPackUnheld)
+	}
+	if !slices.Equal(tester.calls, []string{"install"}) {
+		t.Errorf("the tester was asked to %v; want the pack installed, so it is locked, and no test run", tester.calls)
+	}
+	if _, known, _ := st.QueryTestFor("acme/a", version, fakeCLI); known {
+		t.Error("a result was recorded for tests that never ran")
+	}
+
+	held = nil
+	if w := runQueryTest(t, s, "acme/a", version); w.Code != http.StatusOK || len(tester.ran) != 1 {
+		t.Errorf("a pack whose locks are held answered %d and ran %v", w.Code, tester.ran)
+	}
+}
+
 // What the steps are read from travels with the verdict: where it stopped, and which tests those
 // were, so a later edit to them reads as stale.
 func TestATestResultKeepsWhereItStoppedAndWhichTestsRan(t *testing.T) {

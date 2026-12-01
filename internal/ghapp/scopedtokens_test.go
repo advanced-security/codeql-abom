@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"maps"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -113,31 +114,48 @@ func TestAPermissionTheInstallationHasNotApprovedIsRefusedBeforeGitHubIsAsked(t 
 }
 
 // A listing can be older than the approval it reports; GitHub's own refusal is the same refusal, not a fallback.
+// A worker's token is no different: a refusal is read as the repository being outside the
+// installation only where GitHub says so, never because a stale listing has every permission approved,
+// or the worker would be launched with nothing lent and the stale approval kept.
 func TestGitHubRefusingAGrantTheListingReportedIsTheSameRefusal(t *testing.T) {
-	key, _ := testKeys(t)
-	c := newClock()
-	gh := newFakeGitHub(t, key, c.Now,
-		fakeInstallation{ID: 11, Login: "has-ghas", Type: "Organization", Selection: "all", Granted: approvedEverything})
-	app := gh.app(c.Now)
-	ctx := context.Background()
-	if _, _, err := app.Token(ctx, "has-ghas"); err != nil {
-		t.Fatal(err)
-	}
-	gh.mu.Lock()
-	gh.installations[0].Granted = approvedReadsOnly
-	gh.mu.Unlock()
+	for name, c := range map[string]struct {
+		withdrawn map[string]string
+		ask       func(context.Context, *App) (string, error)
+	}{
+		"a Copilot token": {approvedReadsOnly, func(ctx context.Context, app *App) (string, error) {
+			token, _, err := app.TokenWith(ctx, "has-ghas", CopilotPermissions, false)
+			return token, err
+		}},
+		"a worker's token": {map[string]string{"metadata": "read"}, func(ctx context.Context, app *App) (string, error) {
+			return app.RepositoryToken(ctx, "has-ghas", "dubbo")
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			key, _ := testKeys(t)
+			clock := newClock()
+			gh := newFakeGitHub(t, key, clock.Now,
+				fakeInstallation{ID: 11, Login: "has-ghas", Type: "Organization", Selection: "all", Granted: approvedEverything})
+			app := gh.app(clock.Now)
+			ctx := context.Background()
+			if _, _, err := app.Token(ctx, "has-ghas"); err != nil {
+				t.Fatal(err)
+			}
+			gh.mu.Lock()
+			gh.installations[0].Granted = c.withdrawn
+			gh.mu.Unlock()
 
-	token, _, err := app.TokenWith(ctx, "has-ghas", CopilotPermissions, false)
-	if token != "" || !errors.Is(err, ErrNotGranted) || !strings.Contains(err.Error(), "has-ghas") {
-		t.Fatalf("TokenWith after GitHub refused = %q, %v; want ErrNotGranted", token, err)
-	}
-	if n := gh.count("GET /app/installations"); n != 1 {
-		t.Fatalf("listings %d before the next request, want 1", n)
-	}
-	if _, _, err := app.TokenWith(ctx, "has-ghas", CopilotPermissions, false); !errors.Is(err, ErrNotGranted) ||
-		gh.count("GET /app/installations") != 2 {
-		t.Errorf("after GitHub's refusal the next request did not read the listing again (%d listings): %v",
-			gh.count("GET /app/installations"), err)
+			token, err := c.ask(ctx, app)
+			if token != "" || !errors.Is(err, ErrNotGranted) || !strings.Contains(err.Error(), "has-ghas") {
+				t.Fatalf("%s after GitHub refused = %q, %v; want ErrNotGranted", name, token, err)
+			}
+			if n := gh.count("GET /app/installations"); n != 1 {
+				t.Fatalf("listings %d before the next request, want 1", n)
+			}
+			if _, err := c.ask(ctx, app); !errors.Is(err, ErrNotGranted) || gh.count("GET /app/installations") != 2 {
+				t.Errorf("after GitHub's refusal the next request did not read the listing again (%d listings): %v",
+					gh.count("GET /app/installations"), err)
+			}
+		})
 	}
 }
 
@@ -195,5 +213,69 @@ func TestACopilotTokenIsNeverLentFromAnotherInstallation(t *testing.T) {
 	}
 	if n := gh.count("POST /app/installations/11/access_tokens"); n != 0 {
 		t.Errorf("%d tokens were minted on has-ghas for another account's session", n)
+	}
+}
+
+// A worker analyzing one repository is lent a read of that repository's contents and nothing else:
+// not the installation's other repositories, and none of the crawl's other reads. An owner the App is
+// not installed on lends nothing: a public repository needs no token, and the token of the
+// installation that reads public repositories would also read every private one it covers.
+func TestAWorkerIsLentAReadOfItsOneRepositoryAndNothingElse(t *testing.T) {
+	key, _ := testKeys(t)
+	c := newClock()
+	gh := newFakeGitHub(t, key, c.Now,
+		fakeInstallation{ID: 11, Login: "has-ghas", Type: "Organization", Selection: "all", Granted: approvedEverything})
+	app := gh.app(c.Now)
+	ctx := context.Background()
+
+	token, err := app.RepositoryToken(ctx, "has-ghas", "dubbo")
+	if err != nil || token == "" {
+		t.Fatalf("RepositoryToken = %q, %v", token, err)
+	}
+	if got := gh.scopedTo[token]; !slices.Equal(got, []string{"dubbo"}) {
+		t.Errorf("the worker's token reads %v; want the one repository it analyzes", got)
+	}
+	if got, want := gh.carries[token], map[string]string{"contents": "read", "metadata": "read"}; !maps.Equal(got, want) {
+		t.Errorf("the worker's token carries %v; want %v", got, want)
+	}
+	mints := func() int { return gh.count("POST /app/installations/11/access_tokens") }
+	if again, _ := app.RepositoryToken(ctx, "has-ghas", "dubbo"); again != token || mints() != 1 {
+		t.Errorf("a second lend for the same repository minted again (%d mints)", mints())
+	}
+	if other, _ := app.RepositoryToken(ctx, "has-ghas", "other"); other == token {
+		t.Error("two repositories were lent one token")
+	}
+
+	before := mints()
+	if none, err := app.RepositoryToken(ctx, "actions", "checkout"); none != "" || err != nil {
+		t.Errorf("an owner without an installation was lent %q, %v; want nothing", none, err)
+	}
+	if mints() != before {
+		t.Error("lending for an owner without an installation minted another installation's token")
+	}
+}
+
+// A public repository in an organization whose installation selects others is cloned with no token,
+// as it is without workers. GitHub refuses to name it in a token, and that refusal is about the
+// repository, not a permission an owner has to approve.
+func TestAWorkerIsLentNothingForARepositoryTheInstallationDoesNotSelect(t *testing.T) {
+	key, _ := testKeys(t)
+	c := newClock()
+	gh := newFakeGitHub(t, key, c.Now, fakeInstallation{ID: 11, Login: "has-ghas", Type: "Organization",
+		Selection: "selected", Repos: []string{"dubbo"}, Granted: approvedEverything})
+	app := gh.app(c.Now)
+	ctx := context.Background()
+
+	token, err := app.RepositoryToken(ctx, "has-ghas", "dubbo")
+	if err != nil || token == "" {
+		t.Fatalf("RepositoryToken for a selected repository = %q, %v", token, err)
+	}
+	listings := gh.count("GET /app/installations")
+	if none, err := app.RepositoryToken(ctx, "has-ghas", "public-elsewhere"); none != "" || err != nil {
+		t.Errorf("a repository outside the selection was lent %q, %v; want nothing and no error", none, err)
+	}
+	if again, _ := app.RepositoryToken(ctx, "has-ghas", "dubbo"); again != token ||
+		gh.count("GET /app/installations") != listings {
+		t.Error("the refusal dropped what was known about the installation")
 	}
 }
