@@ -49,7 +49,7 @@ type Proxy struct {
 	// Inspect names hosts whose requests are read, and the path prefixes forwarded for each; GET and
 	// HEAD alone. Authority signs what the proxy presents for them, and children must trust it.
 	Inspect   map[string][]string
-	Authority *Authority
+	Authority Signer
 	Log       io.Writer
 	// Admit says which clients are answered, by their address; nil answers any, for a proxy whose
 	// clients are bounded by the network around it.
@@ -98,7 +98,7 @@ func (e *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method != http.MethodConnect {
 		egressConnects.WithLabelValues("denied").Inc()
-		e.record("denied %s %s: only tunnels to allowed hosts are offered", r.Method, r.URL.Redacted())
+		e.record("denied %s %s%s: only tunnels to allowed hosts are offered", r.Method, r.URL.Host, r.URL.Path)
 		http.Error(w, "the egress proxy offers only tunnels to allowed hosts", http.StatusForbidden)
 		return
 	}
@@ -298,7 +298,7 @@ func dialChecked(ctx context.Context, network, addr string, ok func(netip.Addr) 
 
 // inspect terminates TLS for an inspected host and forwards each request whose path it admits.
 func (e *Proxy) inspect(w http.ResponseWriter, host, target string) {
-	leaf, err := e.Authority.leaf(host)
+	leaf, err := e.Authority.Leaf(host)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusForbidden)
 		return
@@ -377,6 +377,9 @@ func refusal(req *http.Request, message string) *http.Response {
 		ContentLength: int64(len(body)),
 	}
 }
+
+// Tunnels reports whether a tunnel may reach host.
+func (e *Proxy) Tunnels(host string) bool { return e.allowed(host) }
 
 func (e *Proxy) allowed(host string) bool {
 	host = strings.ToLower(strings.TrimSuffix(host, "."))

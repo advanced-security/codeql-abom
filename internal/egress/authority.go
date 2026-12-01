@@ -17,8 +17,8 @@ import (
 )
 
 // Authority signs the certificates the egress proxy presents for the hosts it reads. It is made
-// fresh each time the proxy starts, its key never leaves the process, and its name constraints let
-// it sign only those hosts, so the certificate a child trusts vouches for nothing else.
+// fresh, its key never leaves the process, and its name constraints let it sign only those hosts, so
+// the certificate a child trusts vouches for nothing else.
 type Authority struct {
 	hosts []string
 	cert  *x509.Certificate
@@ -29,18 +29,23 @@ type Authority struct {
 	leaves map[string]*tls.Certificate
 }
 
+// AuthorityLifetime is how long an authority is valid, from a minute before it is made.
+const AuthorityLifetime = 24 * time.Hour
+
 // NewAuthority makes an authority for hosts, valid for a day.
-func NewAuthority(hosts []string) (*Authority, error) {
+func NewAuthority(hosts []string) (*Authority, error) { return newAuthority(hosts, time.Now()) }
+
+// newAuthority makes an authority for hosts at now.
+func newAuthority(hosts []string, now time.Time) (*Authority, error) {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		return nil, err
 	}
-	now := time.Now()
 	template := &x509.Certificate{
 		SerialNumber:                serial(),
 		Subject:                     pkix.Name{CommonName: "ABOM egress, " + strings.Join(hosts, ", ")},
 		NotBefore:                   now.Add(-time.Minute),
-		NotAfter:                    now.Add(24 * time.Hour),
+		NotAfter:                    now.Add(-time.Minute).Add(AuthorityLifetime),
 		IsCA:                        true,
 		BasicConstraintsValid:       true,
 		MaxPathLenZero:              true,
@@ -66,7 +71,8 @@ func NewAuthority(hosts []string) (*Authority, error) {
 // CertPEM is the authority's certificate, which the proxy's clients are told to trust.
 func (a *Authority) CertPEM() []byte { return slices.Clone(a.pem) }
 
-func (a *Authority) leaf(host string) (*tls.Certificate, error) {
+// Leaf is the certificate the proxy presents for host, signed once and kept.
+func (a *Authority) Leaf(host string) (*tls.Certificate, error) {
 	if !slices.Contains(a.hosts, host) {
 		return nil, fmt.Errorf("the egress authority does not sign %s", host)
 	}

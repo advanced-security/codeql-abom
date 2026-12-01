@@ -168,6 +168,74 @@ func TestEgressForwardsOnlyCopilotPathsOnAnInspectedHost(t *testing.T) {
 	}
 }
 
+// The proxy records what it did by method, host, path and status. A request's headers carry the
+// session's Copilot token, and a query can carry another, so neither is ever written down, whether the
+// request was forwarded, refused or tunneled.
+func TestNoHeaderOrQueryEverReachesTheLog(t *testing.T) {
+	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"login":"demo"}`))
+	}))
+	defer upstream.Close()
+	_, port, _ := net.SplitHostPort(strings.TrimPrefix(upstream.URL, "https://"))
+	authority, err := NewAuthority([]string{"localhost"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var log bytes.Buffer
+	proxy := egressProxy(t, &Proxy{Allow: []string{"api.githubcopilot.com"},
+		Inspect: map[string][]string{"localhost": {"/copilot_internal/"}}, Authority: authority, port: port, Log: &log,
+		upstream: &tls.Config{RootCAs: certPool(upstream.Certificate()), ServerName: "example.com"}})
+	client := &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(proxy),
+		TLSClientConfig: &tls.Config{RootCAs: trusting(t, authority.CertPEM())}}}
+	secrets := []string{"ghu_authorization1", "ghu_cookie2", "ghu_custom3", "ghu_query4", "ghu_proxyauth5",
+		"ghu_plain6", "ghu_plainquery7"}
+	for _, r := range []struct{ method, path string }{
+		{"GET", "/copilot_internal/user?token=" + secrets[3]}, {"GET", "/repos/acme/app?token=" + secrets[3]},
+		{"POST", "/copilot_internal/x"},
+	} {
+		req, _ := http.NewRequest(r.method, "https://localhost:"+port+r.path, strings.NewReader("{}"))
+		req.Header.Set("Authorization", "token "+secrets[0])
+		req.Header.Set("Cookie", "session="+secrets[1])
+		req.Header.Set("X-GitHub-Api-Version", secrets[2])
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatalf("%s %s: %v", r.method, r.path, err)
+		}
+		resp.Body.Close()
+	}
+	for _, raw := range []string{
+		"CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\nProxy-Authorization: Basic " + secrets[4] + "\r\n\r\n",
+		"GET http://example.com/?access_token=" + secrets[6] + " HTTP/1.1\r\nHost: example.com\r\nAuthorization: token " +
+			secrets[5] + "\r\n\r\n",
+	} {
+		conn, err := net.Dial("tcp", proxy.Host)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := conn.Write([]byte(raw)); err != nil {
+			t.Fatal(err)
+		}
+		resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = io.Copy(io.Discard, resp.Body)
+		resp.Body.Close()
+		conn.Close()
+	}
+	for _, want := range []string{"allowed GET localhost/copilot_internal/user: 200", "denied GET localhost/repos/acme/app",
+		"denied POST localhost/copilot_internal/x", "denied CONNECT example.com:443", "denied GET"} {
+		if !strings.Contains(log.String(), want) {
+			t.Errorf("the log does not say %q, so it is not what this test reads: %q", want, log.String())
+		}
+	}
+	for _, s := range secrets {
+		if strings.Contains(log.String(), s) {
+			t.Errorf("the log carries %s: %q", s, log.String())
+		}
+	}
+}
+
 // The authority that lets the proxy read api.github.com can sign nothing else, so a copy of it is
 // no use against any other host.
 func TestTheAuthorityIsConstrainedToTheInspectedHosts(t *testing.T) {
@@ -188,7 +256,7 @@ func TestTheAuthorityIsConstrainedToTheInspectedHosts(t *testing.T) {
 	if ca.NotAfter.Sub(ca.NotBefore) > 25*time.Hour {
 		t.Errorf("the authority lives %v", ca.NotAfter.Sub(ca.NotBefore))
 	}
-	if _, err := a.leaf("github.com"); err == nil {
+	if _, err := a.Leaf("github.com"); err == nil {
 		t.Error("the authority signed a host it does not inspect")
 	}
 }
