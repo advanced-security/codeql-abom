@@ -68,7 +68,8 @@ helm --kube-context kind-abom -n abom upgrade abom infra/k8s/helm/codeql-abom --
 ```
 
 `make kind-up` turns sign-in off again, and monitoring with it. `infra/tests/kind/stress.sh` runs ABOM
-on a larger cluster against a simulated enterprise, with the chart's [monitoring](#monitoring) on as
+on a larger cluster against a simulated enterprise, which it installs as
+[a release of its own](#a-simulated-github), with the chart's [monitoring](#monitoring) on as
 [`infra/tests/kind/monitoring/values.yaml`](../../infra/tests/kind/monitoring/values.yaml) sets it:
 Grafana open to anonymous viewers, and Prometheus's admin API on for the run's snapshot, which suit a
 cluster only this machine reaches. It needs `jq`. The simulated world pushes each commit to the
@@ -79,6 +80,55 @@ what was full then. It also says how far each repository's analysis stood behind
 commits made, timed from when each was made. Each run picks up the world's clock where the last one
 left it; `ABOM_STRESS_FRESH=1` empties the store and starts over, so you can repeat a run. It is for
 a machine with cores to spare.
+
+## A simulated GitHub
+
+`abom-sim` serves a synthetic enterprise in GitHub's place, for scale tests alone: nothing it serves is
+real, and it is never part of a release. It runs as a release of its own beside ABOM's, each in a
+namespace of its own, and neither chart depends on the other:
+
+- **The simulator's**, from [`infra/k8s/helm/abom-sim`](../../infra/k8s/helm/abom-sim), named `abom-sim`
+  in the namespace `abom-sim`: its Deployment, Service, NetworkPolicy and PriorityClass, the profile its
+  world is drawn from, and, where the Prometheus Operator's CRDs are installed, a ServiceMonitor for
+  ABOM's Prometheus.
+- **ABOM's**, whose `simulation` values read the simulator in GitHub's place and run nothing of it.
+
+The simulator's chart refuses ABOM's namespace, and ABOM's refuses a `simulation.namespace` that is its
+own. ABOM is told the world the simulator serves, so the simulator goes first. `stress.sh` installs
+them in this order:
+
+1. **The CRDs**, applied as [Upgrade the stack](#upgrade-the-stack) applies them, where ABOM's release
+   runs its monitoring: the simulator's ServiceMonitor renders only once they are installed.
+2. **What the simulator reads.** `abom-sim app` writes the App's key and webhook secret, and the App
+   ABOM reads; `abom-sim tls` writes a certificate naming `abom-sim.abom-sim.svc`, and the authority it
+   chains to. Keep them, so ABOM's App and the simulator's agree across reinstalls. Put them in the
+   simulator's namespace as the Secrets `abom-sim-app` (`app-key.pem` and `webhook-secret`) and
+   `abom-sim-tls`, and the ConfigMap `abom-sim-ca` (`ca.crt`): the chart makes none of them.
+3. **The simulator**, from the image `infra/docker/Dockerfile` builds with `--target simulator`:
+
+   ```bash
+   helm upgrade --install abom-sim infra/k8s/helm/abom-sim -n abom-sim --set image.tag=<tag> \
+     --set world.repos=2000 --set-file world.profile=infra/tests/kind/profiles/ten-organizations.json
+   ```
+
+4. **ABOM**, with `simulation.enabled`, the world the simulator's `/_sim/identity` names in
+   `simulation.world`, `https://abom-sim.abom-sim.svc/api/v3` in `simulation.apiUrl`, and in
+   `simulation.caConfigMap` a ConfigMap in ABOM's namespace holding the same `ca.crt`, as
+   [`infra/tests/kind/simulator/values.yaml`](../../infra/tests/kind/simulator/values.yaml) sets them.
+
+The simulator's values follow `abom-sim serve`'s flags: `world` (`seed`, `repos`, `profile`, `startAt`,
+and the `pool` of templates in the image), `latency`, `limits`, `relay.channel`, and `deliveries`, which
+apply to the relay alone. `tlsDigest`, the certificate's SHA-256, rolls the simulator when the
+certificate changes, as a new profile does. `abom.namespace` and `abom.release` name ABOM's release: the
+simulator admits its coordinator and egress proxy to GitHub's surface on 8443, and its coordinator and
+Prometheus to the controls on 9443, and the ServiceMonitor carries `release: <abom.release>`. ABOM's
+`simulation.namespace`, `simulation.podLabels` and `simulation.podPort` name the simulator's release in
+turn. Both charts' defaults agree, which `scripts/check-chart.sh` checks.
+
+Uninstalling either release leaves the other as it was. `helm -n abom-sim uninstall abom-sim` removes
+the simulator, and ABOM's reads of GitHub fail until you point it elsewhere; `helm -n abom uninstall
+abom` leaves the simulator serving, its ServiceMonitor read by nothing. Neither removes the Secrets and
+ConfigMaps you made for the simulator, nor the CRDs.
 
 ## On EKS
 
@@ -210,8 +260,9 @@ With it on, the chart wires the stack to ABOM:
 - **Other charts.** Prometheus selects the ServiceMonitors, PodMonitors, Probes, ScrapeConfigs and
   PrometheusRules labelled `release: <ABOM's release>` in every namespace, as kube-prometheus-stack does
   by default, so no other chart's monitor is read until it asks to be. ABOM's own carry it; another
-  chart's monitor joins this Prometheus by carrying `release: abom` for a release named `abom`. Grafana
-  reads dashboards and datasources from the release's namespace alone.
+  chart's monitor joins this Prometheus by carrying `release: abom` for a release named `abom`, as
+  [the simulator's](#a-simulated-github) does. Grafana reads dashboards and datasources from the
+  release's namespace alone.
 - **Dashboards.** The chart's, in
   [`dashboards/`](../../infra/k8s/helm/codeql-abom/dashboards), are the ConfigMap `<release>-dashboards`,
   labelled `grafana_dashboard: "1"`. Each reads one release's series, picked by namespace and Service.

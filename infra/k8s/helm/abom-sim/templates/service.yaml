@@ -1,0 +1,9 @@
+# GitHub's surface on 443, as ABOM's simulation.apiUrl names it, and the controls on 9443.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "abomsim.name" . }}
+  labels: {{- include "abomsim.labels" . | nindent 4 }}
+spec:
+  selector: {{ include "abomsim.selector" . }}
+  ports: [{name: https, port: 443, targetPort: https}, {name: control, port: 9443, targetPort: control}]

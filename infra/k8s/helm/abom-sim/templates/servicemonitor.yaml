@@ -1,0 +1,21 @@
+{{- if .Capabilities.APIVersions.Has "monitoring.coreos.com/v1" }}
+# The simulator's own counts, and the freshness the harness reads into it, served on its controls for ABOM's
+# Prometheus, which selects the monitors labelled with ABOM's release in every namespace.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ include "abomsim.name" . }}
+  labels: {{- include "abomsim.labels" . | nindent 4 }}
+    release: {{ .Values.abom.release }}
+spec:
+  selector:
+    matchLabels: {{ include "abomsim.selector" . }}
+  endpoints:
+    - port: control
+      scheme: https
+      path: /_sim/metrics
+      interval: {{ .Values.metrics.interval }}
+      tlsConfig:
+        ca: {configMap: {name: {{ .Values.caConfigMap }}, key: ca.crt}}
+        serverName: {{ include "abomsim.name" . }}.{{ .Release.Namespace }}.svc
+{{- end }}
