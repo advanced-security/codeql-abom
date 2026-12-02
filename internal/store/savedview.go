@@ -70,7 +70,7 @@ func (s *Store) SaveView(v SavedView) error {
 			created_at = excluded.created_at,
 			vocabulary = excluded.vocabulary`,
 		v.Name, spec.String(), nullable(v.Presentation), nullable(v.CreatedBy),
-		time.Now().UTC().Format(time.RFC3339), savedViewVocabulary)
+		s.db.now().Format(time.RFC3339), savedViewVocabulary)
 	if err != nil {
 		return fmt.Errorf("saving view %q: %w", v.Name, err)
 	}

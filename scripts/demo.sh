@@ -131,11 +131,17 @@ check() {
 }
 
 # install_packs installs what the Demo's own query pack and its tests depend on, while the network
-# is allowed, so the running Demo installs nothing.
+# is allowed, so the running Demo installs nothing. Then each test database the Demo's history left is
+# extracted again with this machine's CodeQL, as running the tests would: the history carries the ones
+# its sessions' tests extracted, which name the directory they were recorded in.
 install_packs() {
-	local cli=$1
+	local cli=$1 db
 	quietly "$cli" pack install "$dir/ql"
 	quietly "$cli" pack install --additional-packs "$dir/ql" "$dir/ql/test"
+	while IFS= read -r db; do
+		rm -rf "$db"
+		quietly "$cli" test extract "$(dirname "$db")"
+	done < <(find "$dir/ql/test" -type d -name '*.testproj' -prune | sort)
 }
 
 setup() {

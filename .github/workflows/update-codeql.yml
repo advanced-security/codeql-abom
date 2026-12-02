@@ -202,6 +202,12 @@ jobs:
       - name: Upgrade - Setup Graphviz
         run: bash scripts/setup-graphviz.sh
 
+      # The Demo's history was recorded under the CLI just replaced, and its marks read as stale under
+      # the new one, so a guard fails until it is re-tested: every working query's tests run again
+      # under the new CLI and are appended to the history a day after it. No Copilot is involved.
+      - name: Upgrade - Re-test the Demo's recorded history
+        run: python3 scripts/record-demo-scenario.py --retest
+
       - name: Upgrade - Verify
         run: make verify
 
@@ -220,6 +226,8 @@ jobs:
             - upstream pack dependencies upgraded and lock files refreshed
             - the `version:` pins inside the suites re-pinned from the lock files, and
               `customql.ActionsAll` kept in step with `ql/actions/lib`
+            - the Demo's recorded history in `testdata/corpus/scenario` re-tested under the new CLI,
+              appended after it
             - `make verify` passed, including `check-versions`
 
             ${{ steps.packs.outputs.skipped && format('**Partial upgrade:** `{0}` kept their previous pins because a dependency is not yet published to the registry. Dispatch this workflow again once it is.', steps.packs.outputs.skipped) || '' }}

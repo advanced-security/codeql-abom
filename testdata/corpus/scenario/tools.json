@@ -1,0 +1,2974 @@
+[
+  {
+    "control": 1,
+    "at": 2,
+    "tool": "resolve-refs",
+    "key": "[{\"Owner\":\"globex-industries\",\"Repo\":\"config-service\",\"Ref\":\"main\",\"OrCommit\":true},{\"Owner\":\"globex-industries\",\"Repo\":\"config-service\",\"Ref\":\"main/.github\",\"OrCommit\":true},{\"Owner\":\"globex-industries\",\"Repo\":\"config-service\",\"Ref\":\"main/.github/workflows\",\"OrCommit\":true}]",
+    "answer": {
+      "Answers": [
+        {
+          "Commit": "ad78169ae5e117f0bef41946645ea927d72a6ae0",
+          "Unread": "",
+          "Missing": false
+        },
+        {
+          "Commit": "",
+          "Unread": "globex-industries/config-service has no main/.github",
+          "Missing": true
+        },
+        {
+          "Commit": "",
+          "Unread": "globex-industries/config-service has no main/.github/workflows",
+          "Missing": true
+        }
+      ],
+      "Requests": 1,
+      "Cost": 0,
+      "Priced": false,
+      "Reading": {
+        "Known": false,
+        "Remaining": 0,
+        "Limit": 0,
+        "ResetAt": "0001-01-01T00:00:00Z"
+      }
+    }
+  },
+  {
+    "control": 1,
+    "at": 44,
+    "tool": "commit-files",
+    "key": "globex-industries/config-service@ad78169ae5e117f0bef41946645ea927d72a6ae0:.github/workflows/secrets-in-artifacts.yml",
+    "answer": {
+      "Files": {
+        ".github/workflows/secrets-in-artifacts.yml": {
+          "Text": "name: secrets-in-artifacts\non:\n  pull_request:\njobs:\n  test1: # VULNERABLE\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - name: \"Upload artifact\"\n        uses: actions/upload-artifact@1746f4ab65b179e0ea60a494b83293b640dd5bba # v4.3.2\n        with:\n          name: file\n          path: .\n  test2: # NOT VULNERABLE\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - name: \"Upload artifact\"\n        uses: actions/upload-artifact@v4\n        with:\n          name: file\n          path: .\n  test3: # VULNERABLE\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - name: \"Upload artifact\"\n        uses: actions/upload-artifact@1746f4ab65b179e0ea60a494b83293b640dd5bba # v4.3.2\n        with:\n          name: file\n          path: \"*\"\n  test4: # VULNERABLE\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n        with:\n          path: foo\n      - name: \"Upload artifact\"\n        uses: actions/upload-artifact@1746f4ab65b179e0ea60a494b83293b640dd5bba # v4.3.2\n        with:\n          name: file\n          path: foo\n  test5: # VULNERABLE\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n        with:\n          path: foo\n      - name: \"Upload artifact\"\n        uses: actions/upload-artifact@1746f4ab65b179e0ea60a494b83293b640dd5bba # v4.3.2\n        with:\n          name: file\n          path: foo/*\n  test6: # NOT VULNERABLE\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n        with:\n          path: pr \n      - name: \"Upload artifact\"\n        uses: actions/upload-artifact@1746f4ab65b179e0ea60a494b83293b640dd5bba # v4.3.2\n        with:\n          name: file\n          path: foo\n  test7: # NOT VULNERABLE\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n        with:\n          persist-credentials: false\n      - name: \"Upload artifact\"\n        uses: actions/upload-artifact@1746f4ab65b179e0ea60a494b83293b640dd5bba # v4.3.2\n        with:\n          name: file\n          path: .\n  test8: # VULNERABLE\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n        with:\n          persist-credentials: true\n      - name: \"Upload artifact\"\n        uses: actions/upload-artifact@1746f4ab65b179e0ea60a494b83293b640dd5bba # v4.3.2\n        with:\n          name: file\n          path: .\n\n",
+          "Unread": ""
+        }
+      },
+      "Requests": 1,
+      "Cost": 0,
+      "Priced": false,
+      "Reading": {
+        "Known": false,
+        "Remaining": 0,
+        "Limit": 0,
+        "ResetAt": "0001-01-01T00:00:00Z"
+      }
+    }
+  },
+  {
+    "control": 2,
+    "at": 48,
+    "tool": "resolve-refs",
+    "key": "[{\"Owner\":\"globex-industries\",\"Repo\":\"config-service\",\"Ref\":\"main\",\"OrCommit\":true},{\"Owner\":\"globex-industries\",\"Repo\":\"config-service\",\"Ref\":\"main/.github\",\"OrCommit\":true},{\"Owner\":\"globex-industries\",\"Repo\":\"config-service\",\"Ref\":\"main/.github/workflows\",\"OrCommit\":true}]",
+    "answer": {
+      "Answers": [
+        {
+          "Commit": "ad78169ae5e117f0bef41946645ea927d72a6ae0",
+          "Unread": "",
+          "Missing": false
+        },
+        {
+          "Commit": "",
+          "Unread": "globex-industries/config-service has no main/.github",
+          "Missing": true
+        },
+        {
+          "Commit": "",
+          "Unread": "globex-industries/config-service has no main/.github/workflows",
+          "Missing": true
+        }
+      ],
+      "Requests": 1,
+      "Cost": 0,
+      "Priced": false,
+      "Reading": {
+        "Known": false,
+        "Remaining": 0,
+        "Limit": 0,
+        "ResetAt": "0001-01-01T00:00:00Z"
+      }
+    }
+  },
+  {
+    "control": 2,
+    "at": 70,
+    "tool": "commit-files",
+    "key": "globex-industries/config-service@ad78169ae5e117f0bef41946645ea927d72a6ae0:.github/workflows/secrets-in-artifacts.yml",
+    "answer": {
+      "Files": {
+        ".github/workflows/secrets-in-artifacts.yml": {
+          "Text": "name: secrets-in-artifacts\non:\n  pull_request:\njobs:\n  test1: # VULNERABLE\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - name: \"Upload artifact\"\n        uses: actions/upload-artifact@1746f4ab65b179e0ea60a494b83293b640dd5bba # v4.3.2\n        with:\n          name: file\n          path: .\n  test2: # NOT VULNERABLE\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - name: \"Upload artifact\"\n        uses: actions/upload-artifact@v4\n        with:\n          name: file\n          path: .\n  test3: # VULNERABLE\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - name: \"Upload artifact\"\n        uses: actions/upload-artifact@1746f4ab65b179e0ea60a494b83293b640dd5bba # v4.3.2\n        with:\n          name: file\n          path: \"*\"\n  test4: # VULNERABLE\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n        with:\n          path: foo\n      - name: \"Upload artifact\"\n        uses: actions/upload-artifact@1746f4ab65b179e0ea60a494b83293b640dd5bba # v4.3.2\n        with:\n          name: file\n          path: foo\n  test5: # VULNERABLE\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n        with:\n          path: foo\n      - name: \"Upload artifact\"\n        uses: actions/upload-artifact@1746f4ab65b179e0ea60a494b83293b640dd5bba # v4.3.2\n        with:\n          name: file\n          path: foo/*\n  test6: # NOT VULNERABLE\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n        with:\n          path: pr \n      - name: \"Upload artifact\"\n        uses: actions/upload-artifact@1746f4ab65b179e0ea60a494b83293b640dd5bba # v4.3.2\n        with:\n          name: file\n          path: foo\n  test7: # NOT VULNERABLE\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n        with:\n          persist-credentials: false\n      - name: \"Upload artifact\"\n        uses: actions/upload-artifact@1746f4ab65b179e0ea60a494b83293b640dd5bba # v4.3.2\n        with:\n          name: file\n          path: .\n  test8: # VULNERABLE\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n        with:\n          persist-credentials: true\n      - name: \"Upload artifact\"\n        uses: actions/upload-artifact@1746f4ab65b179e0ea60a494b83293b640dd5bba # v4.3.2\n        with:\n          name: file\n          path: .\n\n",
+          "Unread": ""
+        }
+      },
+      "Requests": 1,
+      "Cost": 0,
+      "Priced": false,
+      "Reading": {
+        "Known": false,
+        "Remaining": 0,
+        "Limit": 0,
+        "ResetAt": "0001-01-01T00:00:00Z"
+      }
+    }
+  },
+  {
+    "control": 3,
+    "at": 97,
+    "tool": "commit-files",
+    "key": "globex-industries/config-service@ad78169ae5e117f0bef41946645ea927d72a6ae0:.github/workflows/secrets-in-artifacts.yml",
+    "answer": {
+      "Files": {
+        ".github/workflows/secrets-in-artifacts.yml": {
+          "Text": "name: secrets-in-artifacts\non:\n  pull_request:\njobs:\n  test1: # VULNERABLE\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - name: \"Upload artifact\"\n        uses: actions/upload-artifact@1746f4ab65b179e0ea60a494b83293b640dd5bba # v4.3.2\n        with:\n          name: file\n          path: .\n  test2: # NOT VULNERABLE\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - name: \"Upload artifact\"\n        uses: actions/upload-artifact@v4\n        with:\n          name: file\n          path: .\n  test3: # VULNERABLE\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - name: \"Upload artifact\"\n        uses: actions/upload-artifact@1746f4ab65b179e0ea60a494b83293b640dd5bba # v4.3.2\n        with:\n          name: file\n          path: \"*\"\n  test4: # VULNERABLE\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n        with:\n          path: foo\n      - name: \"Upload artifact\"\n        uses: actions/upload-artifact@1746f4ab65b179e0ea60a494b83293b640dd5bba # v4.3.2\n        with:\n          name: file\n          path: foo\n  test5: # VULNERABLE\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n        with:\n          path: foo\n      - name: \"Upload artifact\"\n        uses: actions/upload-artifact@1746f4ab65b179e0ea60a494b83293b640dd5bba # v4.3.2\n        with:\n          name: file\n          path: foo/*\n  test6: # NOT VULNERABLE\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n        with:\n          path: pr \n      - name: \"Upload artifact\"\n        uses: actions/upload-artifact@1746f4ab65b179e0ea60a494b83293b640dd5bba # v4.3.2\n        with:\n          name: file\n          path: foo\n  test7: # NOT VULNERABLE\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n        with:\n          persist-credentials: false\n      - name: \"Upload artifact\"\n        uses: actions/upload-artifact@1746f4ab65b179e0ea60a494b83293b640dd5bba # v4.3.2\n        with:\n          name: file\n          path: .\n  test8: # VULNERABLE\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n        with:\n          persist-credentials: true\n      - name: \"Upload artifact\"\n        uses: actions/upload-artifact@1746f4ab65b179e0ea60a494b83293b640dd5bba # v4.3.2\n        with:\n          name: file\n          path: .\n\n",
+          "Unread": ""
+        }
+      },
+      "Requests": 1,
+      "Cost": 0,
+      "Priced": false,
+      "Reading": {
+        "Known": false,
+        "Remaining": 0,
+        "Limit": 0,
+        "ResetAt": "0001-01-01T00:00:00Z"
+      }
+    }
+  },
+  {
+    "control": 3,
+    "at": 116,
+    "tool": "commit-files",
+    "key": "globex-industries/config-service@ad78169ae5e117f0bef41946645ea927d72a6ae0:.github/workflows/secrets-in-artifacts.yml",
+    "answer": {
+      "Files": {
+        ".github/workflows/secrets-in-artifacts.yml": {
+          "Text": "name: secrets-in-artifacts\non:\n  pull_request:\njobs:\n  test1: # VULNERABLE\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - name: \"Upload artifact\"\n        uses: actions/upload-artifact@1746f4ab65b179e0ea60a494b83293b640dd5bba # v4.3.2\n        with:\n          name: file\n          path: .\n  test2: # NOT VULNERABLE\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - name: \"Upload artifact\"\n        uses: actions/upload-artifact@v4\n        with:\n          name: file\n          path: .\n  test3: # VULNERABLE\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - name: \"Upload artifact\"\n        uses: actions/upload-artifact@1746f4ab65b179e0ea60a494b83293b640dd5bba # v4.3.2\n        with:\n          name: file\n          path: \"*\"\n  test4: # VULNERABLE\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n        with:\n          path: foo\n      - name: \"Upload artifact\"\n        uses: actions/upload-artifact@1746f4ab65b179e0ea60a494b83293b640dd5bba # v4.3.2\n        with:\n          name: file\n          path: foo\n  test5: # VULNERABLE\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n        with:\n          path: foo\n      - name: \"Upload artifact\"\n        uses: actions/upload-artifact@1746f4ab65b179e0ea60a494b83293b640dd5bba # v4.3.2\n        with:\n          name: file\n          path: foo/*\n  test6: # NOT VULNERABLE\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n        with:\n          path: pr \n      - name: \"Upload artifact\"\n        uses: actions/upload-artifact@1746f4ab65b179e0ea60a494b83293b640dd5bba # v4.3.2\n        with:\n          name: file\n          path: foo\n  test7: # NOT VULNERABLE\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n        with:\n          persist-credentials: false\n      - name: \"Upload artifact\"\n        uses: actions/upload-artifact@1746f4ab65b179e0ea60a494b83293b640dd5bba # v4.3.2\n        with:\n          name: file\n          path: .\n  test8: # VULNERABLE\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n        with:\n          persist-credentials: true\n      - name: \"Upload artifact\"\n        uses: actions/upload-artifact@1746f4ab65b179e0ea60a494b83293b640dd5bba # v4.3.2\n        with:\n          name: file\n          path: .\n\n",
+          "Unread": ""
+        }
+      },
+      "Requests": 1,
+      "Cost": 0,
+      "Priced": false,
+      "Reading": {
+        "Known": false,
+        "Remaining": 0,
+        "Limit": 0,
+        "ResetAt": "0001-01-01T00:00:00Z"
+      }
+    }
+  },
+  {
+    "control": 4,
+    "at": 121,
+    "tool": "resolve-refs",
+    "key": "[{\"Owner\":\"globex-industries\",\"Repo\":\"mobile-app\",\"Ref\":\"main\",\"OrCommit\":true},{\"Owner\":\"globex-industries\",\"Repo\":\"mobile-app\",\"Ref\":\"main/.github\",\"OrCommit\":true},{\"Owner\":\"globex-industries\",\"Repo\":\"mobile-app\",\"Ref\":\"main/.github/workflows\",\"OrCommit\":true}]",
+    "answer": {
+      "Answers": [
+        {
+          "Commit": "4b86915a353a7de5f7e97d34100568e3a321bada",
+          "Unread": "",
+          "Missing": false
+        },
+        {
+          "Commit": "",
+          "Unread": "globex-industries/mobile-app has no main/.github",
+          "Missing": true
+        },
+        {
+          "Commit": "",
+          "Unread": "globex-industries/mobile-app has no main/.github/workflows",
+          "Missing": true
+        }
+      ],
+      "Requests": 1,
+      "Cost": 0,
+      "Priced": false,
+      "Reading": {
+        "Known": false,
+        "Remaining": 0,
+        "Limit": 0,
+        "ResetAt": "0001-01-01T00:00:00Z"
+      }
+    }
+  },
+  {
+    "control": 4,
+    "at": 184,
+    "tool": "commit-files",
+    "key": "globex-industries/mobile-app@4b86915a353a7de5f7e97d34100568e3a321bada:.github/workflows/test29.yml",
+    "answer": {
+      "Files": {
+        ".github/workflows/test29.yml": {
+          "Text": "on: pull_request_target\n\njobs:\n  test:\n    permissions: write-all\n    runs-on: ubuntu-latest\n    steps:\n    - name: Checkout repository\n      uses: actions/checkout@v2\n      with:\n        ref: ${{ github.event.pull_request.head.sha }}\n        fetch-depth: 0\n      \n    - uses: actions/github-script@v5\n      with:\n        github-token: ${{secrets.GITHUB_TOKEN}}\n        script: |\n          const {\n            foo\n          } = require('./foo');\n          \n",
+          "Unread": ""
+        }
+      },
+      "Requests": 1,
+      "Cost": 0,
+      "Priced": false,
+      "Reading": {
+        "Known": false,
+        "Remaining": 0,
+        "Limit": 0,
+        "ResetAt": "0001-01-01T00:00:00Z"
+      }
+    }
+  },
+  {
+    "control": 5,
+    "at": 189,
+    "tool": "resolve-refs",
+    "key": "[{\"Owner\":\"acme-corp\",\"Repo\":\"payments\",\"Ref\":\"main\",\"OrCommit\":true},{\"Owner\":\"acme-corp\",\"Repo\":\"payments\",\"Ref\":\"main/.github\",\"OrCommit\":true},{\"Owner\":\"acme-corp\",\"Repo\":\"payments\",\"Ref\":\"main/.github/workflows\",\"OrCommit\":true}]",
+    "answer": {
+      "Answers": [
+        {
+          "Commit": "b1fa0163d7ed5bf3fe9ef99a56bc39eaf6639cab",
+          "Unread": "",
+          "Missing": false
+        },
+        {
+          "Commit": "",
+          "Unread": "acme-corp/payments has no main/.github",
+          "Missing": true
+        },
+        {
+          "Commit": "",
+          "Unread": "acme-corp/payments has no main/.github/workflows",
+          "Missing": true
+        }
+      ],
+      "Requests": 1,
+      "Cost": 0,
+      "Priced": false,
+      "Reading": {
+        "Known": false,
+        "Remaining": 0,
+        "Limit": 0,
+        "ResetAt": "0001-01-01T00:00:00Z"
+      }
+    }
+  },
+  {
+    "control": 5,
+    "at": 228,
+    "tool": "commit-files",
+    "key": "acme-corp/payments@b1fa0163d7ed5bf3fe9ef99a56bc39eaf6639cab:.github/workflows/ci.yml",
+    "answer": {
+      "Files": {
+        ".github/workflows/ci.yml": {
+          "Text": "name: Payments CI\non:\n  push:\n  pull_request:\n\n# Shaped after github/codeql's own Actions query tests: a job with no `permissions:` block at all,\n# which is what `actions/missing-workflow-permissions` reports on. Nothing here ever runs on\n# GitHub — it exists to be parsed by CodeQL and to produce findings.\njobs:\n  build:\n    name: Build and test\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - uses: actions/setup-node@v4\n      - run: npm ci \u0026\u0026 npm test\n\n  package:\n    needs: build\n    runs-on: ubuntu-latest\n    permissions:\n      contents: read\n    steps:\n      - uses: actions/checkout@v4\n      - uses: docker/login-action@v3\n      - uses: docker/build-push-action@v6\n      - run: echo packaged\n",
+          "Unread": ""
+        }
+      },
+      "Requests": 1,
+      "Cost": 0,
+      "Priced": false,
+      "Reading": {
+        "Known": false,
+        "Remaining": 0,
+        "Limit": 0,
+        "ResetAt": "0001-01-01T00:00:00Z"
+      }
+    }
+  },
+  {
+    "control": 6,
+    "at": 254,
+    "tool": "commit-files",
+    "key": "globex-industries/mobile-app@4b86915a353a7de5f7e97d34100568e3a321bada:.github/workflows/test29.yml",
+    "answer": {
+      "Files": {
+        ".github/workflows/test29.yml": {
+          "Text": "on: pull_request_target\n\njobs:\n  test:\n    permissions: write-all\n    runs-on: ubuntu-latest\n    steps:\n    - name: Checkout repository\n      uses: actions/checkout@v2\n      with:\n        ref: ${{ github.event.pull_request.head.sha }}\n        fetch-depth: 0\n      \n    - uses: actions/github-script@v5\n      with:\n        github-token: ${{secrets.GITHUB_TOKEN}}\n        script: |\n          const {\n            foo\n          } = require('./foo');\n          \n",
+          "Unread": ""
+        }
+      },
+      "Requests": 1,
+      "Cost": 0,
+      "Priced": false,
+      "Reading": {
+        "Known": false,
+        "Remaining": 0,
+        "Limit": 0,
+        "ResetAt": "0001-01-01T00:00:00Z"
+      }
+    }
+  },
+  {
+    "control": 6,
+    "at": 275,
+    "tool": "commit-files",
+    "key": "acme-corp/payments@b1fa0163d7ed5bf3fe9ef99a56bc39eaf6639cab:.github/workflows/ci.yml",
+    "answer": {
+      "Files": {
+        ".github/workflows/ci.yml": {
+          "Text": "name: Payments CI\non:\n  push:\n  pull_request:\n\n# Shaped after github/codeql's own Actions query tests: a job with no `permissions:` block at all,\n# which is what `actions/missing-workflow-permissions` reports on. Nothing here ever runs on\n# GitHub — it exists to be parsed by CodeQL and to produce findings.\njobs:\n  build:\n    name: Build and test\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - uses: actions/setup-node@v4\n      - run: npm ci \u0026\u0026 npm test\n\n  package:\n    needs: build\n    runs-on: ubuntu-latest\n    permissions:\n      contents: read\n    steps:\n      - uses: actions/checkout@v4\n      - uses: docker/login-action@v3\n      - uses: docker/build-push-action@v6\n      - run: echo packaged\n",
+          "Unread": ""
+        }
+      },
+      "Requests": 1,
+      "Cost": 0,
+      "Priced": false,
+      "Reading": {
+        "Known": false,
+        "Remaining": 0,
+        "Limit": 0,
+        "ResetAt": "0001-01-01T00:00:00Z"
+      }
+    }
+  },
+  {
+    "control": 7,
+    "at": 279,
+    "tool": "resolve-refs",
+    "key": "[{\"Owner\":\"globex-industries\",\"Repo\":\"mobile-app\",\"Ref\":\"main\",\"OrCommit\":true},{\"Owner\":\"globex-industries\",\"Repo\":\"mobile-app\",\"Ref\":\"main/.github\",\"OrCommit\":true},{\"Owner\":\"globex-industries\",\"Repo\":\"mobile-app\",\"Ref\":\"main/.github/workflows\",\"OrCommit\":true}]",
+    "answer": {
+      "Answers": [
+        {
+          "Commit": "4b86915a353a7de5f7e97d34100568e3a321bada",
+          "Unread": "",
+          "Missing": false
+        },
+        {
+          "Commit": "",
+          "Unread": "globex-industries/mobile-app has no main/.github",
+          "Missing": true
+        },
+        {
+          "Commit": "",
+          "Unread": "globex-industries/mobile-app has no main/.github/workflows",
+          "Missing": true
+        }
+      ],
+      "Requests": 1,
+      "Cost": 0,
+      "Priced": false,
+      "Reading": {
+        "Known": false,
+        "Remaining": 0,
+        "Limit": 0,
+        "ResetAt": "0001-01-01T00:00:00Z"
+      }
+    }
+  },
+  {
+    "control": 7,
+    "at": 306,
+    "tool": "commit-files",
+    "key": "globex-industries/mobile-app@4b86915a353a7de5f7e97d34100568e3a321bada:.github/workflows/dependabot2.yml",
+    "answer": {
+      "Files": {
+        ".github/workflows/dependabot2.yml": {
+          "Text": "name: Compile dependabot updates\n\non:\n  pull_request:\n\npermissions:\n  pull-requests: write\n  contents: write\njobs:\n  fetch-dependabot-metadata:\n    runs-on: ubuntu-latest\n    # We only want to check the metadata on pull_request events from Dependabot itself,\n    # any subsequent pushes to the PR should just skip this step so we don't go into\n    # a loop on commits created by the `build-dependabot-changes` job\n    if: ${{ github.actor == 'dependabot[bot]' }}\n    # Map the step output to a job output for subsequent jobs\n    outputs:\n      dependency-type: ${{ steps.dependabot-metadata.outputs.dependency-type }}\n      package-ecosystem: ${{ steps.dependabot-metadata.outputs.package-ecosystem }}\n    steps:\n      - name: Fetch dependabot metadata\n        id: dependabot-metadata\n        uses: dependabot/fetch-metadata@c9c4182bf1b97f5224aee3906fd373f6b61b4526 # v1.6.0\n        with:\n          github-token: \"${{ secrets.GITHUB_TOKEN }}\"\n  build-dependabot-changes:\n    runs-on: ubuntu-latest\n    needs: [fetch-dependabot-metadata]\n    # We only need to build the dist/ folder if the PR relates to Docker or an npm dependency\n    if: needs.fetch-dependabot-metadata.outputs.package-ecosystem == 'docker' || needs.fetch-dependabot-metadata.outputs.package-ecosystem == 'npm_and_yarn'\n    steps:\n      # Check out using a PAT so any pushed changes will trigger checkruns\n      - uses: actions/checkout@v4\n        with:\n          ref: ${{ github.event.pull_request.head.ref }}\n          token: ${{ secrets.DEPENDABOT_AUTOBUILD }}\n\n      - name: Read .nvmrc\n        id: nvm\n        run: echo \"NVMRC=$(cat .nvmrc)\" \u003e\u003e $GITHUB_OUTPUT\n\n      - name: Setup Node.js\n        uses: actions/setup-node@v4\n        with:\n          node-version: ${{ steps.nvm.outputs.NVMRC }}\n\n      - name: Install npm dependencies\n        run: npm clean-install\n\n      # If we're reacting to a Docker PR, we have on extra step to refresh and check in the container manifest,\n      # this **must** happen before rebuilding dist/ so it uses the new version of the manifest\n      - name: Rebuild docker/containers.json\n        if: needs.fetch-dependabot-metadata.outputs.package-ecosystem == 'docker'\n        run: |\n          npm run update-container-manifest\n          git add docker/containers.json\n\n      - name: Rebuild the dist/ directory\n        run: npm run package\n\n      - name: Check in any change to dist/\n        run: |\n          git add dist/\n          # Specifying the full email allows the avatar to show up: https://github.com/orgs/community/discussions/26560\n          git config user.name \"github-actions[bot]\"\n          git config user.email \"41898282+github-actions[bot]@users.noreply.github.com\"\n          git commit -m \"[dependabot skip] Update dist/ with build changes\" || exit 0\n          git push\n",
+          "Unread": ""
+        }
+      },
+      "Requests": 1,
+      "Cost": 0,
+      "Priced": false,
+      "Reading": {
+        "Known": false,
+        "Remaining": 0,
+        "Limit": 0,
+        "ResetAt": "0001-01-01T00:00:00Z"
+      }
+    }
+  },
+  {
+    "control": 8,
+    "at": 334,
+    "tool": "commit-files",
+    "key": "globex-industries/mobile-app@4b86915a353a7de5f7e97d34100568e3a321bada:.github/workflows/dependabot2.yml",
+    "answer": {
+      "Files": {
+        ".github/workflows/dependabot2.yml": {
+          "Text": "name: Compile dependabot updates\n\non:\n  pull_request:\n\npermissions:\n  pull-requests: write\n  contents: write\njobs:\n  fetch-dependabot-metadata:\n    runs-on: ubuntu-latest\n    # We only want to check the metadata on pull_request events from Dependabot itself,\n    # any subsequent pushes to the PR should just skip this step so we don't go into\n    # a loop on commits created by the `build-dependabot-changes` job\n    if: ${{ github.actor == 'dependabot[bot]' }}\n    # Map the step output to a job output for subsequent jobs\n    outputs:\n      dependency-type: ${{ steps.dependabot-metadata.outputs.dependency-type }}\n      package-ecosystem: ${{ steps.dependabot-metadata.outputs.package-ecosystem }}\n    steps:\n      - name: Fetch dependabot metadata\n        id: dependabot-metadata\n        uses: dependabot/fetch-metadata@c9c4182bf1b97f5224aee3906fd373f6b61b4526 # v1.6.0\n        with:\n          github-token: \"${{ secrets.GITHUB_TOKEN }}\"\n  build-dependabot-changes:\n    runs-on: ubuntu-latest\n    needs: [fetch-dependabot-metadata]\n    # We only need to build the dist/ folder if the PR relates to Docker or an npm dependency\n    if: needs.fetch-dependabot-metadata.outputs.package-ecosystem == 'docker' || needs.fetch-dependabot-metadata.outputs.package-ecosystem == 'npm_and_yarn'\n    steps:\n      # Check out using a PAT so any pushed changes will trigger checkruns\n      - uses: actions/checkout@v4\n        with:\n          ref: ${{ github.event.pull_request.head.ref }}\n          token: ${{ secrets.DEPENDABOT_AUTOBUILD }}\n\n      - name: Read .nvmrc\n        id: nvm\n        run: echo \"NVMRC=$(cat .nvmrc)\" \u003e\u003e $GITHUB_OUTPUT\n\n      - name: Setup Node.js\n        uses: actions/setup-node@v4\n        with:\n          node-version: ${{ steps.nvm.outputs.NVMRC }}\n\n      - name: Install npm dependencies\n        run: npm clean-install\n\n      # If we're reacting to a Docker PR, we have on extra step to refresh and check in the container manifest,\n      # this **must** happen before rebuilding dist/ so it uses the new version of the manifest\n      - name: Rebuild docker/containers.json\n        if: needs.fetch-dependabot-metadata.outputs.package-ecosystem == 'docker'\n        run: |\n          npm run update-container-manifest\n          git add docker/containers.json\n\n      - name: Rebuild the dist/ directory\n        run: npm run package\n\n      - name: Check in any change to dist/\n        run: |\n          git add dist/\n          # Specifying the full email allows the avatar to show up: https://github.com/orgs/community/discussions/26560\n          git config user.name \"github-actions[bot]\"\n          git config user.email \"41898282+github-actions[bot]@users.noreply.github.com\"\n          git commit -m \"[dependabot skip] Update dist/ with build changes\" || exit 0\n          git push\n",
+          "Unread": ""
+        }
+      },
+      "Requests": 1,
+      "Cost": 0,
+      "Priced": false,
+      "Reading": {
+        "Known": false,
+        "Remaining": 0,
+        "Limit": 0,
+        "ResetAt": "0001-01-01T00:00:00Z"
+      }
+    }
+  },
+  {
+    "control": 9,
+    "at": 339,
+    "tool": "resolve-refs",
+    "key": "[{\"Owner\":\"globex-industries\",\"Repo\":\"mobile-app\",\"Ref\":\"main\",\"OrCommit\":true},{\"Owner\":\"globex-industries\",\"Repo\":\"mobile-app\",\"Ref\":\"main/.github\",\"OrCommit\":true},{\"Owner\":\"globex-industries\",\"Repo\":\"mobile-app\",\"Ref\":\"main/.github/workflows\",\"OrCommit\":true}]",
+    "answer": {
+      "Answers": [
+        {
+          "Commit": "4b86915a353a7de5f7e97d34100568e3a321bada",
+          "Unread": "",
+          "Missing": false
+        },
+        {
+          "Commit": "",
+          "Unread": "globex-industries/mobile-app has no main/.github",
+          "Missing": true
+        },
+        {
+          "Commit": "",
+          "Unread": "globex-industries/mobile-app has no main/.github/workflows",
+          "Missing": true
+        }
+      ],
+      "Requests": 1,
+      "Cost": 0,
+      "Priced": false,
+      "Reading": {
+        "Known": false,
+        "Remaining": 0,
+        "Limit": 0,
+        "ResetAt": "0001-01-01T00:00:00Z"
+      }
+    }
+  },
+  {
+    "control": 9,
+    "at": 365,
+    "tool": "commit-files",
+    "key": "globex-industries/mobile-app@4b86915a353a7de5f7e97d34100568e3a321bada:.github/workflows/test11.yml",
+    "answer": {
+      "Files": {
+        ".github/workflows/test11.yml": {
+          "Text": "name: Test\n\non:\n\n  issue_comment:\n    types: [created]\n\njobs:\n\n  deploy:\n    name: Update deployment\n    if:  \u003e-\n         ${{\n            github.event.issue.pull_request \u0026\u0026\n            (contains(github.event.comment.body, '/deploy') || contains(github.event.comment.body, '/rollback')) \u0026\u0026\n            contains(github.event.issue.labels.*.name, 'Deployment Update') \u0026\u0026\n            github.event.comment.user.type != 'Bot'\n          }}\n\n    runs-on: [self-hosted, production]\n\n    permissions:\n      contents: write\n      issues: write\n      pull-requests: write\n      statuses: write\n\n    steps:\n\n    - name: Check comment keywords\n      shell: bash\n      env:\n        COMMENT_BODY: ${{ github.event.comment.body }}\n        PR_COMMENT_ALLOW_LIST: ${{ secrets.PR_COMMENT_ALLOW_LIST }}\n      run: |\n        function list_subset { local list1=\"$1\"; local list2=\"$2\"; result=0; for item in $list2; do if ! [[ $list1 =~ (^|[[:space:]])\"$item\"($|[[:space:]]) ]]; then result=1; fi; done; return $result; }\n\n        if `list_subset \"echo $PR_COMMENT_ALLOW_LIST\" \"echo $COMMENT_BODY\"` ; then\n          echo \"Command keywords allowed. Proceeding!\"\n        else\n          echo \"Command keywords not allowed. Skipping!\"\n          exit 1\n        fi\n\n    - name: Get environment from comment\n      id: environment\n      shell: bash\n      env:\n        COMMENT_BODY: ${{ github.event.comment.body }}\n        COMMENT_AT: ${{ github.event.comment.created_at }}\n        GH_REPO: ${{ github.repository }}\n        PR_NUMBER: ${{ github.event.issue.number }}\n        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n      run: |\n        pr=\"$(gh api /repos/${GH_REPO}/pulls/${PR_NUMBER})\"\n        head_sha=\"$(echo \"$pr\" | jq -r .head.sha)\"\n        pushed_at=\"$(echo \"$pr\" | jq -r .pushed_at)\"\n\n        if [[ $(date -d \"$pushed_at\" +%s) -gt $(date -d \"$COMMENT_AT\" +%s) ]]; then\n          echo \"Deployment not allowed because the PR was pushed to (at $pushed_at) after the triggering comment was issued (at $COMMENT_AT)\"\n          exit 1\n        fi\n\n        target=$(echo \"$COMMENT_BODY\" | sed 's/.* //') \u0026\u0026 \\\n        deploy_type=$(echo \"$COMMENT_BODY\" | sed 's/ .*//')\n\n        if [[ $target == \"scorer\" ]]; then\n          echo \"env=async scorer\" \u003e\u003e $GITHUB_OUTPUT\n        else\n          env=$(echo \"$target\")\n          echo \"env=$env\" \u003e\u003e $GITHUB_OUTPUT\n        fi\n\n        if [[ $deploy_type == \"/deploy\" ]]; then\n          echo \"depl=deployment\" \u003e\u003e $GITHUB_OUTPUT\n        elif [[ $deploy_type == \"/rollback\" ]]; then\n          echo \"depl=rollback\" \u003e\u003e $GITHUB_OUTPUT\n        else\n          echo \"depl=unknown deployment type\" \u003e\u003e $GITHUB_OUTPUT\n        fi\n\n        echo \"head_sha=$head_sha\" \u003e\u003e $GITHUB_OUTPUT\n\n    - name: Checkout PR branch\n      if: contains(github.event.comment.body, '/deploy')\n      uses: actions/checkout@692973e3d937129bcbf40652eb9f2f61becf3332  # v4\n      with:\n        ref: ${{ steps.environment.outputs.head_sha }}\n\n    - name: Environment setup\n      uses: ./.github/actions/setup-env\n      with:\n        azure_creds: ${{ secrets.AZURE_CREDENTIALS }}\n\n",
+          "Unread": ""
+        }
+      },
+      "Requests": 1,
+      "Cost": 0,
+      "Priced": false,
+      "Reading": {
+        "Known": false,
+        "Remaining": 0,
+        "Limit": 0,
+        "ResetAt": "0001-01-01T00:00:00Z"
+      }
+    }
+  },
+  {
+    "control": 10,
+    "at": 369,
+    "tool": "resolve-refs",
+    "key": "[{\"Owner\":\"acme-corp\",\"Repo\":\"payments\",\"Ref\":\"main\",\"OrCommit\":true},{\"Owner\":\"acme-corp\",\"Repo\":\"payments\",\"Ref\":\"main/.github\",\"OrCommit\":true},{\"Owner\":\"acme-corp\",\"Repo\":\"payments\",\"Ref\":\"main/.github/workflows\",\"OrCommit\":true}]",
+    "answer": {
+      "Answers": [
+        {
+          "Commit": "b1fa0163d7ed5bf3fe9ef99a56bc39eaf6639cab",
+          "Unread": "",
+          "Missing": false
+        },
+        {
+          "Commit": "",
+          "Unread": "acme-corp/payments has no main/.github",
+          "Missing": true
+        },
+        {
+          "Commit": "",
+          "Unread": "acme-corp/payments has no main/.github/workflows",
+          "Missing": true
+        }
+      ],
+      "Requests": 1,
+      "Cost": 0,
+      "Priced": false,
+      "Reading": {
+        "Known": false,
+        "Remaining": 0,
+        "Limit": 0,
+        "ResetAt": "0001-01-01T00:00:00Z"
+      }
+    }
+  },
+  {
+    "control": 10,
+    "at": 388,
+    "tool": "commit-files",
+    "key": "acme-corp/payments@b1fa0163d7ed5bf3fe9ef99a56bc39eaf6639cab:.github/workflows/ci.yml",
+    "answer": {
+      "Files": {
+        ".github/workflows/ci.yml": {
+          "Text": "name: Payments CI\non:\n  push:\n  pull_request:\n\n# Shaped after github/codeql's own Actions query tests: a job with no `permissions:` block at all,\n# which is what `actions/missing-workflow-permissions` reports on. Nothing here ever runs on\n# GitHub — it exists to be parsed by CodeQL and to produce findings.\njobs:\n  build:\n    name: Build and test\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - uses: actions/setup-node@v4\n      - run: npm ci \u0026\u0026 npm test\n\n  package:\n    needs: build\n    runs-on: ubuntu-latest\n    permissions:\n      contents: read\n    steps:\n      - uses: actions/checkout@v4\n      - uses: docker/login-action@v3\n      - uses: docker/build-push-action@v6\n      - run: echo packaged\n",
+          "Unread": ""
+        }
+      },
+      "Requests": 1,
+      "Cost": 0,
+      "Priced": false,
+      "Reading": {
+        "Known": false,
+        "Remaining": 0,
+        "Limit": 0,
+        "ResetAt": "0001-01-01T00:00:00Z"
+      }
+    }
+  },
+  {
+    "control": 11,
+    "at": 415,
+    "tool": "commit-files",
+    "key": "globex-industries/mobile-app@4b86915a353a7de5f7e97d34100568e3a321bada:.github/workflows/test11.yml",
+    "answer": {
+      "Files": {
+        ".github/workflows/test11.yml": {
+          "Text": "name: Test\n\non:\n\n  issue_comment:\n    types: [created]\n\njobs:\n\n  deploy:\n    name: Update deployment\n    if:  \u003e-\n         ${{\n            github.event.issue.pull_request \u0026\u0026\n            (contains(github.event.comment.body, '/deploy') || contains(github.event.comment.body, '/rollback')) \u0026\u0026\n            contains(github.event.issue.labels.*.name, 'Deployment Update') \u0026\u0026\n            github.event.comment.user.type != 'Bot'\n          }}\n\n    runs-on: [self-hosted, production]\n\n    permissions:\n      contents: write\n      issues: write\n      pull-requests: write\n      statuses: write\n\n    steps:\n\n    - name: Check comment keywords\n      shell: bash\n      env:\n        COMMENT_BODY: ${{ github.event.comment.body }}\n        PR_COMMENT_ALLOW_LIST: ${{ secrets.PR_COMMENT_ALLOW_LIST }}\n      run: |\n        function list_subset { local list1=\"$1\"; local list2=\"$2\"; result=0; for item in $list2; do if ! [[ $list1 =~ (^|[[:space:]])\"$item\"($|[[:space:]]) ]]; then result=1; fi; done; return $result; }\n\n        if `list_subset \"echo $PR_COMMENT_ALLOW_LIST\" \"echo $COMMENT_BODY\"` ; then\n          echo \"Command keywords allowed. Proceeding!\"\n        else\n          echo \"Command keywords not allowed. Skipping!\"\n          exit 1\n        fi\n\n    - name: Get environment from comment\n      id: environment\n      shell: bash\n      env:\n        COMMENT_BODY: ${{ github.event.comment.body }}\n        COMMENT_AT: ${{ github.event.comment.created_at }}\n        GH_REPO: ${{ github.repository }}\n        PR_NUMBER: ${{ github.event.issue.number }}\n        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n      run: |\n        pr=\"$(gh api /repos/${GH_REPO}/pulls/${PR_NUMBER})\"\n        head_sha=\"$(echo \"$pr\" | jq -r .head.sha)\"\n        pushed_at=\"$(echo \"$pr\" | jq -r .pushed_at)\"\n\n        if [[ $(date -d \"$pushed_at\" +%s) -gt $(date -d \"$COMMENT_AT\" +%s) ]]; then\n          echo \"Deployment not allowed because the PR was pushed to (at $pushed_at) after the triggering comment was issued (at $COMMENT_AT)\"\n          exit 1\n        fi\n\n        target=$(echo \"$COMMENT_BODY\" | sed 's/.* //') \u0026\u0026 \\\n        deploy_type=$(echo \"$COMMENT_BODY\" | sed 's/ .*//')\n\n        if [[ $target == \"scorer\" ]]; then\n          echo \"env=async scorer\" \u003e\u003e $GITHUB_OUTPUT\n        else\n          env=$(echo \"$target\")\n          echo \"env=$env\" \u003e\u003e $GITHUB_OUTPUT\n        fi\n\n        if [[ $deploy_type == \"/deploy\" ]]; then\n          echo \"depl=deployment\" \u003e\u003e $GITHUB_OUTPUT\n        elif [[ $deploy_type == \"/rollback\" ]]; then\n          echo \"depl=rollback\" \u003e\u003e $GITHUB_OUTPUT\n        else\n          echo \"depl=unknown deployment type\" \u003e\u003e $GITHUB_OUTPUT\n        fi\n\n        echo \"head_sha=$head_sha\" \u003e\u003e $GITHUB_OUTPUT\n\n    - name: Checkout PR branch\n      if: contains(github.event.comment.body, '/deploy')\n      uses: actions/checkout@692973e3d937129bcbf40652eb9f2f61becf3332  # v4\n      with:\n        ref: ${{ steps.environment.outputs.head_sha }}\n\n    - name: Environment setup\n      uses: ./.github/actions/setup-env\n      with:\n        azure_creds: ${{ secrets.AZURE_CREDENTIALS }}\n\n",
+          "Unread": ""
+        }
+      },
+      "Requests": 1,
+      "Cost": 0,
+      "Priced": false,
+      "Reading": {
+        "Known": false,
+        "Remaining": 0,
+        "Limit": 0,
+        "ResetAt": "0001-01-01T00:00:00Z"
+      }
+    }
+  },
+  {
+    "control": 11,
+    "at": 432,
+    "tool": "commit-files",
+    "key": "acme-corp/payments@b1fa0163d7ed5bf3fe9ef99a56bc39eaf6639cab:.github/workflows/ci.yml",
+    "answer": {
+      "Files": {
+        ".github/workflows/ci.yml": {
+          "Text": "name: Payments CI\non:\n  push:\n  pull_request:\n\n# Shaped after github/codeql's own Actions query tests: a job with no `permissions:` block at all,\n# which is what `actions/missing-workflow-permissions` reports on. Nothing here ever runs on\n# GitHub — it exists to be parsed by CodeQL and to produce findings.\njobs:\n  build:\n    name: Build and test\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - uses: actions/setup-node@v4\n      - run: npm ci \u0026\u0026 npm test\n\n  package:\n    needs: build\n    runs-on: ubuntu-latest\n    permissions:\n      contents: read\n    steps:\n      - uses: actions/checkout@v4\n      - uses: docker/login-action@v3\n      - uses: docker/build-push-action@v6\n      - run: echo packaged\n",
+          "Unread": ""
+        }
+      },
+      "Requests": 1,
+      "Cost": 0,
+      "Priced": false,
+      "Reading": {
+        "Known": false,
+        "Remaining": 0,
+        "Limit": 0,
+        "ResetAt": "0001-01-01T00:00:00Z"
+      }
+    }
+  },
+  {
+    "control": 12,
+    "at": 437,
+    "tool": "resolve-refs",
+    "key": "[{\"Owner\":\"acme-corp\",\"Repo\":\"storefront\",\"Ref\":\"main\",\"OrCommit\":true},{\"Owner\":\"acme-corp\",\"Repo\":\"storefront\",\"Ref\":\"main/.github\",\"OrCommit\":true},{\"Owner\":\"acme-corp\",\"Repo\":\"storefront\",\"Ref\":\"main/.github/workflows\",\"OrCommit\":true}]",
+    "answer": {
+      "Answers": [
+        {
+          "Commit": "51f698ed526989d3eedb5980e9cfea60aa2c6101",
+          "Unread": "",
+          "Missing": false
+        },
+        {
+          "Commit": "",
+          "Unread": "acme-corp/storefront has no main/.github",
+          "Missing": true
+        },
+        {
+          "Commit": "",
+          "Unread": "acme-corp/storefront has no main/.github/workflows",
+          "Missing": true
+        }
+      ],
+      "Requests": 1,
+      "Cost": 0,
+      "Priced": false,
+      "Reading": {
+        "Known": false,
+        "Remaining": 0,
+        "Limit": 0,
+        "ResetAt": "0001-01-01T00:00:00Z"
+      }
+    }
+  },
+  {
+    "control": 12,
+    "at": 496,
+    "tool": "commit-files",
+    "key": "acme-corp/storefront@51f698ed526989d3eedb5980e9cfea60aa2c6101:.github/workflows/release.yml",
+    "answer": {
+      "Files": {
+        ".github/workflows/release.yml": {
+          "Text": "name: Storefront Release\non:\n  workflow_dispatch:\n\njobs:\n  # Calls another account's reusable workflow and hands it every secret the caller holds, which\n  # is what `actions/excessive-secrets-exposure` reports on.\n  release:\n    uses: acme-corp/shared-ci/.github/workflows/publish.yml@v3\n    secrets: inherit\n\n  notify:\n    needs: release\n    runs-on: ubuntu-latest\n    permissions:\n      contents: read\n      issues: write\n    steps:\n      - uses: actions/checkout@v4\n      - uses: peter-evans/create-pull-request@v7\n      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd\n      - run: echo notified\n",
+          "Unread": ""
+        }
+      },
+      "Requests": 1,
+      "Cost": 0,
+      "Priced": false,
+      "Reading": {
+        "Known": false,
+        "Remaining": 0,
+        "Limit": 0,
+        "ResetAt": "0001-01-01T00:00:00Z"
+      }
+    }
+  },
+  {
+    "control": 13,
+    "at": 519,
+    "tool": "commit-files",
+    "key": "acme-corp/storefront@51f698ed526989d3eedb5980e9cfea60aa2c6101:.github/workflows/release.yml",
+    "answer": {
+      "Files": {
+        ".github/workflows/release.yml": {
+          "Text": "name: Storefront Release\non:\n  workflow_dispatch:\n\njobs:\n  # Calls another account's reusable workflow and hands it every secret the caller holds, which\n  # is what `actions/excessive-secrets-exposure` reports on.\n  release:\n    uses: acme-corp/shared-ci/.github/workflows/publish.yml@v3\n    secrets: inherit\n\n  notify:\n    needs: release\n    runs-on: ubuntu-latest\n    permissions:\n      contents: read\n      issues: write\n    steps:\n      - uses: actions/checkout@v4\n      - uses: peter-evans/create-pull-request@v7\n      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd\n      - run: echo notified\n",
+          "Unread": ""
+        }
+      },
+      "Requests": 1,
+      "Cost": 0,
+      "Priced": false,
+      "Reading": {
+        "Known": false,
+        "Remaining": 0,
+        "Limit": 0,
+        "ResetAt": "0001-01-01T00:00:00Z"
+      }
+    }
+  },
+  {
+    "control": 14,
+    "at": 524,
+    "tool": "resolve-refs",
+    "key": "[{\"Owner\":\"globex-industries\",\"Repo\":\"build-agents\",\"Ref\":\"main\",\"OrCommit\":true},{\"Owner\":\"globex-industries\",\"Repo\":\"build-agents\",\"Ref\":\"main/.github\",\"OrCommit\":true},{\"Owner\":\"globex-industries\",\"Repo\":\"build-agents\",\"Ref\":\"main/.github/workflows\",\"OrCommit\":true}]",
+    "answer": {
+      "Answers": [
+        {
+          "Commit": "41612bddae4b2538a41b3fda7eb5464e99d1e68a",
+          "Unread": "",
+          "Missing": false
+        },
+        {
+          "Commit": "",
+          "Unread": "globex-industries/build-agents has no main/.github",
+          "Missing": true
+        },
+        {
+          "Commit": "",
+          "Unread": "globex-industries/build-agents has no main/.github/workflows",
+          "Missing": true
+        }
+      ],
+      "Requests": 1,
+      "Cost": 0,
+      "Priced": false,
+      "Reading": {
+        "Known": false,
+        "Remaining": 0,
+        "Limit": 0,
+        "ResetAt": "0001-01-01T00:00:00Z"
+      }
+    }
+  },
+  {
+    "control": 14,
+    "at": 568,
+    "tool": "commit-files",
+    "key": "globex-industries/build-agents@41612bddae4b2538a41b3fda7eb5464e99d1e68a:.github/workflows/path1.yml",
+    "answer": {
+      "Files": {
+        ".github/workflows/path1.yml": {
+          "Text": "name: Pull Request Open\n\non:\n  pull_request_target:\n\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n\n      - run: echo \"${{ github.event.pull_request.title }}\" \u003e\u003e $GITHUB_PATH\n      - env: \n          PATHINJ: ${{ github.event.pull_request.title }}\n        run: echo $(echo \"$PATHINJ\") \u003e\u003e $GITHUB_PATH\n      - env: \n          PATHINJ: ${{ github.event.pull_request.title }}\n        run: echo $PATHINJ \u003e\u003e $GITHUB_PATH\n      - env: \n          PATHINJ: ${{ github.event.pull_request.title }}\n        run: echo ${PATHINJ} \u003e\u003e $GITHUB_PATH\n      - uses: dawidd6/action-download-artifact@v2\n        with:\n          name: artifact_name\n          path: foo\n      - run: echo \"$(cat foo/bar)\" \u003e\u003e $GITHUB_PATH\n      - env:\n          ACTIONS_ALLOW_UNSECURE_COMMANDS: true\n          PATHINJ: ${{ github.event.pull_request.title }}\n        run: echo \"::add-path::$PATHINJ\"\n\n\n\n\n",
+          "Unread": ""
+        }
+      },
+      "Requests": 1,
+      "Cost": 0,
+      "Priced": false,
+      "Reading": {
+        "Known": false,
+        "Remaining": 0,
+        "Limit": 0,
+        "ResetAt": "0001-01-01T00:00:00Z"
+      }
+    }
+  },
+  {
+    "control": 15,
+    "at": 591,
+    "tool": "commit-files",
+    "key": "globex-industries/build-agents@41612bddae4b2538a41b3fda7eb5464e99d1e68a:.github/workflows/path1.yml",
+    "answer": {
+      "Files": {
+        ".github/workflows/path1.yml": {
+          "Text": "name: Pull Request Open\n\non:\n  pull_request_target:\n\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n\n      - run: echo \"${{ github.event.pull_request.title }}\" \u003e\u003e $GITHUB_PATH\n      - env: \n          PATHINJ: ${{ github.event.pull_request.title }}\n        run: echo $(echo \"$PATHINJ\") \u003e\u003e $GITHUB_PATH\n      - env: \n          PATHINJ: ${{ github.event.pull_request.title }}\n        run: echo $PATHINJ \u003e\u003e $GITHUB_PATH\n      - env: \n          PATHINJ: ${{ github.event.pull_request.title }}\n        run: echo ${PATHINJ} \u003e\u003e $GITHUB_PATH\n      - uses: dawidd6/action-download-artifact@v2\n        with:\n          name: artifact_name\n          path: foo\n      - run: echo \"$(cat foo/bar)\" \u003e\u003e $GITHUB_PATH\n      - env:\n          ACTIONS_ALLOW_UNSECURE_COMMANDS: true\n          PATHINJ: ${{ github.event.pull_request.title }}\n        run: echo \"::add-path::$PATHINJ\"\n\n\n\n\n",
+          "Unread": ""
+        }
+      },
+      "Requests": 1,
+      "Cost": 0,
+      "Priced": false,
+      "Reading": {
+        "Known": false,
+        "Remaining": 0,
+        "Limit": 0,
+        "ResetAt": "0001-01-01T00:00:00Z"
+      }
+    }
+  },
+  {
+    "control": 16,
+    "at": 596,
+    "tool": "resolve-refs",
+    "key": "[{\"Owner\":\"globex-industries\",\"Repo\":\"docs-site\",\"Ref\":\"main\",\"OrCommit\":true},{\"Owner\":\"globex-industries\",\"Repo\":\"docs-site\",\"Ref\":\"main/.github\",\"OrCommit\":true},{\"Owner\":\"globex-industries\",\"Repo\":\"docs-site\",\"Ref\":\"main/.github/workflows\",\"OrCommit\":true}]",
+    "answer": {
+      "Answers": [
+        {
+          "Commit": "2c5ad79e2046841090f8db8092da3c5ecf147099",
+          "Unread": "",
+          "Missing": false
+        },
+        {
+          "Commit": "",
+          "Unread": "globex-industries/docs-site has no main/.github",
+          "Missing": true
+        },
+        {
+          "Commit": "",
+          "Unread": "globex-industries/docs-site has no main/.github/workflows",
+          "Missing": true
+        }
+      ],
+      "Requests": 1,
+      "Cost": 0,
+      "Priced": false,
+      "Reading": {
+        "Known": false,
+        "Remaining": 0,
+        "Limit": 0,
+        "ResetAt": "0001-01-01T00:00:00Z"
+      }
+    }
+  },
+  {
+    "control": 16,
+    "at": 638,
+    "tool": "commit-files",
+    "key": "globex-industries/docs-site@2c5ad79e2046841090f8db8092da3c5ecf147099:.github/workflows/perms12.yml",
+    "answer": {
+      "Files": {
+        ".github/workflows/perms12.yml": {
+          "Text": "on:\n  workflow_dispatch:\n\npermissions:\n  contents: read\n  id-token: write\n  pages: write\n\njobs:\n  call-workflow:\n    uses: ./.github/workflows/perms11.yml\n",
+          "Unread": ""
+        }
+      },
+      "Requests": 1,
+      "Cost": 0,
+      "Priced": false,
+      "Reading": {
+        "Known": false,
+        "Remaining": 0,
+        "Limit": 0,
+        "ResetAt": "0001-01-01T00:00:00Z"
+      }
+    }
+  },
+  {
+    "control": 17,
+    "at": 642,
+    "tool": "resolve-refs",
+    "key": "[{\"Owner\":\"globex-industries\",\"Repo\":\"mobile-app\",\"Ref\":\"main\",\"OrCommit\":true},{\"Owner\":\"globex-industries\",\"Repo\":\"mobile-app\",\"Ref\":\"main/.github\",\"OrCommit\":true},{\"Owner\":\"globex-industries\",\"Repo\":\"mobile-app\",\"Ref\":\"main/.github/workflows\",\"OrCommit\":true}]",
+    "answer": {
+      "Answers": [
+        {
+          "Commit": "4b86915a353a7de5f7e97d34100568e3a321bada",
+          "Unread": "",
+          "Missing": false
+        },
+        {
+          "Commit": "",
+          "Unread": "globex-industries/mobile-app has no main/.github",
+          "Missing": true
+        },
+        {
+          "Commit": "",
+          "Unread": "globex-industries/mobile-app has no main/.github/workflows",
+          "Missing": true
+        }
+      ],
+      "Requests": 1,
+      "Cost": 0,
+      "Priced": false,
+      "Reading": {
+        "Known": false,
+        "Remaining": 0,
+        "Limit": 0,
+        "ResetAt": "0001-01-01T00:00:00Z"
+      }
+    }
+  },
+  {
+    "control": 17,
+    "at": 665,
+    "tool": "commit-files",
+    "key": "globex-industries/mobile-app@4b86915a353a7de5f7e97d34100568e3a321bada:.github/workflows/test26.yml",
+    "answer": {
+      "Files": {
+        ".github/workflows/test26.yml": {
+          "Text": "on:\n  schedule:\n    - cron: '7 18 * * *'\n  workflow_run:\n    workflows: [Trigger]\n    types: [completed]\n  workflow_dispatch:\njobs:\n  resolve:\n    if: (github.repository == 'test/test' \u0026\u0026 (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')) || github.event_name == 'workflow_dispatch'\n    uses: ./.github/workflows/resolve-args.yml\n    with:\n      comment: \"foo\"\n  scale:\n    permissions:\n      id-token: write\n      statuses: write\n    needs: [resolve]\n    if: needs.resolve.outputs.SHOULD_RUN == 'true'\n    uses: ./.github/workflows/test27.yml\n    with:\n      git_ref: ${{ needs.resolve.outputs.GIT_REF }}\n",
+          "Unread": ""
+        }
+      },
+      "Requests": 1,
+      "Cost": 0,
+      "Priced": false,
+      "Reading": {
+        "Known": false,
+        "Remaining": 0,
+        "Limit": 0,
+        "ResetAt": "0001-01-01T00:00:00Z"
+      }
+    }
+  },
+  {
+    "control": 18,
+    "at": 687,
+    "tool": "commit-files",
+    "key": "globex-industries/docs-site@2c5ad79e2046841090f8db8092da3c5ecf147099:.github/workflows/perms12.yml",
+    "answer": {
+      "Files": {
+        ".github/workflows/perms12.yml": {
+          "Text": "on:\n  workflow_dispatch:\n\npermissions:\n  contents: read\n  id-token: write\n  pages: write\n\njobs:\n  call-workflow:\n    uses: ./.github/workflows/perms11.yml\n",
+          "Unread": ""
+        }
+      },
+      "Requests": 1,
+      "Cost": 0,
+      "Priced": false,
+      "Reading": {
+        "Known": false,
+        "Remaining": 0,
+        "Limit": 0,
+        "ResetAt": "0001-01-01T00:00:00Z"
+      }
+    }
+  },
+  {
+    "control": 18,
+    "at": 706,
+    "tool": "commit-files",
+    "key": "globex-industries/mobile-app@4b86915a353a7de5f7e97d34100568e3a321bada:.github/workflows/test26.yml",
+    "answer": {
+      "Files": {
+        ".github/workflows/test26.yml": {
+          "Text": "on:\n  schedule:\n    - cron: '7 18 * * *'\n  workflow_run:\n    workflows: [Trigger]\n    types: [completed]\n  workflow_dispatch:\njobs:\n  resolve:\n    if: (github.repository == 'test/test' \u0026\u0026 (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')) || github.event_name == 'workflow_dispatch'\n    uses: ./.github/workflows/resolve-args.yml\n    with:\n      comment: \"foo\"\n  scale:\n    permissions:\n      id-token: write\n      statuses: write\n    needs: [resolve]\n    if: needs.resolve.outputs.SHOULD_RUN == 'true'\n    uses: ./.github/workflows/test27.yml\n    with:\n      git_ref: ${{ needs.resolve.outputs.GIT_REF }}\n",
+          "Unread": ""
+        }
+      },
+      "Requests": 1,
+      "Cost": 0,
+      "Priced": false,
+      "Reading": {
+        "Known": false,
+        "Remaining": 0,
+        "Limit": 0,
+        "ResetAt": "0001-01-01T00:00:00Z"
+      }
+    }
+  },
+  {
+    "control": 19,
+    "at": 711,
+    "tool": "resolve-refs",
+    "key": "[{\"Owner\":\"octo-org\",\"Repo\":\"service\",\"Ref\":\"main\",\"OrCommit\":true},{\"Owner\":\"octo-org\",\"Repo\":\"service\",\"Ref\":\"main/.github\",\"OrCommit\":true},{\"Owner\":\"octo-org\",\"Repo\":\"service\",\"Ref\":\"main/.github/workflows\",\"OrCommit\":true}]",
+    "answer": {
+      "Answers": [
+        {
+          "Commit": "fdb97970f17d872917df655ad2e7e09dd83ac738",
+          "Unread": "",
+          "Missing": false
+        },
+        {
+          "Commit": "",
+          "Unread": "octo-org/service has no main/.github",
+          "Missing": true
+        },
+        {
+          "Commit": "",
+          "Unread": "octo-org/service has no main/.github/workflows",
+          "Missing": true
+        }
+      ],
+      "Requests": 1,
+      "Cost": 0,
+      "Priced": false,
+      "Reading": {
+        "Known": false,
+        "Remaining": 0,
+        "Limit": 0,
+        "ResetAt": "0001-01-01T00:00:00Z"
+      }
+    }
+  },
+  {
+    "control": 19,
+    "at": 752,
+    "tool": "commit-files",
+    "key": "octo-org/service@fdb97970f17d872917df655ad2e7e09dd83ac738:.github/workflows/ci.yml",
+    "answer": {
+      "Files": {
+        ".github/workflows/ci.yml": {
+          "Text": "name: Service CI\non:\n  push:\n\n# Fan-out: one repository naming several distinct third-party actions, so blast radius differs\n# between dependencies and a view that sizes a node by reach has something to size.\njobs:\n  build:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        node: [20, 22]\n    steps:\n      - uses: actions/checkout@v4\n      - uses: actions/setup-node@v4\n      # The same advisory as shared-action reaches, named here directly, so one advisory has both\n      # a direct and a transitive reader and the two columns cannot be the same number.\n      - uses: tj-actions/changed-files@v45.0.7\n      - uses: actions/cache@v4\n        with:\n          path: ~/.npm\n          key: npm-${{ matrix.node }}\n      - run: npm ci\n\n  scan:\n    needs: build\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - uses: github/codeql-action/init@v3\n      - uses: github/codeql-action/analyze@v3\n\n  report:\n    needs: scan\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/upload-artifact@v4\n        with:\n          path: dist\n      # A container action: it has no account, so nothing may group it under one invented from\n      # the first slash of `docker://`.\n      - uses: docker://alpine:3.20\n",
+          "Unread": ""
+        }
+      },
+      "Requests": 1,
+      "Cost": 0,
+      "Priced": false,
+      "Reading": {
+        "Known": false,
+        "Remaining": 0,
+        "Limit": 0,
+        "ResetAt": "0001-01-01T00:00:00Z"
+      }
+    }
+  },
+  {
+    "control": 20,
+    "at": 773,
+    "tool": "commit-files",
+    "key": "octo-org/service@fdb97970f17d872917df655ad2e7e09dd83ac738:.github/workflows/ci.yml",
+    "answer": {
+      "Files": {
+        ".github/workflows/ci.yml": {
+          "Text": "name: Service CI\non:\n  push:\n\n# Fan-out: one repository naming several distinct third-party actions, so blast radius differs\n# between dependencies and a view that sizes a node by reach has something to size.\njobs:\n  build:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        node: [20, 22]\n    steps:\n      - uses: actions/checkout@v4\n      - uses: actions/setup-node@v4\n      # The same advisory as shared-action reaches, named here directly, so one advisory has both\n      # a direct and a transitive reader and the two columns cannot be the same number.\n      - uses: tj-actions/changed-files@v45.0.7\n      - uses: actions/cache@v4\n        with:\n          path: ~/.npm\n          key: npm-${{ matrix.node }}\n      - run: npm ci\n\n  scan:\n    needs: build\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - uses: github/codeql-action/init@v3\n      - uses: github/codeql-action/analyze@v3\n\n  report:\n    needs: scan\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/upload-artifact@v4\n        with:\n          path: dist\n      # A container action: it has no account, so nothing may group it under one invented from\n      # the first slash of `docker://`.\n      - uses: docker://alpine:3.20\n",
+          "Unread": ""
+        }
+      },
+      "Requests": 1,
+      "Cost": 0,
+      "Priced": false,
+      "Reading": {
+        "Known": false,
+        "Remaining": 0,
+        "Limit": 0,
+        "ResetAt": "0001-01-01T00:00:00Z"
+      }
+    }
+  },
+  {
+    "control": 21,
+    "at": 778,
+    "tool": "resolve-refs",
+    "key": "[{\"Owner\":\"acme-corp\",\"Repo\":\"payments\",\"Ref\":\"main\",\"OrCommit\":true},{\"Owner\":\"acme-corp\",\"Repo\":\"payments\",\"Ref\":\"main/.github\",\"OrCommit\":true},{\"Owner\":\"acme-corp\",\"Repo\":\"payments\",\"Ref\":\"main/.github/workflows\",\"OrCommit\":true}]",
+    "answer": {
+      "Answers": [
+        {
+          "Commit": "b1fa0163d7ed5bf3fe9ef99a56bc39eaf6639cab",
+          "Unread": "",
+          "Missing": false
+        },
+        {
+          "Commit": "",
+          "Unread": "acme-corp/payments has no main/.github",
+          "Missing": true
+        },
+        {
+          "Commit": "",
+          "Unread": "acme-corp/payments has no main/.github/workflows",
+          "Missing": true
+        }
+      ],
+      "Requests": 1,
+      "Cost": 0,
+      "Priced": false,
+      "Reading": {
+        "Known": false,
+        "Remaining": 0,
+        "Limit": 0,
+        "ResetAt": "0001-01-01T00:00:00Z"
+      }
+    }
+  },
+  {
+    "control": 21,
+    "at": 804,
+    "tool": "commit-files",
+    "key": "acme-corp/payments@b1fa0163d7ed5bf3fe9ef99a56bc39eaf6639cab:.github/workflows/preview.yml",
+    "answer": {
+      "Files": {
+        ".github/workflows/preview.yml": {
+          "Text": "name: PR Preview\non:\n  pull_request_target:\n\n# `pull_request_target` checking out the pull request's own head is the untrusted-checkout shape\n# the CodeQL Actions tests use, and the step below interpolates a field an author controls, which\n# is the code-injection one. Both are deliberate: this tree is analyzed, never executed.\njobs:\n  preview:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n        with:\n          ref: ${{ github.event.pull_request.head.sha }}\n      - name: Describe the change\n        run: echo \"Previewing ${{ github.event.pull_request.title }}\"\n      - uses: actions/cache@v4\n        with:\n          path: ~/.npm\n          key: preview-${{ github.event.pull_request.number }}\n      - run: npm run build\n",
+          "Unread": ""
+        }
+      },
+      "Requests": 1,
+      "Cost": 0,
+      "Priced": false,
+      "Reading": {
+        "Known": false,
+        "Remaining": 0,
+        "Limit": 0,
+        "ResetAt": "0001-01-01T00:00:00Z"
+      }
+    }
+  },
+  {
+    "control": 22,
+    "at": 808,
+    "tool": "resolve-refs",
+    "key": "[{\"Owner\":\"acme-corp\",\"Repo\":\"payments\",\"Ref\":\"main\",\"OrCommit\":true},{\"Owner\":\"acme-corp\",\"Repo\":\"payments\",\"Ref\":\"main/.github\",\"OrCommit\":true},{\"Owner\":\"acme-corp\",\"Repo\":\"payments\",\"Ref\":\"main/.github/workflows\",\"OrCommit\":true}]",
+    "answer": {
+      "Answers": [
+        {
+          "Commit": "b1fa0163d7ed5bf3fe9ef99a56bc39eaf6639cab",
+          "Unread": "",
+          "Missing": false
+        },
+        {
+          "Commit": "",
+          "Unread": "acme-corp/payments has no main/.github",
+          "Missing": true
+        },
+        {
+          "Commit": "",
+          "Unread": "acme-corp/payments has no main/.github/workflows",
+          "Missing": true
+        }
+      ],
+      "Requests": 1,
+      "Cost": 0,
+      "Priced": false,
+      "Reading": {
+        "Known": false,
+        "Remaining": 0,
+        "Limit": 0,
+        "ResetAt": "0001-01-01T00:00:00Z"
+      }
+    }
+  },
+  {
+    "control": 22,
+    "at": 826,
+    "tool": "commit-files",
+    "key": "acme-corp/payments@b1fa0163d7ed5bf3fe9ef99a56bc39eaf6639cab:.github/workflows/ci.yml",
+    "answer": {
+      "Files": {
+        ".github/workflows/ci.yml": {
+          "Text": "name: Payments CI\non:\n  push:\n  pull_request:\n\n# Shaped after github/codeql's own Actions query tests: a job with no `permissions:` block at all,\n# which is what `actions/missing-workflow-permissions` reports on. Nothing here ever runs on\n# GitHub — it exists to be parsed by CodeQL and to produce findings.\njobs:\n  build:\n    name: Build and test\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - uses: actions/setup-node@v4\n      - run: npm ci \u0026\u0026 npm test\n\n  package:\n    needs: build\n    runs-on: ubuntu-latest\n    permissions:\n      contents: read\n    steps:\n      - uses: actions/checkout@v4\n      - uses: docker/login-action@v3\n      - uses: docker/build-push-action@v6\n      - run: echo packaged\n",
+          "Unread": ""
+        }
+      },
+      "Requests": 1,
+      "Cost": 0,
+      "Priced": false,
+      "Reading": {
+        "Known": false,
+        "Remaining": 0,
+        "Limit": 0,
+        "ResetAt": "0001-01-01T00:00:00Z"
+      }
+    }
+  },
+  {
+    "control": 23,
+    "at": 848,
+    "tool": "commit-files",
+    "key": "acme-corp/payments@b1fa0163d7ed5bf3fe9ef99a56bc39eaf6639cab:.github/workflows/preview.yml",
+    "answer": {
+      "Files": {
+        ".github/workflows/preview.yml": {
+          "Text": "name: PR Preview\non:\n  pull_request_target:\n\n# `pull_request_target` checking out the pull request's own head is the untrusted-checkout shape\n# the CodeQL Actions tests use, and the step below interpolates a field an author controls, which\n# is the code-injection one. Both are deliberate: this tree is analyzed, never executed.\njobs:\n  preview:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n        with:\n          ref: ${{ github.event.pull_request.head.sha }}\n      - name: Describe the change\n        run: echo \"Previewing ${{ github.event.pull_request.title }}\"\n      - uses: actions/cache@v4\n        with:\n          path: ~/.npm\n          key: preview-${{ github.event.pull_request.number }}\n      - run: npm run build\n",
+          "Unread": ""
+        }
+      },
+      "Requests": 1,
+      "Cost": 0,
+      "Priced": false,
+      "Reading": {
+        "Known": false,
+        "Remaining": 0,
+        "Limit": 0,
+        "ResetAt": "0001-01-01T00:00:00Z"
+      }
+    }
+  },
+  {
+    "control": 23,
+    "at": 866,
+    "tool": "commit-files",
+    "key": "acme-corp/payments@b1fa0163d7ed5bf3fe9ef99a56bc39eaf6639cab:.github/workflows/ci.yml",
+    "answer": {
+      "Files": {
+        ".github/workflows/ci.yml": {
+          "Text": "name: Payments CI\non:\n  push:\n  pull_request:\n\n# Shaped after github/codeql's own Actions query tests: a job with no `permissions:` block at all,\n# which is what `actions/missing-workflow-permissions` reports on. Nothing here ever runs on\n# GitHub — it exists to be parsed by CodeQL and to produce findings.\njobs:\n  build:\n    name: Build and test\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - uses: actions/setup-node@v4\n      - run: npm ci \u0026\u0026 npm test\n\n  package:\n    needs: build\n    runs-on: ubuntu-latest\n    permissions:\n      contents: read\n    steps:\n      - uses: actions/checkout@v4\n      - uses: docker/login-action@v3\n      - uses: docker/build-push-action@v6\n      - run: echo packaged\n",
+          "Unread": ""
+        }
+      },
+      "Requests": 1,
+      "Cost": 0,
+      "Priced": false,
+      "Reading": {
+        "Known": false,
+        "Remaining": 0,
+        "Limit": 0,
+        "ResetAt": "0001-01-01T00:00:00Z"
+      }
+    }
+  },
+  {
+    "control": 52,
+    "at": 1342529,
+    "tool": "resolve-queries",
+    "key": "abom/custom-queries:codeql-suites/abom-custom.qls",
+    "answer": [
+      "{{abom:pack}}/src/PrivilegedTriggerForkCanStart.ql",
+      "{{abom:pack}}/src/InsecureCommandsEnabled.ql",
+      "{{abom:pack}}/src/WorkflowWideIdToken.ql",
+      "{{abom:pack}}/src/SelfHostedRunnerUntrustedTrigger.ql",
+      "{{abom:pack}}/src/DockerImageByTag.ql",
+      "{{abom:pack}}/src/SpoofableBotCheck.ql",
+      "{{abom:pack}}/src/CheckoutCredentialsInArtifact.ql",
+      "{{abom:pack}}/src/SecretsInherit.ql",
+      "{{abom:pack}}/src/WriteAllPermissions.ql"
+    ]
+  },
+  {
+    "control": 52,
+    "at": 1342534,
+    "tool": "resolve-metadata",
+    "key": "{{abom:pack}}/src/PrivilegedTriggerForkCanStart.ql@ed74fbb7bbf4cf92b642ac53d084f226612ba3e42d573e538942570826f3e5d1",
+    "answer": {
+      "description": "Privileged workflow triggers that forks can start require review of how they handle pull request content.",
+      "id": "acme/privileged-trigger-fork-can-start",
+      "kind": "problem",
+      "name": "Privileged trigger a fork can start",
+      "precision": "low",
+      "problem.severity": "recommendation",
+      "security-severity": "3.0",
+      "tags": "security external/cwe/cwe-284"
+    }
+  },
+  {
+    "control": 52,
+    "at": 1342536,
+    "tool": "resolve-metadata",
+    "key": "{{abom:pack}}/src/InsecureCommandsEnabled.ql@267152a4a5cf257de4cb497ff3c34ef0a047b61214333af7b0f4ddedacc7317f",
+    "answer": {
+      "description": "Enabling unsecure workflow commands allows step output to alter environment variables and the path.",
+      "id": "acme/insecure-commands-enabled",
+      "kind": "problem",
+      "name": "Workflow re-enables unsecure commands",
+      "precision": "very-high",
+      "problem.severity": "error",
+      "security-severity": "8.0",
+      "tags": "security external/cwe/cwe-78"
+    }
+  },
+  {
+    "control": 52,
+    "at": 1342539,
+    "tool": "resolve-metadata",
+    "key": "{{abom:pack}}/src/WorkflowWideIdToken.ql@3878214ee545a905347af4552ace965ec244f119bf5b02935af4242f65add9f3",
+    "answer": {
+      "description": "Workflow-level id-token write permission allows jobs to mint OIDC tokens by default.",
+      "id": "acme/workflow-wide-id-token",
+      "kind": "problem",
+      "name": "Workflow-wide id-token: write",
+      "precision": "high",
+      "problem.severity": "recommendation",
+      "security-severity": "5.5",
+      "tags": "security external/cwe/cwe-250"
+    }
+  },
+  {
+    "control": 52,
+    "at": 1342541,
+    "tool": "resolve-metadata",
+    "key": "{{abom:pack}}/src/SelfHostedRunnerUntrustedTrigger.ql@fdc6bc7052f7114ffdb956414c4049e92c026698a6ea978ea7fbac396d828b56",
+    "answer": {
+      "description": "A self-hosted runner triggered by a pull request or its comments can retain untrusted code for subsequent jobs.",
+      "id": "acme/self-hosted-runner-untrusted-trigger",
+      "kind": "problem",
+      "name": "Self-hosted runner reached by an untrusted trigger",
+      "precision": "medium",
+      "problem.severity": "warning",
+      "security-severity": "7.0",
+      "tags": "security external/cwe/cwe-284"
+    }
+  },
+  {
+    "control": 52,
+    "at": 1342544,
+    "tool": "resolve-metadata",
+    "key": "{{abom:pack}}/src/DockerImageByTag.ql@83cf1f4c66667648f3f10a76f88482dfbdd59e32dd2dfb814084e048bd34e7a2",
+    "answer": {
+      "description": "A container action referenced by a tag can change when its publisher moves the tag.",
+      "id": "acme/docker-image-by-tag",
+      "kind": "problem",
+      "name": "Container action referenced by a tag",
+      "precision": "very-high",
+      "problem.severity": "recommendation",
+      "security-severity": "4.5",
+      "tags": "security external/cwe/cwe-829"
+    }
+  },
+  {
+    "control": 52,
+    "at": 1342546,
+    "tool": "resolve-metadata",
+    "key": "{{abom:pack}}/src/SpoofableBotCheck.ql@7326cb98355b922afb399df55f7d63ff3cf816d9b08f2b1ec76af927663406b3",
+    "answer": {
+      "description": "Trusting a bot based on github.actor can allow another user to run changes with bot trust.",
+      "id": "acme/spoofable-bot-check",
+      "kind": "problem",
+      "name": "Spoofable bot check on github.actor",
+      "precision": "high",
+      "problem.severity": "warning",
+      "security-severity": "6.5",
+      "tags": "security external/cwe/cwe-290"
+    }
+  },
+  {
+    "control": 52,
+    "at": 1342549,
+    "tool": "resolve-metadata",
+    "key": "{{abom:pack}}/src/CheckoutCredentialsInArtifact.ql@b2af67fe9691f83cef1b83506eca15148ffe6bf7b9f10a9278bc85e6307f3ddb",
+    "answer": {
+      "description": "Uploading a checkout with persisted credentials can expose its token.",
+      "id": "acme/checkout-credentials-in-artifact",
+      "kind": "problem",
+      "name": "Checkout keeps its credential in an uploaded artifact",
+      "precision": "high",
+      "problem.severity": "error",
+      "security-severity": "7.5",
+      "tags": "security external/cwe/cwe-522"
+    }
+  },
+  {
+    "control": 52,
+    "at": 1342552,
+    "tool": "resolve-metadata",
+    "key": "{{abom:pack}}/src/SecretsInherit.ql@e092cc3bce9da25cf5d68e7cb4cc21094b9d6cf7f8d154004a6e518496b8d5c6",
+    "answer": {
+      "description": "Reusable workflow calls that inherit secrets expose every available secret to the called workflow.",
+      "id": "acme/secrets-inherit",
+      "kind": "problem",
+      "name": "Reusable workflow call passes secrets: inherit",
+      "precision": "very-high",
+      "problem.severity": "recommendation",
+      "security-severity": "4.0",
+      "tags": "security external/cwe/cwe-200"
+    }
+  },
+  {
+    "control": 52,
+    "at": 1342554,
+    "tool": "resolve-metadata",
+    "key": "{{abom:pack}}/src/WriteAllPermissions.ql@3cf1951c6a4b9a16b454a38446adfc385e40edfc7599ea44094c09a7a068d28e",
+    "answer": {
+      "description": "Granting all write permissions to a workflow or job gives its token unnecessary privileges.",
+      "id": "acme/write-all-permissions",
+      "kind": "problem",
+      "name": "Workflow or job grants write-all",
+      "precision": "very-high",
+      "problem.severity": "warning",
+      "security-severity": "5.0",
+      "tags": "security external/cwe/cwe-250"
+    }
+  },
+  {
+    "control": 52,
+    "at": 1342554,
+    "tool": "version",
+    "key": "",
+    "answer": "2.27.6"
+  },
+  {
+    "control": 52,
+    "at": 1351468,
+    "tool": "analyze",
+    "key": "acme-corp/payments@",
+    "answer": {
+      "commit": "b1fa0163d7ed5bf3fe9ef99a56bc39eaf6639cab",
+      "ref": "HEAD",
+      "digest": "tree1:00f12d46daad7422528814afaf1d20490c0acff50708692bff0fc4aa23eacebe"
+    },
+    "file": "runs/001.sarif"
+  },
+  {
+    "control": 52,
+    "at": 1360567,
+    "tool": "analyze",
+    "key": "acme-corp/shared-ci@",
+    "answer": {
+      "commit": "428586cf9933d8273fbe68926b069071f1d850ac",
+      "ref": "HEAD",
+      "digest": "tree1:f4ae62cec082c7428edd2976a0a7af6b987ed0c799e746663f4cd059c231eada"
+    },
+    "file": "runs/002.sarif"
+  },
+  {
+    "control": 52,
+    "at": 1369467,
+    "tool": "analyze",
+    "key": "acme-corp/storefront@",
+    "answer": {
+      "commit": "51f698ed526989d3eedb5980e9cfea60aa2c6101",
+      "ref": "HEAD",
+      "digest": "tree1:57fc59b123cb9d979c0e9cf226b616b9120737f8d6d216f036b5dd6640e85f63"
+    },
+    "file": "runs/003.sarif"
+  },
+  {
+    "control": 52,
+    "at": 1378549,
+    "tool": "analyze",
+    "key": "globex-industries/access-gateway@",
+    "answer": {
+      "commit": "d58905ce5fe4dbc2360ef9a818cbd9afcb943cbb",
+      "ref": "HEAD",
+      "digest": "tree1:31cd8170722909538a3feeb371ec7fde7e4cd63a4112fdde6cf4a11694059650"
+    },
+    "file": "runs/004.sarif"
+  },
+  {
+    "control": 52,
+    "at": 1388113,
+    "tool": "analyze",
+    "key": "globex-industries/artifact-store@",
+    "answer": {
+      "commit": "11a8f77e425a0b270aa7c6f81270792c1f557f4b",
+      "ref": "HEAD",
+      "digest": "tree1:d134856ca1b3445508ab3468ab2b8bb75f50daafbd64483c630e8dcb6f0128c7"
+    },
+    "file": "runs/005.sarif"
+  },
+  {
+    "control": 52,
+    "at": 1397907,
+    "tool": "analyze",
+    "key": "globex-industries/build-agents@",
+    "answer": {
+      "commit": "41612bddae4b2538a41b3fda7eb5464e99d1e68a",
+      "ref": "HEAD",
+      "digest": "tree1:787d38b13b9dbe8da35075d159a84d083f3e4a4c8a6549cce62cad91ae3879bf"
+    },
+    "file": "runs/006.sarif"
+  },
+  {
+    "control": 52,
+    "at": 1406686,
+    "tool": "analyze",
+    "key": "globex-industries/cli-wrapper@",
+    "answer": {
+      "commit": "2ae57113e13fb21ea9ff465ab399e83cfbeff794",
+      "ref": "HEAD",
+      "digest": "tree1:d96c722a82ba92724150fb514aa515da51b6d3e490ef505f7724c65e44fd0649"
+    },
+    "file": "runs/007.sarif"
+  },
+  {
+    "control": 52,
+    "at": 1415838,
+    "tool": "analyze",
+    "key": "globex-industries/codeql-config@",
+    "answer": {
+      "commit": "78e6793b911b3f5773a8f47e7536ab8af6ae4c7b",
+      "ref": "HEAD",
+      "digest": "tree1:b1e84f17145fbf0c216fc9bf293e0ea43a69c2314814168abee52606f7aea602"
+    },
+    "file": "runs/008.sarif"
+  },
+  {
+    "control": 52,
+    "at": 1424964,
+    "tool": "analyze",
+    "key": "globex-industries/config-service@",
+    "answer": {
+      "commit": "ad78169ae5e117f0bef41946645ea927d72a6ae0",
+      "ref": "HEAD",
+      "digest": "tree1:eec6d7f8842d3c2a1e7dbc5a7a8d7bd19f013ad7bee3297c286720b61fbdabd1"
+    },
+    "file": "runs/009.sarif"
+  },
+  {
+    "control": 52,
+    "at": 1433836,
+    "tool": "analyze",
+    "key": "globex-industries/dependency-lock@",
+    "answer": {
+      "commit": "7d4e5e7aebef32203435a73e20f8617d09fd23ae",
+      "ref": "HEAD",
+      "digest": "tree1:e89d0923b803e72d437270e7940e5c6c17595c0809e37ac938d083d64aec4657"
+    },
+    "file": "runs/010.sarif"
+  },
+  {
+    "control": 52,
+    "at": 1443389,
+    "tool": "analyze",
+    "key": "globex-industries/deploy-scripts@",
+    "answer": {
+      "commit": "a307bbc1ce4ff10b10010ceafa966ef49d0ad499",
+      "ref": "HEAD",
+      "digest": "tree1:04e8f0ef885a781e39f58e68980a0d7d78b1895f5ab3c5cb129bb650c6d53172"
+    },
+    "file": "runs/011.sarif"
+  },
+  {
+    "control": 52,
+    "at": 1455906,
+    "tool": "analyze",
+    "key": "globex-industries/docs-site@",
+    "answer": {
+      "commit": "2c5ad79e2046841090f8db8092da3c5ecf147099",
+      "ref": "HEAD",
+      "digest": "tree1:04ddff6bcd83a9509026f85bfbae3de56a04e30a77ff219db8aca0ed984dba1c"
+    },
+    "file": "runs/012.sarif"
+  },
+  {
+    "control": 52,
+    "at": 1465001,
+    "tool": "analyze",
+    "key": "globex-industries/feature-flags@",
+    "answer": {
+      "commit": "8375b5cabb29d09188fe78dcef782ac0d45ce3b1",
+      "ref": "HEAD",
+      "digest": "tree1:6ddcfa215f061b2fd2c6b0fd1034838d1ae4101a2e63094b3eaebec22a74762f"
+    },
+    "file": "runs/013.sarif"
+  },
+  {
+    "control": 52,
+    "at": 1473631,
+    "tool": "analyze",
+    "key": "globex-industries/legacy-pipeline@",
+    "answer": {
+      "commit": "a720b03b9a573d9a7ce1d0ebffc1a4fca7c3cc76",
+      "ref": "HEAD",
+      "digest": "tree1:9c3a07746e49ac712086c75d56a9315abcc08837d7b75551bc08c97cfe6ae685"
+    },
+    "file": "runs/014.sarif"
+  },
+  {
+    "control": 52,
+    "at": 1483066,
+    "tool": "analyze",
+    "key": "globex-industries/metrics-agent@",
+    "answer": {
+      "commit": "6b61f7d9b53b6239122eec50d591ddf93a513d49",
+      "ref": "HEAD",
+      "digest": "tree1:5c4207e383b602772ac17b7dd17fa87617bb709f1dfa38fbe931cb49591bdbf6"
+    },
+    "file": "runs/015.sarif"
+  },
+  {
+    "control": 52,
+    "at": 1496297,
+    "tool": "analyze",
+    "key": "globex-industries/mobile-app@",
+    "answer": {
+      "commit": "4b86915a353a7de5f7e97d34100568e3a321bada",
+      "ref": "HEAD",
+      "digest": "tree1:fd35cf3ab299e86a0a3396b616592bc19d3ddd587385199ceee2e0998eeaa38d"
+    },
+    "file": "runs/016.sarif"
+  },
+  {
+    "control": 52,
+    "at": 1505095,
+    "tool": "analyze",
+    "key": "globex-industries/partner-integrations@",
+    "answer": {
+      "commit": "710f0047d871537e216afc830b8c0205ab74a3de",
+      "ref": "HEAD",
+      "digest": "tree1:73582c121df11a98177e0406e01fbc2014b3c7152087de38d03c615172ba2b58"
+    },
+    "file": "runs/017.sarif"
+  },
+  {
+    "control": 52,
+    "at": 1514276,
+    "tool": "analyze",
+    "key": "globex-industries/platform-tools@",
+    "answer": {
+      "commit": "5407e7f74b56ff42c6fe3c50a554f7344ff5dff8",
+      "ref": "HEAD",
+      "digest": "tree1:c05c4214930d384538d00fccf26cec1ee330a8f4f9c452026bcabb29400d4320"
+    },
+    "file": "runs/018.sarif"
+  },
+  {
+    "control": 52,
+    "at": 1522975,
+    "tool": "analyze",
+    "key": "globex-industries/proxy-edge@",
+    "answer": {
+      "commit": "49f9242a7f8c14f556cd83121785ab7547477909",
+      "ref": "HEAD",
+      "digest": "tree1:aaf6aa410edf9e79cf78bd8640721f03c72f246ba8a20dad73c80733b5201612"
+    },
+    "file": "runs/019.sarif"
+  },
+  {
+    "control": 52,
+    "at": 1531963,
+    "tool": "analyze",
+    "key": "globex-industries/release-tooling@",
+    "answer": {
+      "commit": "806f01b8c670e51a8e9e937bc1e76859c76a61fd",
+      "ref": "HEAD",
+      "digest": "tree1:2e9e90534f184913822d75d9bcea2739b8f51dab9f7e941d0b62ece90a995305"
+    },
+    "file": "runs/020.sarif"
+  },
+  {
+    "control": 52,
+    "at": 1541559,
+    "tool": "analyze",
+    "key": "globex-industries/scheduler@",
+    "answer": {
+      "commit": "d25e46bda86f552f5d50456915cb103c9f56b4a6",
+      "ref": "HEAD",
+      "digest": "tree1:c7b3e02f2cd7b4d6b8575192736c059f0e1157588584bc3b3f157433bb60ea5c"
+    },
+    "file": "runs/021.sarif"
+  },
+  {
+    "control": 52,
+    "at": 1552962,
+    "tool": "analyze",
+    "key": "globex-industries/web-frontend@",
+    "answer": {
+      "commit": "30df640335687df5836c2e1a13edcc3e9a349f6c",
+      "ref": "HEAD",
+      "digest": "tree1:24ab35f6355af717e047496ed59fa8eac57bdef0397eba594ad1efbab51394a3"
+    },
+    "file": "runs/022.sarif"
+  },
+  {
+    "control": 52,
+    "at": 1560752,
+    "tool": "analyze",
+    "key": "lockedcorp/partial-adoption@",
+    "answer": {
+      "commit": "9c545d2037a6f44c2e36ff0de9226e36846d1a2d",
+      "ref": "HEAD",
+      "digest": "tree1:329bbb25ed9bfd4b7e201c14a0fe135dec03529301988a92283405fb3c358a9e"
+    },
+    "file": "runs/023.sarif"
+  },
+  {
+    "control": 52,
+    "at": 1569043,
+    "tool": "analyze",
+    "key": "lockedcorp/pinned-service@",
+    "answer": {
+      "commit": "97ce334e151a751dc900fa8bec4a54e1c8d279aa",
+      "ref": "HEAD",
+      "digest": "tree1:b99ec1b203b48e62b403445a24b2230f7bb3fa618ff78ee36f08576f93435816"
+    },
+    "file": "runs/024.sarif"
+  },
+  {
+    "control": 52,
+    "at": 1577834,
+    "tool": "analyze",
+    "key": "lockedcorp/stale-selection@",
+    "answer": {
+      "commit": "892421302d8eee42aa87781c82e3f618f7d897e5",
+      "ref": "HEAD",
+      "digest": "tree1:3f18d44676eae3452dd03c1845d56810539d660eb15db7d3a9e1d98c943abfe8"
+    },
+    "file": "runs/025.sarif"
+  },
+  {
+    "control": 52,
+    "at": 1586387,
+    "tool": "analyze",
+    "key": "octo-org/app@",
+    "answer": {
+      "commit": "7b75fc669576e8025ae948621eedf4a073e11acf",
+      "ref": "HEAD",
+      "digest": "tree1:652eefed222098d17e0772cc26ef14de9da993a69919f5c54060ce11599883b0"
+    },
+    "file": "runs/026.sarif"
+  },
+  {
+    "control": 52,
+    "at": 1595005,
+    "tool": "analyze",
+    "key": "octo-org/compliance@",
+    "answer": {
+      "commit": "ef6e4da6c2fd9177922b3064edf820c4b93959ec",
+      "ref": "HEAD",
+      "digest": "tree1:6289f5533dccde0b69754842d2703d641e14a26cfae9a91acabd85f52574e47f"
+    },
+    "file": "runs/027.sarif"
+  },
+  {
+    "control": 52,
+    "at": 1602735,
+    "tool": "analyze",
+    "key": "octo-org/docs@",
+    "answer": {
+      "commit": "aa0e1f8c11a34e6c50b7ea79f435b3801c5451cf",
+      "ref": "HEAD",
+      "digest": "tree1:fcd3dd5c067c9dda0f8e8524276083956abc24e277256ad10e9037a2eb6e0672"
+    },
+    "file": "runs/028.sarif"
+  },
+  {
+    "control": 52,
+    "at": 1610762,
+    "tool": "analyze",
+    "key": "octo-org/infra@",
+    "answer": {
+      "commit": "0ea23be7b7b1dfac2221aaeecc71b346ce9e3684",
+      "ref": "HEAD",
+      "digest": "tree1:ee718ac5d64aa9df9ee172ff11a6061260b4930717c2a03187dbd0df75233c8e"
+    },
+    "file": "runs/029.sarif"
+  },
+  {
+    "control": 52,
+    "at": 1618852,
+    "tool": "analyze",
+    "key": "octo-org/lib@",
+    "answer": {
+      "commit": "9aff573cce71bc604bc84580bcd909b61940425f",
+      "ref": "HEAD",
+      "digest": "tree1:02459207dfa02d91d1c8d0b4043ab10cf968ddeaec9babfff59ad7469352f4c9"
+    },
+    "file": "runs/030.sarif"
+  },
+  {
+    "control": 52,
+    "at": 1627523,
+    "tool": "analyze",
+    "key": "octo-org/service@",
+    "answer": {
+      "commit": "fdb97970f17d872917df655ad2e7e09dd83ac738",
+      "ref": "HEAD",
+      "digest": "tree1:207f22cbaca1ce2f6caa67077d5597d090eac53750e7a22bb2ee13512ff391ee"
+    },
+    "file": "runs/031.sarif"
+  },
+  {
+    "control": 52,
+    "at": 1635711,
+    "tool": "analyze",
+    "key": "octo-org/shared-action@",
+    "answer": {
+      "commit": "3babf6c5c5a521e4c57429c4308adb8e868dd7be",
+      "ref": "HEAD",
+      "digest": "tree1:2746cc0d4b3e45ccefe9190696863c8a96c4c8c83f38ec69316d06ce5c858454"
+    },
+    "file": "runs/032.sarif"
+  },
+  {
+    "control": 52,
+    "at": 1644350,
+    "tool": "analyze",
+    "key": "octo-org/tooling@",
+    "answer": {
+      "commit": "336860bcee3a80baba699ea80b54fd14a73db5ef",
+      "ref": "HEAD",
+      "digest": "tree1:112bd7d4000e4d2af2e2f0e39b6a47da4745ee8b926288a3fad234030fe47e90"
+    },
+    "file": "runs/033.sarif"
+  },
+  {
+    "control": 54,
+    "at": 1662016,
+    "tool": "resolve-queries",
+    "key": "abom/custom-queries:codeql-suites/abom-custom.qls",
+    "answer": [
+      "{{abom:pack}}/src/PrivilegedTriggerForkCanStart.ql",
+      "{{abom:pack}}/src/InsecureCommandsEnabled.ql",
+      "{{abom:pack}}/src/WorkflowWideIdToken.ql",
+      "{{abom:pack}}/src/SelfHostedRunnerUntrustedTrigger.ql",
+      "{{abom:pack}}/src/DockerImageByTag.ql",
+      "{{abom:pack}}/src/SpoofableBotCheck.ql",
+      "{{abom:pack}}/src/CheckoutCredentialsInArtifact.ql",
+      "{{abom:pack}}/src/SecretsInherit.ql",
+      "{{abom:pack}}/src/WriteAllPermissions.ql"
+    ]
+  },
+  {
+    "control": 54,
+    "at": 1662018,
+    "tool": "resolve-metadata",
+    "key": "{{abom:pack}}/src/PrivilegedTriggerForkCanStart.ql@ed74fbb7bbf4cf92b642ac53d084f226612ba3e42d573e538942570826f3e5d1",
+    "answer": {
+      "description": "Privileged workflow triggers that forks can start require review of how they handle pull request content.",
+      "id": "acme/privileged-trigger-fork-can-start",
+      "kind": "problem",
+      "name": "Privileged trigger a fork can start",
+      "precision": "low",
+      "problem.severity": "recommendation",
+      "security-severity": "3.0",
+      "tags": "security external/cwe/cwe-284"
+    }
+  },
+  {
+    "control": 54,
+    "at": 1662020,
+    "tool": "resolve-metadata",
+    "key": "{{abom:pack}}/src/InsecureCommandsEnabled.ql@267152a4a5cf257de4cb497ff3c34ef0a047b61214333af7b0f4ddedacc7317f",
+    "answer": {
+      "description": "Enabling unsecure workflow commands allows step output to alter environment variables and the path.",
+      "id": "acme/insecure-commands-enabled",
+      "kind": "problem",
+      "name": "Workflow re-enables unsecure commands",
+      "precision": "very-high",
+      "problem.severity": "error",
+      "security-severity": "8.0",
+      "tags": "security external/cwe/cwe-78"
+    }
+  },
+  {
+    "control": 54,
+    "at": 1662023,
+    "tool": "resolve-metadata",
+    "key": "{{abom:pack}}/src/WorkflowWideIdToken.ql@3878214ee545a905347af4552ace965ec244f119bf5b02935af4242f65add9f3",
+    "answer": {
+      "description": "Workflow-level id-token write permission allows jobs to mint OIDC tokens by default.",
+      "id": "acme/workflow-wide-id-token",
+      "kind": "problem",
+      "name": "Workflow-wide id-token: write",
+      "precision": "high",
+      "problem.severity": "recommendation",
+      "security-severity": "5.5",
+      "tags": "security external/cwe/cwe-250"
+    }
+  },
+  {
+    "control": 54,
+    "at": 1662025,
+    "tool": "resolve-metadata",
+    "key": "{{abom:pack}}/src/SelfHostedRunnerUntrustedTrigger.ql@fdc6bc7052f7114ffdb956414c4049e92c026698a6ea978ea7fbac396d828b56",
+    "answer": {
+      "description": "A self-hosted runner triggered by a pull request or its comments can retain untrusted code for subsequent jobs.",
+      "id": "acme/self-hosted-runner-untrusted-trigger",
+      "kind": "problem",
+      "name": "Self-hosted runner reached by an untrusted trigger",
+      "precision": "medium",
+      "problem.severity": "warning",
+      "security-severity": "7.0",
+      "tags": "security external/cwe/cwe-284"
+    }
+  },
+  {
+    "control": 54,
+    "at": 1662027,
+    "tool": "resolve-metadata",
+    "key": "{{abom:pack}}/src/DockerImageByTag.ql@83cf1f4c66667648f3f10a76f88482dfbdd59e32dd2dfb814084e048bd34e7a2",
+    "answer": {
+      "description": "A container action referenced by a tag can change when its publisher moves the tag.",
+      "id": "acme/docker-image-by-tag",
+      "kind": "problem",
+      "name": "Container action referenced by a tag",
+      "precision": "very-high",
+      "problem.severity": "recommendation",
+      "security-severity": "4.5",
+      "tags": "security external/cwe/cwe-829"
+    }
+  },
+  {
+    "control": 54,
+    "at": 1662029,
+    "tool": "resolve-metadata",
+    "key": "{{abom:pack}}/src/SpoofableBotCheck.ql@7326cb98355b922afb399df55f7d63ff3cf816d9b08f2b1ec76af927663406b3",
+    "answer": {
+      "description": "Trusting a bot based on github.actor can allow another user to run changes with bot trust.",
+      "id": "acme/spoofable-bot-check",
+      "kind": "problem",
+      "name": "Spoofable bot check on github.actor",
+      "precision": "high",
+      "problem.severity": "warning",
+      "security-severity": "6.5",
+      "tags": "security external/cwe/cwe-290"
+    }
+  },
+  {
+    "control": 54,
+    "at": 1662031,
+    "tool": "resolve-metadata",
+    "key": "{{abom:pack}}/src/CheckoutCredentialsInArtifact.ql@b2af67fe9691f83cef1b83506eca15148ffe6bf7b9f10a9278bc85e6307f3ddb",
+    "answer": {
+      "description": "Uploading a checkout with persisted credentials can expose its token.",
+      "id": "acme/checkout-credentials-in-artifact",
+      "kind": "problem",
+      "name": "Checkout keeps its credential in an uploaded artifact",
+      "precision": "high",
+      "problem.severity": "error",
+      "security-severity": "7.5",
+      "tags": "security external/cwe/cwe-522"
+    }
+  },
+  {
+    "control": 54,
+    "at": 1662034,
+    "tool": "resolve-metadata",
+    "key": "{{abom:pack}}/src/SecretsInherit.ql@e092cc3bce9da25cf5d68e7cb4cc21094b9d6cf7f8d154004a6e518496b8d5c6",
+    "answer": {
+      "description": "Reusable workflow calls that inherit secrets expose every available secret to the called workflow.",
+      "id": "acme/secrets-inherit",
+      "kind": "problem",
+      "name": "Reusable workflow call passes secrets: inherit",
+      "precision": "very-high",
+      "problem.severity": "recommendation",
+      "security-severity": "4.0",
+      "tags": "security external/cwe/cwe-200"
+    }
+  },
+  {
+    "control": 54,
+    "at": 1662036,
+    "tool": "resolve-metadata",
+    "key": "{{abom:pack}}/src/WriteAllPermissions.ql@3cf1951c6a4b9a16b454a38446adfc385e40edfc7599ea44094c09a7a068d28e",
+    "answer": {
+      "description": "Granting all write permissions to a workflow or job gives its token unnecessary privileges.",
+      "id": "acme/write-all-permissions",
+      "kind": "problem",
+      "name": "Workflow or job grants write-all",
+      "precision": "very-high",
+      "problem.severity": "warning",
+      "security-severity": "5.0",
+      "tags": "security external/cwe/cwe-250"
+    }
+  },
+  {
+    "control": 54,
+    "at": 1662036,
+    "tool": "version",
+    "key": "",
+    "answer": "2.27.6"
+  },
+  {
+    "control": 54,
+    "at": 1669359,
+    "tool": "analyze",
+    "key": "acme-corp/payments@b1fa0163d7ed5bf3fe9ef99a56bc39eaf6639cab",
+    "answer": {
+      "commit": "b1fa0163d7ed5bf3fe9ef99a56bc39eaf6639cab",
+      "ref": "b1fa0163d7ed5bf3fe9ef99a56bc39eaf6639cab",
+      "digest": "tree1:00f12d46daad7422528814afaf1d20490c0acff50708692bff0fc4aa23eacebe"
+    },
+    "file": "runs/034.sarif"
+  },
+  {
+    "control": 54,
+    "at": 1677205,
+    "tool": "analyze",
+    "key": "acme-corp/shared-ci@428586cf9933d8273fbe68926b069071f1d850ac",
+    "answer": {
+      "commit": "428586cf9933d8273fbe68926b069071f1d850ac",
+      "ref": "428586cf9933d8273fbe68926b069071f1d850ac",
+      "digest": "tree1:f4ae62cec082c7428edd2976a0a7af6b987ed0c799e746663f4cd059c231eada"
+    },
+    "file": "runs/035.sarif"
+  },
+  {
+    "control": 54,
+    "at": 1684460,
+    "tool": "analyze",
+    "key": "acme-corp/storefront@51f698ed526989d3eedb5980e9cfea60aa2c6101",
+    "answer": {
+      "commit": "51f698ed526989d3eedb5980e9cfea60aa2c6101",
+      "ref": "51f698ed526989d3eedb5980e9cfea60aa2c6101",
+      "digest": "tree1:57fc59b123cb9d979c0e9cf226b616b9120737f8d6d216f036b5dd6640e85f63"
+    },
+    "file": "runs/036.sarif"
+  },
+  {
+    "control": 54,
+    "at": 1692369,
+    "tool": "analyze",
+    "key": "globex-industries/access-gateway@d58905ce5fe4dbc2360ef9a818cbd9afcb943cbb",
+    "answer": {
+      "commit": "d58905ce5fe4dbc2360ef9a818cbd9afcb943cbb",
+      "ref": "d58905ce5fe4dbc2360ef9a818cbd9afcb943cbb",
+      "digest": "tree1:31cd8170722909538a3feeb371ec7fde7e4cd63a4112fdde6cf4a11694059650"
+    },
+    "file": "runs/037.sarif"
+  },
+  {
+    "control": 54,
+    "at": 1700294,
+    "tool": "analyze",
+    "key": "globex-industries/artifact-store@11a8f77e425a0b270aa7c6f81270792c1f557f4b",
+    "answer": {
+      "commit": "11a8f77e425a0b270aa7c6f81270792c1f557f4b",
+      "ref": "11a8f77e425a0b270aa7c6f81270792c1f557f4b",
+      "digest": "tree1:d134856ca1b3445508ab3468ab2b8bb75f50daafbd64483c630e8dcb6f0128c7"
+    },
+    "file": "runs/038.sarif"
+  },
+  {
+    "control": 54,
+    "at": 1708330,
+    "tool": "analyze",
+    "key": "globex-industries/build-agents@41612bddae4b2538a41b3fda7eb5464e99d1e68a",
+    "answer": {
+      "commit": "41612bddae4b2538a41b3fda7eb5464e99d1e68a",
+      "ref": "41612bddae4b2538a41b3fda7eb5464e99d1e68a",
+      "digest": "tree1:787d38b13b9dbe8da35075d159a84d083f3e4a4c8a6549cce62cad91ae3879bf"
+    },
+    "file": "runs/039.sarif"
+  },
+  {
+    "control": 54,
+    "at": 1715554,
+    "tool": "analyze",
+    "key": "globex-industries/cli-wrapper@2ae57113e13fb21ea9ff465ab399e83cfbeff794",
+    "answer": {
+      "commit": "2ae57113e13fb21ea9ff465ab399e83cfbeff794",
+      "ref": "2ae57113e13fb21ea9ff465ab399e83cfbeff794",
+      "digest": "tree1:d96c722a82ba92724150fb514aa515da51b6d3e490ef505f7724c65e44fd0649"
+    },
+    "file": "runs/040.sarif"
+  },
+  {
+    "control": 54,
+    "at": 1723500,
+    "tool": "analyze",
+    "key": "globex-industries/codeql-config@78e6793b911b3f5773a8f47e7536ab8af6ae4c7b",
+    "answer": {
+      "commit": "78e6793b911b3f5773a8f47e7536ab8af6ae4c7b",
+      "ref": "78e6793b911b3f5773a8f47e7536ab8af6ae4c7b",
+      "digest": "tree1:b1e84f17145fbf0c216fc9bf293e0ea43a69c2314814168abee52606f7aea602"
+    },
+    "file": "runs/041.sarif"
+  },
+  {
+    "control": 54,
+    "at": 1730990,
+    "tool": "analyze",
+    "key": "globex-industries/config-service@ad78169ae5e117f0bef41946645ea927d72a6ae0",
+    "answer": {
+      "commit": "ad78169ae5e117f0bef41946645ea927d72a6ae0",
+      "ref": "ad78169ae5e117f0bef41946645ea927d72a6ae0",
+      "digest": "tree1:eec6d7f8842d3c2a1e7dbc5a7a8d7bd19f013ad7bee3297c286720b61fbdabd1"
+    },
+    "file": "runs/042.sarif"
+  },
+  {
+    "control": 54,
+    "at": 1741925,
+    "tool": "analyze",
+    "key": "globex-industries/dependency-lock@7d4e5e7aebef32203435a73e20f8617d09fd23ae",
+    "answer": {
+      "commit": "7d4e5e7aebef32203435a73e20f8617d09fd23ae",
+      "ref": "7d4e5e7aebef32203435a73e20f8617d09fd23ae",
+      "digest": "tree1:e89d0923b803e72d437270e7940e5c6c17595c0809e37ac938d083d64aec4657"
+    },
+    "file": "runs/043.sarif"
+  },
+  {
+    "control": 54,
+    "at": 1749374,
+    "tool": "analyze",
+    "key": "globex-industries/deploy-scripts@a307bbc1ce4ff10b10010ceafa966ef49d0ad499",
+    "answer": {
+      "commit": "a307bbc1ce4ff10b10010ceafa966ef49d0ad499",
+      "ref": "a307bbc1ce4ff10b10010ceafa966ef49d0ad499",
+      "digest": "tree1:04e8f0ef885a781e39f58e68980a0d7d78b1895f5ab3c5cb129bb650c6d53172"
+    },
+    "file": "runs/044.sarif"
+  },
+  {
+    "control": 54,
+    "at": 1757079,
+    "tool": "analyze",
+    "key": "globex-industries/docs-site@2c5ad79e2046841090f8db8092da3c5ecf147099",
+    "answer": {
+      "commit": "2c5ad79e2046841090f8db8092da3c5ecf147099",
+      "ref": "2c5ad79e2046841090f8db8092da3c5ecf147099",
+      "digest": "tree1:04ddff6bcd83a9509026f85bfbae3de56a04e30a77ff219db8aca0ed984dba1c"
+    },
+    "file": "runs/045.sarif"
+  },
+  {
+    "control": 54,
+    "at": 1764587,
+    "tool": "analyze",
+    "key": "globex-industries/feature-flags@8375b5cabb29d09188fe78dcef782ac0d45ce3b1",
+    "answer": {
+      "commit": "8375b5cabb29d09188fe78dcef782ac0d45ce3b1",
+      "ref": "8375b5cabb29d09188fe78dcef782ac0d45ce3b1",
+      "digest": "tree1:6ddcfa215f061b2fd2c6b0fd1034838d1ae4101a2e63094b3eaebec22a74762f"
+    },
+    "file": "runs/046.sarif"
+  },
+  {
+    "control": 54,
+    "at": 1771794,
+    "tool": "analyze",
+    "key": "globex-industries/legacy-pipeline@a720b03b9a573d9a7ce1d0ebffc1a4fca7c3cc76",
+    "answer": {
+      "commit": "a720b03b9a573d9a7ce1d0ebffc1a4fca7c3cc76",
+      "ref": "a720b03b9a573d9a7ce1d0ebffc1a4fca7c3cc76",
+      "digest": "tree1:9c3a07746e49ac712086c75d56a9315abcc08837d7b75551bc08c97cfe6ae685"
+    },
+    "file": "runs/047.sarif"
+  },
+  {
+    "control": 54,
+    "at": 1779274,
+    "tool": "analyze",
+    "key": "globex-industries/metrics-agent@6b61f7d9b53b6239122eec50d591ddf93a513d49",
+    "answer": {
+      "commit": "6b61f7d9b53b6239122eec50d591ddf93a513d49",
+      "ref": "6b61f7d9b53b6239122eec50d591ddf93a513d49",
+      "digest": "tree1:5c4207e383b602772ac17b7dd17fa87617bb709f1dfa38fbe931cb49591bdbf6"
+    },
+    "file": "runs/048.sarif"
+  },
+  {
+    "control": 54,
+    "at": 1787889,
+    "tool": "analyze",
+    "key": "globex-industries/mobile-app@4b86915a353a7de5f7e97d34100568e3a321bada",
+    "answer": {
+      "commit": "4b86915a353a7de5f7e97d34100568e3a321bada",
+      "ref": "4b86915a353a7de5f7e97d34100568e3a321bada",
+      "digest": "tree1:fd35cf3ab299e86a0a3396b616592bc19d3ddd587385199ceee2e0998eeaa38d"
+    },
+    "file": "runs/049.sarif"
+  },
+  {
+    "control": 54,
+    "at": 1795120,
+    "tool": "analyze",
+    "key": "globex-industries/partner-integrations@710f0047d871537e216afc830b8c0205ab74a3de",
+    "answer": {
+      "commit": "710f0047d871537e216afc830b8c0205ab74a3de",
+      "ref": "710f0047d871537e216afc830b8c0205ab74a3de",
+      "digest": "tree1:73582c121df11a98177e0406e01fbc2014b3c7152087de38d03c615172ba2b58"
+    },
+    "file": "runs/050.sarif"
+  },
+  {
+    "control": 54,
+    "at": 1802569,
+    "tool": "analyze",
+    "key": "globex-industries/platform-tools@5407e7f74b56ff42c6fe3c50a554f7344ff5dff8",
+    "answer": {
+      "commit": "5407e7f74b56ff42c6fe3c50a554f7344ff5dff8",
+      "ref": "5407e7f74b56ff42c6fe3c50a554f7344ff5dff8",
+      "digest": "tree1:c05c4214930d384538d00fccf26cec1ee330a8f4f9c452026bcabb29400d4320"
+    },
+    "file": "runs/051.sarif"
+  },
+  {
+    "control": 54,
+    "at": 1810012,
+    "tool": "analyze",
+    "key": "globex-industries/proxy-edge@49f9242a7f8c14f556cd83121785ab7547477909",
+    "answer": {
+      "commit": "49f9242a7f8c14f556cd83121785ab7547477909",
+      "ref": "49f9242a7f8c14f556cd83121785ab7547477909",
+      "digest": "tree1:aaf6aa410edf9e79cf78bd8640721f03c72f246ba8a20dad73c80733b5201612"
+    },
+    "file": "runs/052.sarif"
+  },
+  {
+    "control": 54,
+    "at": 1817319,
+    "tool": "analyze",
+    "key": "globex-industries/release-tooling@806f01b8c670e51a8e9e937bc1e76859c76a61fd",
+    "answer": {
+      "commit": "806f01b8c670e51a8e9e937bc1e76859c76a61fd",
+      "ref": "806f01b8c670e51a8e9e937bc1e76859c76a61fd",
+      "digest": "tree1:2e9e90534f184913822d75d9bcea2739b8f51dab9f7e941d0b62ece90a995305"
+    },
+    "file": "runs/053.sarif"
+  },
+  {
+    "control": 54,
+    "at": 1824960,
+    "tool": "analyze",
+    "key": "globex-industries/scheduler@d25e46bda86f552f5d50456915cb103c9f56b4a6",
+    "answer": {
+      "commit": "d25e46bda86f552f5d50456915cb103c9f56b4a6",
+      "ref": "d25e46bda86f552f5d50456915cb103c9f56b4a6",
+      "digest": "tree1:c7b3e02f2cd7b4d6b8575192736c059f0e1157588584bc3b3f157433bb60ea5c"
+    },
+    "file": "runs/054.sarif"
+  },
+  {
+    "control": 54,
+    "at": 1834126,
+    "tool": "analyze",
+    "key": "globex-industries/web-frontend@30df640335687df5836c2e1a13edcc3e9a349f6c",
+    "answer": {
+      "commit": "30df640335687df5836c2e1a13edcc3e9a349f6c",
+      "ref": "30df640335687df5836c2e1a13edcc3e9a349f6c",
+      "digest": "tree1:24ab35f6355af717e047496ed59fa8eac57bdef0397eba594ad1efbab51394a3"
+    },
+    "file": "runs/055.sarif"
+  },
+  {
+    "control": 54,
+    "at": 1841532,
+    "tool": "analyze",
+    "key": "lockedcorp/partial-adoption@9c545d2037a6f44c2e36ff0de9226e36846d1a2d",
+    "answer": {
+      "commit": "9c545d2037a6f44c2e36ff0de9226e36846d1a2d",
+      "ref": "9c545d2037a6f44c2e36ff0de9226e36846d1a2d",
+      "digest": "tree1:329bbb25ed9bfd4b7e201c14a0fe135dec03529301988a92283405fb3c358a9e"
+    },
+    "file": "runs/056.sarif"
+  },
+  {
+    "control": 54,
+    "at": 1848857,
+    "tool": "analyze",
+    "key": "lockedcorp/pinned-service@97ce334e151a751dc900fa8bec4a54e1c8d279aa",
+    "answer": {
+      "commit": "97ce334e151a751dc900fa8bec4a54e1c8d279aa",
+      "ref": "97ce334e151a751dc900fa8bec4a54e1c8d279aa",
+      "digest": "tree1:b99ec1b203b48e62b403445a24b2230f7bb3fa618ff78ee36f08576f93435816"
+    },
+    "file": "runs/057.sarif"
+  },
+  {
+    "control": 54,
+    "at": 1855853,
+    "tool": "analyze",
+    "key": "lockedcorp/stale-selection@892421302d8eee42aa87781c82e3f618f7d897e5",
+    "answer": {
+      "commit": "892421302d8eee42aa87781c82e3f618f7d897e5",
+      "ref": "892421302d8eee42aa87781c82e3f618f7d897e5",
+      "digest": "tree1:3f18d44676eae3452dd03c1845d56810539d660eb15db7d3a9e1d98c943abfe8"
+    },
+    "file": "runs/058.sarif"
+  },
+  {
+    "control": 54,
+    "at": 1863356,
+    "tool": "analyze",
+    "key": "octo-org/app@7b75fc669576e8025ae948621eedf4a073e11acf",
+    "answer": {
+      "commit": "7b75fc669576e8025ae948621eedf4a073e11acf",
+      "ref": "7b75fc669576e8025ae948621eedf4a073e11acf",
+      "digest": "tree1:652eefed222098d17e0772cc26ef14de9da993a69919f5c54060ce11599883b0"
+    },
+    "file": "runs/059.sarif"
+  },
+  {
+    "control": 54,
+    "at": 1870608,
+    "tool": "analyze",
+    "key": "octo-org/compliance@ef6e4da6c2fd9177922b3064edf820c4b93959ec",
+    "answer": {
+      "commit": "ef6e4da6c2fd9177922b3064edf820c4b93959ec",
+      "ref": "ef6e4da6c2fd9177922b3064edf820c4b93959ec",
+      "digest": "tree1:6289f5533dccde0b69754842d2703d641e14a26cfae9a91acabd85f52574e47f"
+    },
+    "file": "runs/060.sarif"
+  },
+  {
+    "control": 54,
+    "at": 1878552,
+    "tool": "analyze",
+    "key": "octo-org/docs@aa0e1f8c11a34e6c50b7ea79f435b3801c5451cf",
+    "answer": {
+      "commit": "aa0e1f8c11a34e6c50b7ea79f435b3801c5451cf",
+      "ref": "aa0e1f8c11a34e6c50b7ea79f435b3801c5451cf",
+      "digest": "tree1:fcd3dd5c067c9dda0f8e8524276083956abc24e277256ad10e9037a2eb6e0672"
+    },
+    "file": "runs/061.sarif"
+  },
+  {
+    "control": 54,
+    "at": 1885739,
+    "tool": "analyze",
+    "key": "octo-org/infra@0ea23be7b7b1dfac2221aaeecc71b346ce9e3684",
+    "answer": {
+      "commit": "0ea23be7b7b1dfac2221aaeecc71b346ce9e3684",
+      "ref": "0ea23be7b7b1dfac2221aaeecc71b346ce9e3684",
+      "digest": "tree1:ee718ac5d64aa9df9ee172ff11a6061260b4930717c2a03187dbd0df75233c8e"
+    },
+    "file": "runs/062.sarif"
+  },
+  {
+    "control": 54,
+    "at": 1892694,
+    "tool": "analyze",
+    "key": "octo-org/lib@9aff573cce71bc604bc84580bcd909b61940425f",
+    "answer": {
+      "commit": "9aff573cce71bc604bc84580bcd909b61940425f",
+      "ref": "9aff573cce71bc604bc84580bcd909b61940425f",
+      "digest": "tree1:02459207dfa02d91d1c8d0b4043ab10cf968ddeaec9babfff59ad7469352f4c9"
+    },
+    "file": "runs/063.sarif"
+  },
+  {
+    "control": 54,
+    "at": 1899814,
+    "tool": "analyze",
+    "key": "octo-org/service@fdb97970f17d872917df655ad2e7e09dd83ac738",
+    "answer": {
+      "commit": "fdb97970f17d872917df655ad2e7e09dd83ac738",
+      "ref": "fdb97970f17d872917df655ad2e7e09dd83ac738",
+      "digest": "tree1:207f22cbaca1ce2f6caa67077d5597d090eac53750e7a22bb2ee13512ff391ee"
+    },
+    "file": "runs/064.sarif"
+  },
+  {
+    "control": 54,
+    "at": 1908129,
+    "tool": "analyze",
+    "key": "octo-org/shared-action@3babf6c5c5a521e4c57429c4308adb8e868dd7be",
+    "answer": {
+      "commit": "3babf6c5c5a521e4c57429c4308adb8e868dd7be",
+      "ref": "3babf6c5c5a521e4c57429c4308adb8e868dd7be",
+      "digest": "tree1:2746cc0d4b3e45ccefe9190696863c8a96c4c8c83f38ec69316d06ce5c858454"
+    },
+    "file": "runs/065.sarif"
+  },
+  {
+    "control": 54,
+    "at": 1915711,
+    "tool": "analyze",
+    "key": "octo-org/tooling@336860bcee3a80baba699ea80b54fd14a73db5ef",
+    "answer": {
+      "commit": "336860bcee3a80baba699ea80b54fd14a73db5ef",
+      "ref": "336860bcee3a80baba699ea80b54fd14a73db5ef",
+      "digest": "tree1:112bd7d4000e4d2af2e2f0e39b6a47da4745ee8b926288a3fad234030fe47e90"
+    },
+    "file": "runs/066.sarif"
+  },
+  {
+    "control": 57,
+    "at": 88319724,
+    "tool": "resolve-refs",
+    "key": "[{\"Owner\":\"globex-industries\",\"Repo\":\"config-service\",\"Ref\":\"main\",\"OrCommit\":true},{\"Owner\":\"globex-industries\",\"Repo\":\"config-service\",\"Ref\":\"main/.github\",\"OrCommit\":true},{\"Owner\":\"globex-industries\",\"Repo\":\"config-service\",\"Ref\":\"main/.github/workflows\",\"OrCommit\":true}]",
+    "answer": {
+      "Answers": [
+        {
+          "Commit": "ad78169ae5e117f0bef41946645ea927d72a6ae0",
+          "Unread": "",
+          "Missing": false
+        },
+        {
+          "Commit": "",
+          "Unread": "globex-industries/config-service has no main/.github",
+          "Missing": true
+        },
+        {
+          "Commit": "",
+          "Unread": "globex-industries/config-service has no main/.github/workflows",
+          "Missing": true
+        }
+      ],
+      "Requests": 1,
+      "Cost": 0,
+      "Priced": false,
+      "Reading": {
+        "Known": false,
+        "Remaining": 0,
+        "Limit": 0,
+        "ResetAt": "0001-01-01T00:00:00Z"
+      }
+    }
+  },
+  {
+    "control": 57,
+    "at": 88319744,
+    "tool": "commit-files",
+    "key": "globex-industries/config-service@ad78169ae5e117f0bef41946645ea927d72a6ae0:.github/workflows/secrets-in-artifacts.yml",
+    "answer": {
+      "Files": {
+        ".github/workflows/secrets-in-artifacts.yml": {
+          "Text": "name: secrets-in-artifacts\non:\n  pull_request:\njobs:\n  test1: # VULNERABLE\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - name: \"Upload artifact\"\n        uses: actions/upload-artifact@1746f4ab65b179e0ea60a494b83293b640dd5bba # v4.3.2\n        with:\n          name: file\n          path: .\n  test2: # NOT VULNERABLE\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - name: \"Upload artifact\"\n        uses: actions/upload-artifact@v4\n        with:\n          name: file\n          path: .\n  test3: # VULNERABLE\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - name: \"Upload artifact\"\n        uses: actions/upload-artifact@1746f4ab65b179e0ea60a494b83293b640dd5bba # v4.3.2\n        with:\n          name: file\n          path: \"*\"\n  test4: # VULNERABLE\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n        with:\n          path: foo\n      - name: \"Upload artifact\"\n        uses: actions/upload-artifact@1746f4ab65b179e0ea60a494b83293b640dd5bba # v4.3.2\n        with:\n          name: file\n          path: foo\n  test5: # VULNERABLE\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n        with:\n          path: foo\n      - name: \"Upload artifact\"\n        uses: actions/upload-artifact@1746f4ab65b179e0ea60a494b83293b640dd5bba # v4.3.2\n        with:\n          name: file\n          path: foo/*\n  test6: # NOT VULNERABLE\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n        with:\n          path: pr \n      - name: \"Upload artifact\"\n        uses: actions/upload-artifact@1746f4ab65b179e0ea60a494b83293b640dd5bba # v4.3.2\n        with:\n          name: file\n          path: foo\n  test7: # NOT VULNERABLE\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n        with:\n          persist-credentials: false\n      - name: \"Upload artifact\"\n        uses: actions/upload-artifact@1746f4ab65b179e0ea60a494b83293b640dd5bba # v4.3.2\n        with:\n          name: file\n          path: .\n  test8: # VULNERABLE\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n        with:\n          persist-credentials: true\n      - name: \"Upload artifact\"\n        uses: actions/upload-artifact@1746f4ab65b179e0ea60a494b83293b640dd5bba # v4.3.2\n        with:\n          name: file\n          path: .\n\n",
+          "Unread": ""
+        }
+      },
+      "Requests": 1,
+      "Cost": 0,
+      "Priced": false,
+      "Reading": {
+        "Known": false,
+        "Remaining": 0,
+        "Limit": 0,
+        "ResetAt": "0001-01-01T00:00:00Z"
+      }
+    }
+  },
+  {
+    "control": 58,
+    "at": 88324152,
+    "tool": "resolve-refs",
+    "key": "[{\"Owner\":\"octo-org\",\"Repo\":\"tooling\",\"Ref\":\"main\",\"OrCommit\":true},{\"Owner\":\"octo-org\",\"Repo\":\"tooling\",\"Ref\":\"main/.github\",\"OrCommit\":true},{\"Owner\":\"octo-org\",\"Repo\":\"tooling\",\"Ref\":\"main/.github/workflows\",\"OrCommit\":true}]",
+    "answer": {
+      "Answers": [
+        {
+          "Commit": "336860bcee3a80baba699ea80b54fd14a73db5ef",
+          "Unread": "",
+          "Missing": false
+        },
+        {
+          "Commit": "",
+          "Unread": "octo-org/tooling has no main/.github",
+          "Missing": true
+        },
+        {
+          "Commit": "",
+          "Unread": "octo-org/tooling has no main/.github/workflows",
+          "Missing": true
+        }
+      ],
+      "Requests": 1,
+      "Cost": 0,
+      "Priced": false,
+      "Reading": {
+        "Known": false,
+        "Remaining": 0,
+        "Limit": 0,
+        "ResetAt": "0001-01-01T00:00:00Z"
+      }
+    }
+  },
+  {
+    "control": 58,
+    "at": 88324275,
+    "tool": "commit-files",
+    "key": "octo-org/tooling@336860bcee3a80baba699ea80b54fd14a73db5ef:.github/workflows/ci.yml",
+    "answer": {
+      "Files": {
+        ".github/workflows/ci.yml": {
+          "Text": "name: Tooling CI\non:\n  push:\n\njobs:\n  check:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      # The local action above, which is a relationship inside one repository rather than across\n      # an account boundary.\n      - uses: ./.github/actions/setup\n      - run: npm test\n\n  publish:\n    needs: check\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@a1b2c3d4e5f60718293a4b5c6d7e8f9012345678\n      - uses: actions/upload-artifact@v4\n        with:\n          path: dist\n      - run: npm publish\n",
+          "Unread": ""
+        }
+      },
+      "Requests": 1,
+      "Cost": 0,
+      "Priced": false,
+      "Reading": {
+        "Known": false,
+        "Remaining": 0,
+        "Limit": 0,
+        "ResetAt": "0001-01-01T00:00:00Z"
+      }
+    }
+  },
+  {
+    "control": 59,
+    "at": 88330126,
+    "tool": "commit-files",
+    "key": "globex-industries/config-service@ad78169ae5e117f0bef41946645ea927d72a6ae0:.github/workflows/secrets-in-artifacts.yml",
+    "answer": {
+      "Files": {
+        ".github/workflows/secrets-in-artifacts.yml": {
+          "Text": "name: secrets-in-artifacts\non:\n  pull_request:\njobs:\n  test1: # VULNERABLE\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - name: \"Upload artifact\"\n        uses: actions/upload-artifact@1746f4ab65b179e0ea60a494b83293b640dd5bba # v4.3.2\n        with:\n          name: file\n          path: .\n  test2: # NOT VULNERABLE\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - name: \"Upload artifact\"\n        uses: actions/upload-artifact@v4\n        with:\n          name: file\n          path: .\n  test3: # VULNERABLE\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - name: \"Upload artifact\"\n        uses: actions/upload-artifact@1746f4ab65b179e0ea60a494b83293b640dd5bba # v4.3.2\n        with:\n          name: file\n          path: \"*\"\n  test4: # VULNERABLE\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n        with:\n          path: foo\n      - name: \"Upload artifact\"\n        uses: actions/upload-artifact@1746f4ab65b179e0ea60a494b83293b640dd5bba # v4.3.2\n        with:\n          name: file\n          path: foo\n  test5: # VULNERABLE\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n        with:\n          path: foo\n      - name: \"Upload artifact\"\n        uses: actions/upload-artifact@1746f4ab65b179e0ea60a494b83293b640dd5bba # v4.3.2\n        with:\n          name: file\n          path: foo/*\n  test6: # NOT VULNERABLE\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n        with:\n          path: pr \n      - name: \"Upload artifact\"\n        uses: actions/upload-artifact@1746f4ab65b179e0ea60a494b83293b640dd5bba # v4.3.2\n        with:\n          name: file\n          path: foo\n  test7: # NOT VULNERABLE\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n        with:\n          persist-credentials: false\n      - name: \"Upload artifact\"\n        uses: actions/upload-artifact@1746f4ab65b179e0ea60a494b83293b640dd5bba # v4.3.2\n        with:\n          name: file\n          path: .\n  test8: # VULNERABLE\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n        with:\n          persist-credentials: true\n      - name: \"Upload artifact\"\n        uses: actions/upload-artifact@1746f4ab65b179e0ea60a494b83293b640dd5bba # v4.3.2\n        with:\n          name: file\n          path: .\n\n",
+          "Unread": ""
+        }
+      },
+      "Requests": 1,
+      "Cost": 0,
+      "Priced": false,
+      "Reading": {
+        "Known": false,
+        "Remaining": 0,
+        "Limit": 0,
+        "ResetAt": "0001-01-01T00:00:00Z"
+      }
+    }
+  },
+  {
+    "control": 59,
+    "at": 88330145,
+    "tool": "commit-files",
+    "key": "octo-org/tooling@336860bcee3a80baba699ea80b54fd14a73db5ef:.github/workflows/ci.yml",
+    "answer": {
+      "Files": {
+        ".github/workflows/ci.yml": {
+          "Text": "name: Tooling CI\non:\n  push:\n\njobs:\n  check:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      # The local action above, which is a relationship inside one repository rather than across\n      # an account boundary.\n      - uses: ./.github/actions/setup\n      - run: npm test\n\n  publish:\n    needs: check\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@a1b2c3d4e5f60718293a4b5c6d7e8f9012345678\n      - uses: actions/upload-artifact@v4\n        with:\n          path: dist\n      - run: npm publish\n",
+          "Unread": ""
+        }
+      },
+      "Requests": 1,
+      "Cost": 0,
+      "Priced": false,
+      "Reading": {
+        "Known": false,
+        "Remaining": 0,
+        "Limit": 0,
+        "ResetAt": "0001-01-01T00:00:00Z"
+      }
+    }
+  },
+  {
+    "control": 67,
+    "at": 88617587,
+    "tool": "resolve-queries",
+    "key": "abom/custom-queries:codeql-suites/abom-custom.qls",
+    "answer": [
+      "{{abom:pack}}/src/PrivilegedTriggerForkCanStart.ql",
+      "{{abom:pack}}/src/InsecureCommandsEnabled.ql",
+      "{{abom:pack}}/src/WorkflowWideIdToken.ql",
+      "{{abom:pack}}/src/SelfHostedRunnerUntrustedTrigger.ql",
+      "{{abom:pack}}/src/DockerImageByTag.ql",
+      "{{abom:pack}}/src/SpoofableBotCheck.ql",
+      "{{abom:pack}}/src/CheckoutCredentialsInArtifact.ql",
+      "{{abom:pack}}/src/SecretsInherit.ql",
+      "{{abom:pack}}/src/WriteAllPermissions.ql"
+    ]
+  },
+  {
+    "control": 67,
+    "at": 88617594,
+    "tool": "resolve-metadata",
+    "key": "{{abom:pack}}/src/PrivilegedTriggerForkCanStart.ql@ed74fbb7bbf4cf92b642ac53d084f226612ba3e42d573e538942570826f3e5d1",
+    "answer": {
+      "description": "Privileged workflow triggers that forks can start require review of how they handle pull request content.",
+      "id": "acme/privileged-trigger-fork-can-start",
+      "kind": "problem",
+      "name": "Privileged trigger a fork can start",
+      "precision": "low",
+      "problem.severity": "recommendation",
+      "security-severity": "3.0",
+      "tags": "security external/cwe/cwe-284"
+    }
+  },
+  {
+    "control": 67,
+    "at": 88617598,
+    "tool": "resolve-metadata",
+    "key": "{{abom:pack}}/src/InsecureCommandsEnabled.ql@267152a4a5cf257de4cb497ff3c34ef0a047b61214333af7b0f4ddedacc7317f",
+    "answer": {
+      "description": "Enabling unsecure workflow commands allows step output to alter environment variables and the path.",
+      "id": "acme/insecure-commands-enabled",
+      "kind": "problem",
+      "name": "Workflow re-enables unsecure commands",
+      "precision": "very-high",
+      "problem.severity": "error",
+      "security-severity": "8.0",
+      "tags": "security external/cwe/cwe-78"
+    }
+  },
+  {
+    "control": 67,
+    "at": 88617602,
+    "tool": "resolve-metadata",
+    "key": "{{abom:pack}}/src/WorkflowWideIdToken.ql@3878214ee545a905347af4552ace965ec244f119bf5b02935af4242f65add9f3",
+    "answer": {
+      "description": "Workflow-level id-token write permission allows jobs to mint OIDC tokens by default.",
+      "id": "acme/workflow-wide-id-token",
+      "kind": "problem",
+      "name": "Workflow-wide id-token: write",
+      "precision": "high",
+      "problem.severity": "recommendation",
+      "security-severity": "5.5",
+      "tags": "security external/cwe/cwe-250"
+    }
+  },
+  {
+    "control": 67,
+    "at": 88617607,
+    "tool": "resolve-metadata",
+    "key": "{{abom:pack}}/src/SelfHostedRunnerUntrustedTrigger.ql@fdc6bc7052f7114ffdb956414c4049e92c026698a6ea978ea7fbac396d828b56",
+    "answer": {
+      "description": "A self-hosted runner triggered by a pull request or its comments can retain untrusted code for subsequent jobs.",
+      "id": "acme/self-hosted-runner-untrusted-trigger",
+      "kind": "problem",
+      "name": "Self-hosted runner reached by an untrusted trigger",
+      "precision": "medium",
+      "problem.severity": "warning",
+      "security-severity": "7.0",
+      "tags": "security external/cwe/cwe-284"
+    }
+  },
+  {
+    "control": 67,
+    "at": 88617611,
+    "tool": "resolve-metadata",
+    "key": "{{abom:pack}}/src/DockerImageByTag.ql@83cf1f4c66667648f3f10a76f88482dfbdd59e32dd2dfb814084e048bd34e7a2",
+    "answer": {
+      "description": "A container action referenced by a tag can change when its publisher moves the tag.",
+      "id": "acme/docker-image-by-tag",
+      "kind": "problem",
+      "name": "Container action referenced by a tag",
+      "precision": "very-high",
+      "problem.severity": "recommendation",
+      "security-severity": "4.5",
+      "tags": "security external/cwe/cwe-829"
+    }
+  },
+  {
+    "control": 67,
+    "at": 88617616,
+    "tool": "resolve-metadata",
+    "key": "{{abom:pack}}/src/SpoofableBotCheck.ql@4173554fcb4fdcce49f294e48916f726b466cdc7a4d6aede987ac7718b757785",
+    "answer": {
+      "description": "Trusting a bot based on a run actor can allow another user to run changes with bot trust.",
+      "id": "acme/spoofable-bot-check",
+      "kind": "problem",
+      "name": "Spoofable bot check on run actors",
+      "precision": "high",
+      "problem.severity": "warning",
+      "security-severity": "6.5",
+      "tags": "security external/cwe/cwe-290"
+    }
+  },
+  {
+    "control": 67,
+    "at": 88617626,
+    "tool": "resolve-metadata",
+    "key": "{{abom:pack}}/src/CheckoutCredentialsInArtifact.ql@57bf9be827f5d70c22115984499080c6caee0b9f43ba6a91e4d41e0b6c5a3d53",
+    "answer": {
+      "description": "Uploading a checkout with persisted credentials can expose its token.",
+      "id": "acme/checkout-credentials-in-artifact",
+      "kind": "problem",
+      "name": "Checkout keeps its credential in an uploaded artifact",
+      "precision": "high",
+      "problem.severity": "error",
+      "security-severity": "7.5",
+      "tags": "security external/cwe/cwe-522"
+    }
+  },
+  {
+    "control": 67,
+    "at": 88617631,
+    "tool": "resolve-metadata",
+    "key": "{{abom:pack}}/src/SecretsInherit.ql@e092cc3bce9da25cf5d68e7cb4cc21094b9d6cf7f8d154004a6e518496b8d5c6",
+    "answer": {
+      "description": "Reusable workflow calls that inherit secrets expose every available secret to the called workflow.",
+      "id": "acme/secrets-inherit",
+      "kind": "problem",
+      "name": "Reusable workflow call passes secrets: inherit",
+      "precision": "very-high",
+      "problem.severity": "recommendation",
+      "security-severity": "4.0",
+      "tags": "security external/cwe/cwe-200"
+    }
+  },
+  {
+    "control": 67,
+    "at": 88617635,
+    "tool": "resolve-metadata",
+    "key": "{{abom:pack}}/src/WriteAllPermissions.ql@3cf1951c6a4b9a16b454a38446adfc385e40edfc7599ea44094c09a7a068d28e",
+    "answer": {
+      "description": "Granting all write permissions to a workflow or job gives its token unnecessary privileges.",
+      "id": "acme/write-all-permissions",
+      "kind": "problem",
+      "name": "Workflow or job grants write-all",
+      "precision": "very-high",
+      "problem.severity": "warning",
+      "security-severity": "5.0",
+      "tags": "security external/cwe/cwe-250"
+    }
+  },
+  {
+    "control": 67,
+    "at": 88617635,
+    "tool": "version",
+    "key": "",
+    "answer": "2.27.6"
+  },
+  {
+    "control": 67,
+    "at": 88625912,
+    "tool": "analyze",
+    "key": "acme-corp/payments@b1fa0163d7ed5bf3fe9ef99a56bc39eaf6639cab",
+    "answer": {
+      "commit": "b1fa0163d7ed5bf3fe9ef99a56bc39eaf6639cab",
+      "ref": "b1fa0163d7ed5bf3fe9ef99a56bc39eaf6639cab",
+      "digest": "tree1:00f12d46daad7422528814afaf1d20490c0acff50708692bff0fc4aa23eacebe"
+    },
+    "file": "runs/067.sarif"
+  },
+  {
+    "control": 67,
+    "at": 88633811,
+    "tool": "analyze",
+    "key": "acme-corp/shared-ci@428586cf9933d8273fbe68926b069071f1d850ac",
+    "answer": {
+      "commit": "428586cf9933d8273fbe68926b069071f1d850ac",
+      "ref": "428586cf9933d8273fbe68926b069071f1d850ac",
+      "digest": "tree1:f4ae62cec082c7428edd2976a0a7af6b987ed0c799e746663f4cd059c231eada"
+    },
+    "file": "runs/068.sarif"
+  },
+  {
+    "control": 67,
+    "at": 88641716,
+    "tool": "analyze",
+    "key": "acme-corp/storefront@51f698ed526989d3eedb5980e9cfea60aa2c6101",
+    "answer": {
+      "commit": "51f698ed526989d3eedb5980e9cfea60aa2c6101",
+      "ref": "51f698ed526989d3eedb5980e9cfea60aa2c6101",
+      "digest": "tree1:57fc59b123cb9d979c0e9cf226b616b9120737f8d6d216f036b5dd6640e85f63"
+    },
+    "file": "runs/069.sarif"
+  },
+  {
+    "control": 67,
+    "at": 88650057,
+    "tool": "analyze",
+    "key": "globex-industries/access-gateway@d58905ce5fe4dbc2360ef9a818cbd9afcb943cbb",
+    "answer": {
+      "commit": "d58905ce5fe4dbc2360ef9a818cbd9afcb943cbb",
+      "ref": "d58905ce5fe4dbc2360ef9a818cbd9afcb943cbb",
+      "digest": "tree1:31cd8170722909538a3feeb371ec7fde7e4cd63a4112fdde6cf4a11694059650"
+    },
+    "file": "runs/070.sarif"
+  },
+  {
+    "control": 67,
+    "at": 88658187,
+    "tool": "analyze",
+    "key": "globex-industries/artifact-store@11a8f77e425a0b270aa7c6f81270792c1f557f4b",
+    "answer": {
+      "commit": "11a8f77e425a0b270aa7c6f81270792c1f557f4b",
+      "ref": "11a8f77e425a0b270aa7c6f81270792c1f557f4b",
+      "digest": "tree1:d134856ca1b3445508ab3468ab2b8bb75f50daafbd64483c630e8dcb6f0128c7"
+    },
+    "file": "runs/071.sarif"
+  },
+  {
+    "control": 67,
+    "at": 88666476,
+    "tool": "analyze",
+    "key": "globex-industries/build-agents@41612bddae4b2538a41b3fda7eb5464e99d1e68a",
+    "answer": {
+      "commit": "41612bddae4b2538a41b3fda7eb5464e99d1e68a",
+      "ref": "41612bddae4b2538a41b3fda7eb5464e99d1e68a",
+      "digest": "tree1:787d38b13b9dbe8da35075d159a84d083f3e4a4c8a6549cce62cad91ae3879bf"
+    },
+    "file": "runs/072.sarif"
+  },
+  {
+    "control": 67,
+    "at": 88673694,
+    "tool": "analyze",
+    "key": "globex-industries/cli-wrapper@2ae57113e13fb21ea9ff465ab399e83cfbeff794",
+    "answer": {
+      "commit": "2ae57113e13fb21ea9ff465ab399e83cfbeff794",
+      "ref": "2ae57113e13fb21ea9ff465ab399e83cfbeff794",
+      "digest": "tree1:d96c722a82ba92724150fb514aa515da51b6d3e490ef505f7724c65e44fd0649"
+    },
+    "file": "runs/073.sarif"
+  },
+  {
+    "control": 67,
+    "at": 88681026,
+    "tool": "analyze",
+    "key": "globex-industries/codeql-config@78e6793b911b3f5773a8f47e7536ab8af6ae4c7b",
+    "answer": {
+      "commit": "78e6793b911b3f5773a8f47e7536ab8af6ae4c7b",
+      "ref": "78e6793b911b3f5773a8f47e7536ab8af6ae4c7b",
+      "digest": "tree1:b1e84f17145fbf0c216fc9bf293e0ea43a69c2314814168abee52606f7aea602"
+    },
+    "file": "runs/074.sarif"
+  },
+  {
+    "control": 67,
+    "at": 88688890,
+    "tool": "analyze",
+    "key": "globex-industries/config-service@ad78169ae5e117f0bef41946645ea927d72a6ae0",
+    "answer": {
+      "commit": "ad78169ae5e117f0bef41946645ea927d72a6ae0",
+      "ref": "ad78169ae5e117f0bef41946645ea927d72a6ae0",
+      "digest": "tree1:eec6d7f8842d3c2a1e7dbc5a7a8d7bd19f013ad7bee3297c286720b61fbdabd1"
+    },
+    "file": "runs/075.sarif"
+  },
+  {
+    "control": 67,
+    "at": 88696804,
+    "tool": "analyze",
+    "key": "globex-industries/dependency-lock@7d4e5e7aebef32203435a73e20f8617d09fd23ae",
+    "answer": {
+      "commit": "7d4e5e7aebef32203435a73e20f8617d09fd23ae",
+      "ref": "7d4e5e7aebef32203435a73e20f8617d09fd23ae",
+      "digest": "tree1:e89d0923b803e72d437270e7940e5c6c17595c0809e37ac938d083d64aec4657"
+    },
+    "file": "runs/076.sarif"
+  },
+  {
+    "control": 67,
+    "at": 88705328,
+    "tool": "analyze",
+    "key": "globex-industries/deploy-scripts@a307bbc1ce4ff10b10010ceafa966ef49d0ad499",
+    "answer": {
+      "commit": "a307bbc1ce4ff10b10010ceafa966ef49d0ad499",
+      "ref": "a307bbc1ce4ff10b10010ceafa966ef49d0ad499",
+      "digest": "tree1:04e8f0ef885a781e39f58e68980a0d7d78b1895f5ab3c5cb129bb650c6d53172"
+    },
+    "file": "runs/077.sarif"
+  },
+  {
+    "control": 67,
+    "at": 88713565,
+    "tool": "analyze",
+    "key": "globex-industries/docs-site@2c5ad79e2046841090f8db8092da3c5ecf147099",
+    "answer": {
+      "commit": "2c5ad79e2046841090f8db8092da3c5ecf147099",
+      "ref": "2c5ad79e2046841090f8db8092da3c5ecf147099",
+      "digest": "tree1:04ddff6bcd83a9509026f85bfbae3de56a04e30a77ff219db8aca0ed984dba1c"
+    },
+    "file": "runs/078.sarif"
+  },
+  {
+    "control": 67,
+    "at": 88722054,
+    "tool": "analyze",
+    "key": "globex-industries/feature-flags@8375b5cabb29d09188fe78dcef782ac0d45ce3b1",
+    "answer": {
+      "commit": "8375b5cabb29d09188fe78dcef782ac0d45ce3b1",
+      "ref": "8375b5cabb29d09188fe78dcef782ac0d45ce3b1",
+      "digest": "tree1:6ddcfa215f061b2fd2c6b0fd1034838d1ae4101a2e63094b3eaebec22a74762f"
+    },
+    "file": "runs/079.sarif"
+  },
+  {
+    "control": 67,
+    "at": 88729570,
+    "tool": "analyze",
+    "key": "globex-industries/legacy-pipeline@a720b03b9a573d9a7ce1d0ebffc1a4fca7c3cc76",
+    "answer": {
+      "commit": "a720b03b9a573d9a7ce1d0ebffc1a4fca7c3cc76",
+      "ref": "a720b03b9a573d9a7ce1d0ebffc1a4fca7c3cc76",
+      "digest": "tree1:9c3a07746e49ac712086c75d56a9315abcc08837d7b75551bc08c97cfe6ae685"
+    },
+    "file": "runs/080.sarif"
+  },
+  {
+    "control": 67,
+    "at": 88736885,
+    "tool": "analyze",
+    "key": "globex-industries/metrics-agent@6b61f7d9b53b6239122eec50d591ddf93a513d49",
+    "answer": {
+      "commit": "6b61f7d9b53b6239122eec50d591ddf93a513d49",
+      "ref": "6b61f7d9b53b6239122eec50d591ddf93a513d49",
+      "digest": "tree1:5c4207e383b602772ac17b7dd17fa87617bb709f1dfa38fbe931cb49591bdbf6"
+    },
+    "file": "runs/081.sarif"
+  },
+  {
+    "control": 67,
+    "at": 88746898,
+    "tool": "analyze",
+    "key": "globex-industries/mobile-app@4b86915a353a7de5f7e97d34100568e3a321bada",
+    "answer": {
+      "commit": "4b86915a353a7de5f7e97d34100568e3a321bada",
+      "ref": "4b86915a353a7de5f7e97d34100568e3a321bada",
+      "digest": "tree1:fd35cf3ab299e86a0a3396b616592bc19d3ddd587385199ceee2e0998eeaa38d"
+    },
+    "file": "runs/082.sarif"
+  },
+  {
+    "control": 67,
+    "at": 88755938,
+    "tool": "analyze",
+    "key": "globex-industries/partner-integrations@710f0047d871537e216afc830b8c0205ab74a3de",
+    "answer": {
+      "commit": "710f0047d871537e216afc830b8c0205ab74a3de",
+      "ref": "710f0047d871537e216afc830b8c0205ab74a3de",
+      "digest": "tree1:73582c121df11a98177e0406e01fbc2014b3c7152087de38d03c615172ba2b58"
+    },
+    "file": "runs/083.sarif"
+  },
+  {
+    "control": 67,
+    "at": 88767357,
+    "tool": "analyze",
+    "key": "globex-industries/platform-tools@5407e7f74b56ff42c6fe3c50a554f7344ff5dff8",
+    "answer": {
+      "commit": "5407e7f74b56ff42c6fe3c50a554f7344ff5dff8",
+      "ref": "5407e7f74b56ff42c6fe3c50a554f7344ff5dff8",
+      "digest": "tree1:c05c4214930d384538d00fccf26cec1ee330a8f4f9c452026bcabb29400d4320"
+    },
+    "file": "runs/084.sarif"
+  },
+  {
+    "control": 67,
+    "at": 88776323,
+    "tool": "analyze",
+    "key": "globex-industries/proxy-edge@49f9242a7f8c14f556cd83121785ab7547477909",
+    "answer": {
+      "commit": "49f9242a7f8c14f556cd83121785ab7547477909",
+      "ref": "49f9242a7f8c14f556cd83121785ab7547477909",
+      "digest": "tree1:aaf6aa410edf9e79cf78bd8640721f03c72f246ba8a20dad73c80733b5201612"
+    },
+    "file": "runs/085.sarif"
+  },
+  {
+    "control": 67,
+    "at": 88784355,
+    "tool": "analyze",
+    "key": "globex-industries/release-tooling@806f01b8c670e51a8e9e937bc1e76859c76a61fd",
+    "answer": {
+      "commit": "806f01b8c670e51a8e9e937bc1e76859c76a61fd",
+      "ref": "806f01b8c670e51a8e9e937bc1e76859c76a61fd",
+      "digest": "tree1:2e9e90534f184913822d75d9bcea2739b8f51dab9f7e941d0b62ece90a995305"
+    },
+    "file": "runs/086.sarif"
+  },
+  {
+    "control": 67,
+    "at": 88792561,
+    "tool": "analyze",
+    "key": "globex-industries/scheduler@d25e46bda86f552f5d50456915cb103c9f56b4a6",
+    "answer": {
+      "commit": "d25e46bda86f552f5d50456915cb103c9f56b4a6",
+      "ref": "d25e46bda86f552f5d50456915cb103c9f56b4a6",
+      "digest": "tree1:c7b3e02f2cd7b4d6b8575192736c059f0e1157588584bc3b3f157433bb60ea5c"
+    },
+    "file": "runs/087.sarif"
+  },
+  {
+    "control": 67,
+    "at": 88802990,
+    "tool": "analyze",
+    "key": "globex-industries/web-frontend@30df640335687df5836c2e1a13edcc3e9a349f6c",
+    "answer": {
+      "commit": "30df640335687df5836c2e1a13edcc3e9a349f6c",
+      "ref": "30df640335687df5836c2e1a13edcc3e9a349f6c",
+      "digest": "tree1:24ab35f6355af717e047496ed59fa8eac57bdef0397eba594ad1efbab51394a3"
+    },
+    "file": "runs/088.sarif"
+  },
+  {
+    "control": 67,
+    "at": 88811284,
+    "tool": "analyze",
+    "key": "lockedcorp/partial-adoption@9c545d2037a6f44c2e36ff0de9226e36846d1a2d",
+    "answer": {
+      "commit": "9c545d2037a6f44c2e36ff0de9226e36846d1a2d",
+      "ref": "9c545d2037a6f44c2e36ff0de9226e36846d1a2d",
+      "digest": "tree1:329bbb25ed9bfd4b7e201c14a0fe135dec03529301988a92283405fb3c358a9e"
+    },
+    "file": "runs/089.sarif"
+  },
+  {
+    "control": 67,
+    "at": 88819319,
+    "tool": "analyze",
+    "key": "lockedcorp/pinned-service@97ce334e151a751dc900fa8bec4a54e1c8d279aa",
+    "answer": {
+      "commit": "97ce334e151a751dc900fa8bec4a54e1c8d279aa",
+      "ref": "97ce334e151a751dc900fa8bec4a54e1c8d279aa",
+      "digest": "tree1:b99ec1b203b48e62b403445a24b2230f7bb3fa618ff78ee36f08576f93435816"
+    },
+    "file": "runs/090.sarif"
+  },
+  {
+    "control": 67,
+    "at": 88827382,
+    "tool": "analyze",
+    "key": "lockedcorp/stale-selection@892421302d8eee42aa87781c82e3f618f7d897e5",
+    "answer": {
+      "commit": "892421302d8eee42aa87781c82e3f618f7d897e5",
+      "ref": "892421302d8eee42aa87781c82e3f618f7d897e5",
+      "digest": "tree1:3f18d44676eae3452dd03c1845d56810539d660eb15db7d3a9e1d98c943abfe8"
+    },
+    "file": "runs/091.sarif"
+  },
+  {
+    "control": 67,
+    "at": 88834475,
+    "tool": "analyze",
+    "key": "octo-org/app@7b75fc669576e8025ae948621eedf4a073e11acf",
+    "answer": {
+      "commit": "7b75fc669576e8025ae948621eedf4a073e11acf",
+      "ref": "7b75fc669576e8025ae948621eedf4a073e11acf",
+      "digest": "tree1:652eefed222098d17e0772cc26ef14de9da993a69919f5c54060ce11599883b0"
+    },
+    "file": "runs/092.sarif"
+  },
+  {
+    "control": 67,
+    "at": 88841746,
+    "tool": "analyze",
+    "key": "octo-org/compliance@ef6e4da6c2fd9177922b3064edf820c4b93959ec",
+    "answer": {
+      "commit": "ef6e4da6c2fd9177922b3064edf820c4b93959ec",
+      "ref": "ef6e4da6c2fd9177922b3064edf820c4b93959ec",
+      "digest": "tree1:6289f5533dccde0b69754842d2703d641e14a26cfae9a91acabd85f52574e47f"
+    },
+    "file": "runs/093.sarif"
+  },
+  {
+    "control": 67,
+    "at": 88848681,
+    "tool": "analyze",
+    "key": "octo-org/docs@aa0e1f8c11a34e6c50b7ea79f435b3801c5451cf",
+    "answer": {
+      "commit": "aa0e1f8c11a34e6c50b7ea79f435b3801c5451cf",
+      "ref": "aa0e1f8c11a34e6c50b7ea79f435b3801c5451cf",
+      "digest": "tree1:fcd3dd5c067c9dda0f8e8524276083956abc24e277256ad10e9037a2eb6e0672"
+    },
+    "file": "runs/094.sarif"
+  },
+  {
+    "control": 67,
+    "at": 88855837,
+    "tool": "analyze",
+    "key": "octo-org/infra@0ea23be7b7b1dfac2221aaeecc71b346ce9e3684",
+    "answer": {
+      "commit": "0ea23be7b7b1dfac2221aaeecc71b346ce9e3684",
+      "ref": "0ea23be7b7b1dfac2221aaeecc71b346ce9e3684",
+      "digest": "tree1:ee718ac5d64aa9df9ee172ff11a6061260b4930717c2a03187dbd0df75233c8e"
+    },
+    "file": "runs/095.sarif"
+  },
+  {
+    "control": 67,
+    "at": 88862983,
+    "tool": "analyze",
+    "key": "octo-org/lib@9aff573cce71bc604bc84580bcd909b61940425f",
+    "answer": {
+      "commit": "9aff573cce71bc604bc84580bcd909b61940425f",
+      "ref": "9aff573cce71bc604bc84580bcd909b61940425f",
+      "digest": "tree1:02459207dfa02d91d1c8d0b4043ab10cf968ddeaec9babfff59ad7469352f4c9"
+    },
+    "file": "runs/096.sarif"
+  },
+  {
+    "control": 67,
+    "at": 88870541,
+    "tool": "analyze",
+    "key": "octo-org/service@fdb97970f17d872917df655ad2e7e09dd83ac738",
+    "answer": {
+      "commit": "fdb97970f17d872917df655ad2e7e09dd83ac738",
+      "ref": "fdb97970f17d872917df655ad2e7e09dd83ac738",
+      "digest": "tree1:207f22cbaca1ce2f6caa67077d5597d090eac53750e7a22bb2ee13512ff391ee"
+    },
+    "file": "runs/097.sarif"
+  },
+  {
+    "control": 67,
+    "at": 88878507,
+    "tool": "analyze",
+    "key": "octo-org/shared-action@3babf6c5c5a521e4c57429c4308adb8e868dd7be",
+    "answer": {
+      "commit": "3babf6c5c5a521e4c57429c4308adb8e868dd7be",
+      "ref": "3babf6c5c5a521e4c57429c4308adb8e868dd7be",
+      "digest": "tree1:2746cc0d4b3e45ccefe9190696863c8a96c4c8c83f38ec69316d06ce5c858454"
+    },
+    "file": "runs/098.sarif"
+  },
+  {
+    "control": 67,
+    "at": 88886490,
+    "tool": "analyze",
+    "key": "octo-org/tooling@336860bcee3a80baba699ea80b54fd14a73db5ef",
+    "answer": {
+      "commit": "336860bcee3a80baba699ea80b54fd14a73db5ef",
+      "ref": "336860bcee3a80baba699ea80b54fd14a73db5ef",
+      "digest": "tree1:112bd7d4000e4d2af2e2f0e39b6a47da4745ee8b926288a3fad234030fe47e90"
+    },
+    "file": "runs/099.sarif"
+  }
+]

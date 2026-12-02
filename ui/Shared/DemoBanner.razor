@@ -13,6 +13,12 @@
             <Tip Text="@AuthoringHint">
                 <span data-abom-demo-fact="authoring">@AuthoringText</span>
             </Tip>
+            @if (Instance.Info.Practitioner.Length > 0)
+            {
+                <Tip Text="This instance does not sign you in. What you change here is recorded as this fictional administrator of every fictional account.">
+                    <span data-abom-demo-fact="you">You are @Instance.Info.Practitioner</span>
+                </Tip>
+            }
         </span>
         <MudSpacer />
         <Tip Text="@AboutText" Placement="Placement.Bottom">
@@ -30,8 +36,15 @@
 
     private string AboutText =>
         $"Real CodeQL results over fictional repositories on a simulated GitHub. {AuthoringText}. " +
+        HistoryText +
         "This instance reaches no real repository, and nothing here is exported or shared. " +
         "To stop using Demo, stop this instance and start ABOM on your own database.";
+
+    // The requests, sessions and runs this Demo starts with were made through ABOM by real Copilot
+    // sessions and CodeQL, as these fictional people.
+    private string HistoryText => Instance.Info.People.Count == 0 ? "" :
+        "Its history was recorded from real Copilot sessions and CodeQL runs, made as " +
+        string.Join(", ", Instance.Info.People.Select(p => $"{p.Name} ({p.Username}, {p.Role})")) + ". ";
 
     private string AuthoringHint => Instance.Info.Authoring == "copilot"
         ? "Authoring sessions run the real Copilot agent over this Demo's own query pack."

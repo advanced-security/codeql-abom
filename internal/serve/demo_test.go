@@ -178,3 +178,18 @@ func TestAnOrdinaryRunHasNothingOutside(t *testing.T) {
 		t.Errorf("an ordinary resolution %+v", set)
 	}
 }
+
+// A request cites the lines its examples came from, so a Demo reads a linked example from its own
+// repositories rather than refusing the link a request is filed with.
+func TestDemoReadsALinkedExample(t *testing.T) {
+	handler := demoServer(t).Handler()
+	r := localRequest(http.MethodPost, "/api/query-requests/example",
+		strings.NewReader(`{"side":"non-compliant","url":"https://github.com/acme-corp/payments/blob/main/ci.yml"}`))
+	r.Header.Set("X-Abom-Control", "1")
+	r.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, r)
+	if demoRefused(rec) {
+		t.Fatalf("a Demo refused to read a linked example: %d %s", rec.Code, rec.Body.String())
+	}
+}

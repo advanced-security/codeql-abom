@@ -13,9 +13,13 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"time"
 
 	_ "github.com/mattn/go-sqlite3"
 )
+
+// Now is the time this store stamps what it writes with: its clock, or the wall clock where it has none.
+func (s *Store) Now() time.Time { return s.db.now() }
 
 // Store shares relational semantics across dialects; production consumers use Backend.
 type Store struct {
@@ -62,6 +66,10 @@ type Options struct {
 	// Measured names the store in what this process serves about itself, such as how long work
 	// waited for its connection. Empty serves nothing, as for every store but a server's own.
 	Measured string
+
+	// Now is the clock every row and decision is stamped with; nil is the wall clock. Only a build
+	// writing a history it did not live through, as a Demo's is, names another.
+	Now func() time.Time
 }
 
 // DefaultCacheSizeKB gives SQLite a 256 MiB page cache, which keeps the b-tree interior pages
@@ -91,7 +99,7 @@ func Open(path string, opts Options) (*Store, error) {
 	// feeding this store, not in competing writers.
 	db.SetMaxOpenConns(1)
 
-	s := &Store{db: &database{raw: db, readOnly: opts.ReadOnly}, bulkMode: opts.BulkLoad, dsn: path, decisions: keys,
+	s := &Store{db: &database{raw: db, readOnly: opts.ReadOnly, clock: opts.Now}, bulkMode: opts.BulkLoad, dsn: path, decisions: keys,
 		closure: newClosureMirror()}
 	if opts.ReadOnly {
 		if err := db.Ping(); err != nil {

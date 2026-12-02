@@ -67,5 +67,37 @@ class ServeTests(unittest.TestCase):
         self.assertNotIn("command -v codeql-development-mcp-server", bodies["serve"].group(1))
 
 
+class InstallPacksTests(unittest.TestCase):
+    """install_packs, which demo.sh setup and reset run once the workspace exists."""
+
+    # A test database a recorded session extracted names the directory it was recorded in and the
+    # CodeQL that built it, so each one the history left is extracted again with this machine's CodeQL.
+    def test_each_test_database_the_history_left_is_extracted_again(self):
+        scratch = Path(tempfile.mkdtemp())
+        self.addCleanup(subprocess.run, ["rm", "-rf", str(scratch)], check=False)
+        script = DEMO.read_text()
+        functions = scratch / "demo-functions.sh"
+        functions.write_text(script[: script.rindex('case "${1:-}" in')])
+        demo = scratch / "demo"
+        recorded = demo / "ql" / "test" / "Query" / "Query.testproj"
+        recorded.mkdir(parents=True)
+        (recorded / "recorded-elsewhere").write_text("")
+        log = scratch / "codeql.log"
+        cli = scratch / "codeql"
+        cli.write_text("#!/bin/sh\n"
+                       f'echo "$@" >> "{log}"\n'
+                       'if [ "$1 $2" = "test extract" ]; then\n'
+                       '  mkdir -p "$3/$(basename "$3").testproj" && touch "$3/$(basename "$3").testproj/extracted"\n'
+                       "fi\n")
+        cli.chmod(0o755)
+        result = subprocess.run(["bash", "-c", f'source "{functions}" && install_packs "{cli}"'],
+                                cwd=ROOT / "scripts", env=dict(os.environ, ABOM_DEMO_DIR=str(demo)),
+                                capture_output=True, text=True, timeout=60, check=False)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(f"test extract {recorded.parent}", log.read_text().splitlines())
+        self.assertFalse((recorded / "recorded-elsewhere").exists(), "the recorded database was kept")
+        self.assertTrue((recorded / "extracted").exists(), "the database was not extracted again")
+
+
 if __name__ == "__main__":
     unittest.main()

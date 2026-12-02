@@ -1,0 +1,492 @@
+{
+ "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+ "runs": [
+  {
+   "artifacts": [
+    {
+     "location": {
+      "index": 0,
+      "uri": ".github/workflows/plan.yml",
+      "uriBaseId": "%SRCROOT%"
+     }
+    }
+   ],
+   "columnKind": "utf16CodeUnits",
+   "newlineSequences": [
+    "\r\n",
+    "\n",
+    "\u2028",
+    "\u2029"
+   ],
+   "properties": {
+    "semmle.formatSpecifier": "sarif-latest"
+   },
+   "results": [
+    {
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "index": 0,
+         "uri": ".github/workflows/plan.yml",
+         "uriBaseId": "%SRCROOT%"
+        },
+        "contextRegion": {
+         "endLine": 21,
+         "snippet": {
+          "text": "    steps:\n      # A second container image, so the kind is not a single row anywhere it is counted.\n      - uses: docker://hashicorp/terraform:1.9\n      - run: echo estimated\n"
+         },
+         "startLine": 18
+        },
+        "region": {
+         "endColumn": 47,
+         "startColumn": 15,
+         "startLine": 20
+        }
+       }
+      }
+     ],
+     "message": {
+      "text": "This container action uses a mutable image tag."
+     },
+     "partialFingerprints": {
+      "primaryLocationLineHash": "2c6301db32673761:1",
+      "primaryLocationStartColumnFingerprint": "8"
+     },
+     "rule": {
+      "id": "acme/docker-image-by-tag",
+      "index": 1
+     },
+     "ruleId": "acme/docker-image-by-tag",
+     "ruleIndex": 1
+    }
+   ],
+   "tool": {
+    "driver": {
+     "name": "CodeQL",
+     "notifications": [
+      {
+       "defaultConfiguration": {
+        "enabled": true
+       },
+       "fullDescription": {
+        "text": "File coverage baseline telemetry"
+       },
+       "id": "cli/file-coverage-baseline",
+       "name": "cli/file-coverage-baseline",
+       "shortDescription": {
+        "text": "File coverage baseline telemetry"
+       }
+      },
+      {
+       "defaultConfiguration": {
+        "enabled": true
+       },
+       "fullDescription": {
+        "text": "Platform"
+       },
+       "id": "cli/platform",
+       "name": "cli/platform",
+       "shortDescription": {
+        "text": "Platform"
+       }
+      },
+      {
+       "defaultConfiguration": {
+        "enabled": true
+       },
+       "fullDescription": {
+        "text": "Database build mode"
+       },
+       "id": "cli/build-mode",
+       "name": "cli/build-mode",
+       "shortDescription": {
+        "text": "Database build mode"
+       }
+      },
+      {
+       "defaultConfiguration": {
+        "enabled": true
+       },
+       "fullDescription": {
+        "text": "macOS SIP enablement status"
+       },
+       "id": "cli/sip-enablement",
+       "name": "cli/sip-enablement",
+       "shortDescription": {
+        "text": "macOS SIP enablement status"
+       }
+      }
+     ],
+     "organization": "GitHub",
+     "rules": [
+      {
+       "defaultConfiguration": {
+        "enabled": true,
+        "level": "error"
+       },
+       "fullDescription": {
+        "text": "Uploading a checkout with persisted credentials can expose its token."
+       },
+       "help": {
+        "markdown": "# Checkout keeps its credential in an uploaded artifact\n\n## Overview\n\nAn artifact upload can expose a checkout's persisted credential when it includes\nthe checkout's `.git` directory. This query reports an upload following a\ncheckout in the same job when the checkout has not disabled credential\npersistence and the configured upload path includes the checkout. It reports:\n`The uploaded artifact can contain persisted checkout credentials.`\n\nThe query uses statically recognizable paths and does not verify whether the\nupload action version includes hidden files or whether a later step removes\nthe credential. Dynamic paths and expressions are not resolved.\n\n## Recommendation\n\nSet `persist-credentials: false` on the checkout, or upload only the build\noutput rather than the workspace. Excluding `.git` from the artifact also\nprevents it from being uploaded.\n\n## Example\n\nThe following upload selects the checkout with persisted credentials:\n\n```yaml\nsteps:\n  - uses: actions/checkout@v4\n  - uses: actions/upload-artifact@v4\n    with:\n      path: .\n```\n\nDisable persistence to avoid keeping the credential in the checkout:\n\n```yaml\nsteps:\n  - uses: actions/checkout@v4\n    with:\n      persist-credentials: false\n  - uses: actions/upload-artifact@v4\n    with:\n      path: .\n```\n\n## References\n\n- [actions/checkout](https://github.com/actions/checkout)\n- [actions/upload-artifact](https://github.com/actions/upload-artifact)\n- [CWE-522: Insufficiently Protected Credentials](https://cwe.mitre.org/data/definitions/522.html)\n",
+        "text": "# Checkout keeps its credential in an uploaded artifact\n\n## Overview\n\nAn artifact upload can expose a checkout's persisted credential when it includes\nthe checkout's `.git` directory. This query reports an upload following a\ncheckout in the same job when the checkout has not disabled credential\npersistence and the configured upload path includes the checkout. It reports:\n`The uploaded artifact can contain persisted checkout credentials.`\n\nThe query uses statically recognizable paths and does not verify whether the\nupload action version includes hidden files or whether a later step removes\nthe credential. Dynamic paths and expressions are not resolved.\n\n## Recommendation\n\nSet `persist-credentials: false` on the checkout, or upload only the build\noutput rather than the workspace. Excluding `.git` from the artifact also\nprevents it from being uploaded.\n\n## Example\n\nThe following upload selects the checkout with persisted credentials:\n\n```yaml\nsteps:\n  - uses: actions/checkout@v4\n  - uses: actions/upload-artifact@v4\n    with:\n      path: .\n```\n\nDisable persistence to avoid keeping the credential in the checkout:\n\n```yaml\nsteps:\n  - uses: actions/checkout@v4\n    with:\n      persist-credentials: false\n  - uses: actions/upload-artifact@v4\n    with:\n      path: .\n```\n\n## References\n\n- [actions/checkout](https://github.com/actions/checkout)\n- [actions/upload-artifact](https://github.com/actions/upload-artifact)\n- [CWE-522: Insufficiently Protected Credentials](https://cwe.mitre.org/data/definitions/522.html)\n"
+       },
+       "id": "acme/checkout-credentials-in-artifact",
+       "name": "acme/checkout-credentials-in-artifact",
+       "properties": {
+        "description": "Uploading a checkout with persisted credentials can expose its token.",
+        "id": "acme/checkout-credentials-in-artifact",
+        "kind": "problem",
+        "name": "Checkout keeps its credential in an uploaded artifact",
+        "precision": "high",
+        "problem.severity": "error",
+        "security-severity": "7.5",
+        "tags": [
+         "security",
+         "external/cwe/cwe-522"
+        ]
+       },
+       "shortDescription": {
+        "text": "Checkout keeps its credential in an uploaded artifact"
+       }
+      },
+      {
+       "defaultConfiguration": {
+        "enabled": true,
+        "level": "note"
+       },
+       "fullDescription": {
+        "text": "A container action referenced by a tag can change when its publisher moves the tag."
+       },
+       "help": {
+        "markdown": "# Container action referenced by a tag\n\n## Overview\n\nA `docker://` step that identifies an image by tag can run different code if\nthe publisher moves the tag. The query checks workflow and composite-action\nsteps with an explicit image tag, but not untagged images or job containers.\nReferences that also specify a digest are not reported. It reports:\n`This container action uses a mutable image tag.`\n\n## Recommendation\n\nName the image by its sha256 digest.\n\n## Example\n\nA tag can be moved to a different image:\n\n```yaml\nsteps:\n  - uses: docker://alpine:3.20\n```\n\nPin the image to its SHA-256 digest instead:\n\n```yaml\nsteps:\n  - uses: docker://alpine@sha256:4bcff63911fcb4448bd4fdacec207030997caf25e9bea4045fa6c8c44de311d1\n```\n\n## References\n\n- [GitHub Actions: Docker container actions](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#jobsjob_idstepsuses)\n- [Docker: Pull an image by digest](https://docs.docker.com/reference/cli/docker/image/pull/#pull-an-image-by-digest-immutable-identifier)\n- [CWE-829: Inclusion of Functionality from Untrusted Control Sphere](https://cwe.mitre.org/data/definitions/829.html)\n",
+        "text": "# Container action referenced by a tag\n\n## Overview\n\nA `docker://` step that identifies an image by tag can run different code if\nthe publisher moves the tag. The query checks workflow and composite-action\nsteps with an explicit image tag, but not untagged images or job containers.\nReferences that also specify a digest are not reported. It reports:\n`This container action uses a mutable image tag.`\n\n## Recommendation\n\nName the image by its sha256 digest.\n\n## Example\n\nA tag can be moved to a different image:\n\n```yaml\nsteps:\n  - uses: docker://alpine:3.20\n```\n\nPin the image to its SHA-256 digest instead:\n\n```yaml\nsteps:\n  - uses: docker://alpine@sha256:4bcff63911fcb4448bd4fdacec207030997caf25e9bea4045fa6c8c44de311d1\n```\n\n## References\n\n- [GitHub Actions: Docker container actions](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#jobsjob_idstepsuses)\n- [Docker: Pull an image by digest](https://docs.docker.com/reference/cli/docker/image/pull/#pull-an-image-by-digest-immutable-identifier)\n- [CWE-829: Inclusion of Functionality from Untrusted Control Sphere](https://cwe.mitre.org/data/definitions/829.html)\n"
+       },
+       "id": "acme/docker-image-by-tag",
+       "name": "acme/docker-image-by-tag",
+       "properties": {
+        "description": "A container action referenced by a tag can change when its publisher moves the tag.",
+        "id": "acme/docker-image-by-tag",
+        "kind": "problem",
+        "name": "Container action referenced by a tag",
+        "precision": "very-high",
+        "problem.severity": "recommendation",
+        "security-severity": "4.5",
+        "tags": [
+         "security",
+         "external/cwe/cwe-829"
+        ]
+       },
+       "shortDescription": {
+        "text": "Container action referenced by a tag"
+       }
+      },
+      {
+       "defaultConfiguration": {
+        "enabled": true,
+        "level": "error"
+       },
+       "fullDescription": {
+        "text": "Enabling unsecure workflow commands allows step output to alter environment variables and the path."
+       },
+       "help": {
+        "markdown": "# Workflow re-enables unsecure commands\n\n## Overview\n\nSetting `ACTIONS_ALLOW_UNSECURE_COMMANDS` to true in a workflow, job, or step\n(including a composite-action step) enables the legacy `::set-env` and\n`::add-path` commands. Anything printed by\na step can then alter environment variables or the path. This query reports\nstatically true values with `Unsecure workflow commands are enabled.` It\nrecognizes case-insensitive literal values and literal true expressions, but\ndoes not resolve values from other expressions.\n\n## Recommendation\n\nRemove the variable and write to `$GITHUB_ENV` or `$GITHUB_PATH` instead.\n\n## Example\n\nThis step enables the legacy command and inserts untrusted input into the path:\n\n```yaml\n- env:\n    ACTIONS_ALLOW_UNSECURE_COMMANDS: true\n    PATHINJ: ${{ github.event.pull_request.title }}\n  run: echo \"::add-path::$PATHINJ\"\n```\n\nUse the environment file instead:\n\n```yaml\n- run: echo \"$HOME/.local/bin\" \u003e\u003e \"$GITHUB_PATH\"\n```\n\n## References\n\n- [GitHub Actions workflow commands](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-commands)\n- [CWE-78: OS Command Injection](https://cwe.mitre.org/data/definitions/78.html)\n",
+        "text": "# Workflow re-enables unsecure commands\n\n## Overview\n\nSetting `ACTIONS_ALLOW_UNSECURE_COMMANDS` to true in a workflow, job, or step\n(including a composite-action step) enables the legacy `::set-env` and\n`::add-path` commands. Anything printed by\na step can then alter environment variables or the path. This query reports\nstatically true values with `Unsecure workflow commands are enabled.` It\nrecognizes case-insensitive literal values and literal true expressions, but\ndoes not resolve values from other expressions.\n\n## Recommendation\n\nRemove the variable and write to `$GITHUB_ENV` or `$GITHUB_PATH` instead.\n\n## Example\n\nThis step enables the legacy command and inserts untrusted input into the path:\n\n```yaml\n- env:\n    ACTIONS_ALLOW_UNSECURE_COMMANDS: true\n    PATHINJ: ${{ github.event.pull_request.title }}\n  run: echo \"::add-path::$PATHINJ\"\n```\n\nUse the environment file instead:\n\n```yaml\n- run: echo \"$HOME/.local/bin\" \u003e\u003e \"$GITHUB_PATH\"\n```\n\n## References\n\n- [GitHub Actions workflow commands](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-commands)\n- [CWE-78: OS Command Injection](https://cwe.mitre.org/data/definitions/78.html)\n"
+       },
+       "id": "acme/insecure-commands-enabled",
+       "name": "acme/insecure-commands-enabled",
+       "properties": {
+        "description": "Enabling unsecure workflow commands allows step output to alter environment variables and the path.",
+        "id": "acme/insecure-commands-enabled",
+        "kind": "problem",
+        "name": "Workflow re-enables unsecure commands",
+        "precision": "very-high",
+        "problem.severity": "error",
+        "security-severity": "8.0",
+        "tags": [
+         "security",
+         "external/cwe/cwe-78"
+        ]
+       },
+       "shortDescription": {
+        "text": "Workflow re-enables unsecure commands"
+       }
+      },
+      {
+       "defaultConfiguration": {
+        "enabled": true,
+        "level": "note"
+       },
+       "fullDescription": {
+        "text": "Reusable workflow calls that inherit secrets expose every available secret to the called workflow."
+       },
+       "help": {
+        "markdown": "# Reusable workflow call passes secrets: inherit\n\n## Overview\n\nThis query reports reusable workflow calls that use `secrets: inherit`. This\npasses every secret available to the caller, rather than only the secrets the\ncalled workflow needs. The query reports: `Reusable workflow call passes all\navailable secrets using inherit.`\n\n## Recommendation\n\nPass the called workflow only the secrets it uses, by name.\n\n## Example\n\nThis call passes all available secrets:\n\n```yaml\njobs:\n  release:\n    uses: example-org/shared-ci/.github/workflows/publish.yml@v3\n    secrets: inherit\n```\n\nPass the required secret explicitly instead:\n\n```yaml\njobs:\n  release:\n    uses: example-org/shared-ci/.github/workflows/publish.yml@v3\n    secrets:\n      npm-token: ${{ secrets.NPM_TOKEN }}\n```\n\n## References\n\n- [Passing secrets to a reusable workflow](https://docs.github.com/en/actions/how-tos/reuse-automations/reuse-workflows#passing-inputs-and-secrets-to-a-reusable-workflow)\n- [CWE-200: Exposure of Sensitive Information to an Unauthorized Actor](https://cwe.mitre.org/data/definitions/200.html)\n",
+        "text": "# Reusable workflow call passes secrets: inherit\n\n## Overview\n\nThis query reports reusable workflow calls that use `secrets: inherit`. This\npasses every secret available to the caller, rather than only the secrets the\ncalled workflow needs. The query reports: `Reusable workflow call passes all\navailable secrets using inherit.`\n\n## Recommendation\n\nPass the called workflow only the secrets it uses, by name.\n\n## Example\n\nThis call passes all available secrets:\n\n```yaml\njobs:\n  release:\n    uses: example-org/shared-ci/.github/workflows/publish.yml@v3\n    secrets: inherit\n```\n\nPass the required secret explicitly instead:\n\n```yaml\njobs:\n  release:\n    uses: example-org/shared-ci/.github/workflows/publish.yml@v3\n    secrets:\n      npm-token: ${{ secrets.NPM_TOKEN }}\n```\n\n## References\n\n- [Passing secrets to a reusable workflow](https://docs.github.com/en/actions/how-tos/reuse-automations/reuse-workflows#passing-inputs-and-secrets-to-a-reusable-workflow)\n- [CWE-200: Exposure of Sensitive Information to an Unauthorized Actor](https://cwe.mitre.org/data/definitions/200.html)\n"
+       },
+       "id": "acme/secrets-inherit",
+       "name": "acme/secrets-inherit",
+       "properties": {
+        "description": "Reusable workflow calls that inherit secrets expose every available secret to the called workflow.",
+        "id": "acme/secrets-inherit",
+        "kind": "problem",
+        "name": "Reusable workflow call passes secrets: inherit",
+        "precision": "very-high",
+        "problem.severity": "recommendation",
+        "security-severity": "4.0",
+        "tags": [
+         "security",
+         "external/cwe/cwe-200"
+        ]
+       },
+       "shortDescription": {
+        "text": "Reusable workflow call passes secrets: inherit"
+       }
+      },
+      {
+       "defaultConfiguration": {
+        "enabled": true,
+        "level": "warning"
+       },
+       "fullDescription": {
+        "text": "A self-hosted runner triggered by a pull request or its comments can retain untrusted code for subsequent jobs."
+       },
+       "help": {
+        "markdown": "# Self-hosted runner reached by an untrusted trigger\n\n## Overview\n\nThis query reports a job selecting the `self-hosted` runner label when its\nworkflow can be started by a pull request or a comment or review on one. A\nself-hosted runner can retain code or other state from one job to the next,\nletting an untrusted workflow starter persist code on the machine. The message\nis: `A self-hosted runner can be reached by an untrusted trigger.`\n\nThe query recognizes literal `self-hosted` labels case-insensitively, including\nlabels in `runs-on` arrays and mappings. It does not resolve expressions or\ndetermine whether a runner is ephemeral. Event filters and job conditions do\nnot suppress an alert.\n\n## Recommendation\n\nRun jobs that untrusted events start on GitHub-hosted runners, or on ephemeral self-hosted runners.\n\n## Example\n\nAn issue comment can start this job on a self-hosted runner, even with a\ncondition restricting the comment:\n\n```yaml\non:\n  issue_comment:\n    types: [created]\njobs:\n  deploy:\n    if: github.event.issue.pull_request \u0026\u0026 contains(github.event.comment.body, '/deploy')\n    runs-on: [self-hosted, production]\n    steps:\n      - run: echo deploy\n```\n\nUse a GitHub-hosted runner instead:\n\n```yaml\non: [push, pull_request]\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo test\n```\n\n## References\n\n- [GitHub Actions events that trigger workflows](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows)\n- [Security hardening for GitHub Actions](https://docs.github.com/en/actions/security-for-github-actions/security-guides/security-hardening-for-github-actions)\n- [CWE-284: Improper Access Control](https://cwe.mitre.org/data/definitions/284.html)\n",
+        "text": "# Self-hosted runner reached by an untrusted trigger\n\n## Overview\n\nThis query reports a job selecting the `self-hosted` runner label when its\nworkflow can be started by a pull request or a comment or review on one. A\nself-hosted runner can retain code or other state from one job to the next,\nletting an untrusted workflow starter persist code on the machine. The message\nis: `A self-hosted runner can be reached by an untrusted trigger.`\n\nThe query recognizes literal `self-hosted` labels case-insensitively, including\nlabels in `runs-on` arrays and mappings. It does not resolve expressions or\ndetermine whether a runner is ephemeral. Event filters and job conditions do\nnot suppress an alert.\n\n## Recommendation\n\nRun jobs that untrusted events start on GitHub-hosted runners, or on ephemeral self-hosted runners.\n\n## Example\n\nAn issue comment can start this job on a self-hosted runner, even with a\ncondition restricting the comment:\n\n```yaml\non:\n  issue_comment:\n    types: [created]\njobs:\n  deploy:\n    if: github.event.issue.pull_request \u0026\u0026 contains(github.event.comment.body, '/deploy')\n    runs-on: [self-hosted, production]\n    steps:\n      - run: echo deploy\n```\n\nUse a GitHub-hosted runner instead:\n\n```yaml\non: [push, pull_request]\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo test\n```\n\n## References\n\n- [GitHub Actions events that trigger workflows](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows)\n- [Security hardening for GitHub Actions](https://docs.github.com/en/actions/security-for-github-actions/security-guides/security-hardening-for-github-actions)\n- [CWE-284: Improper Access Control](https://cwe.mitre.org/data/definitions/284.html)\n"
+       },
+       "id": "acme/self-hosted-runner-untrusted-trigger",
+       "name": "acme/self-hosted-runner-untrusted-trigger",
+       "properties": {
+        "description": "A self-hosted runner triggered by a pull request or its comments can retain untrusted code for subsequent jobs.",
+        "id": "acme/self-hosted-runner-untrusted-trigger",
+        "kind": "problem",
+        "name": "Self-hosted runner reached by an untrusted trigger",
+        "precision": "medium",
+        "problem.severity": "warning",
+        "security-severity": "7.0",
+        "tags": [
+         "security",
+         "external/cwe/cwe-284"
+        ]
+       },
+       "shortDescription": {
+        "text": "Self-hosted runner reached by an untrusted trigger"
+       }
+      },
+      {
+       "defaultConfiguration": {
+        "enabled": true,
+        "level": "warning"
+       },
+       "fullDescription": {
+        "text": "Trusting a bot based on github.actor can allow another user to run changes with bot trust."
+       },
+       "help": {
+        "markdown": "# Spoofable bot check on github.actor\n\n## Overview\n\nThis query reports `if` conditions that trust a bot based on `github.actor`.\nThe actor is the account that caused the run, not necessarily the pull request\nauthor, so a person can cause a bot pull request to run their own changes with\nbot trust. The query reports: `Bot trust based on github.actor can be spoofed.`\n\n## Recommendation\n\nCheck who opened the pull request, `github.event.pull_request.user.login`,\nrather than who triggered the run. Ensure the workflow is running on a pull\nrequest event before relying on that field.\n\n## Example\n\nThis job trusts the account that triggered the run:\n\n```yaml\njobs:\n  metadata:\n    runs-on: ubuntu-latest\n    if: ${{ github.actor == 'dependabot[bot]' }}\n    steps:\n      - run: echo metadata\n```\n\nCheck the pull request author instead:\n\n```yaml\njobs:\n  metadata:\n    runs-on: ubuntu-latest\n    if: github.event.pull_request.user.login == 'dependabot[bot]'\n    steps:\n      - run: echo metadata\n```\n\n## References\n\n- [GitHub Actions contexts](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#github-context)\n- [CWE-290: Authentication Bypass by Spoofing](https://cwe.mitre.org/data/definitions/290.html)\n",
+        "text": "# Spoofable bot check on github.actor\n\n## Overview\n\nThis query reports `if` conditions that trust a bot based on `github.actor`.\nThe actor is the account that caused the run, not necessarily the pull request\nauthor, so a person can cause a bot pull request to run their own changes with\nbot trust. The query reports: `Bot trust based on github.actor can be spoofed.`\n\n## Recommendation\n\nCheck who opened the pull request, `github.event.pull_request.user.login`,\nrather than who triggered the run. Ensure the workflow is running on a pull\nrequest event before relying on that field.\n\n## Example\n\nThis job trusts the account that triggered the run:\n\n```yaml\njobs:\n  metadata:\n    runs-on: ubuntu-latest\n    if: ${{ github.actor == 'dependabot[bot]' }}\n    steps:\n      - run: echo metadata\n```\n\nCheck the pull request author instead:\n\n```yaml\njobs:\n  metadata:\n    runs-on: ubuntu-latest\n    if: github.event.pull_request.user.login == 'dependabot[bot]'\n    steps:\n      - run: echo metadata\n```\n\n## References\n\n- [GitHub Actions contexts](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#github-context)\n- [CWE-290: Authentication Bypass by Spoofing](https://cwe.mitre.org/data/definitions/290.html)\n"
+       },
+       "id": "acme/spoofable-bot-check",
+       "name": "acme/spoofable-bot-check",
+       "properties": {
+        "description": "Trusting a bot based on github.actor can allow another user to run changes with bot trust.",
+        "id": "acme/spoofable-bot-check",
+        "kind": "problem",
+        "name": "Spoofable bot check on github.actor",
+        "precision": "high",
+        "problem.severity": "warning",
+        "security-severity": "6.5",
+        "tags": [
+         "security",
+         "external/cwe/cwe-290"
+        ]
+       },
+       "shortDescription": {
+        "text": "Spoofable bot check on github.actor"
+       }
+      },
+      {
+       "defaultConfiguration": {
+        "enabled": true,
+        "level": "note"
+       },
+       "fullDescription": {
+        "text": "Workflow-level id-token write permission allows jobs to mint OIDC tokens by default."
+       },
+       "help": {
+        "markdown": "# Workflow-wide id-token: write\n\n## Overview\n\nThis query reports an explicit `id-token: write` in workflow-level permissions.\nIt lets jobs without their own permissions mint OIDC tokens for cloud roles\nthat trust the repository, rather than limiting access to the deployment job.\nThe query reports: `Workflow grants id-token: write to all jobs by default.`\n\n## Recommendation\n\nRemove `id-token: write` from workflow-level permissions and grant it on the\none job that needs it. Preserve any other permissions that jobs require.\n\n## Example\n\nThis workflow grants OIDC token access at the workflow level:\n\n```yaml\npermissions:\n  contents: read\n  id-token: write\n  pages: write\n```\n\nGrant it only to the job that needs it instead:\n\n```yaml\njobs:\n  deploy:\n    permissions:\n      id-token: write\n      statuses: write\n```\n\n## References\n\n- [GitHub Actions workflow permissions](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#permissions)\n- [OpenID Connect in GitHub Actions](https://docs.github.com/en/actions/concepts/security/openid-connect)\n- [CWE-250: Execution with Unnecessary Privileges](https://cwe.mitre.org/data/definitions/250.html)\n",
+        "text": "# Workflow-wide id-token: write\n\n## Overview\n\nThis query reports an explicit `id-token: write` in workflow-level permissions.\nIt lets jobs without their own permissions mint OIDC tokens for cloud roles\nthat trust the repository, rather than limiting access to the deployment job.\nThe query reports: `Workflow grants id-token: write to all jobs by default.`\n\n## Recommendation\n\nRemove `id-token: write` from workflow-level permissions and grant it on the\none job that needs it. Preserve any other permissions that jobs require.\n\n## Example\n\nThis workflow grants OIDC token access at the workflow level:\n\n```yaml\npermissions:\n  contents: read\n  id-token: write\n  pages: write\n```\n\nGrant it only to the job that needs it instead:\n\n```yaml\njobs:\n  deploy:\n    permissions:\n      id-token: write\n      statuses: write\n```\n\n## References\n\n- [GitHub Actions workflow permissions](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#permissions)\n- [OpenID Connect in GitHub Actions](https://docs.github.com/en/actions/concepts/security/openid-connect)\n- [CWE-250: Execution with Unnecessary Privileges](https://cwe.mitre.org/data/definitions/250.html)\n"
+       },
+       "id": "acme/workflow-wide-id-token",
+       "name": "acme/workflow-wide-id-token",
+       "properties": {
+        "description": "Workflow-level id-token write permission allows jobs to mint OIDC tokens by default.",
+        "id": "acme/workflow-wide-id-token",
+        "kind": "problem",
+        "name": "Workflow-wide id-token: write",
+        "precision": "high",
+        "problem.severity": "recommendation",
+        "security-severity": "5.5",
+        "tags": [
+         "security",
+         "external/cwe/cwe-250"
+        ]
+       },
+       "shortDescription": {
+        "text": "Workflow-wide id-token: write"
+       }
+      },
+      {
+       "defaultConfiguration": {
+        "enabled": true,
+        "level": "warning"
+       },
+       "fullDescription": {
+        "text": "Granting all write permissions to a workflow or job gives its token unnecessary privileges."
+       },
+       "help": {
+        "markdown": "# Workflow or job grants write-all\n\n## Overview\n\nThis query reports workflow- or job-level `permissions: write-all`. It grants\nthe `GITHUB_TOKEN` write access to all available permissions, potentially\nallowing steps to modify repository contents, packages, and deployments. The\nquery reports: `Workflow or job grants write-all permissions.`\n\n## Recommendation\n\nName only the permissions the workflow or job needs, such as `contents: read`.\nUse job-level permissions to limit each job independently.\n\n## Example\n\nThis job grants every available permission:\n\n```yaml\njobs:\n  test:\n    permissions: write-all\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo test\n```\n\nGrant only the access the job needs instead:\n\n```yaml\njobs:\n  package:\n    needs: build\n    runs-on: ubuntu-latest\n    permissions:\n      contents: read\n    steps:\n      - run: echo package\n```\n\n## References\n\n- [GitHub Actions workflow permissions](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#permissions)\n- [CWE-250: Execution with Unnecessary Privileges](https://cwe.mitre.org/data/definitions/250.html)\n",
+        "text": "# Workflow or job grants write-all\n\n## Overview\n\nThis query reports workflow- or job-level `permissions: write-all`. It grants\nthe `GITHUB_TOKEN` write access to all available permissions, potentially\nallowing steps to modify repository contents, packages, and deployments. The\nquery reports: `Workflow or job grants write-all permissions.`\n\n## Recommendation\n\nName only the permissions the workflow or job needs, such as `contents: read`.\nUse job-level permissions to limit each job independently.\n\n## Example\n\nThis job grants every available permission:\n\n```yaml\njobs:\n  test:\n    permissions: write-all\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo test\n```\n\nGrant only the access the job needs instead:\n\n```yaml\njobs:\n  package:\n    needs: build\n    runs-on: ubuntu-latest\n    permissions:\n      contents: read\n    steps:\n      - run: echo package\n```\n\n## References\n\n- [GitHub Actions workflow permissions](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#permissions)\n- [CWE-250: Execution with Unnecessary Privileges](https://cwe.mitre.org/data/definitions/250.html)\n"
+       },
+       "id": "acme/write-all-permissions",
+       "name": "acme/write-all-permissions",
+       "properties": {
+        "description": "Granting all write permissions to a workflow or job gives its token unnecessary privileges.",
+        "id": "acme/write-all-permissions",
+        "kind": "problem",
+        "name": "Workflow or job grants write-all",
+        "precision": "very-high",
+        "problem.severity": "warning",
+        "security-severity": "5.0",
+        "tags": [
+         "security",
+         "external/cwe/cwe-250"
+        ]
+       },
+       "shortDescription": {
+        "text": "Workflow or job grants write-all"
+       }
+      }
+     ],
+     "semanticVersion": "2.27.6"
+    },
+    "extensions": [
+     {
+      "locations": [
+       {
+        "description": {
+         "text": "The QL pack root directory."
+        },
+        "properties": {
+         "tags": [
+          "CodeQL/LocalPackRoot"
+         ]
+        },
+        "uri": "file:///codeql/ql/"
+       },
+       {
+        "description": {
+         "text": "The QL pack definition file."
+        },
+        "properties": {
+         "tags": [
+          "CodeQL/LocalPackDefinitionFile"
+         ]
+        },
+        "uri": "file:///codeql/ql/qlpack.yml"
+       }
+      ],
+      "name": "abom/custom-queries",
+      "semanticVersion": "2.27.6"
+     },
+     {
+      "locations": [
+       {
+        "description": {
+         "text": "The QL pack root directory."
+        },
+        "properties": {
+         "tags": [
+          "CodeQL/LocalPackRoot"
+         ]
+        },
+        "uri": "file:///codeql/packages/codeql/actions-all/0.7.3/"
+       },
+       {
+        "description": {
+         "text": "The QL pack definition file."
+        },
+        "properties": {
+         "tags": [
+          "CodeQL/LocalPackDefinitionFile"
+         ]
+        },
+        "uri": "file:///codeql/packages/codeql/actions-all/0.7.3/qlpack.yml"
+       }
+      ],
+      "name": "codeql/actions-all",
+      "semanticVersion": "0.7.3+ddc0325ff08acb437bfaf503904ab96360fb169a"
+     },
+     {
+      "locations": [
+       {
+        "description": {
+         "text": "The QL pack root directory."
+        },
+        "properties": {
+         "tags": [
+          "CodeQL/LocalPackRoot"
+         ]
+        },
+        "uri": "file:///codeql/packages/codeql/javascript-all/3.0.2/"
+       },
+       {
+        "description": {
+         "text": "The QL pack definition file."
+        },
+        "properties": {
+         "tags": [
+          "CodeQL/LocalPackDefinitionFile"
+         ]
+        },
+        "uri": "file:///codeql/packages/codeql/javascript-all/3.0.2/qlpack.yml"
+       }
+      ],
+      "name": "codeql/javascript-all",
+      "semanticVersion": "3.0.2+ddc0325ff08acb437bfaf503904ab96360fb169a"
+     },
+     {
+      "locations": [
+       {
+        "description": {
+         "text": "The QL pack root directory."
+        },
+        "properties": {
+         "tags": [
+          "CodeQL/LocalPackRoot"
+         ]
+        },
+        "uri": "file:///codeql/packages/codeql/threat-models/1.1.3/"
+       },
+       {
+        "description": {
+         "text": "The QL pack definition file."
+        },
+        "properties": {
+         "tags": [
+          "CodeQL/LocalPackDefinitionFile"
+         ]
+        },
+        "uri": "file:///codeql/packages/codeql/threat-models/1.1.3/qlpack.yml"
+       }
+      ],
+      "name": "codeql/threat-models",
+      "semanticVersion": "1.1.3+ddc0325ff08acb437bfaf503904ab96360fb169a"
+     }
+    ]
+   }
+  }
+ ],
+ "version": "2.1.0"
+}

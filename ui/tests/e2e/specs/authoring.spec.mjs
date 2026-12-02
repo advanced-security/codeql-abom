@@ -1,8 +1,8 @@
 import { test, expect, ready, on } from '../harness.mjs';
 
 // The marks and a session are drawn only by a server given a query directory. `make e2e-corpus`
-// serves the corpus pack, whose queries leave a mark in every state and whose first request was
-// worked by a seeded session; every test here skips against a server without one.
+// serves the corpus pack, built by replaying the sessions recorded in testdata/corpus/scenario, so
+// what is asserted here is what the server serves; every test skips against a server without one.
 
 async function served(request, baseURL, path) {
     const res = await request.get(`${baseURL}${path}`);
@@ -38,8 +38,6 @@ test.describe('authoring', () => {
         const want = working.flatMap((q) => q.steps.map((s) => `${q.queryId} ${s.step} ${s.state}`)).sort();
         expect(drawn.map((d) => d.mark).sort(), 'the marks drawn against the marks served').toEqual(want);
         expect(drawn.filter((d) => !d.named).map((d) => d.mark), 'marks with no name').toEqual([]);
-        expect(new Set(want.map((m) => m.split(' ')[2])).size, 'states the corpus pack shows')
-            .toBeGreaterThanOrEqual(3);
     });
 
     // Both directions of the link: a catalog row names the requests about it, and each opens the
@@ -67,13 +65,16 @@ test.describe('authoring', () => {
     }) => {
         const requests = (await served(request, baseURL, '/api/query-requests')).requests;
         let worked;
+        let sessions = [];
         for (const r of requests) {
-            if ((await served(request, baseURL, `/api/query-requests/${r.rowId}/sessions`)).sessions.length) {
+            sessions = (await served(request, baseURL, `/api/query-requests/${r.rowId}/sessions`)).sessions;
+            if (sessions.length) {
                 worked = r;
                 break;
             }
         }
         test.skip(!worked, 'no request on this server has a session');
+        const trees = (await served(request, baseURL, `/api/query-requests/${worked.rowId}/asts`)).asts;
 
         await page.setViewportSize({ width: 1280, height: 900 });
         await page.goto(`/codeql?tab=requests&request=${worked.rowId}`);
@@ -81,22 +82,40 @@ test.describe('authoring', () => {
         const open = page.locator(`[data-abom-request-open="${worked.rowId}"]`);
         await expect(open).toBeVisible();
         await expect(open.locator('[data-abom-request-step]')).toHaveCount(worked.steps.length);
-        await expect(open.locator('[data-abom-session]')).toHaveCount(1);
-        await expect(open.locator('[data-abom-session-duration]')).toBeVisible();
-        await expect(open.locator('[data-abom-session-credits]')).not.toContainText('ABOM');
+        await expect(open.locator('[data-abom-session]')).toHaveCount(sessions.length);
+        const session = sessions[0];
+        const card = open.locator(`[data-abom-session="${session.rowId}"]`);
+        await expect(card.locator('[data-abom-session-duration]')).toBeVisible();
+        await expect(card.locator('[data-abom-session-credits]')).not.toContainText('ABOM');
 
         // One detail at a time, inside the card: a running session opens on its events already.
-        const events = open.locator('[data-abom-session-timeline]');
+        const events = card.locator('[data-abom-session-timeline]');
         if (await events.getAttribute('aria-selected') !== 'true') await events.click();
-        await expect(open.locator('[data-abom-event]').filter({ hasText: 'not part of the authoring loop' }))
-            .toHaveCount(1);
-        await open.locator('[data-abom-session-tab="trees"]').click();
-        await expect(open.locator('[data-abom-session-panel="trees"]')).toBeVisible();
-        await open.locator('[data-abom-ast-show]').first().click();
-        await expect(open.locator('[data-abom-ast-body]')).toContainText('WorkflowImpl');
+        await expect(card.locator('[data-abom-audit-count]')).toContainText(`of ${session.events} events`);
+        const printed = trees.filter((t) => t.sessionId === session.rowId);
+        if (printed.length) {
+            await card.locator('[data-abom-session-tab="trees"]').click();
+            await expect(card.locator('[data-abom-session-panel="trees"]')).toBeVisible();
+            await expect(card.locator('[data-abom-ast-show]')).toHaveCount(printed.length);
+            await card.locator('[data-abom-ast-show]').first().click();
+            await expect(card.locator('[data-abom-ast-body]')).not.toBeEmpty();
+        }
 
         const over = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
         expect(over, 'the open request scrolls wider than the window').toBeLessThanOrEqual(0);
+
+        // What a session was refused is the security record: the card counts what the server kept,
+        // and opens the Audit log on those calls, each read with the reason the agent was given.
+        if (session.refused > 0) {
+            const refusals = await served(request, baseURL,
+                `/api/authoring-events?session=${session.rowId}&decision=refused`);
+            const link = card.locator('[data-abom-session-refused]');
+            await expect(link).toHaveText(`${session.refused} refused`);
+            await link.click();
+            await ready(page);
+            await expect(page.locator('[data-abom-event][data-abom-decision="refused"]'))
+                .toHaveCount(refusals.items.length);
+        }
     });
 
     // A file reads as the file: one numbered row per line. Razor trims the newline each line

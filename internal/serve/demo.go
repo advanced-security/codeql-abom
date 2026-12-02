@@ -22,6 +22,17 @@ type Instance struct {
 	AuthoringReason string `json:"authoringReason,omitempty"`
 	// Repositories is "simulated" in a Demo: fictional repositories served from loopback.
 	Repositories string `json:"repositories,omitempty"`
+	// Practitioner is who a Demo's reader is, a fictional administrator of every fictional account.
+	Practitioner string `json:"practitioner,omitempty"`
+	// People are the fictional people a Demo's history was made by, each in the role they held.
+	People []Person `json:"people,omitempty"`
+}
+
+// Person is one fictional person in a Demo's history.
+type Person struct {
+	Username string `json:"username"`
+	Name     string `json:"name"`
+	Role     string `json:"role"`
 }
 
 func (s *Server) instance(w http.ResponseWriter, _ *http.Request) {

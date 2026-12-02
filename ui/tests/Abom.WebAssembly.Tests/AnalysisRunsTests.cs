@@ -23,6 +23,27 @@ public class AnalysisRunsTests : AbomTestContext
         return cut;
     }
 
+    // A run of many queries keeps its row short: it names the first two and how many more, which
+    // opening the run lists one by one.
+    [Fact]
+    public void ARunOfManyQueriesNamesTwoAndCountsTheRest()
+    {
+        var queries = string.Join(",", Enumerable.Range(1, 5).Select(i => $$"""{"queryId":"acme/q{{i}}","queryVersion":"v{{i}}"}"""));
+        var many = RunJson(1, "complete").Replace(
+            """[{"queryId":"acme/rule","queryVersion":"v1aabbccddee"}]""", "[" + queries + "]");
+        var cut = Render(many, RunJson(2, "complete"));
+
+        var row = cut.Find("[data-abom-run-id='1']").Closest("tr")!;
+        Assert.Equal(new[] { "acme/q1", "acme/q2" },
+            row.QuerySelectorAll("[data-abom-run-query-link]").Select(l => l.TextContent.Trim()));
+        var more = row.QuerySelector("[data-abom-run-queries-more]")!;
+        Assert.Contains("3 more", more.TextContent);
+        Assert.Contains("acme/q5", more.Closest("[data-abom-tip]")!.GetAttribute("data-abom-tip"));
+        var few = cut.Find("[data-abom-run-id='2']").Closest("tr")!;
+        Assert.Single(few.QuerySelectorAll("[data-abom-run-query-link]"));
+        Assert.Null(few.QuerySelector("[data-abom-run-queries-more]"));
+    }
+
     [Fact]
     public void AListedRunSaysHowMuchItFound()
     {

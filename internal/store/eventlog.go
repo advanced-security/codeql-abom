@@ -111,7 +111,7 @@ func (s *Store) AppendDelivery(d EventDelivery) (bool, error) {
 	res, err := conn.ExecContext(ctx, `
 		INSERT INTO abom_event_delivery (delivery_id, event, received_at, payload)
 		VALUES (?, ?, ?, ?)
-		ON CONFLICT(delivery_id) DO NOTHING`, d.DeliveryID, d.Event, now(), d.Payload)
+		ON CONFLICT(delivery_id) DO NOTHING`, d.DeliveryID, d.Event, s.db.now().Format(time.RFC3339Nano), d.Payload)
 	if err != nil {
 		return false, fmt.Errorf("recording delivery %s: %w", d.DeliveryID, err)
 	}
@@ -163,7 +163,7 @@ func (s *Store) SettleDelivery(id int64, status, reason, detail string) (bool, e
 	res, err := s.db.Exec(`
 		UPDATE abom_event_delivery
 		   SET status = ?, reason = ?, detail = ?, processed_at = ?, attempts = attempts + 1
-		 WHERE row_id = ? AND status = ?`, status, reason, detail, now(), id, EventPending)
+		 WHERE row_id = ? AND status = ?`, status, reason, detail, s.db.now().Format(time.RFC3339Nano), id, EventPending)
 	if err != nil {
 		return false, fmt.Errorf("settling delivery %d: %w", id, err)
 	}

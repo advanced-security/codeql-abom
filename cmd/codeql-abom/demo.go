@@ -17,6 +17,7 @@ import (
 
 	"github.com/advanced-security/codeql-abom/internal/catalog"
 	"github.com/advanced-security/codeql-abom/internal/childenv"
+	"github.com/advanced-security/codeql-abom/internal/customql"
 	"github.com/advanced-security/codeql-abom/internal/demo"
 	"github.com/advanced-security/codeql-abom/internal/egress"
 	"github.com/advanced-security/codeql-abom/internal/expand"
@@ -26,6 +27,7 @@ import (
 	"github.com/advanced-security/codeql-abom/internal/layout"
 	"github.com/advanced-security/codeql-abom/internal/loopback"
 	"github.com/advanced-security/codeql-abom/internal/runner"
+	"github.com/advanced-security/codeql-abom/internal/scenario"
 	"github.com/advanced-security/codeql-abom/internal/serve"
 	"github.com/advanced-security/codeql-abom/internal/store"
 	"github.com/advanced-security/codeql-abom/internal/toolchain"
@@ -35,10 +37,12 @@ import (
 // runDemo serves practice data: fictional repositories, real CodeQL, and nothing real to change.
 func runDemo(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	usage := func(w io.Writer) {
-		fmt.Fprintln(w, "Usage: codeql-abom demo <init|serve|egress> [flags]")
+		fmt.Fprintln(w, "Usage: codeql-abom demo <init|check|serve|egress|export> [flags]")
 		fmt.Fprintln(w, "  init    create a demo workspace from the fictional corpus")
+		fmt.Fprintln(w, "  check   say where the history a demo workspace was made with contradicts itself")
 		fmt.Fprintln(w, "  serve   serve a demo workspace, with its simulated GitHub on loopback")
 		fmt.Fprintln(w, "  egress  forward only the hosts Copilot needs, for a Demo's children")
+		fmt.Fprintln(w, "  export  turn what demo serve --record kept into the scenario a workspace is built from")
 	}
 	if len(args) == 0 {
 		usage(stderr)
@@ -47,10 +51,14 @@ func runDemo(ctx context.Context, args []string, stdout, stderr io.Writer) error
 	switch args[0] {
 	case "init":
 		return runDemoInit(ctx, args[1:], stdout, stderr)
+	case "check":
+		return runDemoCheck(ctx, args[1:], stdout, stderr)
 	case "serve":
 		return runDemoServe(ctx, args[1:], stdout, stderr)
 	case "egress":
 		return runDemoEgress(ctx, args[1:], stdout, stderr)
+	case "export":
+		return runDemoExport(args[1:], stdout, stderr)
 	case "-h", "--help", "help":
 		usage(stdout)
 		return nil
@@ -90,6 +98,72 @@ func runDemoInit(ctx context.Context, args []string, stdout, stderr io.Writer) e
 	return nil
 }
 
+func runDemoCheck(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("demo check", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	dir := fs.String("dir", "", "the demo workspace to check")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *dir == "" || fs.NArg() > 0 {
+		fs.Usage()
+		return errors.New("demo check: --dir is required, and nothing else is")
+	}
+	ws, err := demo.Open(*dir)
+	if err != nil {
+		return fmt.Errorf("demo check: %w", err)
+	}
+	defer func() { _ = ws.Close() }()
+	made, err := time.Parse(time.RFC3339, ws.Manifest.CreatedAt)
+	if err != nil {
+		return fmt.Errorf("demo check: the manifest says the workspace was made at %q: %w", ws.Manifest.CreatedAt, err)
+	}
+	problems, err := demo.Check(ctx, ws, made)
+	if err != nil {
+		return fmt.Errorf("demo check: %w", err)
+	}
+	for _, p := range problems {
+		fmt.Fprintln(stdout, p)
+	}
+	if len(problems) > 0 {
+		return fmt.Errorf("demo check: the history %s was made with contradicts itself in %d places", ws.Layout.Root,
+			len(problems))
+	}
+	fmt.Fprintf(stdout, "demo: the history %s was made with contradicts itself nowhere\n", ws.Layout.Root)
+	return nil
+}
+
+func runDemoExport(args []string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("demo export", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	recording := fs.String("recording", "", "directory a Demo recorded into with `demo serve --record`")
+	out := fs.String("out", filepath.Join("testdata", "corpus", "scenario"),
+		"scenario directory, whose scenario.json names the personas and the CodeQL")
+	appended := fs.String("append", "",
+		"CodeQL release a re-test was recorded under, over a Demo built from --out: add it after the history --out holds")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *recording == "" || fs.NArg() > 0 {
+		fs.Usage()
+		return errors.New("demo export: --recording is required, and nothing else is")
+	}
+	if *appended != "" {
+		// A re-test follows the history it re-tests by a day, as an upgrade follows the work before it.
+		if err := scenario.Append(*recording, *out, *appended, 24*time.Hour); err != nil {
+			return fmt.Errorf("demo export: %w", err)
+		}
+		fmt.Fprintf(stdout, "demo: appended %s to %s, whose history now ends under CodeQL %s\n", *recording, *out,
+			*appended)
+		return nil
+	}
+	if err := scenario.Export(*recording, *out); err != nil {
+		return fmt.Errorf("demo export: %w", err)
+	}
+	fmt.Fprintf(stdout, "demo: exported %s into %s\n", *recording, *out)
+	return nil
+}
+
 type demoServeConfig struct {
 	dir       string
 	addr      string
@@ -100,6 +174,10 @@ type demoServeConfig struct {
 	egress    string
 	egressCA  string
 	authoring authoringOptions
+	// record is where this Demo keeps what it is asked to do and what its sessions and runs keep,
+	// as scripts/record-demo-scenario.py records the corpus's history; empty keeps nothing.
+	record   string
+	recorder *scenario.Recorder
 }
 
 func parseDemoServeArgs(args []string, stderr io.Writer) (demoServeConfig, error) {
@@ -126,6 +204,8 @@ func parseDemoServeArgs(args []string, stderr io.Writer) (demoServeConfig, error
 	fs.DurationVar(&cfg.authoring.limit, "authoring-limit", harness.DefaultLimit, "longest one authoring session may run")
 	fs.Float64Var(&cfg.authoring.credits, "authoring-credits", 0,
 		"AI credits one authoring session may spend (0: no limit)")
+	fs.StringVar(&cfg.record, "record", "",
+		"empty directory to record a scenario into: every control, and what each session and run kept")
 	if err := fs.Parse(args); err != nil {
 		return cfg, err
 	}
@@ -193,6 +273,17 @@ func runDemoServe(ctx context.Context, args []string, stdout, stderr io.Writer) 
 		return fmt.Errorf("demo serve: %w", err)
 	}
 	openCustomQueries(ws.Layout.Pack(), cfg.codeql, stdout, stderr)
+	if cfg.record != "" {
+		if cfg.recorder, err = scenario.NewRecorder(cfg.record, ws.Layout.Root, ws.Layout.Pack()); err != nil {
+			return fmt.Errorf("demo serve: %w", err)
+		}
+		defer func() {
+			if err := cfg.recorder.Close(); err != nil {
+				fmt.Fprintf(stderr, "demo: the recording was not closed cleanly: %v\n", err)
+			}
+		}()
+		fmt.Fprintf(stdout, "demo: recording into %s\n", cfg.record)
+	}
 	srv, err := newDemoServer(cfg, ws, provider, stderr)
 	if err != nil {
 		return fmt.Errorf("demo serve: %w", err)
@@ -206,7 +297,11 @@ func runDemoServe(ctx context.Context, args []string, stdout, stderr io.Writer) 
 	if srv.Instance.Authoring != "copilot" {
 		fmt.Fprintf(stdout, "demo: authoring sessions are unavailable: %s\n", srv.Instance.AuthoringReason)
 	}
-	return serveHTTP(ctx, &http.Server{Addr: cfg.addr, Handler: srv.Handler(),
+	handler := srv.Handler()
+	if cfg.recorder != nil {
+		handler = cfg.recorder.Handler(handler)
+	}
+	return serveHTTP(ctx, &http.Server{Addr: cfg.addr, Handler: handler,
 		ReadHeaderTimeout: 10 * time.Second}, cfg.addr, stdout)
 }
 
@@ -240,7 +335,7 @@ func newDemoServer(cfg demoServeConfig, ws demo.Workspace, provider string, stde
 		Log: stderr, WorkDir: l.Work(), Pools: processPools, AllowedHosts: cfg.hosts,
 		Instance: serve.Instance{
 			Mode: serve.ModeDemo, Dataset: ws.Manifest.Dataset, Scenario: ws.Manifest.Scenario,
-			Repositories: "simulated",
+			Repositories: "simulated", Practitioner: demo.Practitioner, People: demoPeople(ws.Manifest),
 		},
 		Verify: func(context.Context) (ghauth.Identity, error) { return ghauth.Identity{}, errDemoIdentity },
 		ListRepositories: func(context.Context, string, bool) ([]ghauth.Repository, error) {
@@ -253,14 +348,18 @@ func newDemoServer(cfg demoServeConfig, ws demo.Workspace, provider string, stde
 			_, ok := ws.Manifest.Has(repository)
 			return ok
 		},
-		Executor: newRunExecutor(s, x, l.Work(), stderr),
+		Executor: demoRunExecutor(s, x, l.Work(), stderr, cfg.recorder),
 		Tester:   r, QueryDir: runner.CustomPackRoot(),
+		Files: demo.Files{Layout: l, Manifest: ws.Manifest},
 		ReadDeclarations: func(ctx context.Context, unread []store.CatalogQuery) (map[string]string, error) {
 			return expand.ReadDeclarations(ctx, s, r, unread)
 		},
 	}}
 	if srv.QueryDir != "" {
 		srv.Printer = r
+	}
+	if rec := cfg.recorder; rec != nil {
+		srv.Tester, srv.Files = rec.Tester(srv.Tester), rec.Files(srv.Files)
 	}
 	token := func(context.Context) (string, error) { return readCopilotToken(cfg.tokenFile) }
 	cfg.authoring.token = token
@@ -288,12 +387,44 @@ func newDemoServer(cfg demoServeConfig, ws demo.Workspace, provider string, stde
 		return srv, nil
 	}
 	if sessions, _ := newAuthoring(s, cfg.authoring, x, l.Work(), io.Discard); sessions != nil {
+		if cfg.recorder != nil {
+			sessions.Store = cfg.recorder.Records(sessions.Store)
+		}
 		srv.Authoring = harness.Local{Sessions: sessions}
 		if sessions.Agent != nil {
 			srv.Instance.Authoring, srv.Instance.AuthoringReason = "copilot", ""
 		}
 	}
 	return srv, nil
+}
+
+// demoPeople are the personas a Demo's history was made by, as its interface names them.
+func demoPeople(m demo.Manifest) []serve.Person {
+	out := make([]serve.Person, 0, len(m.Personas))
+	for _, p := range m.Personas {
+		out = append(out, serve.Person{Username: p.Username, Name: p.Name, Role: p.Role})
+	}
+	return out
+}
+
+// demoRunExecutor carries out a Demo's runs. A recording analyzes each member as a worker would, in this
+// process, from the Demo's own pack alone, so what it keeps is exactly what a replay asks for and hands
+// back through the same path.
+func demoRunExecutor(s store.Backend, x *expand.Expander, work string, stderr io.Writer,
+	rec *scenario.Recorder) *expand.Executor {
+	e := newRunExecutor(s, x, work, stderr)
+	if rec != nil {
+		e.Suites = []string{customql.Suite}
+		e.Resolver, e.Remote = rec.Resolver(e.Resolver), rec.Remote(analyzeHere{x})
+	}
+	return e
+}
+
+// analyzeHere is a worker's half of a remote analysis, run in this process.
+type analyzeHere struct{ x *expand.Expander }
+
+func (a analyzeHere) Run(ctx context.Context, t expand.RemoteTask, dir string) (expand.RemoteOutput, error) {
+	return a.x.AnalyzeTask(ctx, t, dir)
 }
 
 // readCopilotToken reads the credential a user supplied after creating the Codespace.

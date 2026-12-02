@@ -47,14 +47,14 @@ type decisionKeys struct {
 var ErrNoDecisionKey = errors.New("decisions are signed, and this database has no decision key; " +
 	"name its directory with " + authz.KeyDirEnv + ", or --authz-dir where a command takes one")
 
-func (k *decisionKeys) open(ctx context.Context, ledger authz.Ledger) (authz.Signer, error) {
+func (k *decisionKeys) open(ctx context.Context, ledger authz.Ledger, now time.Time) (authz.Signer, error) {
 	if k == nil || k.dir == "" {
 		return nil, ErrNoDecisionKey
 	}
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	if k.signer == nil {
-		signer, err := authz.OpenSigner(ctx, k.dir, ledger, time.Now())
+		signer, err := authz.OpenSigner(ctx, k.dir, ledger, now)
 		if err != nil {
 			return nil, err
 		}
@@ -184,11 +184,11 @@ func scopeSubject(accounts []DeclaredAccount) string {
 // DecisionPoint signs with this database's decision key and logs to it: one key, opened once, for
 // every view of the database and everything this process decides.
 func (s *Store) DecisionPoint(ctx context.Context) (*authz.Point, error) {
-	signer, err := s.decisions.open(ctx, s)
+	signer, err := s.decisions.open(ctx, s, s.db.now())
 	if err != nil {
 		return nil, err
 	}
-	return &authz.Point{Signer: signer, Ledger: s, Keys: s.decisions.dir}, nil
+	return &authz.Point{Signer: signer, Ledger: s, Keys: s.decisions.dir, Now: s.Now}, nil
 }
 
 // Decide signs a verdict on a registered operation with this database's decision key, and logs it.

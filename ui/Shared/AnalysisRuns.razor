@@ -129,7 +129,9 @@
                 <TemplateColumn Title="Queries" CellClass="abom-run-text">
                     <HeaderTemplate><HeaderTip Tip="The queries, at their versions, that this run evaluates.">Queries</HeaderTip></HeaderTemplate>
                     <CellTemplate>
-                        @foreach (var q in context.Item.Queries)
+                        @* A run of many queries names two and counts the rest, so its row stays as short as the others. *@
+                        @{ var shown = context.Item.Queries.Count > QueriesListed ? context.Item.Queries.Take(2).ToList() : context.Item.Queries; }
+                        @foreach (var q in shown)
                         {
                             <div>
                                 <Tip Text="@($"Open version {q.QueryVersion} of this query in the catalog.")">
@@ -138,6 +140,12 @@
                                              data-abom-run-query-link>@q.QueryId</MudLink>
                                 </Tip>
                             </div>
+                        }
+                        @if (context.Item.Queries.Count > shown.Count)
+                        {
+                            <Tip Text="@($"Also {string.Join(", ", context.Item.Queries.Skip(shown.Count).Select(q => q.QueryId))}. Open the run to see each one.")">
+                                <span class="abom-caption" data-abom-run-queries-more>and @(context.Item.Queries.Count - shown.Count) more</span>
+                            </Tip>
                         }
                     </CellTemplate>
                 </TemplateColumn>
@@ -207,6 +215,9 @@
 @code {
     /// <summary>A run to open on arrival, such as the one just asked for.</summary>
     [Parameter] public long FocusRun { get; set; }
+
+    // The most queries a row names in full; past it, the row names two and counts the rest.
+    private const int QueriesListed = 3;
 
     private IReadOnlyList<AnalysisRun>? _runs;
     private string? _unread;

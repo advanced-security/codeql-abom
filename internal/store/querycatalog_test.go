@@ -416,3 +416,33 @@ func TestAVersionThatHasNeverRunCarriesItsTestsAndStage(t *testing.T) {
 		t.Errorf("a never-run version reads %+v, want its passing test and its stage", got)
 	}
 }
+
+// A run of several queries is one evaluation, recorded under every id it ran and each one's own
+// version. Each of those versions ran, so the version on disk says when and where, rather than
+// reading "not run yet" while its findings are listed.
+func TestEachQueryOfARunOfSeveralCountsTheRunAgainstItsOwnVersion(t *testing.T) {
+	s := newTestStore(t)
+	for _, repository := range []string{"octo/app", "octo/tool"} {
+		if _, err := s.RecordQueryRun(QueryRun{AnalysisMode: AnalysisModeRegular, RecordedBy: RecordedByRun,
+			QueryID: "acme/one acme/two", QueryVersion: "both", Pack: "acme/custom-queries", CLIVersion: "2.27.6",
+			Repository: repository, DBCommit: "sha-" + repository,
+			Rules: []QueryRunRule{{RuleID: "acme/one", QueryVersion: "v1", Pack: "acme/custom-queries"},
+				{RuleID: "acme/two", QueryVersion: "v2", Pack: "acme/custom-queries"}}}); err != nil {
+			t.Fatalf("RecordQueryRun: %v", err)
+		}
+	}
+	rows, err := s.QueryCatalog(WorkingQuery{QueryID: "acme/one", QueryVersion: "v1", Pack: "acme/custom-queries", Kind: "problem"},
+		WorkingQuery{QueryID: "acme/two", QueryVersion: "v2", Pack: "acme/custom-queries", Kind: "problem"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range rows {
+		if !r.Working {
+			continue
+		}
+		if r.Runs != 2 || r.Repositories != 2 || r.LastRunAt == "" {
+			t.Errorf("%s@%s ran %d times over %d repositories, last at %q; want twice over both", r.QueryID,
+				r.QueryVersion, r.Runs, r.Repositories, r.LastRunAt)
+		}
+	}
+}

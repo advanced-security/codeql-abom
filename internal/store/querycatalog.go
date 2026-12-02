@@ -3,6 +3,7 @@ package store
 import (
 	"database/sql"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -469,7 +470,44 @@ func (s *Store) ledgerStats() (
 			noteRun(byQuery, query, repository, ranAt)
 		}
 	}
-	return byQuery, bySuite, byVersion, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, nil, nil, err
+	}
+	if err := rows.Close(); err != nil {
+		return nil, nil, nil, err
+	}
+	return byQuery, bySuite, byVersion, s.severalStats(byVersion)
+}
+
+// severalStats counts each query of a run of several against its own version, recorded beside the run:
+// the run's row names them all under one version, which no single query's version is.
+func (s *Store) severalStats(byVersion map[string]runStats) error {
+	rows, err := s.db.Query(`
+		SELECT q.query_id, r.rule_id, r.query_version, q.repository, q.ran_at,
+		       COALESCE(r.pack, ''), COALESCE(r.pack_version, ''), COALESCE(r.cli_version, q.cli_version, '')
+		FROM abom_query_run_rule r JOIN abom_query_run q ON q.row_id = r.query_run_id
+		WHERE q.analysis_mode = 'regular' AND r.query_version IS NOT NULL AND r.rule_id <> q.query_id`)
+	if err != nil {
+		return fmt.Errorf("reading the queries of runs of several: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var ran, rule, version, repository, ranAt, pack, packVersion, cliVersion string
+		if err := rows.Scan(&ran, &rule, &version, &repository, &ranAt, &pack, &packVersion, &cliVersion); err != nil {
+			return fmt.Errorf("scanning a query of a run of several: %w", err)
+		}
+		// Only a query the run named: a suite's rules, and rules a query merely reported, are not.
+		if strings.Contains(ran, ".qls") || !slices.Contains(strings.Fields(ran), rule) {
+			continue
+		}
+		key := rule + "\x00" + version
+		noteRun(byVersion, key, repository, ranAt)
+		if stats := byVersion[key]; stats.pack == "" {
+			stats.pack, stats.packVersion, stats.cliVersion = pack, packVersion, cliVersion
+			byVersion[key] = stats
+		}
+	}
+	return rows.Err()
 }
 
 func noteRun(into map[string]runStats, key, repository, ranAt string) {
@@ -578,7 +616,7 @@ func (s *Store) AdvanceQueryStage(queryID, version, stage, by, cli string) error
 			stage = excluded.stage,
 			advanced_by = excluded.advanced_by,
 			advanced_at = excluded.advanced_at`,
-		queryID, version, stage, by, time.Now().UTC().Format(time.RFC3339))
+		queryID, version, stage, by, s.db.now().Format(time.RFC3339))
 	if err != nil {
 		return fmt.Errorf("advancing %s@%s to %s: %w", queryID, version, stage, err)
 	}

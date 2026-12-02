@@ -150,7 +150,7 @@ func (s *Store) RecordInstaller(installationID int64, owner, login, deliveryID s
 func (s *Store) RecordInstallationSync(sync InstallationSync) error {
 	at := sync.At.UTC().Format(time.RFC3339Nano)
 	if sync.At.IsZero() {
-		at = now()
+		at = s.db.now().Format(time.RFC3339Nano)
 	}
 	tx, err := s.db.Begin()
 	if err != nil {

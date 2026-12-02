@@ -63,7 +63,7 @@ var worldHeld = []string{"repository", "abom_node", "abom_frontier", "abom_owned
 // mark writes a marker's one row, reporting false where one is there already.
 func (s *Store) mark(insert string, args ...any) (bool, error) {
 	res, err := s.db.Exec(insert+` ON CONFLICT(singleton) DO NOTHING`,
-		append(args, time.Now().UTC().Format(time.RFC3339Nano))...)
+		append(args, s.db.now().Format(time.RFC3339Nano))...)
 	if err != nil {
 		return false, err
 	}
@@ -130,7 +130,7 @@ func (s *Store) markWorld(id string) error {
 	}
 	defer tx.Rollback()
 	res, err := tx.Exec(`INSERT INTO abom_simulated_world (singleton, world_id, marked_at) VALUES (1, ?, ?)
-		ON CONFLICT(singleton) DO NOTHING`, id, time.Now().UTC().Format(time.RFC3339Nano))
+		ON CONFLICT(singleton) DO NOTHING`, id, s.db.now().Format(time.RFC3339Nano))
 	if err != nil {
 		return fmt.Errorf("marking the simulated world: %w", err)
 	}

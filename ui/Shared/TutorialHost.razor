@@ -171,6 +171,9 @@
     private string _query = "";
     private long _finding;
     private string _branch = "advisory";
+    // The request a session worked to its end, and the newest run, once looked up: null until then, 0 for none.
+    private long? _worked;
+    private long? _run;
     private string _state = "loading";
     private string _missing = "";
     private string? _shownLesson;
@@ -185,7 +188,8 @@
     private bool StartBlocked => Tutorial.StartRefusal.Length > 0;
     private bool CanContinue => _state == "missing" || _state == "ready" && ActionKind.Length == 0;
     private bool ShowsPreview => Tutorial.Step is { Preview.Length: > 0 } step &&
-        !(step.Preview == "improve-form" && _query.Length == 0);
+        !(step.Preview == "improve-form" && _query.Length == 0) &&
+        !(step.Route == TutorialLessons.WorkedRequest && _worked > 0);
     private string MissingText => _missing.Length > 0 ? _missing
         : Tutorial.Step?.Empty is { Length: > 0 } empty ? empty
         : "This section is not available in the current view. Continue to the next topic.";
@@ -199,6 +203,9 @@
     };
     private string Target => Tutorial.Step?.Target switch
     {
+        TutorialLessons.OpenRequest => _worked > 0 ? $"[data-abom-request-open='{_worked}']" : "[data-abom-requests]",
+        TutorialLessons.Session => _worked > 0 ? $"[data-abom-request-open='{_worked}'] [data-abom-session]"
+            : "[data-abom-tutorial-preview]",
         "$evidence-link" => _branch == "finding" ? "[data-abom-review-finding]" : "[data-abom-advisory-action]",
         "$evidence-detail-target" => _branch == "finding" ? "[data-abom-finding-detail]" : "[data-abom-node-versions]",
         { } target => target,
@@ -238,6 +245,7 @@
                 _nodeAddress = _query = "";
                 _finding = 0;
                 _catalog = null;
+                _worked = _run = null;
                 _branch = "advisory";
                 if (Tutorial.StepIndex > 0 && _selections.TryGetValue(_shownLesson, out var kept))
                 {
@@ -249,9 +257,11 @@
                 }
             }
             _shownStep = Tutorial.Step;
-            _generation++;
+            var generation = ++_generation;
             _state = "loading";
             _missing = "";
+            await LookUpAsync(Tutorial.Step!.Route);
+            if (_disposed || generation != _generation || Tutorial.Step != _shownStep) return;
             Tutorial.Navigate(ResolveRoute(Tutorial.Step!.Route));
             _preview = new QueryRequest
             {
@@ -275,8 +285,33 @@
         }
     }
 
+    // Reads what a served step opens, once per lesson; what cannot be read is treated as nothing served.
+    private async Task LookUpAsync(string route)
+    {
+        if (route == TutorialLessons.WorkedRequest && _worked is null)
+        {
+            _worked = 0;
+            var requests = await Api.GetQueryRequestsAsync();
+            foreach (var request in (requests?.Requests ?? []).OrderBy(r => r.RowId))
+            {
+                var sessions = await Api.GetAuthoringSessionsAsync(request.RowId);
+                if (sessions?.Sessions.Any(s => s.EndedAt.Length > 0) == true)
+                {
+                    _worked = request.RowId;
+                    break;
+                }
+            }
+        }
+        if (route == TutorialLessons.NewestRun && _run is null)
+            _run = (await Api.GetAnalysisRunsAsync())?.Select(r => r.RowId).DefaultIfEmpty(0).Max() ?? 0;
+    }
+
     private string ResolveRoute(string route)
     {
+        if (route == TutorialLessons.WorkedRequest)
+            return "/codeql?tab=requests" + (_worked > 0 ? "&request=" + _worked : "");
+        if (route == TutorialLessons.NewestRun)
+            return "/codeql?tab=runs" + (_run > 0 ? "&run=" + _run : "");
         if (route == "$query")
         {
             if (_query.Length == 0) _missing = "No custom query was opened. Continue to see how an improvement request is prepared.";

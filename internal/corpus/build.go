@@ -8,17 +8,21 @@ package corpus
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/advanced-security/codeql-abom/internal/advisory"
 	"github.com/advanced-security/codeql-abom/internal/graph"
 	"github.com/advanced-security/codeql-abom/internal/ingest"
 	"github.com/advanced-security/codeql-abom/internal/lockfile"
+	"github.com/advanced-security/codeql-abom/internal/scenario"
+	"github.com/advanced-security/codeql-abom/internal/serve"
 	"github.com/advanced-security/codeql-abom/internal/store"
 )
 
@@ -28,7 +32,8 @@ type Options struct {
 	Database string
 	// Fixtures is the recorded CodeQL output, beside the source trees it was recorded from.
 	Fixtures string
-	// Queries is where the corpus query pack is laid out, replacing it; empty lays out none.
+	// Queries is where the operator's query pack is laid out, replacing it, and the scenario recorded
+	// beside the fixtures is replayed into it; empty lays out none and replays nothing.
 	Queries string
 	// Without names facts to leave out: advisories, findings.
 	Without map[string]bool
@@ -37,64 +42,152 @@ type Options struct {
 	Demo *store.DemoDataset
 	// Out receives the counts of what was built.
 	Out io.Writer
+	// Root is the directory the instance lives in, which the scenario's placeholders name; empty is the
+	// directory holding the query pack.
+	Root string
+	// Served is whether the instance serves a repository its runs analyze; nil serves every one the
+	// fixtures hold.
+	Served func(string) bool
+	// Prepare runs before anything is declared or ingested: who the instance verified before it was
+	// used, so what it declares is judged against them.
+	Prepare func(store.Backend) error
+	// Now is when the instance is built, an hour after its history ends; zero is now.
+	Now time.Time
 }
+
+// Base is how long before the scenario's first control the corpus it ran over was built.
+const Base = 24 * time.Hour
 
 // Build replays the recorded fixtures into a fresh database.
 func Build(o Options) error {
 	if o.Out == nil {
 		o.Out = io.Discard
 	}
-	dbPath, fixtures, queries, without := o.Database, o.Fixtures, o.Queries, o.Without
-	if err := resetCorpusDatabase(dbPath); err != nil {
+	recorded := filepath.Join(filepath.Dir(o.Fixtures), scenarioDir)
+	history, clock, anchor, err := timeline(o, recorded)
+	if err != nil {
 		return err
 	}
-
-	s, err := openCorpusStore(dbPath, o.Demo != nil)
+	s, err := openBuilt(o, clock)
 	if err != nil {
 		return err
 	}
 	defer s.Close()
-	if o.Demo != nil {
-		if err := s.MarkDemo(*o.Demo); err != nil {
-			return err
-		}
-	}
-	if store.IsPostgresTarget(dbPath) {
-		if err := refuseWhenPopulated(s); err != nil {
-			return err
-		}
-	}
-
-	repos, err := Repositories(fixtures)
+	repos, err := Repositories(o.Fixtures)
 	if err != nil {
 		return err
 	}
 	if len(repos) == 0 {
-		return fmt.Errorf("no fixtures under %q; run scripts/regenerate-corpus-fixtures.sh", fixtures)
+		return fmt.Errorf("no fixtures under %q; run scripts/regenerate-corpus-fixtures.sh", o.Fixtures)
 	}
+	if err := buildBase(o, s, repos); err != nil {
+		return err
+	}
+	if o.Queries != "" {
+		if err := layOutQueries(o.Queries, history.Began()); err != nil {
+			return fmt.Errorf("laying out the query pack: %w", err)
+		}
+		if len(history.Controls) > 0 {
+			if err := replay(o, s, recorded, o.Queries, repos, clock, anchor); err != nil {
+				return fmt.Errorf("replaying the scenario: %w", err)
+			}
+		}
+	}
+	return report(o.Out, s, o.Database)
+}
 
+// timeline is the history a corpus with a query pack is built with, when its first control arrives, and
+// the clock the build stamps with: the history ends an hour before now, and the corpus it ran over was
+// built a day before it began.
+func timeline(o Options, recorded string) (scenario.Scenario, *scenario.Clock, time.Time, error) {
+	var history scenario.Scenario
+	var span scenario.Offset
+	if o.Queries != "" {
+		var tools []scenario.ToolCall
+		var err error
+		if history, tools, err = scenario.Load(recorded); err != nil {
+			return history, nil, time.Time{}, fmt.Errorf("reading the scenario: %w", err)
+		}
+		if span, err = scenario.Span(recorded, history, tools); err != nil {
+			return history, nil, time.Time{}, fmt.Errorf("reading the scenario: %w", err)
+		}
+	}
+	now := o.Now
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	anchor := now.Add(-time.Hour).Add(-time.Duration(span) * time.Millisecond).Truncate(time.Millisecond)
+	return history, scenario.NewClock(anchor.Add(-Base)), anchor, nil
+}
+
+// openBuilt is the fresh database the corpus is built into, stamping by clock.
+func openBuilt(o Options, clock *scenario.Clock) (store.Backend, error) {
+	if err := resetCorpusDatabase(o.Database); err != nil {
+		return nil, err
+	}
+	s, err := openCorpusStore(o.Database, o.Demo != nil, clock.Now)
+	if err != nil {
+		return nil, err
+	}
+	if o.Demo != nil {
+		if err := s.MarkDemo(*o.Demo); err != nil {
+			return nil, errors.Join(err, s.Close())
+		}
+	}
+	if store.IsPostgresTarget(o.Database) {
+		if err := refuseWhenPopulated(s); err != nil {
+			return nil, errors.Join(err, s.Close())
+		}
+	}
+	return s, nil
+}
+
+// buildBase is the corpus before anybody used it: who it was verified as, what it declares, and what
+// its crawl of the fixtures found.
+func buildBase(o Options, s store.Backend, repos []string) error {
+	if o.Prepare != nil {
+		if err := o.Prepare(s); err != nil {
+			return err
+		}
+	}
 	if err := s.DeclareOwnedScope(context.Background(), declaredAccounts(repos), store.DeclaredByCLI); err != nil {
 		return fmt.Errorf("declaring the fixture accounts: %w", err)
 	}
-	if err := ingestFixtureRepositories(s, fixtures, repos, without); err != nil {
+	if err := ingestFixtureRepositories(s, o.Fixtures, repos, o.Without); err != nil {
 		return err
 	}
 	if err := recordPropertyScopeFacts(s); err != nil {
 		return fmt.Errorf("recording what the property scopes judge: %w", err)
 	}
-	if err := recordCorpusAdvisories(s, fixtures, without); err != nil {
+	if err := recordCorpusAdvisories(s, o.Fixtures, o.Without); err != nil {
 		return err
 	}
-	if err := rebuildCorpusGraph(s); err != nil {
-		return err
-	}
-	if queries != "" {
-		if err := seedQueries(s, fixtures, queries); err != nil {
-			return fmt.Errorf("laying out the query pack: %w", err)
-		}
-	}
+	return rebuildCorpusGraph(s)
+}
 
-	return report(o.Out, s, dbPath)
+// replay builds the scenario's history over the corpus, through the server's own handlers.
+func replay(o Options, s store.Backend, recorded, queries string, repos []string, clock *scenario.Clock,
+	anchor time.Time) error {
+	root := o.Root
+	if root == "" {
+		root = filepath.Dir(queries)
+	}
+	served := o.Served
+	if served == nil {
+		held := map[string]bool{}
+		for _, r := range repos {
+			held[r] = true
+		}
+		served = func(repository string) bool { return held[repository] }
+	}
+	instance := serve.Instance{Mode: serve.ModeDemo, Repositories: "simulated"}
+	if o.Demo != nil {
+		instance.Dataset, instance.Scenario = o.Demo.ID, o.Demo.Scenario
+	}
+	return scenario.Replay(context.Background(), scenario.Setup{
+		Dir: recorded, Store: s, Clock: clock, Anchor: anchor, Pack: queries, Demo: root,
+		Work: filepath.Join(root, "work"), Served: served, Instance: instance, Log: io.Discard,
+	})
 }
 
 // Omitted reads a --without list into a set.
@@ -137,8 +230,8 @@ func resetCorpusDatabase(dbPath string) error {
 	return os.MkdirAll(filepath.Dir(dbPath), 0o755)
 }
 
-func openCorpusStore(dbPath string, demo bool) (store.Backend, error) {
-	s, err := store.OpenBackend(dbPath, store.Options{Demo: demo})
+func openCorpusStore(dbPath string, demo bool, now func() time.Time) (store.Backend, error) {
+	s, err := store.OpenBackend(dbPath, store.Options{Demo: demo, Now: now})
 	if err != nil {
 		return nil, fmt.Errorf("opening %q: %w", store.DatabaseLabel(dbPath), err)
 	}

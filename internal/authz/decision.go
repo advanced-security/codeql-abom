@@ -230,6 +230,7 @@ func (d Decision) Subject() string           { return d.p.Subject }
 func (d Decision) Reason() string            { return d.p.Reason }
 func (d Decision) Digest() string            { return d.digest }
 func (d Decision) Evidence() json.RawMessage { return d.p.Evidence }
+func (d Decision) IssuedAt() string          { return d.p.IssuedAt }
 
 // Allows says why d does not allow op, or nil when it does; check, when given, says why what d was
 // decided about is not what the caller is about to act on.

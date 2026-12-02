@@ -1,0 +1,3245 @@
+{
+ "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+ "runs": [
+  {
+   "artifacts": [
+    {
+     "location": {
+      "index": 0,
+      "uri": ".github/workflows/actor_trusted_checkout.yml",
+      "uriBaseId": "%SRCROOT%"
+     }
+    },
+    {
+     "location": {
+      "index": 1,
+      "uri": ".github/workflows/artifactpoisoning101.yml",
+      "uriBaseId": "%SRCROOT%"
+     }
+    },
+    {
+     "location": {
+      "index": 2,
+      "uri": ".github/workflows/artifactpoisoning11.yml",
+      "uriBaseId": "%SRCROOT%"
+     }
+    },
+    {
+     "location": {
+      "index": 3,
+      "uri": ".github/workflows/artifactpoisoning12.yml",
+      "uriBaseId": "%SRCROOT%"
+     }
+    },
+    {
+     "location": {
+      "index": 4,
+      "uri": ".github/workflows/artifactpoisoning21.yml",
+      "uriBaseId": "%SRCROOT%"
+     }
+    },
+    {
+     "location": {
+      "index": 5,
+      "uri": ".github/workflows/artifactpoisoning22.yml",
+      "uriBaseId": "%SRCROOT%"
+     }
+    },
+    {
+     "location": {
+      "index": 6,
+      "uri": ".github/workflows/artifactpoisoning31.yml",
+      "uriBaseId": "%SRCROOT%"
+     }
+    },
+    {
+     "location": {
+      "index": 7,
+      "uri": ".github/workflows/artifactpoisoning32.yml",
+      "uriBaseId": "%SRCROOT%"
+     }
+    },
+    {
+     "location": {
+      "index": 8,
+      "uri": ".github/workflows/artifactpoisoning33.yml",
+      "uriBaseId": "%SRCROOT%"
+     }
+    },
+    {
+     "location": {
+      "index": 9,
+      "uri": ".github/workflows/artifactpoisoning34.yml",
+      "uriBaseId": "%SRCROOT%"
+     }
+    },
+    {
+     "location": {
+      "index": 10,
+      "uri": ".github/workflows/artifactpoisoning41.yml",
+      "uriBaseId": "%SRCROOT%"
+     }
+    },
+    {
+     "location": {
+      "index": 11,
+      "uri": ".github/workflows/artifactpoisoning42.yml",
+      "uriBaseId": "%SRCROOT%"
+     }
+    },
+    {
+     "location": {
+      "index": 12,
+      "uri": ".github/workflows/artifactpoisoning51.yml",
+      "uriBaseId": "%SRCROOT%"
+     }
+    },
+    {
+     "location": {
+      "index": 13,
+      "uri": ".github/workflows/artifactpoisoning52.yml",
+      "uriBaseId": "%SRCROOT%"
+     }
+    },
+    {
+     "location": {
+      "index": 14,
+      "uri": ".github/workflows/artifactpoisoning53.yml",
+      "uriBaseId": "%SRCROOT%"
+     }
+    },
+    {
+     "location": {
+      "index": 15,
+      "uri": ".github/workflows/artifactpoisoning71.yml",
+      "uriBaseId": "%SRCROOT%"
+     }
+    },
+    {
+     "location": {
+      "index": 16,
+      "uri": ".github/workflows/artifactpoisoning81.yml",
+      "uriBaseId": "%SRCROOT%"
+     }
+    },
+    {
+     "location": {
+      "index": 17,
+      "uri": ".github/workflows/artifactpoisoning91.yml",
+      "uriBaseId": "%SRCROOT%"
+     }
+    },
+    {
+     "location": {
+      "index": 18,
+      "uri": ".github/workflows/artifactpoisoning92.yml",
+      "uriBaseId": "%SRCROOT%"
+     }
+    },
+    {
+     "location": {
+      "index": 19,
+      "uri": ".github/workflows/artifactpoisoning93.yml",
+      "uriBaseId": "%SRCROOT%"
+     }
+    },
+    {
+     "location": {
+      "index": 20,
+      "uri": ".github/workflows/artifactpoisoning94.yml",
+      "uriBaseId": "%SRCROOT%"
+     }
+    },
+    {
+     "location": {
+      "index": 21,
+      "uri": ".github/workflows/artifactpoisoning95.yml",
+      "uriBaseId": "%SRCROOT%"
+     }
+    },
+    {
+     "location": {
+      "index": 22,
+      "uri": ".github/workflows/artifactpoisoning96.yml",
+      "uriBaseId": "%SRCROOT%"
+     }
+    },
+    {
+     "location": {
+      "index": 23,
+      "uri": ".github/workflows/artifactpoisoning97.yml",
+      "uriBaseId": "%SRCROOT%"
+     }
+    },
+    {
+     "location": {
+      "index": 24,
+      "uri": ".github/workflows/auto_ci.yml",
+      "uriBaseId": "%SRCROOT%"
+     }
+    },
+    {
+     "location": {
+      "index": 25,
+      "uri": ".github/workflows/dependabot3.yml",
+      "uriBaseId": "%SRCROOT%"
+     }
+    },
+    {
+     "location": {
+      "index": 26,
+      "uri": ".github/workflows/gitcheckout.yml",
+      "uriBaseId": "%SRCROOT%"
+     }
+    },
+    {
+     "location": {
+      "index": 27,
+      "uri": ".github/workflows/label_trusted_checkout1.yml",
+      "uriBaseId": "%SRCROOT%"
+     }
+    },
+    {
+     "location": {
+      "index": 28,
+      "uri": ".github/workflows/label_trusted_checkout2.yml",
+      "uriBaseId": "%SRCROOT%"
+     }
+    },
+    {
+     "location": {
+      "index": 29,
+      "uri": ".github/workflows/level0.yml",
+      "uriBaseId": "%SRCROOT%"
+     }
+    },
+    {
+     "location": {
+      "index": 30,
+      "uri": ".github/workflows/poc.yml",
+      "uriBaseId": "%SRCROOT%"
+     }
+    },
+    {
+     "location": {
+      "index": 31,
+      "uri": ".github/workflows/poc3.yml",
+      "uriBaseId": "%SRCROOT%"
+     }
+    },
+    {
+     "location": {
+      "index": 32,
+      "uri": ".github/workflows/pr-workflow-fork.yaml",
+      "uriBaseId": "%SRCROOT%"
+     }
+    },
+    {
+     "location": {
+      "index": 33,
+      "uri": ".github/workflows/reusable_caller1.yaml",
+      "uriBaseId": "%SRCROOT%"
+     }
+    },
+    {
+     "location": {
+      "index": 34,
+      "uri": ".github/workflows/reusable_caller3.yaml",
+      "uriBaseId": "%SRCROOT%"
+     }
+    },
+    {
+     "location": {
+      "index": 35,
+      "uri": ".github/workflows/test1.yml",
+      "uriBaseId": "%SRCROOT%"
+     }
+    },
+    {
+     "location": {
+      "index": 36,
+      "uri": ".github/workflows/test10.yml",
+      "uriBaseId": "%SRCROOT%"
+     }
+    },
+    {
+     "location": {
+      "index": 37,
+      "uri": ".github/workflows/test16.yml",
+      "uriBaseId": "%SRCROOT%"
+     }
+    },
+    {
+     "location": {
+      "index": 38,
+      "uri": ".github/workflows/test17.yml",
+      "uriBaseId": "%SRCROOT%"
+     }
+    },
+    {
+     "location": {
+      "index": 39,
+      "uri": ".github/workflows/test18.yml",
+      "uriBaseId": "%SRCROOT%"
+     }
+    },
+    {
+     "location": {
+      "index": 40,
+      "uri": ".github/workflows/test19.yml",
+      "uriBaseId": "%SRCROOT%"
+     }
+    },
+    {
+     "location": {
+      "index": 41,
+      "uri": ".github/workflows/test2.yml",
+      "uriBaseId": "%SRCROOT%"
+     }
+    },
+    {
+     "location": {
+      "index": 42,
+      "uri": ".github/workflows/test20.yml",
+      "uriBaseId": "%SRCROOT%"
+     }
+    },
+    {
+     "location": {
+      "index": 43,
+      "uri": ".github/workflows/test25.yml",
+      "uriBaseId": "%SRCROOT%"
+     }
+    },
+    {
+     "location": {
+      "index": 44,
+      "uri": ".github/workflows/test26.yml",
+      "uriBaseId": "%SRCROOT%"
+     }
+    },
+    {
+     "location": {
+      "index": 45,
+      "uri": ".github/workflows/test28.yml",
+      "uriBaseId": "%SRCROOT%"
+     }
+    },
+    {
+     "location": {
+      "index": 46,
+      "uri": ".github/workflows/test29.yml",
+      "uriBaseId": "%SRCROOT%"
+     }
+    },
+    {
+     "location": {
+      "index": 47,
+      "uri": ".github/workflows/test3.yml",
+      "uriBaseId": "%SRCROOT%"
+     }
+    },
+    {
+     "location": {
+      "index": 48,
+      "uri": ".github/workflows/test4.yml",
+      "uriBaseId": "%SRCROOT%"
+     }
+    },
+    {
+     "location": {
+      "index": 49,
+      "uri": ".github/workflows/test6.yml",
+      "uriBaseId": "%SRCROOT%"
+     }
+    },
+    {
+     "location": {
+      "index": 50,
+      "uri": ".github/workflows/test8.yml",
+      "uriBaseId": "%SRCROOT%"
+     }
+    },
+    {
+     "location": {
+      "index": 51,
+      "uri": ".github/workflows/test9.yml",
+      "uriBaseId": "%SRCROOT%"
+     }
+    },
+    {
+     "location": {
+      "index": 52,
+      "uri": ".github/workflows/untrusted_checkout.yml",
+      "uriBaseId": "%SRCROOT%"
+     }
+    },
+    {
+     "location": {
+      "index": 53,
+      "uri": ".github/workflows/untrusted_checkout3.yml",
+      "uriBaseId": "%SRCROOT%"
+     }
+    },
+    {
+     "location": {
+      "index": 54,
+      "uri": ".github/workflows/untrusted_checkout_5.yml",
+      "uriBaseId": "%SRCROOT%"
+     }
+    },
+    {
+     "location": {
+      "index": 55,
+      "uri": ".github/workflows/untrusted_checkout_6.yml",
+      "uriBaseId": "%SRCROOT%"
+     }
+    },
+    {
+     "location": {
+      "index": 56,
+      "uri": ".github/workflows/untrusted_checkout_no_needs.yml",
+      "uriBaseId": "%SRCROOT%"
+     }
+    },
+    {
+     "location": {
+      "index": 57,
+      "uri": ".github/workflows/untrusted_checkout_permission_check_reusable.yml",
+      "uriBaseId": "%SRCROOT%"
+     }
+    },
+    {
+     "location": {
+      "index": 58,
+      "uri": ".github/workflows/untrusted_checkout_permission_check_reusable2.yml",
+      "uriBaseId": "%SRCROOT%"
+     }
+    },
+    {
+     "location": {
+      "index": 59,
+      "uri": ".github/workflows/untrusted_checkout_permission_check_reusable_branching_nested.yml",
+      "uriBaseId": "%SRCROOT%"
+     }
+    },
+    {
+     "location": {
+      "index": 60,
+      "uri": ".github/workflows/untrusted_checkout_permission_check_reusable_level2.yml",
+      "uriBaseId": "%SRCROOT%"
+     }
+    },
+    {
+     "location": {
+      "index": 61,
+      "uri": ".github/workflows/untrusted_checkout_permission_check_reusable_no_needs.yml",
+      "uriBaseId": "%SRCROOT%"
+     }
+    },
+    {
+     "location": {
+      "index": 62,
+      "uri": ".github/workflows/untrusted_checkout_permissions_check.yml",
+      "uriBaseId": "%SRCROOT%"
+     }
+    },
+    {
+     "location": {
+      "index": 63,
+      "uri": ".github/workflows/untrusted_checkout_two_callers_both_protected.yml",
+      "uriBaseId": "%SRCROOT%"
+     }
+    },
+    {
+     "location": {
+      "index": 64,
+      "uri": ".github/workflows/workflow_run_untrusted_checkout.yml",
+      "uriBaseId": "%SRCROOT%"
+     }
+    },
+    {
+     "location": {
+      "index": 65,
+      "uri": ".github/workflows/workflow_run_untrusted_checkout_2.yml",
+      "uriBaseId": "%SRCROOT%"
+     }
+    },
+    {
+     "location": {
+      "index": 66,
+      "uri": ".github/workflows/workflow_run_untrusted_checkout_3.yml",
+      "uriBaseId": "%SRCROOT%"
+     }
+    }
+   ],
+   "columnKind": "utf16CodeUnits",
+   "newlineSequences": [
+    "\r\n",
+    "\n",
+    "\u2028",
+    "\u2029"
+   ],
+   "properties": {
+    "semmle.formatSpecifier": "sarif-latest"
+   },
+   "results": [
+    {
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "index": 0,
+         "uri": ".github/workflows/actor_trusted_checkout.yml",
+         "uriBaseId": "%SRCROOT%"
+        },
+        "contextRegion": {
+         "endLine": 4,
+         "snippet": {
+          "text": "on:\n  pull_request_target\n\njobs:\n"
+         },
+         "startLine": 1
+        },
+        "region": {
+         "endColumn": 22,
+         "startColumn": 3,
+         "startLine": 2
+        }
+       }
+      }
+     ],
+     "message": {
+      "text": "A privileged workflow trigger can be started by a fork."
+     },
+     "partialFingerprints": {
+      "primaryLocationLineHash": "2ddd9746da30754c:1",
+      "primaryLocationStartColumnFingerprint": "0"
+     },
+     "rule": {
+      "id": "acme/privileged-trigger-fork-can-start",
+      "index": 0
+     },
+     "ruleId": "acme/privileged-trigger-fork-can-start",
+     "ruleIndex": 0
+    },
+    {
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "index": 1,
+         "uri": ".github/workflows/artifactpoisoning101.yml",
+         "uriBaseId": "%SRCROOT%"
+        },
+        "contextRegion": {
+         "endLine": 6,
+         "snippet": {
+          "text": "\non:\n  pull_request_target:\n\njobs:\n"
+         },
+         "startLine": 2
+        },
+        "region": {
+         "endColumn": 22,
+         "startColumn": 3,
+         "startLine": 4
+        }
+       }
+      }
+     ],
+     "message": {
+      "text": "A privileged workflow trigger can be started by a fork."
+     },
+     "partialFingerprints": {
+      "primaryLocationLineHash": "8712c60898213b84:1",
+      "primaryLocationStartColumnFingerprint": "0"
+     },
+     "rule": {
+      "id": "acme/privileged-trigger-fork-can-start",
+      "index": 0
+     },
+     "ruleId": "acme/privileged-trigger-fork-can-start",
+     "ruleIndex": 0
+    },
+    {
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "index": 2,
+         "uri": ".github/workflows/artifactpoisoning11.yml",
+         "uriBaseId": "%SRCROOT%"
+        },
+        "contextRegion": {
+         "endLine": 6,
+         "snippet": {
+          "text": "\non: \n  workflow_run:\n    workflows: [\"Prev\"]\n    types:\n"
+         },
+         "startLine": 2
+        },
+        "region": {
+         "endColumn": 15,
+         "startColumn": 3,
+         "startLine": 4
+        }
+       }
+      }
+     ],
+     "message": {
+      "text": "A privileged workflow trigger can be started by a fork."
+     },
+     "partialFingerprints": {
+      "primaryLocationLineHash": "34f31fa063cc2d5a:1",
+      "primaryLocationStartColumnFingerprint": "0"
+     },
+     "rule": {
+      "id": "acme/privileged-trigger-fork-can-start",
+      "index": 0
+     },
+     "ruleId": "acme/privileged-trigger-fork-can-start",
+     "ruleIndex": 0
+    },
+    {
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "index": 3,
+         "uri": ".github/workflows/artifactpoisoning12.yml",
+         "uriBaseId": "%SRCROOT%"
+        },
+        "contextRegion": {
+         "endLine": 6,
+         "snippet": {
+          "text": "\non: \n  workflow_run:\n    workflows: [\"Prev\"]\n    types:\n"
+         },
+         "startLine": 2
+        },
+        "region": {
+         "endColumn": 15,
+         "startColumn": 3,
+         "startLine": 4
+        }
+       }
+      }
+     ],
+     "message": {
+      "text": "A privileged workflow trigger can be started by a fork."
+     },
+     "partialFingerprints": {
+      "primaryLocationLineHash": "34f31fa063cc2d5a:1",
+      "primaryLocationStartColumnFingerprint": "0"
+     },
+     "rule": {
+      "id": "acme/privileged-trigger-fork-can-start",
+      "index": 0
+     },
+     "ruleId": "acme/privileged-trigger-fork-can-start",
+     "ruleIndex": 0
+    },
+    {
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "index": 4,
+         "uri": ".github/workflows/artifactpoisoning21.yml",
+         "uriBaseId": "%SRCROOT%"
+        },
+        "contextRegion": {
+         "endLine": 6,
+         "snippet": {
+          "text": "\non: \n  workflow_run:\n    workflows: [\"Prev\"]\n    types:\n"
+         },
+         "startLine": 2
+        },
+        "region": {
+         "endColumn": 15,
+         "startColumn": 3,
+         "startLine": 4
+        }
+       }
+      }
+     ],
+     "message": {
+      "text": "A privileged workflow trigger can be started by a fork."
+     },
+     "partialFingerprints": {
+      "primaryLocationLineHash": "34f31fa063cc2d5a:1",
+      "primaryLocationStartColumnFingerprint": "0"
+     },
+     "rule": {
+      "id": "acme/privileged-trigger-fork-can-start",
+      "index": 0
+     },
+     "ruleId": "acme/privileged-trigger-fork-can-start",
+     "ruleIndex": 0
+    },
+    {
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "index": 5,
+         "uri": ".github/workflows/artifactpoisoning22.yml",
+         "uriBaseId": "%SRCROOT%"
+        },
+        "contextRegion": {
+         "endLine": 6,
+         "snippet": {
+          "text": "\non: \n  workflow_run:\n    workflows: [\"Prev\"]\n    types:\n"
+         },
+         "startLine": 2
+        },
+        "region": {
+         "endColumn": 15,
+         "startColumn": 3,
+         "startLine": 4
+        }
+       }
+      }
+     ],
+     "message": {
+      "text": "A privileged workflow trigger can be started by a fork."
+     },
+     "partialFingerprints": {
+      "primaryLocationLineHash": "34f31fa063cc2d5a:1",
+      "primaryLocationStartColumnFingerprint": "0"
+     },
+     "rule": {
+      "id": "acme/privileged-trigger-fork-can-start",
+      "index": 0
+     },
+     "ruleId": "acme/privileged-trigger-fork-can-start",
+     "ruleIndex": 0
+    },
+    {
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "index": 6,
+         "uri": ".github/workflows/artifactpoisoning31.yml",
+         "uriBaseId": "%SRCROOT%"
+        },
+        "contextRegion": {
+         "endLine": 6,
+         "snippet": {
+          "text": "\non: \n  workflow_run:\n    workflows: [\"Prev\"]\n    types:\n"
+         },
+         "startLine": 2
+        },
+        "region": {
+         "endColumn": 15,
+         "startColumn": 3,
+         "startLine": 4
+        }
+       }
+      }
+     ],
+     "message": {
+      "text": "A privileged workflow trigger can be started by a fork."
+     },
+     "partialFingerprints": {
+      "primaryLocationLineHash": "34f31fa063cc2ced:1",
+      "primaryLocationStartColumnFingerprint": "0"
+     },
+     "rule": {
+      "id": "acme/privileged-trigger-fork-can-start",
+      "index": 0
+     },
+     "ruleId": "acme/privileged-trigger-fork-can-start",
+     "ruleIndex": 0
+    },
+    {
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "index": 7,
+         "uri": ".github/workflows/artifactpoisoning32.yml",
+         "uriBaseId": "%SRCROOT%"
+        },
+        "contextRegion": {
+         "endLine": 6,
+         "snippet": {
+          "text": "\non: \n  workflow_run:\n    workflows: [\"Prev\"]\n    types:\n"
+         },
+         "startLine": 2
+        },
+        "region": {
+         "endColumn": 15,
+         "startColumn": 3,
+         "startLine": 4
+        }
+       }
+      }
+     ],
+     "message": {
+      "text": "A privileged workflow trigger can be started by a fork."
+     },
+     "partialFingerprints": {
+      "primaryLocationLineHash": "34f31fa063cc2ced:1",
+      "primaryLocationStartColumnFingerprint": "0"
+     },
+     "rule": {
+      "id": "acme/privileged-trigger-fork-can-start",
+      "index": 0
+     },
+     "ruleId": "acme/privileged-trigger-fork-can-start",
+     "ruleIndex": 0
+    },
+    {
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "index": 8,
+         "uri": ".github/workflows/artifactpoisoning33.yml",
+         "uriBaseId": "%SRCROOT%"
+        },
+        "contextRegion": {
+         "endLine": 6,
+         "snippet": {
+          "text": "\non: \n  workflow_run:\n    workflows: [\"Prev\"]\n    types:\n"
+         },
+         "startLine": 2
+        },
+        "region": {
+         "endColumn": 15,
+         "startColumn": 3,
+         "startLine": 4
+        }
+       }
+      }
+     ],
+     "message": {
+      "text": "A privileged workflow trigger can be started by a fork."
+     },
+     "partialFingerprints": {
+      "primaryLocationLineHash": "34f31fa063cc2ced:1",
+      "primaryLocationStartColumnFingerprint": "0"
+     },
+     "rule": {
+      "id": "acme/privileged-trigger-fork-can-start",
+      "index": 0
+     },
+     "ruleId": "acme/privileged-trigger-fork-can-start",
+     "ruleIndex": 0
+    },
+    {
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "index": 9,
+         "uri": ".github/workflows/artifactpoisoning34.yml",
+         "uriBaseId": "%SRCROOT%"
+        },
+        "contextRegion": {
+         "endLine": 6,
+         "snippet": {
+          "text": "\non: \n  workflow_run:\n    workflows: [\"Prev\"]\n    types:\n"
+         },
+         "startLine": 2
+        },
+        "region": {
+         "endColumn": 15,
+         "startColumn": 3,
+         "startLine": 4
+        }
+       }
+      }
+     ],
+     "message": {
+      "text": "A privileged workflow trigger can be started by a fork."
+     },
+     "partialFingerprints": {
+      "primaryLocationLineHash": "34f31fa063cc2ced:1",
+      "primaryLocationStartColumnFingerprint": "0"
+     },
+     "rule": {
+      "id": "acme/privileged-trigger-fork-can-start",
+      "index": 0
+     },
+     "ruleId": "acme/privileged-trigger-fork-can-start",
+     "ruleIndex": 0
+    },
+    {
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "index": 10,
+         "uri": ".github/workflows/artifactpoisoning41.yml",
+         "uriBaseId": "%SRCROOT%"
+        },
+        "contextRegion": {
+         "endLine": 6,
+         "snippet": {
+          "text": "\non: \n  workflow_run:\n    workflows: [\"Prev\"]\n    types:\n"
+         },
+         "startLine": 2
+        },
+        "region": {
+         "endColumn": 15,
+         "startColumn": 3,
+         "startLine": 4
+        }
+       }
+      }
+     ],
+     "message": {
+      "text": "A privileged workflow trigger can be started by a fork."
+     },
+     "partialFingerprints": {
+      "primaryLocationLineHash": "34f31fa063cc2ced:1",
+      "primaryLocationStartColumnFingerprint": "0"
+     },
+     "rule": {
+      "id": "acme/privileged-trigger-fork-can-start",
+      "index": 0
+     },
+     "ruleId": "acme/privileged-trigger-fork-can-start",
+     "ruleIndex": 0
+    },
+    {
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "index": 11,
+         "uri": ".github/workflows/artifactpoisoning42.yml",
+         "uriBaseId": "%SRCROOT%"
+        },
+        "contextRegion": {
+         "endLine": 6,
+         "snippet": {
+          "text": "\non: \n  workflow_run:\n    workflows: [\"Prev\"]\n    types:\n"
+         },
+         "startLine": 2
+        },
+        "region": {
+         "endColumn": 15,
+         "startColumn": 3,
+         "startLine": 4
+        }
+       }
+      }
+     ],
+     "message": {
+      "text": "A privileged workflow trigger can be started by a fork."
+     },
+     "partialFingerprints": {
+      "primaryLocationLineHash": "34f31fa063cc2ced:1",
+      "primaryLocationStartColumnFingerprint": "0"
+     },
+     "rule": {
+      "id": "acme/privileged-trigger-fork-can-start",
+      "index": 0
+     },
+     "ruleId": "acme/privileged-trigger-fork-can-start",
+     "ruleIndex": 0
+    },
+    {
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "index": 12,
+         "uri": ".github/workflows/artifactpoisoning51.yml",
+         "uriBaseId": "%SRCROOT%"
+        },
+        "contextRegion": {
+         "endLine": 6,
+         "snippet": {
+          "text": "\non: \n  workflow_run:\n    workflows: [\"Prev\"]\n    types:\n"
+         },
+         "startLine": 2
+        },
+        "region": {
+         "endColumn": 15,
+         "startColumn": 3,
+         "startLine": 4
+        }
+       }
+      }
+     ],
+     "message": {
+      "text": "A privileged workflow trigger can be started by a fork."
+     },
+     "partialFingerprints": {
+      "primaryLocationLineHash": "34f31fa063cc2ced:1",
+      "primaryLocationStartColumnFingerprint": "0"
+     },
+     "rule": {
+      "id": "acme/privileged-trigger-fork-can-start",
+      "index": 0
+     },
+     "ruleId": "acme/privileged-trigger-fork-can-start",
+     "ruleIndex": 0
+    },
+    {
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "index": 13,
+         "uri": ".github/workflows/artifactpoisoning52.yml",
+         "uriBaseId": "%SRCROOT%"
+        },
+        "contextRegion": {
+         "endLine": 6,
+         "snippet": {
+          "text": "\non: \n  workflow_run:\n    workflows: [\"Prev\"]\n    types:\n"
+         },
+         "startLine": 2
+        },
+        "region": {
+         "endColumn": 15,
+         "startColumn": 3,
+         "startLine": 4
+        }
+       }
+      }
+     ],
+     "message": {
+      "text": "A privileged workflow trigger can be started by a fork."
+     },
+     "partialFingerprints": {
+      "primaryLocationLineHash": "34f31fa063cc2ced:1",
+      "primaryLocationStartColumnFingerprint": "0"
+     },
+     "rule": {
+      "id": "acme/privileged-trigger-fork-can-start",
+      "index": 0
+     },
+     "ruleId": "acme/privileged-trigger-fork-can-start",
+     "ruleIndex": 0
+    },
+    {
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "index": 14,
+         "uri": ".github/workflows/artifactpoisoning53.yml",
+         "uriBaseId": "%SRCROOT%"
+        },
+        "contextRegion": {
+         "endLine": 6,
+         "snippet": {
+          "text": "\non: \n  workflow_run:\n    workflows: [\"Prev\"]\n    types:\n"
+         },
+         "startLine": 2
+        },
+        "region": {
+         "endColumn": 15,
+         "startColumn": 3,
+         "startLine": 4
+        }
+       }
+      }
+     ],
+     "message": {
+      "text": "A privileged workflow trigger can be started by a fork."
+     },
+     "partialFingerprints": {
+      "primaryLocationLineHash": "34f31fa063cc2ced:1",
+      "primaryLocationStartColumnFingerprint": "0"
+     },
+     "rule": {
+      "id": "acme/privileged-trigger-fork-can-start",
+      "index": 0
+     },
+     "ruleId": "acme/privileged-trigger-fork-can-start",
+     "ruleIndex": 0
+    },
+    {
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "index": 15,
+         "uri": ".github/workflows/artifactpoisoning71.yml",
+         "uriBaseId": "%SRCROOT%"
+        },
+        "contextRegion": {
+         "endLine": 6,
+         "snippet": {
+          "text": "# It consumes an artifact produced by the First Workflow\n\non: workflow_run\njobs:\n  my-second-job:\n"
+         },
+         "startLine": 2
+        },
+        "region": {
+         "endColumn": 17,
+         "startColumn": 5,
+         "startLine": 4
+        }
+       }
+      }
+     ],
+     "message": {
+      "text": "A privileged workflow trigger can be started by a fork."
+     },
+     "partialFingerprints": {
+      "primaryLocationLineHash": "8558a21183c1b1a0:1",
+      "primaryLocationStartColumnFingerprint": "4"
+     },
+     "rule": {
+      "id": "acme/privileged-trigger-fork-can-start",
+      "index": 0
+     },
+     "ruleId": "acme/privileged-trigger-fork-can-start",
+     "ruleIndex": 0
+    },
+    {
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "index": 16,
+         "uri": ".github/workflows/artifactpoisoning81.yml",
+         "uriBaseId": "%SRCROOT%"
+        },
+        "contextRegion": {
+         "endLine": 5,
+         "snippet": {
+          "text": "name: elevate\non:\n  - pull_request_target \n\njobs:\n"
+         },
+         "startLine": 1
+        },
+        "region": {
+         "endColumn": 24,
+         "startColumn": 5,
+         "startLine": 3
+        }
+       }
+      }
+     ],
+     "message": {
+      "text": "A privileged workflow trigger can be started by a fork."
+     },
+     "partialFingerprints": {
+      "primaryLocationLineHash": "1424e13fc27fa7aa:1",
+      "primaryLocationStartColumnFingerprint": "2"
+     },
+     "rule": {
+      "id": "acme/privileged-trigger-fork-can-start",
+      "index": 0
+     },
+     "ruleId": "acme/privileged-trigger-fork-can-start",
+     "ruleIndex": 0
+    },
+    {
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "index": 17,
+         "uri": ".github/workflows/artifactpoisoning91.yml",
+         "uriBaseId": "%SRCROOT%"
+        },
+        "contextRegion": {
+         "endLine": 5,
+         "snippet": {
+          "text": "name: SnapshotPR\non:\n  workflow_run:\n    workflows:\n      - ApprovalComment\n"
+         },
+         "startLine": 1
+        },
+        "region": {
+         "endColumn": 15,
+         "startColumn": 3,
+         "startLine": 3
+        }
+       }
+      }
+     ],
+     "message": {
+      "text": "A privileged workflow trigger can be started by a fork."
+     },
+     "partialFingerprints": {
+      "primaryLocationLineHash": "b7e8ed630542e7d5:1",
+      "primaryLocationStartColumnFingerprint": "0"
+     },
+     "rule": {
+      "id": "acme/privileged-trigger-fork-can-start",
+      "index": 0
+     },
+     "ruleId": "acme/privileged-trigger-fork-can-start",
+     "ruleIndex": 0
+    },
+    {
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "index": 18,
+         "uri": ".github/workflows/artifactpoisoning92.yml",
+         "uriBaseId": "%SRCROOT%"
+        },
+        "contextRegion": {
+         "endLine": 5,
+         "snippet": {
+          "text": "name: SnapshotPR\non:\n  workflow_run:\n    workflows:\n      - ApprovalComment\n"
+         },
+         "startLine": 1
+        },
+        "region": {
+         "endColumn": 15,
+         "startColumn": 3,
+         "startLine": 3
+        }
+       }
+      }
+     ],
+     "message": {
+      "text": "A privileged workflow trigger can be started by a fork."
+     },
+     "partialFingerprints": {
+      "primaryLocationLineHash": "b7e8ed630542e7d5:1",
+      "primaryLocationStartColumnFingerprint": "0"
+     },
+     "rule": {
+      "id": "acme/privileged-trigger-fork-can-start",
+      "index": 0
+     },
+     "ruleId": "acme/privileged-trigger-fork-can-start",
+     "ruleIndex": 0
+    },
+    {
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "index": 19,
+         "uri": ".github/workflows/artifactpoisoning93.yml",
+         "uriBaseId": "%SRCROOT%"
+        },
+        "contextRegion": {
+         "endLine": 4,
+         "snippet": {
+          "text": "on:\n  workflow_run:\n    workflows:\n      - Benchmark\n"
+         },
+         "startLine": 1
+        },
+        "region": {
+         "endColumn": 15,
+         "startColumn": 3,
+         "startLine": 2
+        }
+       }
+      }
+     ],
+     "message": {
+      "text": "A privileged workflow trigger can be started by a fork."
+     },
+     "partialFingerprints": {
+      "primaryLocationLineHash": "143cb08d47099603:1",
+      "primaryLocationStartColumnFingerprint": "0"
+     },
+     "rule": {
+      "id": "acme/privileged-trigger-fork-can-start",
+      "index": 0
+     },
+     "ruleId": "acme/privileged-trigger-fork-can-start",
+     "ruleIndex": 0
+    },
+    {
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "index": 20,
+         "uri": ".github/workflows/artifactpoisoning94.yml",
+         "uriBaseId": "%SRCROOT%"
+        },
+        "contextRegion": {
+         "endLine": 4,
+         "snippet": {
+          "text": "on:\n  workflow_run:\n    workflows:\n      - Benchmark\n"
+         },
+         "startLine": 1
+        },
+        "region": {
+         "endColumn": 15,
+         "startColumn": 3,
+         "startLine": 2
+        }
+       }
+      }
+     ],
+     "message": {
+      "text": "A privileged workflow trigger can be started by a fork."
+     },
+     "partialFingerprints": {
+      "primaryLocationLineHash": "143cb08d47099603:1",
+      "primaryLocationStartColumnFingerprint": "0"
+     },
+     "rule": {
+      "id": "acme/privileged-trigger-fork-can-start",
+      "index": 0
+     },
+     "ruleId": "acme/privileged-trigger-fork-can-start",
+     "ruleIndex": 0
+    },
+    {
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "index": 21,
+         "uri": ".github/workflows/artifactpoisoning95.yml",
+         "uriBaseId": "%SRCROOT%"
+        },
+        "contextRegion": {
+         "endLine": 4,
+         "snippet": {
+          "text": "on:\n  workflow_run:\n    workflows:\n      - Benchmark\n"
+         },
+         "startLine": 1
+        },
+        "region": {
+         "endColumn": 15,
+         "startColumn": 3,
+         "startLine": 2
+        }
+       }
+      }
+     ],
+     "message": {
+      "text": "A privileged workflow trigger can be started by a fork."
+     },
+     "partialFingerprints": {
+      "primaryLocationLineHash": "143cb08d47099603:1",
+      "primaryLocationStartColumnFingerprint": "0"
+     },
+     "rule": {
+      "id": "acme/privileged-trigger-fork-can-start",
+      "index": 0
+     },
+     "ruleId": "acme/privileged-trigger-fork-can-start",
+     "ruleIndex": 0
+    },
+    {
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "index": 22,
+         "uri": ".github/workflows/artifactpoisoning96.yml",
+         "uriBaseId": "%SRCROOT%"
+        },
+        "contextRegion": {
+         "endLine": 4,
+         "snippet": {
+          "text": "on:\n  workflow_run:\n    workflows:\n      - Benchmark\n"
+         },
+         "startLine": 1
+        },
+        "region": {
+         "endColumn": 15,
+         "startColumn": 3,
+         "startLine": 2
+        }
+       }
+      }
+     ],
+     "message": {
+      "text": "A privileged workflow trigger can be started by a fork."
+     },
+     "partialFingerprints": {
+      "primaryLocationLineHash": "143cb08d47099603:1",
+      "primaryLocationStartColumnFingerprint": "0"
+     },
+     "rule": {
+      "id": "acme/privileged-trigger-fork-can-start",
+      "index": 0
+     },
+     "ruleId": "acme/privileged-trigger-fork-can-start",
+     "ruleIndex": 0
+    },
+    {
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "index": 23,
+         "uri": ".github/workflows/artifactpoisoning97.yml",
+         "uriBaseId": "%SRCROOT%"
+        },
+        "contextRegion": {
+         "endLine": 4,
+         "snippet": {
+          "text": "on:\n  workflow_run:\n    workflows:\n      - Benchmark\n"
+         },
+         "startLine": 1
+        },
+        "region": {
+         "endColumn": 15,
+         "startColumn": 3,
+         "startLine": 2
+        }
+       }
+      }
+     ],
+     "message": {
+      "text": "A privileged workflow trigger can be started by a fork."
+     },
+     "partialFingerprints": {
+      "primaryLocationLineHash": "143cb08d47099603:1",
+      "primaryLocationStartColumnFingerprint": "0"
+     },
+     "rule": {
+      "id": "acme/privileged-trigger-fork-can-start",
+      "index": 0
+     },
+     "ruleId": "acme/privileged-trigger-fork-can-start",
+     "ruleIndex": 0
+    },
+    {
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "index": 24,
+         "uri": ".github/workflows/auto_ci.yml",
+         "uriBaseId": "%SRCROOT%"
+        },
+        "contextRegion": {
+         "endLine": 8,
+         "snippet": {
+          "text": "  push:\n    branches: [ master ]\n  pull_request_target:\n    branches: [ master, stable ]\n\n"
+         },
+         "startLine": 4
+        },
+        "region": {
+         "endColumn": 22,
+         "startColumn": 3,
+         "startLine": 6
+        }
+       }
+      }
+     ],
+     "message": {
+      "text": "A privileged workflow trigger can be started by a fork."
+     },
+     "partialFingerprints": {
+      "primaryLocationLineHash": "82411146418a54b1:1",
+      "primaryLocationStartColumnFingerprint": "0"
+     },
+     "rule": {
+      "id": "acme/privileged-trigger-fork-can-start",
+      "index": 0
+     },
+     "ruleId": "acme/privileged-trigger-fork-can-start",
+     "ruleIndex": 0
+    },
+    {
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "index": 25,
+         "uri": ".github/workflows/dependabot3.yml",
+         "uriBaseId": "%SRCROOT%"
+        },
+        "contextRegion": {
+         "endLine": 5,
+         "snippet": {
+          "text": "name: Merge Dependabot PR\n\non: pull_request_target\n\nrun-name: Merge Dependabot PR ${{ github.ref_name }}\n"
+         },
+         "startLine": 1
+        },
+        "region": {
+         "endColumn": 24,
+         "startColumn": 5,
+         "startLine": 3
+        }
+       }
+      }
+     ],
+     "message": {
+      "text": "A privileged workflow trigger can be started by a fork."
+     },
+     "partialFingerprints": {
+      "primaryLocationLineHash": "1674b7bfe947bcfc:1",
+      "primaryLocationStartColumnFingerprint": "4"
+     },
+     "rule": {
+      "id": "acme/privileged-trigger-fork-can-start",
+      "index": 0
+     },
+     "ruleId": "acme/privileged-trigger-fork-can-start",
+     "ruleIndex": 0
+    },
+    {
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "index": 26,
+         "uri": ".github/workflows/gitcheckout.yml",
+         "uriBaseId": "%SRCROOT%"
+        },
+        "contextRegion": {
+         "endLine": 4,
+         "snippet": {
+          "text": "on:\n  pull_request_target\n\njobs:\n"
+         },
+         "startLine": 1
+        },
+        "region": {
+         "endColumn": 22,
+         "startColumn": 3,
+         "startLine": 2
+        }
+       }
+      }
+     ],
+     "message": {
+      "text": "A privileged workflow trigger can be started by a fork."
+     },
+     "partialFingerprints": {
+      "primaryLocationLineHash": "357c556b3687cce5:1",
+      "primaryLocationStartColumnFingerprint": "0"
+     },
+     "rule": {
+      "id": "acme/privileged-trigger-fork-can-start",
+      "index": 0
+     },
+     "ruleId": "acme/privileged-trigger-fork-can-start",
+     "ruleIndex": 0
+    },
+    {
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "index": 27,
+         "uri": ".github/workflows/label_trusted_checkout1.yml",
+         "uriBaseId": "%SRCROOT%"
+        },
+        "contextRegion": {
+         "endLine": 4,
+         "snippet": {
+          "text": "on:\n  pull_request_target:\n    types: [labeled]\n\n"
+         },
+         "startLine": 1
+        },
+        "region": {
+         "endColumn": 22,
+         "startColumn": 3,
+         "startLine": 2
+        }
+       }
+      }
+     ],
+     "message": {
+      "text": "A privileged workflow trigger can be started by a fork."
+     },
+     "partialFingerprints": {
+      "primaryLocationLineHash": "f7246733b4df50f:1",
+      "primaryLocationStartColumnFingerprint": "0"
+     },
+     "rule": {
+      "id": "acme/privileged-trigger-fork-can-start",
+      "index": 0
+     },
+     "ruleId": "acme/privileged-trigger-fork-can-start",
+     "ruleIndex": 0
+    },
+    {
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "index": 28,
+         "uri": ".github/workflows/label_trusted_checkout2.yml",
+         "uriBaseId": "%SRCROOT%"
+        },
+        "contextRegion": {
+         "endLine": 4,
+         "snippet": {
+          "text": "on:\n  pull_request_target:\n    types: [labeled]\n\n"
+         },
+         "startLine": 1
+        },
+        "region": {
+         "endColumn": 22,
+         "startColumn": 3,
+         "startLine": 2
+        }
+       }
+      }
+     ],
+     "message": {
+      "text": "A privileged workflow trigger can be started by a fork."
+     },
+     "partialFingerprints": {
+      "primaryLocationLineHash": "f724673971e6070:1",
+      "primaryLocationStartColumnFingerprint": "0"
+     },
+     "rule": {
+      "id": "acme/privileged-trigger-fork-can-start",
+      "index": 0
+     },
+     "ruleId": "acme/privileged-trigger-fork-can-start",
+     "ruleIndex": 0
+    },
+    {
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "index": 29,
+         "uri": ".github/workflows/level0.yml",
+         "uriBaseId": "%SRCROOT%"
+        },
+        "contextRegion": {
+         "endLine": 9,
+         "snippet": {
+          "text": "  issue_comment:\n    types: [created, edited]\n  pull_request_target:\n    types: [opened, synchronize]\n    branches:\n"
+         },
+         "startLine": 5
+        },
+        "region": {
+         "endColumn": 22,
+         "startColumn": 3,
+         "startLine": 7
+        }
+       }
+      }
+     ],
+     "message": {
+      "text": "A privileged workflow trigger can be started by a fork."
+     },
+     "partialFingerprints": {
+      "primaryLocationLineHash": "e32c16cc9ed80a14:1",
+      "primaryLocationStartColumnFingerprint": "0"
+     },
+     "rule": {
+      "id": "acme/privileged-trigger-fork-can-start",
+      "index": 0
+     },
+     "ruleId": "acme/privileged-trigger-fork-can-start",
+     "ruleIndex": 0
+    },
+    {
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "index": 30,
+         "uri": ".github/workflows/poc.yml",
+         "uriBaseId": "%SRCROOT%"
+        },
+        "contextRegion": {
+         "endLine": 12,
+         "snippet": {
+          "text": "on:\n  # Runs on pull requests targeting the default branch\n  pull_request_target:\n    branches: [\"main\"]\n# Sets permissions of the GITHUB_TOKEN to allow deployment to GitHub Pages\n"
+         },
+         "startLine": 8
+        },
+        "region": {
+         "endColumn": 22,
+         "startColumn": 3,
+         "startLine": 10
+        }
+       }
+      }
+     ],
+     "message": {
+      "text": "A privileged workflow trigger can be started by a fork."
+     },
+     "partialFingerprints": {
+      "primaryLocationLineHash": "fa4993c6b1446756:1",
+      "primaryLocationStartColumnFingerprint": "0"
+     },
+     "rule": {
+      "id": "acme/privileged-trigger-fork-can-start",
+      "index": 0
+     },
+     "ruleId": "acme/privileged-trigger-fork-can-start",
+     "ruleIndex": 0
+    },
+    {
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "index": 31,
+         "uri": ".github/workflows/poc3.yml",
+         "uriBaseId": "%SRCROOT%"
+        },
+        "contextRegion": {
+         "endLine": 9,
+         "snippet": {
+          "text": "    branches:\n      - main\n  pull_request_target:\n  workflow_dispatch:\n  workflow_call:\n"
+         },
+         "startLine": 5
+        },
+        "region": {
+         "endColumn": 22,
+         "startColumn": 3,
+         "startLine": 7
+        }
+       }
+      }
+     ],
+     "message": {
+      "text": "A privileged workflow trigger can be started by a fork."
+     },
+     "partialFingerprints": {
+      "primaryLocationLineHash": "8bd4eb708905ed2:1",
+      "primaryLocationStartColumnFingerprint": "0"
+     },
+     "rule": {
+      "id": "acme/privileged-trigger-fork-can-start",
+      "index": 0
+     },
+     "ruleId": "acme/privileged-trigger-fork-can-start",
+     "ruleIndex": 0
+    },
+    {
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "index": 32,
+         "uri": ".github/workflows/pr-workflow-fork.yaml",
+         "uriBaseId": "%SRCROOT%"
+        },
+        "contextRegion": {
+         "endLine": 9,
+         "snippet": {
+          "text": "\non:\n  pull_request_target:\n  \njobs:\n"
+         },
+         "startLine": 5
+        },
+        "region": {
+         "endColumn": 22,
+         "startColumn": 3,
+         "startLine": 7
+        }
+       }
+      }
+     ],
+     "message": {
+      "text": "A privileged workflow trigger can be started by a fork."
+     },
+     "partialFingerprints": {
+      "primaryLocationLineHash": "6f8779da41c01c9a:1",
+      "primaryLocationStartColumnFingerprint": "0"
+     },
+     "rule": {
+      "id": "acme/privileged-trigger-fork-can-start",
+      "index": 0
+     },
+     "ruleId": "acme/privileged-trigger-fork-can-start",
+     "ruleIndex": 0
+    },
+    {
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "index": 33,
+         "uri": ".github/workflows/reusable_caller1.yaml",
+         "uriBaseId": "%SRCROOT%"
+        },
+        "contextRegion": {
+         "endLine": 6,
+         "snippet": {
+          "text": "\non:\n  pull_request_target:\n\njobs:\n"
+         },
+         "startLine": 2
+        },
+        "region": {
+         "endColumn": 22,
+         "startColumn": 3,
+         "startLine": 4
+        }
+       }
+      }
+     ],
+     "message": {
+      "text": "A privileged workflow trigger can be started by a fork."
+     },
+     "partialFingerprints": {
+      "primaryLocationLineHash": "6447c73be2939479:1",
+      "primaryLocationStartColumnFingerprint": "0"
+     },
+     "rule": {
+      "id": "acme/privileged-trigger-fork-can-start",
+      "index": 0
+     },
+     "ruleId": "acme/privileged-trigger-fork-can-start",
+     "ruleIndex": 0
+    },
+    {
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "index": 34,
+         "uri": ".github/workflows/reusable_caller3.yaml",
+         "uriBaseId": "%SRCROOT%"
+        },
+        "contextRegion": {
+         "endLine": 6,
+         "snippet": {
+          "text": "\non:\n  pull_request_target:\n\njobs:\n"
+         },
+         "startLine": 2
+        },
+        "region": {
+         "endColumn": 22,
+         "startColumn": 3,
+         "startLine": 4
+        }
+       }
+      }
+     ],
+     "message": {
+      "text": "A privileged workflow trigger can be started by a fork."
+     },
+     "partialFingerprints": {
+      "primaryLocationLineHash": "651ee3a50548ce33:1",
+      "primaryLocationStartColumnFingerprint": "0"
+     },
+     "rule": {
+      "id": "acme/privileged-trigger-fork-can-start",
+      "index": 0
+     },
+     "ruleId": "acme/privileged-trigger-fork-can-start",
+     "ruleIndex": 0
+    },
+    {
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "index": 35,
+         "uri": ".github/workflows/test1.yml",
+         "uriBaseId": "%SRCROOT%"
+        },
+        "contextRegion": {
+         "endLine": 6,
+         "snippet": {
+          "text": "\non:\n  pull_request_target:\n    branches:\n      - main\n"
+         },
+         "startLine": 2
+        },
+        "region": {
+         "endColumn": 22,
+         "startColumn": 3,
+         "startLine": 4
+        }
+       }
+      }
+     ],
+     "message": {
+      "text": "A privileged workflow trigger can be started by a fork."
+     },
+     "partialFingerprints": {
+      "primaryLocationLineHash": "e0f561f64f382c42:1",
+      "primaryLocationStartColumnFingerprint": "0"
+     },
+     "rule": {
+      "id": "acme/privileged-trigger-fork-can-start",
+      "index": 0
+     },
+     "ruleId": "acme/privileged-trigger-fork-can-start",
+     "ruleIndex": 0
+    },
+    {
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "index": 36,
+         "uri": ".github/workflows/test10.yml",
+         "uriBaseId": "%SRCROOT%"
+        },
+        "contextRegion": {
+         "endLine": 10,
+         "snippet": {
+          "text": "      - fix-ci\n  workflow_dispatch:\n  pull_request_target:\n    branches:\n      - main\n"
+         },
+         "startLine": 6
+        },
+        "region": {
+         "endColumn": 22,
+         "startColumn": 3,
+         "startLine": 8
+        }
+       }
+      }
+     ],
+     "message": {
+      "text": "A privileged workflow trigger can be started by a fork."
+     },
+     "partialFingerprints": {
+      "primaryLocationLineHash": "9b60f657794e26dd:1",
+      "primaryLocationStartColumnFingerprint": "0"
+     },
+     "rule": {
+      "id": "acme/privileged-trigger-fork-can-start",
+      "index": 0
+     },
+     "ruleId": "acme/privileged-trigger-fork-can-start",
+     "ruleIndex": 0
+    },
+    {
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "index": 37,
+         "uri": ".github/workflows/test16.yml",
+         "uriBaseId": "%SRCROOT%"
+        },
+        "contextRegion": {
+         "endLine": 6,
+         "snippet": {
+          "text": "run-name: Post-Build on ${{ github.event.workflow_run.head_branch }}\non:\n  workflow_run:\n    types: [ 'completed' ]\n    workflows:\n"
+         },
+         "startLine": 2
+        },
+        "region": {
+         "endColumn": 15,
+         "startColumn": 3,
+         "startLine": 4
+        }
+       }
+      }
+     ],
+     "message": {
+      "text": "A privileged workflow trigger can be started by a fork."
+     },
+     "partialFingerprints": {
+      "primaryLocationLineHash": "bed93df0c84afa17:1",
+      "primaryLocationStartColumnFingerprint": "0"
+     },
+     "rule": {
+      "id": "acme/privileged-trigger-fork-can-start",
+      "index": 0
+     },
+     "ruleId": "acme/privileged-trigger-fork-can-start",
+     "ruleIndex": 0
+    },
+    {
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "index": 38,
+         "uri": ".github/workflows/test17.yml",
+         "uriBaseId": "%SRCROOT%"
+        },
+        "contextRegion": {
+         "endLine": 5,
+         "snippet": {
+          "text": "name: Sonar\non:\n    workflow_run:\n        workflows: [PR Build]\n        types: [completed]\n"
+         },
+         "startLine": 1
+        },
+        "region": {
+         "endColumn": 17,
+         "startColumn": 5,
+         "startLine": 3
+        }
+       }
+      }
+     ],
+     "message": {
+      "text": "A privileged workflow trigger can be started by a fork."
+     },
+     "partialFingerprints": {
+      "primaryLocationLineHash": "b96bcc606760fc82:1",
+      "primaryLocationStartColumnFingerprint": "0"
+     },
+     "rule": {
+      "id": "acme/privileged-trigger-fork-can-start",
+      "index": 0
+     },
+     "ruleId": "acme/privileged-trigger-fork-can-start",
+     "ruleIndex": 0
+    },
+    {
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "index": 39,
+         "uri": ".github/workflows/test18.yml",
+         "uriBaseId": "%SRCROOT%"
+        },
+        "contextRegion": {
+         "endLine": 5,
+         "snippet": {
+          "text": "name: Sonar\non:\n    workflow_run:\n        workflows: [PR Build]\n        types: [completed]\n"
+         },
+         "startLine": 1
+        },
+        "region": {
+         "endColumn": 17,
+         "startColumn": 5,
+         "startLine": 3
+        }
+       }
+      }
+     ],
+     "message": {
+      "text": "A privileged workflow trigger can be started by a fork."
+     },
+     "partialFingerprints": {
+      "primaryLocationLineHash": "b96bcc606760fc82:1",
+      "primaryLocationStartColumnFingerprint": "0"
+     },
+     "rule": {
+      "id": "acme/privileged-trigger-fork-can-start",
+      "index": 0
+     },
+     "ruleId": "acme/privileged-trigger-fork-can-start",
+     "ruleIndex": 0
+    },
+    {
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "index": 40,
+         "uri": ".github/workflows/test19.yml",
+         "uriBaseId": "%SRCROOT%"
+        },
+        "contextRegion": {
+         "endLine": 4,
+         "snippet": {
+          "text": "on:\n  pull_request_target:\n    types: [ opened, synchronize ]\n\n"
+         },
+         "startLine": 1
+        },
+        "region": {
+         "endColumn": 22,
+         "startColumn": 3,
+         "startLine": 2
+        }
+       }
+      }
+     ],
+     "message": {
+      "text": "A privileged workflow trigger can be started by a fork."
+     },
+     "partialFingerprints": {
+      "primaryLocationLineHash": "e583d6d3e73e2834:1",
+      "primaryLocationStartColumnFingerprint": "0"
+     },
+     "rule": {
+      "id": "acme/privileged-trigger-fork-can-start",
+      "index": 0
+     },
+     "ruleId": "acme/privileged-trigger-fork-can-start",
+     "ruleIndex": 0
+    },
+    {
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "index": 41,
+         "uri": ".github/workflows/test2.yml",
+         "uriBaseId": "%SRCROOT%"
+        },
+        "contextRegion": {
+         "endLine": 5,
+         "snippet": {
+          "text": "name: \"Frogbot Scan Pull Request\"\non:\n  pull_request_target:\n    types: [ opened, synchronize ]\npermissions:\n"
+         },
+         "startLine": 1
+        },
+        "region": {
+         "endColumn": 22,
+         "startColumn": 3,
+         "startLine": 3
+        }
+       }
+      }
+     ],
+     "message": {
+      "text": "A privileged workflow trigger can be started by a fork."
+     },
+     "partialFingerprints": {
+      "primaryLocationLineHash": "5aa5b190464a7ad2:1",
+      "primaryLocationStartColumnFingerprint": "0"
+     },
+     "rule": {
+      "id": "acme/privileged-trigger-fork-can-start",
+      "index": 0
+     },
+     "ruleId": "acme/privileged-trigger-fork-can-start",
+     "ruleIndex": 0
+    },
+    {
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "index": 42,
+         "uri": ".github/workflows/test20.yml",
+         "uriBaseId": "%SRCROOT%"
+        },
+        "contextRegion": {
+         "endLine": 4,
+         "snippet": {
+          "text": "on:\n  pull_request_target:\n    types: [ opened, synchronize ]\n\n"
+         },
+         "startLine": 1
+        },
+        "region": {
+         "endColumn": 22,
+         "startColumn": 3,
+         "startLine": 2
+        }
+       }
+      }
+     ],
+     "message": {
+      "text": "A privileged workflow trigger can be started by a fork."
+     },
+     "partialFingerprints": {
+      "primaryLocationLineHash": "e583d6d3e73e2834:1",
+      "primaryLocationStartColumnFingerprint": "0"
+     },
+     "rule": {
+      "id": "acme/privileged-trigger-fork-can-start",
+      "index": 0
+     },
+     "ruleId": "acme/privileged-trigger-fork-can-start",
+     "ruleIndex": 0
+    },
+    {
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "index": 43,
+         "uri": ".github/workflows/test25.yml",
+         "uriBaseId": "%SRCROOT%"
+        },
+        "contextRegion": {
+         "endLine": 4,
+         "snippet": {
+          "text": "on:\n  workflow_run:\n    workflows: [ \"build\" ]\n    types: [ completed ]\n"
+         },
+         "startLine": 1
+        },
+        "region": {
+         "endColumn": 15,
+         "startColumn": 3,
+         "startLine": 2
+        }
+       }
+      }
+     ],
+     "message": {
+      "text": "A privileged workflow trigger can be started by a fork."
+     },
+     "partialFingerprints": {
+      "primaryLocationLineHash": "ddc5c1aada853d51:1",
+      "primaryLocationStartColumnFingerprint": "0"
+     },
+     "rule": {
+      "id": "acme/privileged-trigger-fork-can-start",
+      "index": 0
+     },
+     "ruleId": "acme/privileged-trigger-fork-can-start",
+     "ruleIndex": 0
+    },
+    {
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "index": 44,
+         "uri": ".github/workflows/test26.yml",
+         "uriBaseId": "%SRCROOT%"
+        },
+        "contextRegion": {
+         "endLine": 6,
+         "snippet": {
+          "text": "  schedule:\n    - cron: '7 18 * * *'\n  workflow_run:\n    workflows: [Trigger]\n    types: [completed]\n"
+         },
+         "startLine": 2
+        },
+        "region": {
+         "endColumn": 15,
+         "startColumn": 3,
+         "startLine": 4
+        }
+       }
+      }
+     ],
+     "message": {
+      "text": "A privileged workflow trigger can be started by a fork."
+     },
+     "partialFingerprints": {
+      "primaryLocationLineHash": "49760df5c81e8290:1",
+      "primaryLocationStartColumnFingerprint": "0"
+     },
+     "rule": {
+      "id": "acme/privileged-trigger-fork-can-start",
+      "index": 0
+     },
+     "ruleId": "acme/privileged-trigger-fork-can-start",
+     "ruleIndex": 0
+    },
+    {
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "index": 45,
+         "uri": ".github/workflows/test28.yml",
+         "uriBaseId": "%SRCROOT%"
+        },
+        "contextRegion": {
+         "endLine": 4,
+         "snippet": {
+          "text": "on:\n  pull_request_target:\n    types: [opened, ready_for_review, synchronize, reopened, labeled, unlabeled]\n    branches:\n"
+         },
+         "startLine": 1
+        },
+        "region": {
+         "endColumn": 22,
+         "startColumn": 3,
+         "startLine": 2
+        }
+       }
+      }
+     ],
+     "message": {
+      "text": "A privileged workflow trigger can be started by a fork."
+     },
+     "partialFingerprints": {
+      "primaryLocationLineHash": "13300a79b4d86b6c:1",
+      "primaryLocationStartColumnFingerprint": "0"
+     },
+     "rule": {
+      "id": "acme/privileged-trigger-fork-can-start",
+      "index": 0
+     },
+     "ruleId": "acme/privileged-trigger-fork-can-start",
+     "ruleIndex": 0
+    },
+    {
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "index": 46,
+         "uri": ".github/workflows/test29.yml",
+         "uriBaseId": "%SRCROOT%"
+        },
+        "contextRegion": {
+         "endLine": 3,
+         "snippet": {
+          "text": "on: pull_request_target\n\njobs:\n"
+         },
+         "startLine": 1
+        },
+        "region": {
+         "endColumn": 24,
+         "startColumn": 5,
+         "startLine": 1
+        }
+       }
+      }
+     ],
+     "message": {
+      "text": "A privileged workflow trigger can be started by a fork."
+     },
+     "partialFingerprints": {
+      "primaryLocationLineHash": "3e95bffad3cd9b35:1",
+      "primaryLocationStartColumnFingerprint": "4"
+     },
+     "rule": {
+      "id": "acme/privileged-trigger-fork-can-start",
+      "index": 0
+     },
+     "ruleId": "acme/privileged-trigger-fork-can-start",
+     "ruleIndex": 0
+    },
+    {
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "index": 47,
+         "uri": ".github/workflows/test3.yml",
+         "uriBaseId": "%SRCROOT%"
+        },
+        "contextRegion": {
+         "endLine": 19,
+         "snippet": {
+          "text": "  statuses: none\non:\n  pull_request_target:\n    types:\n      - opened\n"
+         },
+         "startLine": 15
+        },
+        "region": {
+         "endColumn": 22,
+         "startColumn": 3,
+         "startLine": 17
+        }
+       }
+      }
+     ],
+     "message": {
+      "text": "A privileged workflow trigger can be started by a fork."
+     },
+     "partialFingerprints": {
+      "primaryLocationLineHash": "beb0e51262883dc0:1",
+      "primaryLocationStartColumnFingerprint": "0"
+     },
+     "rule": {
+      "id": "acme/privileged-trigger-fork-can-start",
+      "index": 0
+     },
+     "ruleId": "acme/privileged-trigger-fork-can-start",
+     "ruleIndex": 0
+    },
+    {
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "index": 48,
+         "uri": ".github/workflows/test4.yml",
+         "uriBaseId": "%SRCROOT%"
+        },
+        "contextRegion": {
+         "endLine": 9,
+         "snippet": {
+          "text": "    branches:\n      - main\n  pull_request_target:\n  workflow_dispatch:\n  workflow_call:\n"
+         },
+         "startLine": 5
+        },
+        "region": {
+         "endColumn": 22,
+         "startColumn": 3,
+         "startLine": 7
+        }
+       }
+      }
+     ],
+     "message": {
+      "text": "A privileged workflow trigger can be started by a fork."
+     },
+     "partialFingerprints": {
+      "primaryLocationLineHash": "8bd4eb708905ed2:1",
+      "primaryLocationStartColumnFingerprint": "0"
+     },
+     "rule": {
+      "id": "acme/privileged-trigger-fork-can-start",
+      "index": 0
+     },
+     "ruleId": "acme/privileged-trigger-fork-can-start",
+     "ruleIndex": 0
+    },
+    {
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "index": 49,
+         "uri": ".github/workflows/test6.yml",
+         "uriBaseId": "%SRCROOT%"
+        },
+        "contextRegion": {
+         "endLine": 7,
+         "snippet": {
+          "text": "\non:\n  workflow_run:\n    workflows: [\"Foo\"]\n    types:\n"
+         },
+         "startLine": 3
+        },
+        "region": {
+         "endColumn": 15,
+         "startColumn": 3,
+         "startLine": 5
+        }
+       }
+      }
+     ],
+     "message": {
+      "text": "A privileged workflow trigger can be started by a fork."
+     },
+     "partialFingerprints": {
+      "primaryLocationLineHash": "9cb20f8bcff81d04:1",
+      "primaryLocationStartColumnFingerprint": "0"
+     },
+     "rule": {
+      "id": "acme/privileged-trigger-fork-can-start",
+      "index": 0
+     },
+     "ruleId": "acme/privileged-trigger-fork-can-start",
+     "ruleIndex": 0
+    },
+    {
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "index": 50,
+         "uri": ".github/workflows/test8.yml",
+         "uriBaseId": "%SRCROOT%"
+        },
+        "contextRegion": {
+         "endLine": 10,
+         "snippet": {
+          "text": "    tags:\n      - 'v*'\n  pull_request_target:\n\npermissions: {}\n"
+         },
+         "startLine": 6
+        },
+        "region": {
+         "endColumn": 22,
+         "startColumn": 3,
+         "startLine": 8
+        }
+       }
+      }
+     ],
+     "message": {
+      "text": "A privileged workflow trigger can be started by a fork."
+     },
+     "partialFingerprints": {
+      "primaryLocationLineHash": "60f646532d6746c1:1",
+      "primaryLocationStartColumnFingerprint": "0"
+     },
+     "rule": {
+      "id": "acme/privileged-trigger-fork-can-start",
+      "index": 0
+     },
+     "ruleId": "acme/privileged-trigger-fork-can-start",
+     "ruleIndex": 0
+    },
+    {
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "index": 51,
+         "uri": ".github/workflows/test9.yml",
+         "uriBaseId": "%SRCROOT%"
+        },
+        "contextRegion": {
+         "endLine": 5,
+         "snippet": {
+          "text": "name: OpenAPI\non:\n  pull_request_target:\n\npermissions: {}\n"
+         },
+         "startLine": 1
+        },
+        "region": {
+         "endColumn": 22,
+         "startColumn": 3,
+         "startLine": 3
+        }
+       }
+      }
+     ],
+     "message": {
+      "text": "A privileged workflow trigger can be started by a fork."
+     },
+     "partialFingerprints": {
+      "primaryLocationLineHash": "2c33cd8ec79ee1f:1",
+      "primaryLocationStartColumnFingerprint": "0"
+     },
+     "rule": {
+      "id": "acme/privileged-trigger-fork-can-start",
+      "index": 0
+     },
+     "ruleId": "acme/privileged-trigger-fork-can-start",
+     "ruleIndex": 0
+    },
+    {
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "index": 52,
+         "uri": ".github/workflows/untrusted_checkout.yml",
+         "uriBaseId": "%SRCROOT%"
+        },
+        "contextRegion": {
+         "endLine": 4,
+         "snippet": {
+          "text": "on:\n  pull_request_target:\n\njobs:\n"
+         },
+         "startLine": 1
+        },
+        "region": {
+         "endColumn": 22,
+         "startColumn": 3,
+         "startLine": 2
+        }
+       }
+      }
+     ],
+     "message": {
+      "text": "A privileged workflow trigger can be started by a fork."
+     },
+     "partialFingerprints": {
+      "primaryLocationLineHash": "88c73feddbda4f28:1",
+      "primaryLocationStartColumnFingerprint": "0"
+     },
+     "rule": {
+      "id": "acme/privileged-trigger-fork-can-start",
+      "index": 0
+     },
+     "ruleId": "acme/privileged-trigger-fork-can-start",
+     "ruleIndex": 0
+    },
+    {
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "index": 53,
+         "uri": ".github/workflows/untrusted_checkout3.yml",
+         "uriBaseId": "%SRCROOT%"
+        },
+        "contextRegion": {
+         "endLine": 6,
+         "snippet": {
+          "text": "on:\n\n  workflow_run:\n    workflows: [Trigger]\n    types: [completed]\n"
+         },
+         "startLine": 2
+        },
+        "region": {
+         "endColumn": 15,
+         "startColumn": 3,
+         "startLine": 4
+        }
+       }
+      }
+     ],
+     "message": {
+      "text": "A privileged workflow trigger can be started by a fork."
+     },
+     "partialFingerprints": {
+      "primaryLocationLineHash": "741a395168b97b1f:1",
+      "primaryLocationStartColumnFingerprint": "0"
+     },
+     "rule": {
+      "id": "acme/privileged-trigger-fork-can-start",
+      "index": 0
+     },
+     "ruleId": "acme/privileged-trigger-fork-can-start",
+     "ruleIndex": 0
+    },
+    {
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "index": 54,
+         "uri": ".github/workflows/untrusted_checkout_5.yml",
+         "uriBaseId": "%SRCROOT%"
+        },
+        "contextRegion": {
+         "endLine": 4,
+         "snippet": {
+          "text": "on:\n  pull_request_target\n\njobs:\n"
+         },
+         "startLine": 1
+        },
+        "region": {
+         "endColumn": 22,
+         "startColumn": 3,
+         "startLine": 2
+        }
+       }
+      }
+     ],
+     "message": {
+      "text": "A privileged workflow trigger can be started by a fork."
+     },
+     "partialFingerprints": {
+      "primaryLocationLineHash": "fe2af437e6c2649b:1",
+      "primaryLocationStartColumnFingerprint": "0"
+     },
+     "rule": {
+      "id": "acme/privileged-trigger-fork-can-start",
+      "index": 0
+     },
+     "ruleId": "acme/privileged-trigger-fork-can-start",
+     "ruleIndex": 0
+    },
+    {
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "index": 55,
+         "uri": ".github/workflows/untrusted_checkout_6.yml",
+         "uriBaseId": "%SRCROOT%"
+        },
+        "contextRegion": {
+         "endLine": 4,
+         "snippet": {
+          "text": "on:\n  pull_request_target\n\njobs:\n"
+         },
+         "startLine": 1
+        },
+        "region": {
+         "endColumn": 22,
+         "startColumn": 3,
+         "startLine": 2
+        }
+       }
+      }
+     ],
+     "message": {
+      "text": "A privileged workflow trigger can be started by a fork."
+     },
+     "partialFingerprints": {
+      "primaryLocationLineHash": "fa760547d6b4329b:1",
+      "primaryLocationStartColumnFingerprint": "0"
+     },
+     "rule": {
+      "id": "acme/privileged-trigger-fork-can-start",
+      "index": 0
+     },
+     "ruleId": "acme/privileged-trigger-fork-can-start",
+     "ruleIndex": 0
+    },
+    {
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "index": 56,
+         "uri": ".github/workflows/untrusted_checkout_no_needs.yml",
+         "uriBaseId": "%SRCROOT%"
+        },
+        "contextRegion": {
+         "endLine": 4,
+         "snippet": {
+          "text": "on:\n  pull_request_target:                                     \n\njobs:\n"
+         },
+         "startLine": 1
+        },
+        "region": {
+         "endColumn": 22,
+         "startColumn": 3,
+         "startLine": 2
+        }
+       }
+      }
+     ],
+     "message": {
+      "text": "A privileged workflow trigger can be started by a fork."
+     },
+     "partialFingerprints": {
+      "primaryLocationLineHash": "eba098a53d814e8d:1",
+      "primaryLocationStartColumnFingerprint": "0"
+     },
+     "rule": {
+      "id": "acme/privileged-trigger-fork-can-start",
+      "index": 0
+     },
+     "ruleId": "acme/privileged-trigger-fork-can-start",
+     "ruleIndex": 0
+    },
+    {
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "index": 57,
+         "uri": ".github/workflows/untrusted_checkout_permission_check_reusable.yml",
+         "uriBaseId": "%SRCROOT%"
+        },
+        "contextRegion": {
+         "endLine": 4,
+         "snippet": {
+          "text": "on:\n  pull_request_target:                                     \n\njobs:\n"
+         },
+         "startLine": 1
+        },
+        "region": {
+         "endColumn": 22,
+         "startColumn": 3,
+         "startLine": 2
+        }
+       }
+      }
+     ],
+     "message": {
+      "text": "A privileged workflow trigger can be started by a fork."
+     },
+     "partialFingerprints": {
+      "primaryLocationLineHash": "eba098a53d814e8d:1",
+      "primaryLocationStartColumnFingerprint": "0"
+     },
+     "rule": {
+      "id": "acme/privileged-trigger-fork-can-start",
+      "index": 0
+     },
+     "ruleId": "acme/privileged-trigger-fork-can-start",
+     "ruleIndex": 0
+    },
+    {
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "index": 58,
+         "uri": ".github/workflows/untrusted_checkout_permission_check_reusable2.yml",
+         "uriBaseId": "%SRCROOT%"
+        },
+        "contextRegion": {
+         "endLine": 4,
+         "snippet": {
+          "text": "on:\n  pull_request_target:                                     \n\njobs:\n"
+         },
+         "startLine": 1
+        },
+        "region": {
+         "endColumn": 22,
+         "startColumn": 3,
+         "startLine": 2
+        }
+       }
+      }
+     ],
+     "message": {
+      "text": "A privileged workflow trigger can be started by a fork."
+     },
+     "partialFingerprints": {
+      "primaryLocationLineHash": "eba098a53d814e8d:1",
+      "primaryLocationStartColumnFingerprint": "0"
+     },
+     "rule": {
+      "id": "acme/privileged-trigger-fork-can-start",
+      "index": 0
+     },
+     "ruleId": "acme/privileged-trigger-fork-can-start",
+     "ruleIndex": 0
+    },
+    {
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "index": 59,
+         "uri": ".github/workflows/untrusted_checkout_permission_check_reusable_branching_nested.yml",
+         "uriBaseId": "%SRCROOT%"
+        },
+        "contextRegion": {
+         "endLine": 4,
+         "snippet": {
+          "text": "on:\n  pull_request_target:\n\njobs:\n"
+         },
+         "startLine": 1
+        },
+        "region": {
+         "endColumn": 22,
+         "startColumn": 3,
+         "startLine": 2
+        }
+       }
+      }
+     ],
+     "message": {
+      "text": "A privileged workflow trigger can be started by a fork."
+     },
+     "partialFingerprints": {
+      "primaryLocationLineHash": "15885b82fe51a363:1",
+      "primaryLocationStartColumnFingerprint": "0"
+     },
+     "rule": {
+      "id": "acme/privileged-trigger-fork-can-start",
+      "index": 0
+     },
+     "ruleId": "acme/privileged-trigger-fork-can-start",
+     "ruleIndex": 0
+    },
+    {
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "index": 60,
+         "uri": ".github/workflows/untrusted_checkout_permission_check_reusable_level2.yml",
+         "uriBaseId": "%SRCROOT%"
+        },
+        "contextRegion": {
+         "endLine": 4,
+         "snippet": {
+          "text": "on:\n  pull_request_target:                                     \n\njobs:\n"
+         },
+         "startLine": 1
+        },
+        "region": {
+         "endColumn": 22,
+         "startColumn": 3,
+         "startLine": 2
+        }
+       }
+      }
+     ],
+     "message": {
+      "text": "A privileged workflow trigger can be started by a fork."
+     },
+     "partialFingerprints": {
+      "primaryLocationLineHash": "eba098a53d814e8d:1",
+      "primaryLocationStartColumnFingerprint": "0"
+     },
+     "rule": {
+      "id": "acme/privileged-trigger-fork-can-start",
+      "index": 0
+     },
+     "ruleId": "acme/privileged-trigger-fork-can-start",
+     "ruleIndex": 0
+    },
+    {
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "index": 61,
+         "uri": ".github/workflows/untrusted_checkout_permission_check_reusable_no_needs.yml",
+         "uriBaseId": "%SRCROOT%"
+        },
+        "contextRegion": {
+         "endLine": 4,
+         "snippet": {
+          "text": "on:\n  pull_request_target:                                     \n\njobs:\n"
+         },
+         "startLine": 1
+        },
+        "region": {
+         "endColumn": 22,
+         "startColumn": 3,
+         "startLine": 2
+        }
+       }
+      }
+     ],
+     "message": {
+      "text": "A privileged workflow trigger can be started by a fork."
+     },
+     "partialFingerprints": {
+      "primaryLocationLineHash": "eba098a53d814e8d:1",
+      "primaryLocationStartColumnFingerprint": "0"
+     },
+     "rule": {
+      "id": "acme/privileged-trigger-fork-can-start",
+      "index": 0
+     },
+     "ruleId": "acme/privileged-trigger-fork-can-start",
+     "ruleIndex": 0
+    },
+    {
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "index": 62,
+         "uri": ".github/workflows/untrusted_checkout_permissions_check.yml",
+         "uriBaseId": "%SRCROOT%"
+        },
+        "contextRegion": {
+         "endLine": 4,
+         "snippet": {
+          "text": "on:\n  pull_request_target:                                     \n\njobs:\n"
+         },
+         "startLine": 1
+        },
+        "region": {
+         "endColumn": 22,
+         "startColumn": 3,
+         "startLine": 2
+        }
+       }
+      }
+     ],
+     "message": {
+      "text": "A privileged workflow trigger can be started by a fork."
+     },
+     "partialFingerprints": {
+      "primaryLocationLineHash": "eba098a53d814e8d:1",
+      "primaryLocationStartColumnFingerprint": "0"
+     },
+     "rule": {
+      "id": "acme/privileged-trigger-fork-can-start",
+      "index": 0
+     },
+     "ruleId": "acme/privileged-trigger-fork-can-start",
+     "ruleIndex": 0
+    },
+    {
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "index": 63,
+         "uri": ".github/workflows/untrusted_checkout_two_callers_both_protected.yml",
+         "uriBaseId": "%SRCROOT%"
+        },
+        "contextRegion": {
+         "endLine": 4,
+         "snippet": {
+          "text": "on:\n  pull_request_target:                                     \n\njobs:\n"
+         },
+         "startLine": 1
+        },
+        "region": {
+         "endColumn": 22,
+         "startColumn": 3,
+         "startLine": 2
+        }
+       }
+      }
+     ],
+     "message": {
+      "text": "A privileged workflow trigger can be started by a fork."
+     },
+     "partialFingerprints": {
+      "primaryLocationLineHash": "4e9dee1a94899f96:1",
+      "primaryLocationStartColumnFingerprint": "0"
+     },
+     "rule": {
+      "id": "acme/privileged-trigger-fork-can-start",
+      "index": 0
+     },
+     "ruleId": "acme/privileged-trigger-fork-can-start",
+     "ruleIndex": 0
+    },
+    {
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "index": 64,
+         "uri": ".github/workflows/workflow_run_untrusted_checkout.yml",
+         "uriBaseId": "%SRCROOT%"
+        },
+        "contextRegion": {
+         "endLine": 4,
+         "snippet": {
+          "text": "on:\n  workflow_run:\n    workflows: ['Test']\n    types: [completed]\n"
+         },
+         "startLine": 1
+        },
+        "region": {
+         "endColumn": 15,
+         "startColumn": 3,
+         "startLine": 2
+        }
+       }
+      }
+     ],
+     "message": {
+      "text": "A privileged workflow trigger can be started by a fork."
+     },
+     "partialFingerprints": {
+      "primaryLocationLineHash": "c2d047fcd7b5fcd6:1",
+      "primaryLocationStartColumnFingerprint": "0"
+     },
+     "rule": {
+      "id": "acme/privileged-trigger-fork-can-start",
+      "index": 0
+     },
+     "ruleId": "acme/privileged-trigger-fork-can-start",
+     "ruleIndex": 0
+    },
+    {
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "index": 65,
+         "uri": ".github/workflows/workflow_run_untrusted_checkout_2.yml",
+         "uriBaseId": "%SRCROOT%"
+        },
+        "contextRegion": {
+         "endLine": 4,
+         "snippet": {
+          "text": "on:\n  workflow_run:\n    workflows: ['Test']\n    types: [completed]\n"
+         },
+         "startLine": 1
+        },
+        "region": {
+         "endColumn": 15,
+         "startColumn": 3,
+         "startLine": 2
+        }
+       }
+      }
+     ],
+     "message": {
+      "text": "A privileged workflow trigger can be started by a fork."
+     },
+     "partialFingerprints": {
+      "primaryLocationLineHash": "c2d047fcd7b5fcd6:1",
+      "primaryLocationStartColumnFingerprint": "0"
+     },
+     "rule": {
+      "id": "acme/privileged-trigger-fork-can-start",
+      "index": 0
+     },
+     "ruleId": "acme/privileged-trigger-fork-can-start",
+     "ruleIndex": 0
+    },
+    {
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "index": 66,
+         "uri": ".github/workflows/workflow_run_untrusted_checkout_3.yml",
+         "uriBaseId": "%SRCROOT%"
+        },
+        "contextRegion": {
+         "endLine": 4,
+         "snippet": {
+          "text": "on:\n  workflow_run:\n    workflows: ['Test']\n    types: [completed]\n"
+         },
+         "startLine": 1
+        },
+        "region": {
+         "endColumn": 15,
+         "startColumn": 3,
+         "startLine": 2
+        }
+       }
+      }
+     ],
+     "message": {
+      "text": "A privileged workflow trigger can be started by a fork."
+     },
+     "partialFingerprints": {
+      "primaryLocationLineHash": "c2d047fcd7b5fcd6:1",
+      "primaryLocationStartColumnFingerprint": "0"
+     },
+     "rule": {
+      "id": "acme/privileged-trigger-fork-can-start",
+      "index": 0
+     },
+     "ruleId": "acme/privileged-trigger-fork-can-start",
+     "ruleIndex": 0
+    }
+   ],
+   "tool": {
+    "driver": {
+     "name": "CodeQL",
+     "notifications": [
+      {
+       "defaultConfiguration": {
+        "enabled": true
+       },
+       "fullDescription": {
+        "text": "File coverage baseline telemetry"
+       },
+       "id": "cli/file-coverage-baseline",
+       "name": "cli/file-coverage-baseline",
+       "shortDescription": {
+        "text": "File coverage baseline telemetry"
+       }
+      },
+      {
+       "defaultConfiguration": {
+        "enabled": true
+       },
+       "fullDescription": {
+        "text": "Platform"
+       },
+       "id": "cli/platform",
+       "name": "cli/platform",
+       "shortDescription": {
+        "text": "Platform"
+       }
+      },
+      {
+       "defaultConfiguration": {
+        "enabled": true
+       },
+       "fullDescription": {
+        "text": "Database build mode"
+       },
+       "id": "cli/build-mode",
+       "name": "cli/build-mode",
+       "shortDescription": {
+        "text": "Database build mode"
+       }
+      },
+      {
+       "defaultConfiguration": {
+        "enabled": true
+       },
+       "fullDescription": {
+        "text": "macOS SIP enablement status"
+       },
+       "id": "cli/sip-enablement",
+       "name": "cli/sip-enablement",
+       "shortDescription": {
+        "text": "macOS SIP enablement status"
+       }
+      }
+     ],
+     "organization": "GitHub",
+     "rules": [
+      {
+       "defaultConfiguration": {
+        "enabled": true,
+        "level": "note"
+       },
+       "fullDescription": {
+        "text": "Privileged workflow triggers that forks can start require review of how they handle pull request content."
+       },
+       "help": {
+        "markdown": "# Privileged trigger a fork can start\n\n## Overview\n\nThis query reports each `pull_request_target` or `workflow_run` trigger.\nThese events run in the base repository's privileged context and can be\nstarted by activity originating from a fork. Review how the workflow handles\npull request content: executing or trusting it can expose the token or secrets.\nThe message is: `A privileged workflow trigger can be started by a fork.`\n\nThe query reports these events regardless of filters, permissions, or job\nconditions; it does not determine whether untrusted content is actually used.\n\n## Recommendation\n\nUse `pull_request` where the workflow needs no secrets. Keep anything that\nreads pull request content away from the token and secrets, and review\nprivileged `workflow_run` workflows before consuming artifacts or other\nuntrusted content.\n\n## Example\n\nThis workflow uses the privileged `pull_request_target` event:\n\n```yaml\non:\n  pull_request_target:\n```\n\nUse `pull_request` when secrets are not needed:\n\n```yaml\non:\n  push:\n  pull_request:\n```\n\n## References\n\n- [GitHub Actions events that trigger workflows](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows)\n- [Secure use of GitHub Actions](https://docs.github.com/en/actions/reference/security/secure-use)\n- [CWE-284: Improper Access Control](https://cwe.mitre.org/data/definitions/284.html)\n",
+        "text": "# Privileged trigger a fork can start\n\n## Overview\n\nThis query reports each `pull_request_target` or `workflow_run` trigger.\nThese events run in the base repository's privileged context and can be\nstarted by activity originating from a fork. Review how the workflow handles\npull request content: executing or trusting it can expose the token or secrets.\nThe message is: `A privileged workflow trigger can be started by a fork.`\n\nThe query reports these events regardless of filters, permissions, or job\nconditions; it does not determine whether untrusted content is actually used.\n\n## Recommendation\n\nUse `pull_request` where the workflow needs no secrets. Keep anything that\nreads pull request content away from the token and secrets, and review\nprivileged `workflow_run` workflows before consuming artifacts or other\nuntrusted content.\n\n## Example\n\nThis workflow uses the privileged `pull_request_target` event:\n\n```yaml\non:\n  pull_request_target:\n```\n\nUse `pull_request` when secrets are not needed:\n\n```yaml\non:\n  push:\n  pull_request:\n```\n\n## References\n\n- [GitHub Actions events that trigger workflows](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows)\n- [Secure use of GitHub Actions](https://docs.github.com/en/actions/reference/security/secure-use)\n- [CWE-284: Improper Access Control](https://cwe.mitre.org/data/definitions/284.html)\n"
+       },
+       "id": "acme/privileged-trigger-fork-can-start",
+       "name": "acme/privileged-trigger-fork-can-start",
+       "properties": {
+        "description": "Privileged workflow triggers that forks can start require review of how they handle pull request content.",
+        "id": "acme/privileged-trigger-fork-can-start",
+        "kind": "problem",
+        "name": "Privileged trigger a fork can start",
+        "precision": "low",
+        "problem.severity": "recommendation",
+        "security-severity": "3.0",
+        "tags": [
+         "security",
+         "external/cwe/cwe-284"
+        ]
+       },
+       "shortDescription": {
+        "text": "Privileged trigger a fork can start"
+       }
+      }
+     ],
+     "semanticVersion": "2.27.6"
+    },
+    "extensions": [
+     {
+      "locations": [
+       {
+        "description": {
+         "text": "The QL pack root directory."
+        },
+        "properties": {
+         "tags": [
+          "CodeQL/LocalPackRoot"
+         ]
+        },
+        "uri": "file:///codeql/ql/"
+       },
+       {
+        "description": {
+         "text": "The QL pack definition file."
+        },
+        "properties": {
+         "tags": [
+          "CodeQL/LocalPackDefinitionFile"
+         ]
+        },
+        "uri": "file:///codeql/ql/qlpack.yml"
+       }
+      ],
+      "name": "abom/custom-queries",
+      "semanticVersion": "2.27.6"
+     },
+     {
+      "locations": [
+       {
+        "description": {
+         "text": "The QL pack root directory."
+        },
+        "properties": {
+         "tags": [
+          "CodeQL/LocalPackRoot"
+         ]
+        },
+        "uri": "file:///codeql/packages/codeql/actions-all/0.7.3/"
+       },
+       {
+        "description": {
+         "text": "The QL pack definition file."
+        },
+        "properties": {
+         "tags": [
+          "CodeQL/LocalPackDefinitionFile"
+         ]
+        },
+        "uri": "file:///codeql/packages/codeql/actions-all/0.7.3/qlpack.yml"
+       }
+      ],
+      "name": "codeql/actions-all",
+      "semanticVersion": "0.7.3+ddc0325ff08acb437bfaf503904ab96360fb169a"
+     },
+     {
+      "locations": [
+       {
+        "description": {
+         "text": "The QL pack root directory."
+        },
+        "properties": {
+         "tags": [
+          "CodeQL/LocalPackRoot"
+         ]
+        },
+        "uri": "file:///codeql/packages/codeql/javascript-all/3.0.2/"
+       },
+       {
+        "description": {
+         "text": "The QL pack definition file."
+        },
+        "properties": {
+         "tags": [
+          "CodeQL/LocalPackDefinitionFile"
+         ]
+        },
+        "uri": "file:///codeql/packages/codeql/javascript-all/3.0.2/qlpack.yml"
+       }
+      ],
+      "name": "codeql/javascript-all",
+      "semanticVersion": "3.0.2+ddc0325ff08acb437bfaf503904ab96360fb169a"
+     },
+     {
+      "locations": [
+       {
+        "description": {
+         "text": "The QL pack root directory."
+        },
+        "properties": {
+         "tags": [
+          "CodeQL/LocalPackRoot"
+         ]
+        },
+        "uri": "file:///codeql/packages/codeql/threat-models/1.1.3/"
+       },
+       {
+        "description": {
+         "text": "The QL pack definition file."
+        },
+        "properties": {
+         "tags": [
+          "CodeQL/LocalPackDefinitionFile"
+         ]
+        },
+        "uri": "file:///codeql/packages/codeql/threat-models/1.1.3/qlpack.yml"
+       }
+      ],
+      "name": "codeql/threat-models",
+      "semanticVersion": "1.1.3+ddc0325ff08acb437bfaf503904ab96360fb169a"
+     }
+    ]
+   }
+  }
+ ],
+ "version": "2.1.0"
+}

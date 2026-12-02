@@ -105,6 +105,40 @@ public class DemoTests : AbomTestContext
         Assert.Empty(cut.FindAll("[data-abom-tutorial-practice]"));
     }
 
+    // A reader is told who they are in a Demo, and who made the history it starts with, rather than
+    // meeting names in its records they cannot place.
+    [Fact]
+    public async Task ADemoSaysWhoYouAreAndWhoMadeItsHistory()
+    {
+        await Loaded("""
+            {"mode":"demo","dataset":"demo-abc","practitioner":"demo-practitioner",
+             "people":[{"username":"avery-analyst","name":"Avery Ng","role":"analyst"},
+                       {"username":"omar-operator","name":"Omar Haddad","role":"operator"}]}
+            """);
+        var cut = Render<Shared.DemoBanner>();
+        Assert.Contains("demo-practitioner", cut.Find("[data-abom-demo-fact='you']").TextContent);
+        var about = cut.Find("[data-abom-demo-leave]").Closest("[data-abom-tip]")!.GetAttribute("data-abom-tip");
+        Assert.Contains("Avery Ng (avery-analyst, analyst)", about);
+        Assert.Contains("Omar Haddad (omar-operator, operator)", about);
+    }
+
+    // The server refuses an export in a Demo, so its control is disabled and says so where it can be
+    // read, rather than offering a download that can only fail.
+    [Fact]
+    public async Task ADemoDisablesTheAuditExportAndSaysWhy()
+    {
+        await Loaded(DemoInstance);
+        Answer("api/authoring-events", """{"items":[],"total":0,"through":0}""");
+        var cut = Render<Shared.AuditEvents>();
+        cut.WaitForAssertion(() =>
+        {
+            var export = cut.Find("[data-abom-audit-export]");
+            Assert.True(export.HasAttribute("disabled"));
+            Assert.Null(export.GetAttribute("href"));
+            Assert.Contains("Demo", export.Closest("[data-abom-tip]")!.GetAttribute("data-abom-tip"));
+        });
+    }
+
     // Demo never helps share practice data; the server refuses the download, and the interface
     // must not offer one that can only fail.
     [Fact]

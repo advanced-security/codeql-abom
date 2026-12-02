@@ -13,9 +13,30 @@ Demo is a fact about the server, not a setting. Its facts say what is real and w
 | Repositories and their owners | Fictional, served by a simulated GitHub on loopback |
 | CodeQL databases, query tests and results | Real: built and evaluated by the CodeQL CLI over those repositories |
 | Authoring sessions | Real Copilot, when the Demo is started with it and confined; otherwise unavailable, with the reason |
+| Its history | Recorded from real Copilot sessions and real CodeQL over these repositories, then replayed as fictional people |
 | Your identity | `demo-practitioner`, a fictional administrator of every fictional account |
 | Discovery, code scanning, dependency submissions, webhooks | Not offered |
 | Downloads and exports | Not offered: a Demo never helps share what you changed in it |
+
+## What a Demo starts with
+
+A Demo is not empty. Its history ends an hour before it was made, and every step of it was taken
+by ABOM itself through the API a person uses:
+
+- Nine workflow hardening checks were requested by Avery Ng (analyst), each citing lines in the
+  fictional repositories. Real Copilot sessions developed them under ABOM's authoring rules: the
+  help and the expected results first, a test failing on the marked lines, a printed syntax tree,
+  then the query, until its tests passed.
+- Omar Haddad (operator) advanced each query as far as its evidence earned.
+- Runs over the fictional repositories produced the findings and held results you see, some of
+  them then made findings by Avery, and two requests improved queries already in use.
+
+What CodeQL and Copilot answered was recorded once, in `testdata/corpus/scenario`. Each Demo
+replays it through the server's own handlers, as those people, so every row references what the
+instance itself holds. `codeql-abom demo check --dir <workspace>` names anything that does not
+hold together: a person outside the roster, a decision their role does not permit, a step taken
+before what it follows, or a citation of lines a repository does not hold. `demo init` refuses to
+finish an instance that fails it.
 
 ## Run locally in VS Code
 
@@ -268,12 +289,18 @@ refuses an ordinary one.
 ## Tutorials in a Demo
 
 Tutorials work exactly as elsewhere, and their progress is kept per Demo dataset, so a new Demo
-starts with nothing marked done. At the end of **Request a new detection rule** and **Fix false
-positives or false negatives**, a Demo offers to practice the same steps for real.
+starts with nothing marked done. Their session and run steps open the recorded history: a request
+Avery Ng filed, the session that worked it, and the newest run. At the end of **Request a new
+detection rule** and **Fix false positives or false negatives**, a Demo offers to practice the same
+steps for real.
+
+The banner says who you are, `demo-practitioner`, and **About this Demo** names the people the
+history was made as. Exports a Demo refuses, such as the Audit log's download, stay on screen,
+disabled, with the reason.
 
 ## Not yet in a Demo
 
 - Comparing a run with code scanning: fictional repositories have never been scanned, and a
-  simulated comparison must not satisfy a review gate. Runs and their results work.
-- Linking an example from a repository; paste examples instead.
+  simulated comparison must not satisfy a review gate. Runs and their results work, so the
+  recorded queries stop short of review.
 - A scripted, offline authoring profile for workstations without Copilot.

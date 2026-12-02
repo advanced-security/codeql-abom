@@ -505,11 +505,9 @@
     private static string KindText(string kind) => QueryRequestForm.KindText(kind);
 
     // A query id breaks only after a slash, so a long one takes two lines rather than the table's width.
-    private static IEnumerable<string> Slashed(string id)
-    {
-        var parts = id.Split('/');
-        return parts.Select((part, i) => i < parts.Length - 1 ? part + "/" : part);
-    }
+    // A query id breaks only after a slash or a hyphen, so a narrow column keeps its words whole.
+    private static IEnumerable<string> Slashed(string id) =>
+        System.Text.RegularExpressions.Regex.Split(id, "(?<=[/-])").Where(part => part.Length > 0);
 
     // Likewise a time breaks only before "at": a narrow column puts the day over the time.
     private static (string Day, string Time) DayOverTime(string timestamp)

@@ -23,6 +23,13 @@ public static class TutorialLessons
     public const string QueryLink = "tr:has([data-abom-query-working='true']) [data-abom-query-detail]";
     public const string ReferenceLink = "[data-abom-version-ref]";
 
+    // What the server holds, found as the step opens: the first request a session worked to its end,
+    // and the newest run. Where there is none, the step shows its read-only example instead.
+    public const string WorkedRequest = "$worked";
+    public const string NewestRun = "$run";
+    public const string OpenRequest = "$request";
+    public const string Session = "$session";
+
     public static readonly IReadOnlyList<TutorialLesson> All =
     [
         new("orientation", "Find your way around ABOM",
@@ -44,15 +51,15 @@ public static class TutorialLessons
         new("lifecycle", "Understand the QLaaS lifecycle",
         "Follow a request through authoring, tests, a run and local deployment.",
         [
-            new("requests", "Begin with a request", "A request describes what to detect and supplies examples. Its status is separate from the query version's stage.", "/codeql?tab=requests", "[data-abom-requests]"),
-            new("session", "Follow the authoring session", "A session records the author's work and tests. A finished session does not automatically advance the query.", "/codeql?tab=requests", "[data-abom-tutorial-preview]", Preview: "sessions"),
+            new("requests", "Begin with a request", "A request describes what to detect and supplies examples. Its status is separate from the query version's stage.", WorkedRequest, OpenRequest),
+            new("session", "Follow the authoring session", "A session records the author's work and tests: its events, what it was refused and the trees it printed. A finished session does not automatically advance the query.", WorkedRequest, Session, Preview: "sessions"),
             .. AuthoringMarks(),
             new("catalog", "Check the exact version", "Changing a query or an imported library creates a new version. Tests and run results must match that version.", "/codeql?tab=catalog", "[data-abom-queries-table], [data-abom-queries-empty]"),
             .. Stages(),
-            new("run", "Run on a chosen scope", "A run evaluates selected queries on selected repositories. Check both the results and how much of the scope was analyzed.", "/codeql?tab=runs", "[data-abom-runs]"),
+            new("run", "Run on a chosen scope", "A run evaluates selected queries on selected repositories. Check both the results and how much of the scope was analyzed.", NewestRun, "[data-abom-runs]"),
             new("comparison", "Compare with code scanning", "Compare a completed regular run with the alerts developers see. Review requires a matching version and CodeQL, with at least one repository compared.", "/codeql?tab=runs", "[data-abom-tutorial-preview]", Preview: "comparison"),
             new("suites", "Adopt a query deliberately", "Deploy puts a version in a local suite that discovery can use. It does not publish a pack or upload alerts.", "/codeql?tab=suites", "[data-abom-suites]"),
-        ]),
+        ], Version: 3),
         new("new-rule", "Request a new detection rule",
         "Turn examples into a request, fail-first tests and a validated custom query.",
         [
@@ -62,16 +69,16 @@ public static class TutorialLessons
             new("test-contract", "Define the expected result", "Start with a small positive case, a negative case and an edge case. Their expectations are the test contract.", "/codeql?tab=requests", "[data-abom-tutorial-preview]", Detail: "A .qlref names the query. CodeQL extracts the fixture into a .testproj database and compares .actual with .expected; ABOM requires fixture marks before implementation.", Preview: "test-contract"),
             new("guidance", "Explain the fix", "Describe what developers should do instead and include useful references. This becomes the query's help.", "/codeql?tab=requests", "[data-abom-tutorial-preview] [data-abom-request-recommendation]", Preview: "form"),
             new("metadata", "Describe the finding", "Severity, precision and tags help readers interpret and filter results. They do not replace testing.", "/codeql?tab=requests", "[data-abom-tutorial-preview] [data-abom-request-metadata]", Preview: "form"),
-            new("author", "Save and start authoring", "Outside this walkthrough, Save records the request and Start session works on it in your query pack.", "/codeql?tab=requests", "[data-abom-requests]"),
-            new("tests", "Prove the test fails first", "The empty query must miss the marked cases before implementation. Then a corrected query can demonstrate the intended change.", "/codeql?tab=requests", "[data-abom-tutorial-preview]", Preview: "tests"),
+            new("author", "Save and start authoring", "Outside this walkthrough, Save records the request and Start session works on it in your query pack. Where sessions cannot start, the request is still saved and the page says why.", "/codeql?tab=requests", "[data-abom-requests]"),
+            new("tests", "Prove the test fails first", "The empty query must miss the marked cases before implementation. Then a corrected query can demonstrate the intended change. A worked request's session records that failing run, then the run that passed.", WorkedRequest, Session, Preview: "tests"),
             new("inspect-ast", "Inspect the fixture's AST", "Find the workflow, job or step in the extracted syntax tree before choosing CodeQL classes and predicates.", "/codeql?tab=requests", "[data-abom-tutorial-preview]", Detail: "QL MCP's PrintAST should return nodes with source locations, not just headers. Use the Actions AST reference and library definitions instead of guessing member names.", Preview: "ast"),
             new("query-shape", "Build one piece at a time", "Use from for typed values, where for constraints, and select for the reported location and message.", "/codeql?tab=requests", "[data-abom-tutorial-preview]", Detail: "Compile to catch syntax and type errors. Tests check whether the query reports the right code.", Preview: "query-shape"),
             new("quick-evaluate", "Check individual predicates", "Quick-evaluate a predicate on the fixture before combining it with the others. Inspect unexpected matches and missing cases.", "/codeql?tab=requests", "[data-abom-tutorial-preview]", Detail: "Use QL MCP's quick_evaluate in the editor. If results are empty, check extraction and the AST before relaxing constraints.", Preview: "quick-evaluate"),
             new("catalog", "Inspect the resulting version", "The Query catalog connects the authored version to its help, tests and recorded runs.", "/codeql?tab=catalog", "[data-abom-queries-table], [data-abom-queries-empty]"),
             new("refactor", "Keep the tests green", "Add realistic variations and refactor without changing the expected detections. Re-run related tests after changing a shared library.", "/codeql?tab=catalog", "[data-abom-tutorial-preview]", Detail: "Check unexpected, missing and duplicate results. Use evaluator logs to investigate a slow query.", Preview: "refactor"),
-            new("run", "Validate on a wider scope", "Run the version on selected repositories, inspect coverage and results, then compare with code scanning.", "/codeql?tab=runs", "[data-abom-runs]"),
+            new("run", "Validate on a wider scope", "Run the version on selected repositories, inspect coverage and results, then compare with code scanning.", NewestRun, "[data-abom-runs]"),
             new("deploy", "Choose when discovery adopts it", "A deployed version joins a local suite. Bind that suite here when you want discovery to use it.", "/codeql?tab=suites", "[data-abom-suites]"),
-        ]),
+        ], Version: 3),
         new("improve-rule", "Fix false positives or false negatives",
         "Use contradictory examples and regression tests to improve your query.",
         [

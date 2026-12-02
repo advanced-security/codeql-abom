@@ -78,7 +78,7 @@ func (s *Store) RecordLockVerification(v LockVerification) (int64, error) {
 	}
 	at := v.VerifiedAt
 	if at.IsZero() {
-		at = time.Now().UTC()
+		at = s.db.now()
 	}
 	var id int64
 	err = s.db.QueryRow(`

@@ -105,3 +105,57 @@ public class TutorialFlowTests : AbomTestContext
         });
     }
 }
+
+public class TutorialServedSubjectsTests : AbomTestContext
+{
+    private async Task<(TutorialService Tutorial, IRenderedComponent<Shared.TutorialHost> Host)> StartAt(string lesson, string step)
+    {
+        var tutorial = Services.GetRequiredService<TutorialService>();
+        await tutorial.InitializeAsync();
+        await tutorial.StartAsync(lesson);
+        var host = Render<Shared.TutorialHost>();
+        while (tutorial.Step!.Id != step) await host.InvokeAsync(tutorial.Next);
+        return (tutorial, host);
+    }
+
+    private string Address => Services.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>().Uri;
+
+    // A lesson about sessions opens one the server holds, ended, rather than describing one.
+    [Fact]
+    public async Task ALessonOpensARequestASessionWorkedRatherThanAPreview()
+    {
+        Answer("api/query-requests", """{"requests":[{"rowId":2,"title":"Unworked"},{"rowId":5,"title":"Worked"}]}""");
+        Answer("api/query-requests/2/sessions", """{"sessions":[]}""");
+        Answer("api/query-requests/5/sessions", """{"sessions":[{"rowId":9,"state":"finished","endedAt":"2026-01-02T00:00:00Z"}]}""");
+        var (_, host) = await StartAt("lifecycle", "session");
+
+        host.WaitForAssertion(() =>
+        {
+            Assert.EndsWith("/codeql?tab=requests&request=5", Address);
+            Assert.Empty(host.FindAll("[data-abom-tutorial-preview]"));
+        });
+    }
+
+    [Fact]
+    public async Task WithNoSessionWorkedTheLessonKeepsItsReadOnlyExample()
+    {
+        Answer("api/query-requests", """{"requests":[{"rowId":2,"title":"Unworked"}]}""");
+        Answer("api/query-requests/2/sessions", """{"sessions":[{"rowId":3,"state":"running"}]}""");
+        var (_, host) = await StartAt("new-rule", "tests");
+
+        host.WaitForAssertion(() =>
+        {
+            Assert.EndsWith("/codeql?tab=requests", Address);
+            Assert.NotNull(host.Find("[data-abom-tutorial-preview]"));
+        });
+    }
+
+    // The newest run is the one a lesson about runs opens; with none it shows the list it would be in.
+    [Fact]
+    public async Task ALessonAboutRunsOpensTheNewestRun()
+    {
+        Answer("api/runs", """{"runs":[{"rowId":3,"state":"complete"},{"rowId":7,"state":"complete"}]}""");
+        var (_, host) = await StartAt("lifecycle", "run");
+        host.WaitForAssertion(() => Assert.EndsWith("/codeql?tab=runs&run=7", Address));
+    }
+}

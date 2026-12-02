@@ -97,7 +97,7 @@ func (s *Store) SetProtectedBranches(fullName string, branches []string) (Branch
 	// The marker is what separates "protects nothing" from "nobody asked", so it is written in
 	// the same transaction as the branches themselves.
 	if _, err := tx.Exec(
-		`UPDATE repository SET branches_checked_at = ? WHERE row_id = ?`, now(), id); err != nil {
+		`UPDATE repository SET branches_checked_at = ? WHERE row_id = ?`, s.db.now().Format(time.RFC3339Nano), id); err != nil {
 		return out, fmt.Errorf("recording the branch check for %s: %w", fullName, err)
 	}
 	out, err = queueProtectedBranches(tx, id, name, defaultBranch.String, branches)
@@ -181,7 +181,7 @@ func queueProtectedBranches(
 	}
 
 	owner, repo, _ := splitRepository(fullName)
-	at := now()
+	at := tx.now().Format(time.RFC3339Nano)
 	for _, branch := range sortedKeys(want) {
 		if have[branch] {
 			continue
@@ -268,7 +268,7 @@ func dequeueProtectedBranch(tx *transaction, fullName, ref string) (bool, *telem
 	if !waiting(spell.status) {
 		return true, nil, nil
 	}
-	ended := spell.ended(telemetry.Withdrawn, time.Now().UTC())
+	ended := spell.ended(telemetry.Withdrawn, tx.now())
 	return true, &ended, nil
 }
 

@@ -73,20 +73,32 @@ Actions database, runs the `actions-security-extended` suite, and packages the d
 no repository's real database or analysis. Because it invokes CodeQL, do not run it while discovery
 is going; pause with `make stop` first. Tests name the generated commit and synthetic analysis id.
 
-### The corpus query pack
+### The corpus scenario
 
-`testdata/corpus/authoring.json` is what CodeQL said over the operator's pack `make corpus` lays
-out: each test run, the report it left, and one `PrintAST` tree. Record it with the CLI, never by
-hand:
+`testdata/corpus/scenario` is the history every Demo and `make corpus` replay over the corpus:
+each control a person made, what each Copilot session kept and left in the pack (its test
+databases included), and what CodeQL and the simulated GitHub answered. `scenario.json` names the
+personas and the CodeQL it was recorded under; `requests.json` is the recording's input. Record it
+from a live Demo, never by hand:
 
 ```bash
-go run ./cmd/abom-corpus --record-queries testdata/corpus/authoring.json
+ABOM_QLMCP=<ql-mcp from the pinned CodeQL release> scripts/record-demo-scenario.py --rehearse  # no Copilot
+ABOM_QLMCP=<ql-mcp from the pinned CodeQL release> scripts/record-demo-scenario.py             # spends credits
+scripts/record-demo-scenario.py --retest   # after .codeql-version moves; CodeQL only, as update-codeql.yml runs it
 ```
 
-`scripts/regenerate-corpus-fixtures.sh` runs this last. It installs both scaffolded packs first,
-because an unlocked pack does not compile, and strips the scratch path from the tree. The queries,
-fixtures and steps live in `corpusQueries` in `internal/corpus`. Change them there and record
-again: a build refuses a recording made over other files, naming this script.
+The script works a fresh Demo under `/tmp/abom-scenario` through the API, as the personas, then
+runs `codeql-abom demo export` and replays the result into a fresh `demo init`, which refuses a
+history `demo check` finds inconsistent. The Demo lives under `/tmp` because the test databases
+sessions extract keep the path they were extracted at; the exporter refuses anything naming a home
+directory, a username or a token. A replay that answers a control otherwise than the recording, or
+leaves the pack otherwise, stops and names the control: record again rather than edit the files.
+`TestTheScenarioWasRecordedUnderThePinnedCodeQL` fails once `.codeql-version` moves past the CLI it
+was recorded under. `--retest` builds a Demo from the history, runs every working query's tests under
+the new CLI and appends them a day later (`demo export --append`): the steps before keep the CodeQL
+they ran under, which each control names, and the pack is laid out for the release the history began
+under. `--extend` appends the improvement requests the same way, over a Demo built from the history,
+with Copilot.
 
 `internal/runner/testdata/testrun-*.json` are `codeql test run --format=json` output, captured over
 a scaffolded pack in a scratch directory. The `.actual` beside a RESULT failure is part of the
