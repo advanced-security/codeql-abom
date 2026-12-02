@@ -71,13 +71,18 @@ func Verify(publication []byte, roots *x509.CertPool, identity string, hosts []s
 		return Bundle{}, fmt.Errorf("it says its authorities rotated at %s, more than %v ago", body.Rotates.UTC().Format(time.RFC3339),
 			clockSkew)
 	}
-	// A session given the pair now trusts the current until the next takes over, and the next for a
-	// period after.
+	// A session given the pair now trusts the current from now until the next takes over, and the next from
+	// then for a period after. The certificate it is handed is checked by the agent's own clock, which is
+	// this server's, so the current must already be valid, and the next by the time it takes over.
+	takesOver := body.Rotates
+	if !takesOver.After(now) {
+		takesOver = now
+	}
 	for _, a := range []struct {
-		which, pem string
-		until      time.Time
-	}{{"current", body.Current, body.Rotates}, {"next", body.Next, body.Rotates.Add(egress.RotationPeriod)}} {
-		if err := authority(a.pem, hosts, now, a.until); err != nil {
+		which, pem  string
+		from, until time.Time
+	}{{"current", body.Current, now, body.Rotates}, {"next", body.Next, takesOver, body.Rotates.Add(egress.RotationPeriod)}} {
+		if err := authority(a.pem, hosts, now, a.from, a.until); err != nil {
 			return Bundle{}, fmt.Errorf("its %s authority %w", a.which, err)
 		}
 	}
@@ -97,8 +102,9 @@ func Verify(publication []byte, roots *x509.CertPool, identity string, hosts []s
 		next: body.Next}, nil
 }
 
-// authority checks one published authority, refusing it naming what is wrong.
-func authority(text string, hosts []string, now, until time.Time) error {
+// authority checks one published authority, refusing it naming what is wrong. A session trusts it from
+// from until until, and it must be valid by then, as the agent's clock reads it.
+func authority(text string, hosts []string, now, from, until time.Time) error {
 	block, rest := pem.Decode([]byte(text))
 	if block == nil || block.Type != "CERTIFICATE" || strings.TrimSpace(string(rest)) != "" {
 		return errors.New("is not one certificate")
@@ -125,9 +131,12 @@ func authority(text string, hosts []string, now, until time.Time) error {
 		return errors.New("may do more than sign certificates")
 	case cert.NotAfter.Sub(cert.NotBefore) > egress.AuthorityLifetime:
 		return fmt.Errorf("lives %v, more than %v", cert.NotAfter.Sub(cert.NotBefore), egress.AuthorityLifetime)
-	case now.Add(clockSkew).Before(cert.NotBefore) || now.After(cert.NotAfter):
+	case now.After(cert.NotAfter):
 		return fmt.Errorf("is not valid now: from %s until %s", cert.NotBefore.UTC().Format(time.RFC3339),
 			cert.NotAfter.UTC().Format(time.RFC3339))
+	case from.Before(cert.NotBefore):
+		return fmt.Errorf("is not valid yet: from %s, when a session is first to trust it at %s",
+			cert.NotBefore.UTC().Format(time.RFC3339), from.UTC().Format(time.RFC3339))
 	case cert.NotAfter.Before(until):
 		return fmt.Errorf("ends at %s, before %s, while a session given it now would still trust it",
 			cert.NotAfter.UTC().Format(time.RFC3339), until.UTC().Format(time.RFC3339))

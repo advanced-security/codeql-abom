@@ -343,11 +343,19 @@ func TestAListenersAuthoritiesAreTrustedOnlyAsItsOwnIdentitySignedThem(t *testin
 		"a rotation that passed two minutes ago": {published(t, own, with(func(p *egress.Published) {
 			p.Rotates = now.Add(-2 * time.Minute)
 		}), egress.PublicationMessage), "rotated"},
-		"an authority made by a listener whose clock is a minute and a half ahead": {publication: published(t, own,
+		// An authority is made a minute before its listener's clock says, so the certificate the agent is
+		// handed is valid by its own clock only where the listener runs less than a minute ahead of it.
+		// The current authority signs from now; the next from the rotation, which is all it need be valid by.
+		"a current authority made by a listener whose clock is half a minute ahead": {publication: published(t, own,
+			with(func(p *egress.Published) { p.Current = madeAuthority(t, now.Add(30*time.Second), nil) }), egress.PublicationMessage)},
+		"a current authority made by a listener whose clock is a minute and a half ahead": {published(t, own,
+			with(func(p *egress.Published) { p.Current = madeAuthority(t, now.Add(90*time.Second), nil) }),
+			egress.PublicationMessage), "its current authority is not valid yet"},
+		"a next authority made by a listener whose clock is a minute and a half ahead": {publication: published(t, own,
 			with(func(p *egress.Published) { p.Next = madeAuthority(t, now.Add(90*time.Second), nil) }), egress.PublicationMessage)},
-		"an authority made by a listener whose clock is three minutes ahead": {published(t, own, with(func(p *egress.Published) {
-			p.Next = madeAuthority(t, now.Add(3*time.Minute), nil)
-		}), egress.PublicationMessage), "its next authority is not valid now"},
+		"a next authority that is not valid until after it takes over": {published(t, own, with(shaped(func(c *x509.Certificate) {
+			c.NotBefore = now.Add(2 * time.Hour)
+		})), egress.PublicationMessage), "its next authority is not valid yet"},
 		"an authority that expired a second ago": {published(t, own, with(func(p *egress.Published) {
 			p.Current = madeAuthority(t, now.Add(time.Minute-egress.AuthorityLifetime-time.Second), nil)
 		}), egress.PublicationMessage), "its current authority is not valid now"},

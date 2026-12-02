@@ -64,7 +64,10 @@ header or a query. It tunnels to Copilot's own hosts as every listener does.
   and each authority's constraints, lifetime and validity check out, and reads them again only once
   they would have rotated. A replica's clock may be a minute either side of the coordinator's: one a
   little behind, still publishing its pair as the rotation it named passes, is read again a second
-  later rather than refused, and the allowance lengthens no authority's life. csi-driver-spiffe's
+  later rather than refused; one ahead is read afresh at every pin within a minute of the rotation,
+  since it may already have rotated. An authority is made a minute before its replica's clock says, so
+  one ahead by more than that would hand the agent a certificate it rejects as not yet valid, and is
+  refused. The allowance lengthens no authority's life. csi-driver-spiffe's
   approver must admit that identity as it admits each pool's: the one kind runs approves the
   certificate a ServiceAccount asks for in its own name, and the chart lets `<release>-egress-proxy`
   ask, so kind needs nothing more. With approver-policy, or another approver, admit it beside the
