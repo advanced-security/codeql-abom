@@ -254,8 +254,8 @@ is stopped and says what it spent.
   only `GET` and `HEAD` under `/copilot_internal/`, where Copilot checks its credential. Everything
   else is refused and logged to `.abom/demo/egress.log`. To read that one host, the proxy presents
   a certificate from an authority made each time it starts. The authority's key never leaves the
-  proxy, it lasts a day, and it can sign only `api.github.com`; only the Copilot CLI is told to
-  trust it.
+  proxy, it lasts a day, and it can sign only `api.github.com`, not its subdomains, and for no IP address; only the
+  Copilot CLI is told to trust it.
 - On a workstation nothing stops another program from ignoring the proxy, so the server's own
   refusals and the empty environment are the boundary there. The dev container adds a firewall.
 

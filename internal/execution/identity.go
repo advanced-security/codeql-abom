@@ -78,9 +78,9 @@ func spiffeID(cert *x509.Certificate) (string, error) {
 	return cert.URIs[0].String(), nil
 }
 
-// verifyChain checks a chain against roots at a time and returns the SPIFFE ID and key its leaf
+// VerifyChain checks a chain against roots at a time and returns the SPIFFE ID and key its leaf
 // vouches for: a workload's certificate for client authentication, never a CA's.
-func verifyChain(chainPEM string, roots *x509.CertPool, at time.Time) (string, *ecdsa.PublicKey, error) {
+func VerifyChain(chainPEM string, roots *x509.CertPool, at time.Time) (string, *ecdsa.PublicKey, error) {
 	rest := []byte(chainPEM)
 	var certs []*x509.Certificate
 	for {

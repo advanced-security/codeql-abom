@@ -49,7 +49,7 @@ type Proxy struct {
 	// Inspect names hosts whose requests are read, and the path prefixes forwarded for each; GET and
 	// HEAD alone. Authority signs what the proxy presents for them, and children must trust it.
 	Inspect   map[string][]string
-	Authority *Authority
+	Authority Signer
 	Log       io.Writer
 	// Admit says which clients are answered, by their address; nil answers any, for a proxy whose
 	// clients are bounded by the network around it.
@@ -98,7 +98,7 @@ func (e *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method != http.MethodConnect {
 		egressConnects.WithLabelValues("denied").Inc()
-		e.record("denied %s %s: only tunnels to allowed hosts are offered", r.Method, r.URL.Redacted())
+		e.record("denied %s %s%s: only tunnels to allowed hosts are offered", r.Method, r.URL.Host, r.URL.EscapedPath())
 		http.Error(w, "the egress proxy offers only tunnels to allowed hosts", http.StatusForbidden)
 		return
 	}
@@ -298,7 +298,7 @@ func dialChecked(ctx context.Context, network, addr string, ok func(netip.Addr) 
 
 // inspect terminates TLS for an inspected host and forwards each request whose path it admits.
 func (e *Proxy) inspect(w http.ResponseWriter, host, target string) {
-	leaf, err := e.Authority.leaf(host)
+	leaf, err := e.Authority.Leaf(host)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusForbidden)
 		return
@@ -341,12 +341,13 @@ func (e *Proxy) inspect(w http.ResponseWriter, host, target string) {
 
 func (e *Proxy) forward(req *http.Request, host, target string, upstream http.RoundTripper) *http.Response {
 	path := req.URL.Path
+	logged := req.URL.EscapedPath()
 	admitted := (req.Method == http.MethodGet || req.Method == http.MethodHead) &&
 		path == stdpath.Clean(path) && slices.ContainsFunc(e.Inspect[host], func(prefix string) bool {
 		return strings.HasPrefix(path, prefix)
 	})
 	if !admitted {
-		e.record("denied %s %s%s", req.Method, host, path)
+		e.record("denied %s %s%s", req.Method, host, logged)
 		return refusal(req, "the egress proxy does not reach "+host+path)
 	}
 	out := req.Clone(req.Context())
@@ -355,10 +356,10 @@ func (e *Proxy) forward(req *http.Request, host, target string, upstream http.Ro
 	out.Host = ""
 	resp, err := upstream.RoundTrip(out)
 	if err != nil {
-		e.record("failed %s %s%s: %v", req.Method, host, path, err)
+		e.record("failed %s %s%s: %v", req.Method, host, logged, err)
 		return refusal(req, "the egress proxy could not reach "+host)
 	}
-	e.record("allowed %s %s%s: %d", req.Method, host, path, resp.StatusCode)
+	e.record("allowed %s %s%s: %d", req.Method, host, logged, resp.StatusCode)
 	// The client spoke HTTP/1.1 to this proxy, whatever upstream answered in.
 	resp.Proto, resp.ProtoMajor, resp.ProtoMinor = "HTTP/1.1", 1, 1
 	// Without a length, HTTP/1.1 ends a body at close, and this connection stays open.
@@ -377,6 +378,9 @@ func refusal(req *http.Request, message string) *http.Response {
 		ContentLength: int64(len(body)),
 	}
 }
+
+// Tunnels reports whether a tunnel may reach host.
+func (e *Proxy) Tunnels(host string) bool { return e.allowed(host) }
 
 func (e *Proxy) allowed(host string) bool {
 	host = strings.ToLower(strings.TrimSuffix(host, "."))

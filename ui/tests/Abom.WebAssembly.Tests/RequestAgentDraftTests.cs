@@ -73,6 +73,31 @@ public class RequestAgentDraftTests : AbomTestContext
         Assert.Contains("Stop waiting", cut.Find("[data-abom-draft-stop]").TextContent);
     }
 
+    /// <summary>
+    /// A draft waiting while no session can reach Copilot says why it cannot begin, in the server's
+    /// words; one waiting only its turn says nothing of the kind.
+    /// </summary>
+    [Theory]
+    [InlineData("no session can reach Copilot: no listener of the egress proxy for authoring sessions is ready")]
+    [InlineData("")]
+    public void ADraftWaitingWhileSessionsAreRefusedSaysWhy(string held)
+    {
+        Answer("api/runs/9/drafts", held.Length > 0 ? Waiting.Replace("\"ahead\":1,", $"\"ahead\":1,\"held\":\"{held}\",") : Waiting);
+        var cut = Render();
+
+        cut.Find("[data-abom-draft-start]").Click();
+
+        cut.WaitForAssertion(() => Assert.Contains("1 session ahead", cut.Find("[data-abom-draft-waiting]").TextContent));
+        if (held.Length > 0)
+        {
+            Assert.Contains($"It cannot begin yet: {held}.", cut.Find("[data-abom-draft-held]").TextContent);
+        }
+        else
+        {
+            Assert.Empty(cut.FindAll("[data-abom-draft-held]"));
+        }
+    }
+
     /// <summary>A draft fills nothing by arriving: the operator chooses to use it, then saves.</summary>
     [Fact]
     public void ADraftIsOfferedAndUsedOnlyWhenChosen()

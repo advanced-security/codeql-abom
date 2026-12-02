@@ -114,6 +114,37 @@ type refusingAuthoring struct {
 
 func (r refusingAuthoring) Refusal() error { return r.why }
 
+// A listener can become verified between the two times a readiness check asks why sessions are
+// refused. The second answer is then nil, and calling Error on it would abort the request. The
+// check keeps the first answer.
+func TestAReadinessCheckKeepsTheRefusalItRead(t *testing.T) {
+	s, _ := newServer(t)
+	s.Toolchain = &fakeToolchain{checks: []toolchain.Check{
+		{Key: toolchain.KeyPack, State: toolchain.Ready}, {Key: toolchain.KeyToken, State: toolchain.Ready},
+	}}
+	s.SessionsElsewhere = true
+	s.Authoring = &clearingRefusal{refusingAuthoring: refusingAuthoring{fakeAuthoring: &fakeAuthoring{},
+		why: errors.New("no listener is verified")}}
+	got := readReadiness(t, s, "")
+	if got.Ready || len(got.Checks) != 3 || got.Checks[2].Reason != "no listener is verified" {
+		t.Errorf("readiness answered %+v; want the refusal it first read, and not to panic", got)
+	}
+}
+
+// clearingRefusal is refused on the first ask and not on the next, as a listener verified between them.
+type clearingRefusal struct {
+	refusingAuthoring
+	calls int
+}
+
+func (c *clearingRefusal) Refusal() error {
+	c.calls++
+	if c.calls == 1 {
+		return c.why
+	}
+	return nil
+}
+
 // A cluster that refuses every session says why among what a session needs, so the panel says so
 // before you press Start.
 func TestAClusterThatRefusesSessionsSaysWhyInItsReadiness(t *testing.T) {

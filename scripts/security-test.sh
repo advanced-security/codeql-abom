@@ -9,7 +9,7 @@ set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 
 packages=(./internal/serve ./internal/customql ./internal/store ./cmd/codeql-abom ./internal/execution ./internal/harness
-	./internal/authz ./internal/access ./internal/egress ./internal/loopback ./internal/authoringpool ./internal/telemetry)
+	./internal/authz ./internal/access ./internal/egress ./internal/loopback ./internal/authoringpool ./internal/agentnet ./internal/telemetry)
 prefixes=(
 	TestHTTPBoundary
 	TestQueryLifecycle
@@ -67,6 +67,8 @@ prefixes=(
 	TestEgressMatchesHostsExactly
 	TestEgressForwardsOnlyCopilotPathsOnAnInspectedHost
 	TestTheAuthorityIsConstrainedToTheInspectedHosts
+	TestAnAuthoritySignsForNoIPAddress
+	TestAnAuthoritySignsForNoSubdomainOfItsHost
 	TestTheProxyReachesAnAllowedNameOnlyAtPublicAddresses
 	TestOnlyAnAddressOnThePublicInternetIsPublic
 	TestTheProxyAnswersOnlyTheClientsItAdmits
@@ -75,6 +77,22 @@ prefixes=(
 	TestAPrivateDestinationIs
 	TestAWaitingSessionIsCheckedAgainAsItBegins
 	TestASessionWhoseTestsLeftSomethingElsewhereLandsNothing
+	TestNoHeaderOrQueryEverReachesTheLog
+	TestNoAuthoritysKeyLeavesTheListener
+	TestAnAuthorityReachesASessionsPodAsItsCertificatesAlone
+	TestOnlyASessionsAgentTrustsItsListenersAuthorities
+	TestASessionsAgentMountsNoIdentity
+	TestASessionsPodHasNoDNS
+	TestTheAuthoringPoolsNetworkPolicyGivesItNoDNS
+	TestASessionsPodReachesOutOnlyThroughTheListenerItIsPinnedTo
+	TestASessionIsLaunchedOnlyPinned
+	TestAListenersAuthoritiesAreTrustedOnlyAsItsOwnIdentitySignedThem
+	TestAWatchTheCoordinatorMayNotOpenRefusesSessionsWhileItRetries
+	TestAPublicationReadBeforeAListenerWentUnreadyIsDiscarded
+	TestADeniedRequestCannotBreakTheEgressLog
+	TestAReadinessCheckKeepsTheRefusalItRead
+	TestNoSessionIsPinnedToAVerifiedListenerOnceTheWatchIsForbidden
+	TestASessionPinnedBeforeAListenerWhoseClockIsAhead
 	TestOnlyKindOpensGrafanaToAnonymousViewersOrPrometheusAdminAPI
 )
 

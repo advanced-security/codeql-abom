@@ -23,6 +23,10 @@ rules:
     resources: ["configmaps"]
     resourceNames: [{{ printf "%s-decision-trust" (include "abom.name" .) | quote }}]
     verbs: ["update"]
+  # Which of the egress proxy's replicas are ready, each session pinned to one by address.
+  - apiGroups: ["discovery.k8s.io"]
+    resources: ["endpointslices"]
+    verbs: ["list", "watch"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -38,7 +42,8 @@ subjects:
     name: {{ include "abom.name" . }}-coordinator
 ---
 # csi-driver-spiffe requests each worker's certificate with the worker's own token, so the approver
-# can bind the SPIFFE ID to the ServiceAccount that asked. The worker can do nothing else here.
+# can bind the SPIFFE ID to the ServiceAccount that asked, and the egress proxy's the same way. Neither
+# can do anything else here.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -62,4 +67,8 @@ subjects:
   {{- range $pool := fromYamlArray (include "abom.pools" .) }}
   - kind: ServiceAccount
     name: {{ include "abom.name" $ }}-{{ $pool.account }}
+  {{- end }}
+  {{- if include "abom.inspecting" . }}
+  - kind: ServiceAccount
+    name: {{ include "abom.name" . }}-egress-proxy
   {{- end }}

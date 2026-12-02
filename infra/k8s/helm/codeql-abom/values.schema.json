@@ -573,6 +573,10 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "replicas": {
+          "type": "integer",
+          "minimum": 1
+        },
         "allow": {
           "type": "object",
           "additionalProperties": false,

@@ -1,5 +1,7 @@
-# csi-driver-spiffe alone approves workload certificates, issued by the CA up.sh makes, and its driver
-# runs where the analysis Jobs that mount their identity through it do.
+# csi-driver-spiffe alone approves workload certificates, issued by the CA up.sh makes, each naming the
+# ServiceAccount that asked: every pool's, and the egress proxy's, whose listener for sessions signs
+# with it. Its driver runs where the analysis Jobs that mount their identity through it do, and on the
+# system node beside the egress proxy.
 app:
   trustDomain: cluster.local
   approver: {signerName: clusterissuers.cert-manager.io/csi-driver-spiffe-ca}

@@ -424,10 +424,24 @@ files and from ABOM's own records.
 **In a cluster a session is a Job of the `authoring` pool, and the coordinator still decides what
 is kept.** The worker runs the same session code against a snapshot of what the session reads, and
 the Copilot CLI runs beside it as a native sidecar holding only a Copilot token the App minted for
-that session, revoked once the worker is done. The agent reaches the network only through ABOM's
-egress proxy, which tunnels to the hosts Copilot needs at public addresses and refuses everything
-else. Sessions beyond `--authoring-concurrency` wait their turn, and each is checked again against
-the decision that asked for it as it begins.
+that session, revoked once the worker is done. Sessions beyond `--authoring-concurrency` wait their
+turn, and each is checked again against the decision that asked for it as it begins.
+
+**A session's agent reaches the network through one listener, and trusts only what that listener was
+verified to hold.** As a session begins it is pinned, by address, to one ready replica of the egress
+proxy's listener for sessions; its pod has no DNS, so nothing it looks up leaves any other way. The
+listener tunnels to Copilot's own hosts at public addresses, and reads `api.github.com`, where the CLI
+checks its token beside every repository API: there it forwards `GET` and `HEAD` under
+`/copilot_internal/` alone. To read it, the listener presents certificates from two authorities it
+makes and holds in memory, each constrained to `api.github.com` alone, not its subdomains, and to no IP address, signing nothing
+but certificates and living a day; the current one signs, and every eight hours the next takes over. It publishes both,
+signed by its own SPIFFE identity. The coordinator trusts them only once that signature, the
+identity's chain to the SPIFFE roots, and each authority's constraints verify, and only the agent is
+told to trust them: the worker and the attestor reach out through the same listener and trust their
+image's roots alone. A session lasts no longer than a period, so it never meets an authority it was
+not given; a listener that goes away, or restarts, takes its authorities with it, and the sessions
+pinned to it end, saying so. While no listener's authorities verify, every session is refused, saying
+why.
 
 - The worker reports what the session keeps as it keeps it, in reports it signs and chains, and a
   call is answered only once the decision on it is written. The coordinator keeps each report as it
@@ -822,8 +836,8 @@ since a worker reads what a repository or an agent wrote and the CLI follows a l
 extracts. A report or result is accepted only signed by both the pool's identity and the attempt's
 key, so no worker signs for another attempt beside it; the identity must be a leaf certificate for
 client authentication naming exactly one SPIFFE ID. Each pool reaches out only through its own
-listener of the egress proxy, which admits the hosts that pool needs by name, and reads and writes
-the object store with credentials of its own. An attempt's CPU and peak memory are read from its
+listener of the egress proxy, which admits the hosts that pool needs by name, a session's pod through
+the one replica it is pinned to, and reads and writes the object store with credentials of its own. An attempt's CPU and peak memory are read from its
 container's cgroup, query servers included; a kernel that keeps no peak leaves the attempt unmeasured.
 
 **A round handed to workers does not drain.** Its Jobs need nothing the coordinator holds, so a

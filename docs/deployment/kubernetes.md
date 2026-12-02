@@ -14,13 +14,13 @@ registry.
 | `discovery` Jobs | One per repository the crawl analyzes. |
 | `qlaas-test` Jobs | One per Test of a query in your pack. |
 | `qlaas-run` Jobs | One per repository a requested run holds no database for. |
-| `authoring` Jobs | One per authoring session or draft, `workers.authoring.concurrency` at once (one by default), the rest waiting their turn. The worker runs beside the Copilot CLI, from the image built with `--target authoring`. **Not yet usable:** every session and draft is refused, saying why. The Copilot CLI checks its token at `api.github.com/copilot_internal/`, and the authoring listener of the egress proxy tunnels only to Copilot's own hosts, so it doesn't reach that path. |
+| `authoring` Jobs | One per authoring session or draft, `workers.authoring.concurrency` at once (one by default), the rest waiting their turn. The worker runs beside the Copilot CLI, from the image built with `--target authoring`. Each is pinned to one replica of the egress proxy, which is the only way its agent reaches Copilot: see [how a session reaches Copilot](#how-a-session-reaches-copilot). |
 | Attestor | One beside every Job's worker. It alone holds the attempt's grant, the decision bundle, the pool's SPIFFE identity, the attempt's own key and the object store's credentials; it reads only what the grant binds, signs each report and the result, and reads nothing the worker or an agent wrote. The worker reaches it over a socket only the two mount. |
-| Egress proxy | One Deployment, with a listener for each pool: the only way out of a Job's pod. Each tunnels to the hosts its pool names in `egressProxy.allow`, at public addresses, and refuses and logs everything else; a pool naming none has no listener. |
+| Egress proxy | One Deployment of `egressProxy.replicas` replicas (one by default), each with a listener for each pool: the only way out of a Job's pod. Each tunnels to the hosts its pool names in `egressProxy.allow`, at public addresses, and refuses and logs everything else; a pool naming none has no listener. The listener for sessions also reads `api.github.com`, with authorities it signs as the proxy's own SPIFFE identity. |
 | PostgreSQL | `DATABASE_URL` in the `database.secretName` Secret. Only the coordinator holds it. |
 | Object store | S3, or an S3-compatible store beside kind. Grants, packs and results pass through it. The coordinator's credentials (`objectStore.secretName`) reach no Job; on a store without per-pool roles, `objectStore.workerSecrets` names each pool's own. |
 | Monitoring | Off unless you turn it on: Prometheus, Grafana, Tempo and PostgreSQL's exporter in ABOM's release, as [Monitoring](#monitoring) describes. |
-| Workload PKI | cert-manager, trust-manager and csi-driver-spiffe. Each pool runs as its own ServiceAccount and SPIFFE identity. Each attempt is lent a key of its own, named in its grant, and a report or result is accepted only signed by both its pool's identity and that key. |
+| Workload PKI | cert-manager, trust-manager and csi-driver-spiffe. Each pool runs as its own ServiceAccount and SPIFFE identity, and so does the egress proxy. Each attempt is lent a key of its own, named in its grant, and a report or result is accepted only signed by both its pool's identity and that key. |
 
 Every pod of ABOM's own runs as a non-root user with a read-only root filesystem, and none is handed
 the namespace's Services in its environment. A Job writes only to its own
@@ -28,12 +28,13 @@ scratch volume and `/tmp`, so nothing an attempt does changes what the next one 
 and the Copilot CLI run as native sidecars, so the chart needs Kubernetes 1.29 or later.
 
 A Job's pod reaches DNS and its own pool's listener of the proxy, and whatever
-`networkPolicy.workerEgress` adds, and nothing directly. An object store at an `objectStore.endpoint`
-of its own is reached directly, as are the hosts named in `egressProxy.direct`; on S3, every listener
-admits the bucket's own host, under its region's partition (`amazonaws.com.cn` in China), and no other
-bucket's. With `objectStore.pathStyle`, or a bucket whose name has a dot, S3 is reached at the
-region's host instead, which serves every bucket in the region: the listeners admit that host, and
-only each pool's credentials confine it to its own attempts.
+`networkPolicy.workerEgress` adds, and nothing directly; an authoring session's pod reaches no DNS at
+all. An object store at an `objectStore.endpoint` of its own is reached directly, as are the hosts
+named in `egressProxy.direct`; on S3, every listener admits the bucket's own host, under its region's
+partition (`amazonaws.com.cn` in China), and no other bucket's. With `objectStore.pathStyle`, or a
+bucket whose name has a dot, S3 is reached at the region's host instead, which serves every bucket in
+the region: the listeners admit that host, and only each pool's credentials confine it to its own
+attempts.
 
 A Job installs no pack. Your pack may lock only what the image holds: ABOM's own packs and the
 libraries they lock, `codeql/actions-all` at ABOM's pin among them, which is all a pack ABOM
@@ -42,6 +43,64 @@ starting an agent session or draft on it, is refused before any Job starts, nami
 image lacks at the version locked; to use one, build it into the image. The coordinator checks
 against `--worker-package-cache`, by default its own package cache, which is the Jobs' because the
 chart runs both from one image.
+
+## How a session reaches Copilot
+
+The Copilot CLI checks its token at `api.github.com/copilot_internal/`, and `api.github.com` serves
+every repository API beside it, so a tunnel there would let an agent reach them all. The egress
+proxy's listener for sessions reads that host instead: it forwards `GET` and `HEAD` under
+`/copilot_internal/` and nothing else, and logs each request by method, host, path and status, never a
+header or a query. It tunnels to Copilot's own hosts as every listener does.
+
+- **Its authorities.** To read `api.github.com` the listener presents certificates from authorities it
+  makes itself and holds only in memory. Each is a certificate authority that can sign only
+  `api.github.com`, not its subdomains, and for no IP address, signs nothing but certificates, and lives a day. The listener holds a current one,
+  which signs, and the next; every eight hours the next takes over and another is made.
+- **Its identity.** The egress proxy runs as its own ServiceAccount, `<release>-egress-proxy`, and
+  csi-driver-spiffe mounts its SPIFFE identity, `spiffe://<trustDomain>/ns/<namespace>/sa/<release>-egress-proxy`,
+  into the listener for sessions alone. The listener publishes both authorities beside its metrics,
+  signed by that identity. The coordinator, told the identity by `--authoring-egress-service-account`,
+  trusts a replica's authorities only once the signature, the identity's chain to the SPIFFE roots,
+  and each authority's constraints, lifetime and validity check out, and reads them again only once
+  they would have rotated. A replica's clock may be a minute either side of the coordinator's: one a
+  little behind, still publishing its pair as the rotation it named passes, is read again a second
+  later rather than refused; one ahead is read afresh at every pin within a minute of the rotation,
+  since it may already have rotated. An authority is made a minute before its replica's clock says, so
+  one ahead by more than that would hand the agent a certificate it rejects as not yet valid, and is
+  refused. The allowance lengthens no authority's life. csi-driver-spiffe's
+  approver must admit that identity as it admits each pool's: the one kind runs approves the
+  certificate a ServiceAccount asks for in its own name, and the chart lets `<release>-egress-proxy`
+  ask, so kind needs nothing more. With approver-policy, or another approver, admit it beside the
+  pools'.
+- **Pinning.** As a session begins, it is pinned to the ready replica whose authorities verify and that
+  holds the fewest sessions. Its worker, attestor and agent all reach out through that replica, by
+  address. Only the agent trusts the replica's two authorities, read from the attempt's Secret through
+  `NODE_EXTRA_CA_CERTS`; the worker and the attestor trust their image's roots alone, and no Secret,
+  ConfigMap or variable holds an authority's key. Sessions spread over `egressProxy.replicas`.
+- **How long a session may run.** A session trusts the pair it was given for at least eight hours, so
+  `serve` refuses an `--authoring-worker-timeout` (`workers.authoring.timeout`) longer than that.
+- **What ends a session.** A replica's authorities live only in its memory, so any rollout or restart
+  of an authoring listener ends every session pinned to it, failed, saying its egress listener went
+  away: a `helm upgrade` or `kubectl rollout restart` that replaces the proxy's pods, a crash, an
+  eviction, a drain, or the loss of its node. Sessions pinned to other replicas go on, and new ones are
+  pinned to replicas whose authorities verify. Until one does, Settings → *What agent sessions run on*
+  says why, and Start and Draft are refused saying so. Sessions already waiting their turn wait on,
+  each card saying why it cannot begin yet, and begin in their turn once a replica's authorities
+  verify. Only a refusal that cannot clear while the coordinator runs, with no listener named or none
+  it may watch, ends them, failed, saying why.
+- **Drains.** With `egressProxy.replicas` above one, the chart adds a PodDisruptionBudget allowing one
+  replica down at a time, so a node drain never takes every listener at once. A budget covers only
+  voluntary disruptions such as drains: it holds back no rollout, crash or lost node, and a replica a
+  drain does take still ends the sessions pinned to it.
+- **No DNS.** A session's pod is given no DNS, with `127.0.0.1` as its only nameserver, so a lookup
+  fails at once rather than being a way out the proxy never sees; its NetworkPolicy reaches no DNS
+  either. It reaches its replica by address. The hosts every Job reaches directly, an object store at an
+  `objectStore.endpoint` of its own and those in `egressProxy.direct`, the coordinator resolves as it
+  launches the pod and writes into the pod's hosts file. Name them as hosts or addresses: a suffix
+  resolves nothing for a session's pod. An object store whose bucket the SDK addresses under the
+  endpoint's host (`<bucket>.<endpoint host>`, unless `objectStore.pathStyle`; a dotted bucket name
+  only over `http`) is answered at the endpoint's addresses too. An S3 bucket's host is in every
+  listener and is reached through it.
 
 ## On kind
 
@@ -66,6 +125,19 @@ helm --kube-context kind-abom -n abom upgrade abom infra/k8s/helm/codeql-abom --
   --set signIn.mode=oidc --set signIn.issuer=http://host.docker.internal:9400 --set signIn.clientId=abom \
   --set signIn.clientSecretName=abom-oidc --set signIn.redirectUrl=http://127.0.0.1:8080/auth/callback
 ```
+
+`infra/tests/kind/authoring-drill.sh` drills authoring sessions against Copilot itself, one phase at a
+time, each ending with a short report in `.abom/tmp/authoring-drill`. `up` brings the cluster up with
+two replicas of the egress proxy and sessions capped at 250 AI credits each, billed to the organization
+`ABOM_DRILL_ORG` names (`has-ghas` by default), through the App in `ABOM_APP_DIR`. `network` spends no
+credits: from a pod built as a session's, it checks that a lookup fails at once, that GitHub is not
+reached directly, that the proxy refuses a tunnel to `example.com` and reading
+`api.github.com/repos/github/docs` while it forwards `/copilot_internal/user`, and that the coordinator
+verified each replica's authorities. `session` runs one real session, checking the same from its own
+agent and what its containers hold and trust; `draft` drafts from a run that kept its databases, or
+says how to make one; `queue`, `stop` and `chaos` show a session waiting its turn, a session stopped,
+and what ends one: its pod deleted, the coordinator restarted, its egress replica deleted, its agent out
+of memory. `verify` runs `codeql-abom audit verify` in the coordinator.
 
 `make kind-up` turns sign-in off again, and monitoring with it. `infra/tests/kind/stress.sh` runs ABOM
 on a larger cluster against a simulated enterprise, which it installs as
@@ -162,7 +234,7 @@ placeholders are `<ACCOUNT_ID>`, `<REGION>`, `<CLUSTER>`, `<ECR_REPO>`, `<RDS_EN
    key rotates, as `ABOM_AUTHZ_KMS_KEY` in [configuration](configuration.md#paths-and-startup)
    describes. `audit rotate-key` refuses while a KMS key is named.
 6. **Identities.** EKS Pod Identity associations, or IRSA with
-   `serviceAccounts.<name>.annotations`. The EKS profile lets a Job's attestor reach the Pod
+   `serviceAccounts.<name>.annotations`. The egress proxy's ServiceAccount needs no role. The EKS profile lets a Job's attestor reach the Pod
    Identity agent at `169.254.170.23` on port 80, directly rather than through the proxy; the rest
    of `169.254.0.0/16`, the instance metadata service among it, stays refused. With IRSA, name
    `sts.<region>.amazonaws.com` (`.amazonaws.com.cn` in China) in `egressProxy.everyPool` instead. Each Job's pod asks the
@@ -182,7 +254,9 @@ placeholders are `<ACCOUNT_ID>`, `<REGION>`, `<CLUSTER>`, `<ECR_REPO>`, `<RDS_EN
    `abom.github.com/spiffe-roots=true` and `pod-security.kubernetes.io/enforce=restricted`.
    csi-driver-spiffe's node DaemonSet must tolerate the analysis group's
    `abom.github.com/analysis:NoSchedule` taint: every Job mounts its identity through it, and a
-   node without the driver holds Jobs in `ContainerCreating` until their deadline. Every Job
+   node without the driver holds Jobs in `ContainerCreating` until their deadline. It must run on the
+   system group too, for the egress proxy, and its approver must admit the egress proxy's identity
+   (see [how a session reaches Copilot](#how-a-session-reaches-copilot)). Every Job
    requests a certificate, and each issuer's request controller reports every request it will not
    sign: where nothing else in the cluster uses them, turn off the ACME, Vault and Venafi ones
    (`--controllers=*,-certificaterequests-approver,-certificaterequests-issuer-acme,-certificaterequests-issuer-vault,-certificaterequests-issuer-venafi`),
@@ -322,7 +396,8 @@ What the kind cluster is drilled against, on EKS:
 - The coordinator is ready and `/healthz` answers through the ALB.
 - Signing in comes back to `https://<HOST>/`, and `/api/me` names you and your role.
 - As a viewer, starting analysis is refused with the role it needs, and the refusal is in the log.
-- The coordinator's log names the decision key and each pool's identity.
+- The coordinator's log names the decision key and each pool's identity, and says it verified the
+  authorities each egress proxy replica publishes.
 - A discovery Job runs as `abom-worker-discovery`, and its pod cannot reach the coordinator's port
   or the instance metadata service.
 - A discovery Job's worker container holds no AWS credential, variable or token file, and its
@@ -375,7 +450,9 @@ A coordinator that stops deletes the Jobs it started, their Secrets with them, a
 deletes any its predecessor left behind; what they were analyzing is asked again. An authoring
 session working when its coordinator stops is interrupted, keeping what its worker had reported, and
 one waiting its turn waits on. Stopping a session suspends its Job: the worker has its pod's grace
-period to report, and what it changed lands. Discovery that was running is left paused unless
+period to report, and what it changed lands. Any rollout or restart of the egress proxy, a
+`helm upgrade` that changes its pods included, ends the sessions pinned to the replicas it replaces,
+so make one while no session works. Discovery that was running is left paused unless
 resume-on-start is on in Settings. `helm rollback` changes the image and not the database: an
 earlier image starts against the schema a later one migrated to, since migrations only add, but
 nothing promises it reads everything the later one wrote.

@@ -5,7 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"net"
+	"net/netip"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -81,10 +85,13 @@ type Kubernetes struct {
 	// Agent, where set, runs the Copilot CLI beside the worker of every pod: a pool of sessions.
 	Agent *Agent
 	// Proxy is the pool's own listener of the egress proxy, as a URL, which the worker and the attestor
-	// reach out through; NoProxy are the hosts beside the pod's loopback they reach directly, such as an
-	// object store inside the cluster. Empty names none.
+	// reach out through unless the launch pins one; NoProxy are the hosts beside the pod's loopback they
+	// reach directly, such as an object store inside the cluster. Empty names none.
 	Proxy   string
 	NoProxy []string
+	// Resolve looks up a host a session's pod reaches directly, which has no DNS of its own; nil is this
+	// process's resolver.
+	Resolve func(ctx context.Context, host string) ([]string, error)
 
 	// watch is what Watch started, which Wait and Cleanup read the pool's Jobs and pods from.
 	watch *watch
@@ -134,7 +141,8 @@ const AgentPort = 7777
 const AgentURLVariable = "ABOM_AGENT_URL"
 
 // Agent is the Copilot CLI a session pod runs beside its worker. It holds the session's Copilot
-// token and nothing the worker holds, and reaches out only through the egress proxy.
+// token and nothing the worker holds, and reaches out only through the listener of the egress proxy
+// the session is pinned to.
 type Agent struct {
 	// Workspace is the coordinator's pack, which both containers see at that path: every path the
 	// worker hands the agent is one the coordinator lands from.
@@ -142,11 +150,16 @@ type Agent struct {
 	// Command starts the CLI; the flags that make it serve the worker follow it.
 	Command []string
 	// Image runs the CLI; empty is the worker's.
-	Image string
-	// Proxy is the egress proxy the agent reaches Copilot through, as a URL.
-	Proxy     string
+	Image     string
 	Resources corev1.ResourceRequirements
 }
+
+// Where a session's Secret holds the certificates of its listener's authorities, and where its agent
+// reads them.
+const (
+	authoritiesKey = "egress-authorities.pem"
+	podAuthorities = "/etc/abom/egress"
+)
 
 func (k *Kubernetes) name(attempt string) string {
 	return "abom-" + k.Pool + "-" + attempt[:min(len(attempt), 16)]
@@ -164,8 +177,18 @@ func (k *Kubernetes) Start(ctx context.Context, l Launch) error {
 	for key, value := range l.Secrets {
 		data[key] = []byte(value)
 	}
+	var aliases []corev1.HostAlias
+	if k.Agent != nil {
+		if l.Egress.Proxy == "" || len(l.Egress.Authorities) == 0 {
+			return errors.New("a session's pod reaches out only through the egress listener it is pinned to, and none was pinned")
+		}
+		data[authoritiesKey] = l.Egress.Authorities
+		if aliases, err = k.hostAliases(ctx); err != nil {
+			return err
+		}
+	}
 	// Suspended until its Secret exists, so the Secret can be made already owned by the Job.
-	job, err := k.Client.BatchV1().Jobs(k.Namespace).Create(ctx, k.job(name, labels, l.Secrets, l.Sealed), metav1.CreateOptions{})
+	job, err := k.Client.BatchV1().Jobs(k.Namespace).Create(ctx, k.job(name, labels, l, aliases), metav1.CreateOptions{})
 	if err != nil {
 		return fmt.Errorf("creating the worker job: %w", err)
 	}
@@ -185,16 +208,86 @@ func (k *Kubernetes) Start(ctx context.Context, l Launch) error {
 	return nil
 }
 
-func (k *Kubernetes) job(name string, labels map[string]string, secrets map[string]string, sealed bool) *batchv1.Job {
+// directHost is a host's name a session's pod can be told the address of: no suffix, wildcard or range.
+var directHost = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*$`)
+
+// hostAliases are what a session's pod reaches directly, as this process resolves them, since the pod
+// has no DNS of its own: each name in NoProxy at each of its addresses. An address is reached as it is. An
+// object store of its own that the SDK addresses at the bucket's name under the endpoint's host is
+// answered there too, at the endpoint's addresses, since no DNS knows that name to look it up.
+func (k *Kubernetes) hostAliases(ctx context.Context) ([]corev1.HostAlias, error) {
+	resolve := k.Resolve
+	if resolve == nil {
+		resolve = net.DefaultResolver.LookupHost
+	}
+	found := map[string][]string{}
+	lookup := func(host string) ([]string, error) {
+		if addrs, ok := found[host]; ok {
+			return addrs, nil
+		}
+		addrs, err := resolve(ctx, host)
+		if err != nil {
+			return nil, fmt.Errorf("resolving %s, which a session's pod reaches directly and cannot look up: %w", host, err)
+		}
+		found[host] = addrs
+		return addrs, nil
+	}
+	named := map[string][]string{}
+	direct := map[string]bool{}
+	name := func(host string, of string) error {
+		addrs, err := lookup(of)
+		if err != nil {
+			return err
+		}
+		for _, addr := range addrs {
+			named[addr] = append(named[addr], host)
+		}
+		return nil
+	}
+	for _, entry := range k.NoProxy {
+		host := entry
+		if h, _, err := net.SplitHostPort(entry); err == nil {
+			host = h
+		}
+		if _, err := netip.ParseAddr(host); err == nil || !directHost.MatchString(host) {
+			continue
+		}
+		direct[host] = true
+		if err := name(host, host); err != nil {
+			return nil, err
+		}
+	}
+	env := map[string]string{}
+	for _, e := range k.Env {
+		env[e.Name] = e.Value
+	}
+	if virtual, host := S3VirtualHost(env["ABOM_S3_ENDPOINT"], env["ABOM_S3_BUCKET"], env["ABOM_S3_PATH_STYLE"] == "true"); virtual != "" &&
+		direct[host] {
+		if err := name(virtual, host); err != nil {
+			return nil, err
+		}
+	}
+	var out []corev1.HostAlias
+	for _, addr := range slices.Sorted(maps.Keys(named)) {
+		out = append(out, corev1.HostAlias{IP: addr, Hostnames: slices.Compact(slices.Sorted(slices.Values(named[addr])))})
+	}
+	return out, nil
+}
+
+func (k *Kubernetes) job(name string, labels map[string]string, l Launch, aliases []corev1.HostAlias) *batchv1.Job {
 	no, yes := false, true
 	uid := int64(10001)
 	deadline := int64(k.Deadline / time.Second)
 	ttl := int32(600)
 	backoff := int32(0)
+	proxy := k.Proxy
+	if l.Egress.Proxy != "" {
+		proxy = l.Egress.Proxy
+	}
 	// The lock every CodeQL invocation takes is made in the user's cache directory, beneath the
 	// read-only HOME unless it is moved.
-	env := append([]corev1.EnvVar{{Name: "XDG_CACHE_HOME", Value: podTemp + "/cache"}}, proxyEnv(k.Proxy, k.NoProxy...)...)
-	if _, ok := secrets[TokenSecret]; ok {
+	env := append([]corev1.EnvVar{{Name: "XDG_CACHE_HOME", Value: podTemp + "/cache"}}, proxyEnv(proxy, k.NoProxy...)...)
+	if _, ok := l.Secrets[TokenSecret]; ok {
 		env = append(env, fromSecret(name, TokenSecret))
 	}
 	args := append([]string{"worker", "--attestor", podAttestor, "--work-dir", podWork}, k.Args...)
@@ -203,7 +296,7 @@ func (k *Kubernetes) job(name string, labels map[string]string, secrets map[stri
 		Name: "attestor", Image: k.Image, ImagePullPolicy: k.PullPolicy, RestartPolicy: &always,
 		Args: []string{"attestor", "--grant", podGrant + "/grant.json", "--trust", podTrust, "--svid", podSVID,
 			"--socket", podAttestor},
-		Env:                      append(append(slices.Clone(k.Env), proxyEnv(k.Proxy, k.NoProxy...)...), fromSecret(name, AttemptKeySecret)),
+		Env:                      append(append(slices.Clone(k.Env), proxyEnv(proxy, k.NoProxy...)...), fromSecret(name, AttemptKeySecret)),
 		EnvFrom:                  k.EnvFrom,
 		Resources:                k.AttestorResources,
 		TerminationMessagePolicy: corev1.TerminationMessageFallbackToLogsOnError, SecurityContext: restricted(),
@@ -264,7 +357,7 @@ func (k *Kubernetes) job(name string, labels map[string]string, secrets map[stri
 		k.withAuthority(&job.Spec.Template.Spec)
 	}
 	if k.Agent != nil {
-		k.withAgent(&job.Spec.Template.Spec, name, sealed)
+		k.withAgent(&job.Spec.Template.Spec, name, l, aliases)
 	}
 	return job
 }
@@ -287,7 +380,14 @@ func (k *Kubernetes) withAuthority(pod *corev1.PodSpec) {
 
 // withAgent runs the Copilot CLI beside the worker, as a native sidecar the worker starts after. A sealed
 // session's agent reads the pack and writes nowhere the worker reads, which is everywhere it needs.
-func (k *Kubernetes) withAgent(pod *corev1.PodSpec, secret string, sealed bool) {
+//
+// The pod has no DNS: a lookup fails at once rather than being a way out the proxy never sees, and
+// what it reaches directly is in its hosts file. The agent alone trusts the authorities of the listener
+// it is pinned to, reading them from the attempt's Secret.
+func (k *Kubernetes) withAgent(pod *corev1.PodSpec, secret string, l Launch, aliases []corev1.HostAlias) {
+	pod.DNSPolicy = corev1.DNSNone
+	pod.DNSConfig = &corev1.PodDNSConfig{Nameservers: []string{"127.0.0.1"}}
+	pod.HostAliases = aliases
 	always := corev1.ContainerRestartPolicyAlways
 	grace := int64(60)
 	pack := corev1.VolumeMount{Name: "scratch", MountPath: k.Agent.Workspace, SubPath: "pack"}
@@ -305,9 +405,11 @@ func (k *Kubernetes) withAgent(pod *corev1.PodSpec, secret string, sealed bool) 
 	}
 	args := append(slices.Clone(command[1:]), "--headless", "--no-auto-update",
 		"--port", fmt.Sprint(AgentPort), "--auth-token-env", CopilotTokenSecret, "--no-auto-login")
+	// Node reads the proxy variables only when asked to, and adds NODE_EXTRA_CA_CERTS to its roots.
 	env := append([]corev1.EnvVar{fromSecret(secret, CopilotTokenSecret), fromSecret(secret, AgentConnectionSecret),
 		{Name: "COPILOT_HOME", Value: podTemp + "/copilot"}, {Name: "COPILOT_DISABLE_KEYTAR", Value: "1"},
-		{Name: "XDG_CACHE_HOME", Value: podTemp + "/cache"}}, proxyEnv(k.Agent.Proxy)...)
+		{Name: "XDG_CACHE_HOME", Value: podTemp + "/cache"}, {Name: "NODE_USE_ENV_PROXY", Value: "1"},
+		{Name: "NODE_EXTRA_CA_CERTS", Value: podAuthorities + "/authorities.pem"}}, proxyEnv(l.Egress.Proxy)...)
 	pod.InitContainers = append(pod.InitContainers, corev1.Container{
 		Name: "agent", Image: image, ImagePullPolicy: k.PullPolicy, Command: command[:1], Args: args, Env: env,
 		Resources: k.Agent.Resources, RestartPolicy: &always,
@@ -315,22 +417,25 @@ func (k *Kubernetes) withAgent(pod *corev1.PodSpec, secret string, sealed bool) 
 		StartupProbe: &corev1.Probe{ProbeHandler: corev1.ProbeHandler{TCPSocket: &corev1.TCPSocketAction{
 			Host: "127.0.0.1", Port: intstr.FromInt32(AgentPort)}}, PeriodSeconds: 1, FailureThreshold: 120},
 		SecurityContext: restricted(),
-		VolumeMounts:    agentMounts(pack, sealed),
+		VolumeMounts:    agentMounts(pack, l.Sealed),
 	})
 	pod.Volumes = append(pod.Volumes, corev1.Volume{Name: "agent-tmp",
-		VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}})
+		VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
+		corev1.Volume{Name: "egress", VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{
+			SecretName: secret, Items: []corev1.KeyToPath{{Key: authoritiesKey, Path: "authorities.pem"}}}}})
 	pod.TerminationGracePeriodSeconds = &grace
 }
 
-// agentMounts are what a session's agent mounts: the pack, its own /tmp, and the scratch it shares with
-// the worker; sealed, the pack read-only and no scratch.
+// agentMounts are what a session's agent mounts: the pack, its own /tmp, the scratch it shares with
+// the worker, and its listener's authorities; sealed, the pack read-only and no scratch.
 func agentMounts(pack corev1.VolumeMount, sealed bool) []corev1.VolumeMount {
 	own := corev1.VolumeMount{Name: "agent-tmp", MountPath: podTemp}
+	trusted := corev1.VolumeMount{Name: "egress", MountPath: podAuthorities, ReadOnly: true}
 	if sealed {
 		pack.ReadOnly = true
-		return []corev1.VolumeMount{pack, own}
+		return []corev1.VolumeMount{pack, own, trusted}
 	}
-	return []corev1.VolumeMount{{Name: "scratch", MountPath: podWork}, pack, own}
+	return []corev1.VolumeMount{{Name: "scratch", MountPath: podWork}, pack, own, trusted}
 }
 
 // Wait waits for the Job to succeed or fail, reading it and its pod as the watch saw them and waking

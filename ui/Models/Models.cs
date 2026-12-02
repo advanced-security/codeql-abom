@@ -2758,6 +2758,9 @@ public sealed record AuthoringSession
         ? Abom.WebAssembly.Services.CountText.Of(Ahead, "session ahead", "sessions ahead")
         : "next to begin";
 
+    /// <summary>Why a waiting session cannot begin now, whatever its turn, in the server's words; empty where nothing but its turn holds it back.</summary>
+    public string Held { get; init; } = string.Empty;
+
     /// <summary>How it ended, in words: the agent's last message, or why it stopped.</summary>
     public string Detail { get; init; } = string.Empty;
     public int Events { get; init; }
@@ -3021,6 +3024,9 @@ public sealed record DraftSession
     public string WaitingText => Ahead > 0
         ? Abom.WebAssembly.Services.CountText.Of(Ahead, "session ahead", "sessions ahead")
         : "next to begin";
+
+    /// <summary>Why a waiting draft cannot begin now, whatever its turn, in the server's words; empty where nothing but its turn holds it back.</summary>
+    public string Held { get; init; } = string.Empty;
     public string Detail { get; init; } = string.Empty;
     public int Events { get; init; }
     public AgentDraft? Draft { get; init; }

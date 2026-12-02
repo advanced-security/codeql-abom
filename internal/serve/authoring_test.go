@@ -113,6 +113,81 @@ func sessionGet(t *testing.T, s *Server, path string, out any) int {
 	return w.Code
 }
 
+// While the sessions this server runs are refused, a session waiting says on itself why it cannot begin,
+// wherever it is read, so its card can say why it has not; a session that is not waiting says nothing of
+// it, and neither does one waiting only its turn.
+func TestAWaitingSessionSaysWhyItCannotBeginWhileSessionsAreRefused(t *testing.T) {
+	s, st, f, request := authoringServer(t)
+	ended, err := st.StartAuthoringSession(request, "operator", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.EndAuthoringSession(ended, store.SessionFinished, "done"); err != nil {
+		t.Fatal(err)
+	}
+	waiting, err := st.QueueAuthoringSession(request, "operator", "test", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, _ := pickedRun(t, st)
+	drafting, err := st.QueueDraftSession(run, "acme/a", "operator", "test", "",
+		[]store.DraftPick{{Repository: "octo/app", Kind: store.RequestMissed}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	type session struct {
+		RowID int64  `json:"rowId"`
+		Held  string `json:"held"`
+	}
+	read := func() map[string]string {
+		held := map[string]string{}
+		var listed struct{ Sessions, Drafts, Items []session }
+		for _, path := range []string{fmt.Sprintf("/api/query-requests/%d/sessions", request), fmt.Sprintf("/api/runs/%d/drafts", run),
+			fmt.Sprintf("/api/authoring-sessions?request=%d", request), fmt.Sprintf("/api/authoring-sessions?run=%d", run)} {
+			listed.Sessions, listed.Drafts, listed.Items = nil, nil, nil
+			if code := sessionGet(t, s, path, &listed); code != http.StatusOK {
+				t.Fatalf("%s answered %d", path, code)
+			}
+			for _, a := range append(append(listed.Sessions, listed.Drafts...), listed.Items...) {
+				held[fmt.Sprintf("%s %d", path, a.RowID)] = a.Held
+			}
+		}
+		var one session
+		path := fmt.Sprintf("/api/authoring-sessions/%d", waiting)
+		if code := sessionGet(t, s, path, &one); code != http.StatusOK {
+			t.Fatalf("%s answered %d", path, code)
+		}
+		held[fmt.Sprintf("%s %d", path, one.RowID)] = one.Held
+		return held
+	}
+	why := "no session can reach Copilot: no listener of the egress proxy for authoring sessions is ready"
+	s.Authoring = refusingAuthoring{fakeAuthoring: f, why: errors.New(why)}
+	held := read()
+	for _, want := range []struct {
+		path    string
+		session int64
+		held    string
+	}{
+		{fmt.Sprintf("/api/query-requests/%d/sessions", request), waiting, why},
+		{fmt.Sprintf("/api/query-requests/%d/sessions", request), ended, ""},
+		{fmt.Sprintf("/api/runs/%d/drafts", run), drafting, why},
+		{fmt.Sprintf("/api/authoring-sessions?request=%d", request), waiting, why},
+		{fmt.Sprintf("/api/authoring-sessions?request=%d", request), ended, ""},
+		{fmt.Sprintf("/api/authoring-sessions?run=%d", run), drafting, why},
+		{fmt.Sprintf("/api/authoring-sessions/%d", waiting), waiting, why},
+	} {
+		if got, ok := held[fmt.Sprintf("%s %d", want.path, want.session)]; !ok || got != want.held {
+			t.Errorf("%s says session %d is held %q (listed %v); want %q", want.path, want.session, got, ok, want.held)
+		}
+	}
+	s.Authoring = f
+	for at, got := range read() {
+		if got != "" {
+			t.Errorf("with sessions not refused %s says it is held: %q", at, got)
+		}
+	}
+}
+
 // A session spends somebody's credits and writes into their pack, so a page on another origin
 // must not be able to start one, exactly as it cannot start discovery.
 func TestStartingASessionIsAGuardedControl(t *testing.T) {

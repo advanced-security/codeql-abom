@@ -88,6 +88,14 @@ render() {
 	if [ "$name" != tracing ] && grep -- '--trace-endpoint' "$out" | has -vF -- "--trace-endpoint=$tempo"; then
 		note "the $name profile sends traces nobody asked for"
 	fi
+	# The chart expects no ServiceAccount to exist already: it renders each one a pod it renders runs as,
+	# or the coordinator is told to give a Job or expect an identity of. A pod naming one it has not got
+	# is never admitted.
+	local accounts account
+	accounts=$(awk '/^---/ {on=0} /^kind: ServiceAccount$/ {on=1} on && $1 == "name:" {print $2; on=0}' "$out")
+	while read -r account; do
+		grep -qFx -- "$account" <<<"$accounts" || note "the $name profile names the ServiceAccount $account, which it does not render"
+	done < <(grep -oE -- '(serviceAccountName: |--[a-z-]*service-account=)[a-z0-9.-]+' "$out" | sed -E 's/^.*[ =]//' | sort -u)
 }
 
 # refuse name want args... — the profile must fail to render, saying want.
@@ -129,7 +137,7 @@ for allow in discovery:github.com qlaas-test:abom.s3.us-east-1.amazonaws.com aut
 done
 listener qlaas-test | grep -qF github.com && note "the qlaas-test listener admits a host only discovery needs"
 listener authoring | grep -qF 'github.com,' && note "the authoring listener admits a host only discovery needs"
-[ "$(policy abom-egress-proxy | grep -c 'from:')" = 4 ] || note "the egress proxy is reached from other than the pools"
+[ "$(policy abom-egress-proxy | grep -c 'from:')" = 5 ] || note "the egress proxy is reached from other than the pools and the coordinator"
 for want in --authoring-agent-image=codeql-abom:dev-authoring \
 	--ql-mcp=codeql-development-mcp-server --authoring-worker-service-account=abom-worker-authoring; do
 	grep -qF -- "$want" "$out" || note "the coordinator is not told $want"
@@ -144,6 +152,36 @@ deployment() { awk -v name="$1" '/^---/ {on=0} /^kind: Deployment/ {kind=1} $1 =
 for name in abom-coordinator abom-egress-proxy; do
 	deployment "$name" | grep -qF 'priorityClassName: abom-control' || note "$name does not outrank the workers"
 done
+# A container of the egress proxy, whole.
+egress_container() { deployment abom-egress-proxy | awk -v name="$1" '/^        - name: / {inside = ($3 == name)} inside'; }
+# The listener for sessions alone reads api.github.com, with authorities it signs as an identity of its
+# own ServiceAccount, which its container alone mounts and the coordinator is told to expect. It
+# publishes them beside its metrics, which the coordinator reaches. An authoring pod reaches no DNS, a
+# way out the proxy never sees, and the coordinator watches which replicas are ready to pin sessions to.
+[ "$(grep -c -- '--inspect=' "$out")" = 1 ] || note "something other than the listener for sessions reads a host"
+for want in --inspect=api.github.com=/copilot_internal/ --identity-dir=/var/run/secrets/spiffe.io --metrics-addr=0.0.0.0:4128 \
+	'{name: spiffe, mountPath: /var/run/secrets/spiffe.io, readOnly: true}'; do
+	egress_container authoring | has -F -- "$want" || note "the listener for sessions does not render $want"
+done
+[ "$(deployment abom-egress-proxy | grep -c 'mountPath: /var/run/secrets/spiffe.io')" = 1 ] ||
+	note "an identity is mounted in the egress proxy other than by the listener for sessions"
+for want in 'replicas: 1' 'serviceAccountName: abom-egress-proxy' 'automountServiceAccountToken: false' \
+	'fsGroup: 10001' \
+	'csi: {driver: spiffe.csi.cert-manager.io, readOnly: true}'; do
+	deployment abom-egress-proxy | has -F -- "$want" || note "the egress proxy does not render $want"
+done
+awk '/^---/ {on=0} /^kind: ServiceAccount/ {on=1} on' "$out" | grep -A4 -F 'name: abom-egress-proxy' |
+	has -F 'automountServiceAccountToken: false' || note "the egress proxy has no ServiceAccount of its own"
+policy abom-worker-svid | has -F 'name: abom-egress-proxy' || note "the listener for sessions may not ask for its identity"
+grep -qF -- '--authoring-egress-service-account=abom-egress-proxy' "$out" ||
+	note "the coordinator is not told the identity the listener for sessions signs as"
+! policy abom-worker-authoring | has -F kube-dns || note "an authoring pod reaches DNS"
+policy abom-worker-discovery | has -F kube-dns || note "a discovery pod reaches no DNS"
+policy abom-egress-proxy | grep -A1 -F 'app.kubernetes.io/component: coordinator}}}]' | has -F 'ports: [{port: 4128, protocol: TCP}]' ||
+	note "the coordinator cannot read the authorities the listener for sessions publishes"
+grep -A1 -F 'resources: ["endpointslices"]' "$out" | has -F 'verbs: ["list", "watch"]' ||
+	note "the coordinator may not watch which listeners for sessions are ready"
+! grep -qF 'kind: PodDisruptionBudget' "$out" || note "a single egress proxy replica is given a disruption budget"
 ! grep -qE -- 'nodeSelector:|tolerations:|--worker-placement' "$out" || note "pods are placed with nothing asking"
 # The coordinator watches the Jobs and pods it waits on: asking for each Job in turn spends the client's
 # whole budget of requests at a hundred attempts, and a coordinator refused the watch will not start.
@@ -166,6 +204,32 @@ render numbers --set-json workers.discovery.cpuLimit=0 --set-json priority.contr
 for want in --worker-cpu-limit=0 'value: 2000000' --attestor-memory-limit=512Mi; do
 	grep -qF -- "$want" "$out" || note "numeric values do not render $want"
 done
+# Each session is pinned to one replica's listener, so several replicas share the sessions.
+render replicas --set egressProxy.replicas=2
+deployment abom-egress-proxy | has -F 'replicas: 2' || note "the egress proxy does not run the replicas asked for"
+# A drain takes one replica at a time, so it never takes every listener at once.
+budget=$(awk '/^---/ {on=0} /^kind: PodDisruptionBudget/ {on=1} on' "$out")
+for want in 'name: abom-egress-proxy' 'maxUnavailable: 1' \
+	'matchLabels: {app.kubernetes.io/instance: abom, app.kubernetes.io/component: egress-proxy}'; do
+	grep -qF -- "$want" <<<"$budget" || note "with two egress proxy replicas the disruption budget does not render $want"
+done
+# The listener for sessions publishes its authorities beside its metrics whether or not they are scraped.
+render no-metrics --set metrics.enabled=false
+[ "$(grep -c -- '--metrics-addr=' "$out")" = 1 ] || note "with metrics off a listener other than the one for sessions serves metrics"
+egress_container authoring | has -F -- '--metrics-addr=0.0.0.0:4128' || note "with metrics off the listener for sessions publishes nothing"
+grep -qF '{name: authoring-m, port: 4128, targetPort: 4128}' "$out" || note "with metrics off the listener for sessions has no port to publish on"
+# Without a listener for sessions nothing reads api.github.com or holds an identity, and the coordinator
+# expects none: every session is refused. The proxy still runs as its own ServiceAccount, which may ask
+# for no identity.
+render no-sessions-listener --set objectStore.endpoint=https://s3.store.svc --set-json 'egressProxy.allow.authoring=[]'
+! deployment abom-egress-proxy | has -E -- '--inspect=|--identity-dir=|spiffe.csi.cert-manager.io' ||
+	note "without a listener for sessions the egress proxy reads api.github.com or holds an identity"
+! grep -qF -- '--authoring-egress-service-account=' "$out" || note "without a listener for sessions the coordinator expects one"
+deployment abom-egress-proxy | has -F 'serviceAccountName: abom-egress-proxy' ||
+	note "without a listener for sessions the egress proxy runs as another's ServiceAccount"
+! policy abom-worker-svid | has -F 'name: abom-egress-proxy' ||
+	note "without a listener for sessions the egress proxy may still ask for an identity"
+deployment abom-egress-proxy | has -F -- '- name: discovery' || note "without a listener for sessions the other pools lose theirs"
 # Every Job is pulled as the coordinator is, or a tag pushed again runs old code in the Jobs.
 render always --set image.pullPolicy=Always
 grep -qF -- '--worker-image-pull-policy=Always' "$out" || note "Jobs are not pulled as the coordinator is"
@@ -197,7 +261,7 @@ done
 render private --set objectStore.endpoint=https://s3.store.svc \
 	--set-json 'egressProxy.allow={"discovery":[],"qlaasTest":[],"qlaasRun":[],"authoring":[]}'
 ! grep -qF 'name: abom-egress-proxy' "$out" || note "the private profile renders an egress proxy with no listener"
-! grep -qF -- '-egress-proxy=' "$out" || note "the private profile tells a pool of a listener it has not got"
+! grep -qE -- '-egress-proxy=|--authoring-egress-service-account=' "$out" || note "the private profile tells a pool of a listener it has not got"
 # A node group set aside for analysis is tainted, so every Job tolerates it, and the control plane
 # keeps to its own.
 render placement --set 'placement.control.nodeSelector.abom\.github\.com/nodes=system' \
@@ -407,6 +471,7 @@ refuse "a share of changes traced above all of them" "maximum: got 2, want 1" --
 refuse "a collector named without a scheme" "does not match pattern" --set tracing.endpoint=tempo:4318
 refuse "a collector read in the clear beyond the cluster" "does not match pattern" --set tracing.endpoint=http://tempo.example:4318
 refuse "a lag objective no analysis could meet" "minimum: got 5, want 60" --set metrics.lagObjectiveSeconds=5
+refuse "an egress proxy with no replica" "minimum: got 0, want 1" --set egressProxy.replicas=0
 refuse "a chart of the monitoring stack without the rest of it" "monitoring.enabled is off, so tempo cannot run" \
 	--set tempo.enabled=true
 refuse "Grafana that nobody signs in to" "kube-prometheus-stack.grafana.admin.existingSecret is required" \

@@ -312,6 +312,10 @@ workers:
 
 # The only way out of a worker's pod: a listener per pool tunneling to its hosts, where a leading dot allows a suffix.
 egressProxy:
+  # Replicas of the proxy, at least one. Each session is pinned to one replica's listener for sessions,
+  # and a replica that goes away ends the sessions pinned to it. Above one, a disruption budget lets a
+  # drain take one replica at a time.
+  replicas: 1
   allow:
     discovery: [github.com]
     qlaasTest: []

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/x509"
 	"encoding/json"
@@ -8,8 +9,12 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
+	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -20,7 +25,10 @@ import (
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 
+	"github.com/advanced-security/codeql-abom/internal/agentnet"
+	"github.com/advanced-security/codeql-abom/internal/authoringpool"
 	"github.com/advanced-security/codeql-abom/internal/authz"
+	"github.com/advanced-security/codeql-abom/internal/egress"
 	"github.com/advanced-security/codeql-abom/internal/execution"
 	"github.com/advanced-security/codeql-abom/internal/ghapp"
 	"github.com/advanced-security/codeql-abom/internal/runner"
@@ -46,6 +54,9 @@ type executorConfig struct {
 	// agentCommand starts the Copilot CLI in a session's pod, from agentImage; qlmcp is the command line
 	// that starts ql-mcp there.
 	agentCommand, agentImage, qlmcp string
+	// egressServiceAccount is the ServiceAccount the authoring pool's listeners of the egress proxy run as,
+	// whose SPIFFE identity signs the authorities they publish.
+	egressServiceAccount string
 	// noProxy are the hosts every pool's workers reach directly rather than through their proxy.
 	noProxy string
 	// placement is where every pool's Jobs run, as JSON naming a nodeSelector and tolerations.
@@ -70,7 +81,9 @@ type poolFlags struct {
 	memory         string
 	timeout        time.Duration
 	proxy          string
-	s3Secret       string
+	// proxyHelp says what proxy names where the pool reads it otherwise.
+	proxyHelp string
+	s3Secret  string
 }
 
 // register adds the pool's flags to fs, each defaulting to what p holds.
@@ -81,8 +94,8 @@ func (p *poolFlags) register(fs *flag.FlagSet) {
 	fs.StringVar(&p.cpuLimit, f("cpu-limit"), "", "CPU "+p.what+" may use (default: --"+f("cpu")+"; 0 for no limit)")
 	fs.StringVar(&p.memory, f("memory"), p.memory, "memory "+p.what+" requests and is limited to")
 	fs.DurationVar(&p.timeout, f("timeout"), p.timeout, "longest "+p.what+" may take, and its grant lasts")
-	fs.StringVar(&p.proxy, f("egress-proxy"), "",
-		"proxy, as a URL, the pool's Jobs reach out through (default: none, and each reaches out directly)")
+	fs.StringVar(&p.proxy, f("egress-proxy"), "", cmp.Or(p.proxyHelp,
+		"proxy, as a URL, the pool's Jobs reach out through (default: none, and each reaches out directly)"))
 	fs.StringVar(&p.s3Secret, f("s3-secret"), "",
 		"Secret holding the credentials the pool's attestors reach the object store with (default: the SDK's own chain)")
 }
@@ -97,7 +110,9 @@ func addExecutorFlags(fs *flag.FlagSet) *executorConfig {
 			serviceAccount: "abom-worker-qlaas-run", cpu: "2", memory: "4Gi", timeout: time.Hour},
 		authoring: poolFlags{name: "authoring", prefix: "authoring-worker-",
 			what: "each session's worker, and the Copilot CLI beside it,", serviceAccount: "abom-worker-authoring",
-			cpu: "1", memory: "3Gi", timeout: time.Hour},
+			cpu: "1", memory: "3Gi", timeout: time.Hour,
+			proxyHelp: "the Service of the egress proxy's listeners for sessions, as http://<service>:<port> in the workers' " +
+				"namespace; each session is pinned to one of its ready pods, by address (default: none, and every session is refused)"},
 	}
 	for _, p := range []*poolFlags{&c.analysis, &c.tests, &c.runs, &c.authoring} {
 		p.register(fs)
@@ -122,6 +137,8 @@ func addExecutorFlags(fs *flag.FlagSet) *executorConfig {
 		"command that starts the Copilot CLI in a session's pod")
 	fs.StringVar(&c.agentImage, "authoring-agent-image", "",
 		"image the Copilot CLI runs from in a session's pod (default: --worker-image)")
+	fs.StringVar(&c.egressServiceAccount, "authoring-egress-service-account", "abom-egress-proxy",
+		"ServiceAccount the egress proxy's listeners for sessions run as: only authorities its SPIFFE identity signs are trusted")
 	fs.StringVar(&c.placement, "worker-placement", "",
 		`where every Job runs, as JSON: {"nodeSelector":{...},"tolerations":[...]} (default: wherever there is room)`)
 	fs.StringVar(&c.authority, "worker-authority", "",
@@ -136,9 +153,11 @@ func addExecutorFlags(fs *flag.FlagSet) *executorConfig {
 	return c
 }
 
-// pools are the Runners beside the crawl's: a query's tests, requested runs, and authoring sessions.
+// pools are the Runners beside the crawl's: a query's tests, requested runs, and authoring sessions,
+// and where those sessions reach Copilot from.
 type pools struct {
 	tests, runs, authoring *execution.Runner
+	egress                 authoringpool.Egress
 }
 
 // workerTokens lends each worker a read of its own repository through the App. Without an App there
@@ -203,13 +222,13 @@ func wireExecutor(ctx context.Context, c executorConfig, loop *supervisor.Superv
 	}
 	out.runs.Tokens = tokens
 	if pack := runner.CustomPackRoot(); pack != "" {
-		agent := &execution.Agent{Workspace: pack, Command: strings.Fields(c.agentCommand), Image: c.agentImage,
-			Proxy: c.authoring.proxy}
+		agent := &execution.Agent{Workspace: pack, Command: strings.Fields(c.agentCommand), Image: c.agentImage}
 		if out.authoring, err = k.newPool(ctx, c.authoring, agent); err != nil {
 			return pools{}, err
 		}
 		fmt.Fprintf(stdout, "serve: authoring sessions run as Jobs as %s, the Copilot CLI beside each\n",
 			out.authoring.Identity)
+		out.egress = k.listeners(ctx)
 	}
 	fmt.Fprintf(stdout, "serve: analysis runs as Jobs in %s, each as %s under a grant this server signs\n",
 		k.namespace, analysis.Identity)
@@ -255,6 +274,55 @@ func workerRoots(path string) (*x509.CertPool, error) {
 	}
 	return roots, nil
 }
+
+// listeners are where the authoring pool's sessions reach Copilot from: the ready pods of the Service
+// --authoring-worker-egress-proxy names, each pinned to by address, whose authorities verify as signed by
+// the identity of --authoring-egress-service-account. Watched until ctx ends; without them, or where they
+// cannot be watched, every session is refused, saying why, for as long as serve runs.
+func (k cluster) listeners(ctx context.Context) authoringpool.Egress {
+	service, err := listenerService(k.c.authoring.proxy)
+	if err != nil {
+		fmt.Fprintf(k.stdout, "serve: %v\n", err)
+		return refusedEgress{err}
+	}
+	hosts := slices.Sorted(maps.Keys(egress.CopilotPaths))
+	l := &agentnet.Listeners{Client: k.client, Namespace: k.namespace, Service: service,
+		// Named as the chart names each listener's ports: the pool's, and its metrics beside it.
+		Port: k.c.authoring.name, Publishing: k.c.authoring.name + "-m",
+		Identity: fmt.Sprintf("spiffe://%s/ns/%s/sa/%s", k.c.trustDomain, k.namespace, k.c.egressServiceAccount),
+		Roots:    k.roots, Hosts: hosts, Log: k.stdout}
+	if err := l.Watch(ctx); err != nil {
+		fmt.Fprintf(k.stdout, "serve: no session can begin: %v\n", err)
+		return refusedEgress{l.Refusal()}
+	}
+	var reads []string
+	for _, host := range hosts {
+		reads = append(reads, fmt.Sprintf("%s, forwarding only GET and HEAD under %s", host,
+			strings.Join(egress.CopilotPaths[host], " and ")))
+	}
+	fmt.Fprintf(k.stdout, "serve: sessions reach Copilot through one ready listener of %s each, pinned by address; "+
+		"it reads %s with authorities only a session's agent trusts, once they verify as signed by %s\n",
+		service, strings.Join(reads, ", and "), l.Identity)
+	return l
+}
+
+// listenerService is the Service the authoring listeners' URL names, http://<service>:<port>, a Service
+// in the workers' namespace.
+func listenerService(proxy string) (string, error) {
+	const named = "no session can reach Copilot: --authoring-worker-egress-proxy "
+	if proxy == "" {
+		return "", errors.New(named + "names no listener of the egress proxy for sessions to reach Copilot through")
+	}
+	u, err := url.Parse(proxy)
+	if err != nil || u.Scheme != "http" || u.Port() == "" || !serviceName.MatchString(u.Hostname()) {
+		return "", fmt.Errorf(named+"is %q, which is not http://<service>:<port>, a Service in the workers' namespace whose "+
+			"ready pods each session is pinned to one of", proxy)
+	}
+	return u.Hostname(), nil
+}
+
+// serviceName is a Service's name, a DNS label: not an address, nor a name in another namespace.
+var serviceName = regexp.MustCompile(`^[a-z]([-a-z0-9]*[a-z0-9])?$`)
 
 // cluster is what every pool's Jobs share: where they run, the object store they reach as this server
 // does, and the point that signs their grants.
