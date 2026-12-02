@@ -81,11 +81,17 @@ func Verify(publication []byte, roots *x509.CertPool, identity string, hosts []s
 			return Bundle{}, fmt.Errorf("its %s authority %w", a.which, err)
 		}
 	}
-	until := earliest(body.Rotates, now.Add(egress.RotationPeriod))
-	if !body.Rotates.After(now) {
+	// A listener whose clock is ahead rotates by this server's clock up to clockSkew before the rotation
+	// it names, so what was read is trusted no later than then: within that skew of it every read is
+	// taken afresh, and a pin is handed what the listener publishes at that moment.
+	until := earliest(body.Rotates.Add(-clockSkew), now.Add(egress.RotationPeriod))
+	switch {
+	case !body.Rotates.After(now):
 		// Its clock is behind, and it has not rotated yet: read again in as long as it has lagged, a
 		// second at least, until it has.
 		until = now.Add(max(time.Second, now.Sub(body.Rotates)))
+	case !until.After(now):
+		until = now
 	}
 	return Bundle{PEM: []byte(body.Current + body.Next), Rotates: body.Rotates, until: until, current: body.Current,
 		next: body.Next}, nil
@@ -111,6 +117,8 @@ func authority(text string, hosts []string, now, until time.Time) error {
 		return fmt.Errorf("may sign %s, not exactly %s", names(permitted), names(want))
 	case !cert.PermittedDNSDomainsCritical:
 		return errors.New("does not hold its names critical, so a client may ignore them")
+	case !excludesAll(cert.ExcludedDNSDomains, egress.SubdomainsOf(hosts)):
+		return errors.New("may sign for a subdomain of its host, which a permitted DNS name also covers")
 	case !excludesEveryAddress(cert.ExcludedIPRanges):
 		return errors.New("may sign for an IP address, which its DNS names do not constrain")
 	case cert.KeyUsage != x509.KeyUsageCertSign:
@@ -125,6 +133,16 @@ func authority(text string, hosts []string, now, until time.Time) error {
 			cert.NotAfter.UTC().Format(time.RFC3339), until.UTC().Format(time.RFC3339))
 	}
 	return nil
+}
+
+// excludesAll reports whether excluded holds every name in want.
+func excludesAll(excluded, want []string) bool {
+	for _, w := range want {
+		if !slices.Contains(excluded, w) {
+			return false
+		}
+	}
+	return true
 }
 
 // excludesEveryAddress reports whether ranges hold all of IPv4 and all of IPv6.

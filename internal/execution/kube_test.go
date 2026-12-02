@@ -548,6 +548,59 @@ func TestASessionsPodHasNoDNSAndFindsWhatItReachesDirectlyInItsHostsFile(t *test
 	}
 }
 
+// A store of its own is addressed by the SDK at the bucket's name ahead of the endpoint's host, unless it
+// is asked for path-style, the endpoint is an address, or the bucket's name is not a host label.
+func TestS3VirtualHostIsTheBucketAheadOfTheEndpointsHostWhereTheSDKAddressesItSo(t *testing.T) {
+	for name, c := range map[string]struct {
+		endpoint, bucket string
+		pathStyle        bool
+		virtual, host    string
+	}{
+		"a service":              {"https://s3.store.svc", "abom", false, "abom.s3.store.svc", "s3.store.svc"},
+		"a service with a port":  {"http://s3.abom-deps:9000", "abom", false, "abom.s3.abom-deps", "s3.abom-deps"},
+		"path-style":             {"http://s3.abom-deps:9000", "abom", true, "", ""},
+		"no endpoint of its own": {"", "abom", false, "", ""},
+		"an address":             {"http://10.96.0.20:9000", "abom", false, "", ""},
+		"a bucket with a dot":    {"http://s3.abom-deps:9000", "my.bucket", false, "", ""},
+		"a bucket in capitals":   {"http://s3.abom-deps:9000", "Abom", false, "", ""},
+		"a bucket too short":     {"http://s3.abom-deps:9000", "ab", false, "", ""},
+	} {
+		if virtual, host := S3VirtualHost(c.endpoint, c.bucket, c.pathStyle); virtual != c.virtual || host != c.host {
+			t.Errorf("%s: addressed at %q from %q; want %q from %q", name, virtual, host, c.virtual, c.host)
+		}
+	}
+}
+
+// With path-style off, a session's pod addresses its object store at the bucket's own name under the
+// endpoint, which is no name the coordinator's DNS knows. The pod has no DNS, so its hosts file answers
+// that name at the addresses of the endpoint's host, and never asks for the one it could not look up.
+func TestASessionsPodFindsAVirtualHostedObjectStoreAtItsEndpointsAddresses(t *testing.T) {
+	var asked []string
+	resolve := func(ctx context.Context, host string) ([]string, error) {
+		asked = append(asked, host)
+		return inCluster(ctx, host)
+	}
+	k := sessionLauncher(fake.NewSimpleClientset(), resolve)
+	k.Env = []corev1.EnvVar{{Name: "ABOM_S3_BUCKET", Value: "abom"}, {Name: "ABOM_S3_ENDPOINT", Value: "http://s3.abom-deps:9000"},
+		{Name: "ABOM_S3_PATH_STYLE", Value: "false"}}
+	aliases, err := k.hostAliases(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []corev1.HostAlias{{IP: "10.96.0.20", Hostnames: []string{"abom.s3.abom-deps", "s3.abom-deps"}}}
+	if !reflect.DeepEqual(aliases, want) {
+		t.Errorf("the pod's hosts file holds %+v; want %+v", aliases, want)
+	}
+	if slices.Contains(asked, "abom.s3.abom-deps") {
+		t.Errorf("the coordinator looked up %v, which its DNS does not know", asked)
+	}
+	k.Env[2].Value = "true"
+	aliases, err = k.hostAliases(context.Background())
+	if want := []corev1.HostAlias{{IP: "10.96.0.20", Hostnames: []string{"s3.abom-deps"}}}; err != nil || !reflect.DeepEqual(aliases, want) {
+		t.Errorf("with path-style the pod's hosts file holds %+v, %v; want %+v", aliases, err, want)
+	}
+}
+
 // A session is launched only pinned to a listener, and once each host its pod reaches directly is
 // resolved: a pod launched otherwise could reach nothing, and would fail with nobody told why.
 func TestASessionIsLaunchedOnlyPinnedAndWithWhatItReachesDirectlyResolved(t *testing.T) {

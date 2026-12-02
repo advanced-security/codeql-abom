@@ -233,6 +233,35 @@ func TestAnAuthoritySignsForNoIPAddress(t *testing.T) {
 	}
 }
 
+// A permitted DNS name constrains the name and every name beneath it, so an authority permitted
+// api.github.com would also vouch for any host under it. It excludes those, for the Demo's authority
+// and a listener's pair alike, and what it signs for the host itself still verifies.
+func TestAnAuthoritySignsForNoSubdomainOfItsHost(t *testing.T) {
+	demo, err := NewAuthority([]string{"api.github.com"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pair, _ := rotating(t, RotationPeriod)
+	pair.mu.Lock()
+	authorities := []*Authority{demo, pair.current, pair.next}
+	pair.mu.Unlock()
+	for i, a := range authorities {
+		roots, at := certPool(a.cert), a.cert.NotBefore.Add(time.Hour)
+		trusts := func(cert *x509.Certificate, name string) error {
+			_, err := cert.Verify(x509.VerifyOptions{DNSName: name, Roots: roots, CurrentTime: at})
+			return err
+		}
+		if err := trusts(signedBy(t, a, &x509.Certificate{DNSNames: []string{"api.github.com"}}), "api.github.com"); err != nil {
+			t.Errorf("authority %d: a client refuses what it signs for the host it reads: %v", i, err)
+		}
+		for _, name := range []string{"evil.api.github.com", "a.b.api.github.com"} {
+			if err := trusts(signedBy(t, a, &x509.Certificate{DNSNames: []string{name}}), name); err == nil {
+				t.Errorf("authority %d: a client trusting it accepts a certificate it signed for %s", i, name)
+			}
+		}
+	}
+}
+
 // signing is an identity a test signs a publication as, its chain a placeholder nothing here verifies.
 type signing struct{ key *ecdsa.PrivateKey }
 

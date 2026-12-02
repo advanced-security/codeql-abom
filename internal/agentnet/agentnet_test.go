@@ -233,7 +233,8 @@ func madeAuthority(t *testing.T, now time.Time, shape func(*x509.Certificate)) s
 		NotBefore: now.Add(-time.Minute), NotAfter: now.Add(-time.Minute).Add(egress.AuthorityLifetime),
 		IsCA: true, BasicConstraintsValid: true, MaxPathLenZero: true, KeyUsage: x509.KeyUsageCertSign,
 		PermittedDNSDomainsCritical: true, PermittedDNSDomains: hosts,
-		ExcludedIPRanges: []*net.IPNet{everyIPv4, {IP: net.IPv6zero, Mask: net.CIDRMask(0, 128)}}}
+		ExcludedDNSDomains: egress.SubdomainsOf(hosts),
+		ExcludedIPRanges:   []*net.IPNet{everyIPv4, {IP: net.IPv6zero, Mask: net.CIDRMask(0, 128)}}}
 	if shape != nil {
 		shape(template)
 	}
@@ -314,6 +315,9 @@ func TestAListenersAuthoritiesAreTrustedOnlyAsItsOwnIdentitySignedThem(t *testin
 		"an authority that may sign for any address": {published(t, own, with(shaped(func(c *x509.Certificate) {
 			c.ExcludedIPRanges = nil
 		})), egress.PublicationMessage), "its next authority may sign for an IP address"},
+		"an authority that may sign for the host's subdomains": {published(t, own, with(shaped(func(c *x509.Certificate) {
+			c.ExcludedDNSDomains = nil
+		})), egress.PublicationMessage), "its next authority may sign for a subdomain of its host"},
 		"an authority that may sign for an IPv6 address": {published(t, own, with(func(p *egress.Published) {
 			p.Current = madeAuthority(t, now, func(c *x509.Certificate) { c.ExcludedIPRanges = []*net.IPNet{everyIPv4} })
 		}), egress.PublicationMessage), "its current authority may sign for an IP address"},
@@ -395,12 +399,12 @@ func TestEachListenersAuthoritiesAreReadOncePerPeriod(t *testing.T) {
 		}
 	}
 	use()
-	b.clock.move(egress.RotationPeriod - time.Second)
+	b.clock.move(egress.RotationPeriod - clockSkew - time.Second)
 	use()
 	if a, c := b.reads("10.244.1.5"), b.reads("10.244.2.6"); a != 1 || c != 1 {
 		t.Errorf("within a period the listeners were read %d and %d times; want once each", a, c)
 	}
-	b.clock.move(time.Second)
+	b.clock.move(clockSkew + time.Second)
 	use()
 	if a, c := b.reads("10.244.1.5"), b.reads("10.244.2.6"); a != 2 || c != 2 {
 		t.Errorf("once their authorities rotated the listeners were read %d and %d times in all; want twice each", a, c)
@@ -490,6 +494,53 @@ func TestASessionPinnedJustAfterItsListenerRotatedIsHandedWhatItPublishesThen(t 
 	defer release()
 	if !bytes.Equal(pin.Authorities, r.pair(t)) {
 		t.Error("a session pinned after its listener rotated, before it was due to be read again, was handed the pair from before")
+	}
+}
+
+// A listener whose clock is ahead of this server's rotates before this server thinks it is due to, by
+// as much as the skew it tolerates. A session pinned in that window and handed the pair read before
+// would trust its listener for less than a period and meet a third authority it was never given, so
+// within the skew of a rotation every pin reads what the listener publishes then.
+func TestASessionPinnedBeforeAListenerWhoseClockIsAheadRotatedIsHandedWhatItPublishesThen(t *testing.T) {
+	b := newBench(t)
+	r := b.lagging(t, "10.244.1.5", listenerID, -30*time.Second)
+	b.net.observe([]*discoveryv1.EndpointSlice{slice("a", service, endpoint{"10.244.1.5", true, false})})
+	// First read well into its period, as a listener that has been up a while is: then the rotation it
+	// names, not a period from now, is what bounds the read.
+	b.clock.move(6 * time.Hour)
+	b.net.settle(context.Background())
+	before := r.pair(t)
+	_, _, rotates, err := r.authorities.Pair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// By this server's clock the rotation it was told of is still 25 seconds off; by the listener's it
+	// passed five seconds ago.
+	b.clock.move(rotates.Sub(b.clock.now()) - 25*time.Second)
+	if bytes.Equal(r.pair(t), before) {
+		t.Fatal("the listener whose clock is ahead has not rotated; this does not exercise the window")
+	}
+	pin, _, release := pinned(t, b.net)
+	defer release()
+	if !bytes.Equal(pin.Authorities, r.pair(t)) {
+		t.Error("a session pinned after its listener rotated by its own clock was handed the pair from before")
+	}
+}
+
+// Once the coordinator can no longer watch the listeners it cannot see one restart or go away, so no
+// session is pinned to what it last saw, however recently that verified. The pool checks this before it
+// pins, and the watch can be lost between the two.
+func TestNoSessionIsPinnedToAVerifiedListenerOnceTheWatchIsForbidden(t *testing.T) {
+	b := newBench(t)
+	b.replica(t, "10.244.1.5", listenerID)
+	b.net.observe([]*discoveryv1.EndpointSlice{slice("a", service, endpoint{"10.244.1.5", true, false})})
+	b.net.settle(context.Background())
+	_, _, release := pinned(t, b.net)
+	release()
+	b.net.noteWatch(apierrors.NewForbidden(schema.GroupResource{Group: "discovery.k8s.io", Resource: "endpointslices"},
+		"", errors.New("RBAC: no watch")))
+	if _, _, _, err := b.net.Pin(context.Background()); err == nil || !strings.Contains(err.Error(), "cannot be watched") {
+		t.Errorf("a session was pinned to a verified listener the coordinator cannot watch: %v", err)
 	}
 }
 

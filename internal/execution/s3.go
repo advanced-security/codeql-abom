@@ -7,7 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/netip"
+	"net/url"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -53,6 +56,26 @@ type S3Store struct {
 
 // S3Env is every variable S3FromEnv reads, which a worker needs as its coordinator has them.
 var S3Env = []string{"ABOM_S3_ENDPOINT", "ABOM_S3_REGION", "ABOM_S3_BUCKET", "ABOM_S3_PREFIX", "ABOM_S3_PATH_STYLE"}
+
+// bucketLabel is a bucket name the SDK puts in a host: one host label, so not one with a dot.
+var bucketLabel = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$`)
+
+// S3VirtualHost is the host the SDK addresses bucket at on a store of its own, which is the bucket's name
+// ahead of the endpoint's host, and that endpoint host. Both are empty where it addresses the endpoint
+// itself: with path-style addressing, at an address, or for a bucket whose name is not a host label.
+func S3VirtualHost(endpoint, bucket string, pathStyle bool) (virtual, host string) {
+	if endpoint == "" || pathStyle || !bucketLabel.MatchString(bucket) {
+		return "", ""
+	}
+	u, err := url.Parse(endpoint)
+	if err != nil || u.Hostname() == "" {
+		return "", ""
+	}
+	if _, err := netip.ParseAddr(u.Hostname()); err == nil {
+		return "", ""
+	}
+	return bucket + "." + u.Hostname(), u.Hostname()
+}
 
 // S3FromEnv configures the store from S3Env, which a variable it does not name is never read through,
 // and the SDK's own credential chain, which reads AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY, or Pod

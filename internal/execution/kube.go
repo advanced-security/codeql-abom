@@ -212,13 +212,37 @@ func (k *Kubernetes) Start(ctx context.Context, l Launch) error {
 var directHost = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*$`)
 
 // hostAliases are what a session's pod reaches directly, as this process resolves them, since the pod
-// has no DNS of its own: each name in NoProxy at each of its addresses. An address is reached as it is.
+// has no DNS of its own: each name in NoProxy at each of its addresses. An address is reached as it is. An
+// object store of its own that the SDK addresses at the bucket's name under the endpoint's host is
+// answered there too, at the endpoint's addresses, since no DNS knows that name to look it up.
 func (k *Kubernetes) hostAliases(ctx context.Context) ([]corev1.HostAlias, error) {
 	resolve := k.Resolve
 	if resolve == nil {
 		resolve = net.DefaultResolver.LookupHost
 	}
+	found := map[string][]string{}
+	lookup := func(host string) ([]string, error) {
+		if addrs, ok := found[host]; ok {
+			return addrs, nil
+		}
+		addrs, err := resolve(ctx, host)
+		if err != nil {
+			return nil, fmt.Errorf("resolving %s, which a session's pod reaches directly and cannot look up: %w", host, err)
+		}
+		found[host] = addrs
+		return addrs, nil
+	}
 	named := map[string][]string{}
+	name := func(host string, of string) error {
+		addrs, err := lookup(of)
+		if err != nil {
+			return err
+		}
+		for _, addr := range addrs {
+			named[addr] = append(named[addr], host)
+		}
+		return nil
+	}
 	for _, entry := range k.NoProxy {
 		host := entry
 		if h, _, err := net.SplitHostPort(entry); err == nil {
@@ -227,12 +251,18 @@ func (k *Kubernetes) hostAliases(ctx context.Context) ([]corev1.HostAlias, error
 		if _, err := netip.ParseAddr(host); err == nil || !directHost.MatchString(host) {
 			continue
 		}
-		addrs, err := resolve(ctx, host)
-		if err != nil {
-			return nil, fmt.Errorf("resolving %s, which a session's pod reaches directly and cannot look up: %w", host, err)
+		if err := name(host, host); err != nil {
+			return nil, err
 		}
-		for _, addr := range addrs {
-			named[addr] = append(named[addr], host)
+	}
+	env := map[string]string{}
+	for _, e := range k.Env {
+		env[e.Name] = e.Value
+	}
+	if virtual, host := S3VirtualHost(env["ABOM_S3_ENDPOINT"], env["ABOM_S3_BUCKET"], env["ABOM_S3_PATH_STYLE"] == "true"); virtual != "" &&
+		slices.Contains(k.NoProxy, host) {
+		if err := name(virtual, host); err != nil {
+			return nil, err
 		}
 	}
 	var out []corev1.HostAlias

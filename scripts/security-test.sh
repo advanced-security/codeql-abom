@@ -68,6 +68,7 @@ prefixes=(
 	TestEgressForwardsOnlyCopilotPathsOnAnInspectedHost
 	TestTheAuthorityIsConstrainedToTheInspectedHosts
 	TestAnAuthoritySignsForNoIPAddress
+	TestAnAuthoritySignsForNoSubdomainOfItsHost
 	TestTheProxyReachesAnAllowedNameOnlyAtPublicAddresses
 	TestOnlyAnAddressOnThePublicInternetIsPublic
 	TestTheProxyAnswersOnlyTheClientsItAdmits
@@ -90,6 +91,8 @@ prefixes=(
 	TestAPublicationReadBeforeAListenerWentUnreadyIsDiscarded
 	TestADeniedRequestCannotBreakTheEgressLog
 	TestAReadinessCheckKeepsTheRefusalItRead
+	TestNoSessionIsPinnedToAVerifiedListenerOnceTheWatchIsForbidden
+	TestASessionPinnedBeforeAListenerWhoseClockIsAhead
 	TestOnlyKindOpensGrafanaToAnonymousViewersOrPrometheusAdminAPI
 )
 

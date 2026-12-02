@@ -54,7 +54,7 @@ header or a query. It tunnels to Copilot's own hosts as every listener does.
 
 - **Its authorities.** To read `api.github.com` the listener presents certificates from authorities it
   makes itself and holds only in memory. Each is a certificate authority that can sign only
-  `api.github.com`, and for no IP address, signs nothing but certificates, and lives a day. The listener holds a current one,
+  `api.github.com`, not its subdomains, and for no IP address, signs nothing but certificates, and lives a day. The listener holds a current one,
   which signs, and the next; every eight hours the next takes over and another is made.
 - **Its identity.** The egress proxy runs as its own ServiceAccount, `<release>-egress-proxy`, and
   csi-driver-spiffe mounts its SPIFFE identity, `spiffe://<trustDomain>/ns/<namespace>/sa/<release>-egress-proxy`,
@@ -94,7 +94,9 @@ header or a query. It tunnels to Copilot's own hosts as every listener does.
   either. It reaches its replica by address. The hosts every Job reaches directly, an object store at an
   `objectStore.endpoint` of its own and those in `egressProxy.direct`, the coordinator resolves as it
   launches the pod and writes into the pod's hosts file. Name them as hosts or addresses: a suffix
-  resolves nothing for a session's pod. An S3 bucket's host is in every listener and is reached through
+  resolves nothing for a session's pod. An object store whose bucket the SDK addresses under the
+  endpoint's host (`<bucket>.<endpoint host>`, unless `objectStore.pathStyle`) is answered at the
+  endpoint's addresses too. An S3 bucket's host is in every listener and is reached through
   it.
 
 ## On kind

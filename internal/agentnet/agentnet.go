@@ -518,6 +518,11 @@ func (l *Listeners) Pin(ctx context.Context) (execution.Egress, <-chan struct{},
 	l.settle(ctx)
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	// Not even a listener verified a moment ago, while this server cannot watch them: it would not see
+	// one restart or go away.
+	if l.unwatched != nil {
+		return execution.Egress{}, nil, nil, l.refusal()
+	}
 	var chosen *listener
 	for _, key := range slices.Sorted(maps.Keys(l.listeners)) {
 		e := l.listeners[key]
