@@ -19,4 +19,16 @@ value: {{ .Values.priority.worker | int64 }}
 globalDefault: false
 preemptionPolicy: Never
 description: ABOM analysis Jobs, which wait for room rather than take it.
+{{- if .Values.monitoring.enabled }}
+---
+# What measures ABOM ranks between the two, so a full node evicts analysis before it.
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: {{ include "abom.name" . }}-monitoring
+  labels: {{- include "abom.labels" . | nindent 4 }}
+value: {{ .Values.priority.monitoring | int64 }}
+globalDefault: false
+description: The monitoring stack ABOM's chart runs, below its coordinator and above its analysis Jobs.
+{{- end }}
 {{- end }}

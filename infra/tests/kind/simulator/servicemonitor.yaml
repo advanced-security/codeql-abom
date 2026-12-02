@@ -1,7 +1,8 @@
-# The simulator's own counts, and the freshness the harness reads into it, served on its controls.
+# The simulator's own counts, and the freshness the harness reads into it, served on its controls, for
+# the Prometheus the chart's monitoring runs in release abom.
 apiVersion: monitoring.coreos.com/v1
 kind: ServiceMonitor
-metadata: {name: abom-sim, namespace: abom-sim}
+metadata: {name: abom-sim, namespace: abom-sim, labels: {release: abom}}
 spec:
   selector: {matchLabels: {app.kubernetes.io/name: abom-sim}}
   endpoints:

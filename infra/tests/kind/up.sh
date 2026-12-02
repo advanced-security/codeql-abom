@@ -4,7 +4,7 @@
 # S3-compatible store beside it; then the chart. Safe to run again.
 #
 #   up.sh            all of it
-#   up.sh cluster    the cluster alone, which stress.sh puts the simulator and its monitoring on first
+#   up.sh cluster    the cluster alone, which stress.sh puts the simulator on first
 #
 # The cluster is a control plane, a system node for ABOM's control pods and what they depend on, and
 # nodes set aside for analysis. Every kind node reports the whole VM, so each reserves the rest of it:

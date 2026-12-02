@@ -341,6 +341,9 @@
         },
         "worker": {
           "type": "integer"
+        },
+        "monitoring": {
+          "type": "integer"
         }
       }
     },
@@ -404,6 +407,27 @@
           "minimum": 60
         }
       }
+    },
+    "monitoring": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        }
+      }
+    },
+    "global": {
+      "type": "object"
+    },
+    "kube-prometheus-stack": {
+      "type": "object"
+    },
+    "tempo": {
+      "type": "object"
+    },
+    "prometheus-postgres-exporter": {
+      "type": "object"
     },
     "tracing": {
       "type": "object",

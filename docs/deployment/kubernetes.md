@@ -19,10 +19,11 @@ registry.
 | Egress proxy | One Deployment of `egressProxy.replicas` replicas (one by default), each with a listener for each pool: the only way out of a Job's pod. Each tunnels to the hosts its pool names in `egressProxy.allow`, at public addresses, and refuses and logs everything else; a pool naming none has no listener. The listener for sessions also reads `api.github.com`, with authorities it signs as the proxy's own SPIFFE identity. |
 | PostgreSQL | `DATABASE_URL` in the `database.secretName` Secret. Only the coordinator holds it. |
 | Object store | S3, or an S3-compatible store beside kind. Grants, packs and results pass through it. The coordinator's credentials (`objectStore.secretName`) reach no Job; on a store without per-pool roles, `objectStore.workerSecrets` names each pool's own. |
+| Monitoring | Off unless you turn it on: Prometheus, Grafana, Tempo and PostgreSQL's exporter in ABOM's release, as [Monitoring](#monitoring) describes. |
 | Workload PKI | cert-manager, trust-manager and csi-driver-spiffe. Each pool runs as its own ServiceAccount and SPIFFE identity, and so does the egress proxy. Each attempt is lent a key of its own, named in its grant, and a report or result is accepted only signed by both its pool's identity and that key. |
 
-Every pod runs as a non-root user with a read-only root filesystem, and none is handed the
-namespace's Services in its environment. A Job writes only to its own
+Every pod of ABOM's own runs as a non-root user with a read-only root filesystem, and none is handed
+the namespace's Services in its environment. A Job writes only to its own
 scratch volume and `/tmp`, so nothing an attempt does changes what the next one runs. The attestor
 and the Copilot CLI run as native sidecars, so the chart needs Kubernetes 1.29 or later.
 
@@ -133,10 +134,13 @@ says how to make one; `queue`, `stop` and `chaos` show a session waiting its tur
 and what ends one: its pod deleted, the coordinator restarted, its egress replica deleted, its agent out
 of memory. `verify` runs `codeql-abom audit verify` in the coordinator.
 
-`make kind-up` turns sign-in off again. `infra/tests/kind/stress.sh` runs ABOM on a larger cluster
-against a simulated enterprise, with Prometheus, Grafana and Tempo beside it; it needs `jq`. The
-simulated world pushes each commit to the coordinator as its clock reaches it, and the run steps the
-clock through `ABOM_STRESS_RAMP`, each step `ABOM_STRESS_STEP_MINUTES` long. `abom-sim report` writes
+`make kind-up` turns sign-in off again, and monitoring with it. `infra/tests/kind/stress.sh` runs ABOM
+on a larger cluster against a simulated enterprise, with the chart's [monitoring](#monitoring) on as
+[`infra/tests/kind/monitoring/values.yaml`](../../infra/tests/kind/monitoring/values.yaml) sets it:
+Grafana open to anonymous viewers, and Prometheus's admin API on for the run's snapshot, which suit a
+cluster only this machine reaches. It needs `jq`. The simulated world pushes each commit to the
+coordinator as its clock reaches it, and the run steps the clock through `ABOM_STRESS_RAMP`, each
+step `ABOM_STRESS_STEP_MINUTES` long. `abom-sim report` writes
 the summary, which names the first step whose changes arrived faster than they were analyzed, and
 what was full then. It also says how far each repository's analysis stood behind the
 commits made, timed from when each was made. Each run picks up the world's clock where the last one
@@ -221,18 +225,113 @@ placeholders are `<ACCOUNT_ID>`, `<REGION>`, `<CLUSTER>`, `<ECR_REPO>`, `<RDS_EN
     GitHub sign-in, is named by `codeql-abom app installations`.
 11. **Install.** Copy the EKS profile, fill in every `<...>`, and
     `helm upgrade --install abom infra/k8s/helm/codeql-abom -n abom -f <your copy>`. Installing
-    creates two cluster-wide PriorityClasses, which needs the right to, or `priority.create=false`.
-12. **Monitoring**, if you want it. Amazon Managed Service for Prometheus or kube-prometheus-stack,
-    named in `networkPolicy.scrapeFrom`. Where the Prometheus Operator's CRDs exist, the chart's
-    ServiceMonitor scrapes the coordinator's probe port and each egress proxy listener. Its rules
-    alert on coverage, and on changes that wait longer than `metrics.lagObjectiveSeconds` to be
-    analyzed or that arrive faster than they are analyzed. `tracing.endpoint` names an OTLP/HTTP
-    collector, such as Tempo, over https, or plain http only inside the cluster (`*.svc`), which receives a trace of each slow change and each discovery cycle.
-    The dashboards in `infra/k8s/dashboards` read these series, for the namespace and release you
-    pick. Every analysis is a pod of its own, so a stock kubelet and kube-state-metrics scrape adds
-    about 350 series an analysis. Keep each container's CPU and working-set memory and each pod's
-    phase, which the dashboards read, and drop the rest for pods named `abom-<pool>-<16 hex>`, as the
-    kind harness's monitoring values do: about 9 series an analysis.
+    creates two cluster-wide PriorityClasses, three with monitoring, which needs the right to, or
+    `priority.create=false`.
+12. **Monitoring**, if you want it: the chart's own, as [Monitoring](#monitoring) describes, or a
+    Prometheus you already run, such as Amazon Managed Service for Prometheus, named in
+    `networkPolicy.scrapeFrom`. Where the Prometheus Operator's CRDs exist, the chart's ServiceMonitor
+    scrapes the coordinator's probe port and each egress proxy listener; it and the rules carry
+    `app.kubernetes.io/name: codeql-abom` and `release: <ABOM's release>` for your Prometheus to
+    select. The rules alert on coverage, and on changes that wait longer than
+    `metrics.lagObjectiveSeconds` to be analyzed or that arrive faster than they are analyzed.
+    `tracing.endpoint` names an OTLP/HTTP collector, such as Tempo, over https, or plain http only
+    inside the cluster (`*.svc`), which receives a trace of each slow change and each discovery cycle.
+    The dashboards in `infra/k8s/helm/codeql-abom/dashboards` read these series, for the namespace
+    and release you pick. Every analysis is a pod of its own, so a stock kubelet and
+    kube-state-metrics scrape adds about 350 series an analysis. Keep each container's CPU and
+    working-set memory and each pod's phase, which the dashboards read, and drop the rest for pods
+    named `abom-<pool>-<16 hex>`, as the chart's own monitoring does: about 9 series an analysis.
+
+## Monitoring
+
+The chart can run Prometheus, Grafana and Tempo in ABOM's release, off unless you turn it on:
+kube-prometheus-stack, Tempo and prometheus-postgres-exporter, vendored under
+[`charts/`](../../infra/k8s/helm/codeql-abom/charts) at the versions `Chart.lock` names, with every image
+they run pinned by digest. Turn it on only where no other Prometheus Operator runs: an operator acts on
+every namespace's ServiceMonitors and PrometheusRules, so two reconcile the same ones, and their CRDs are
+cluster-wide. Where one runs already, leave it off and point that Prometheus at ABOM, as step 12 of
+[On EKS](#on-eks) says.
+
+1. **Grafana's admin.** A Secret holding `admin-user` and `admin-password`, named in
+   `kube-prometheus-stack.grafana.admin.existingSecret`, which the chart refuses to go without:
+   nobody else signs in to Grafana, and nobody views it anonymously.
+
+   ```bash
+   kubectl -n abom create secret generic abom-grafana-admin --from-literal=admin-user=admin \
+     --from-literal=admin-password="$(openssl rand -hex 24)"
+   ```
+
+2. **The store's exporter**, if you want PostgreSQL's own view of where its time goes. It reads
+   through a role of its own, never ABOM's credential, which the chart refuses there: create one, such
+   as `CREATE ROLE exporter LOGIN PASSWORD '<password>' IN ROLE pg_monitor`, put its URL in a
+   Secret under `DATA_SOURCE_NAME`, and set `prometheus-postgres-exporter.enabled: true` and
+   `prometheus-postgres-exporter.config.datasourceSecret.name` to that Secret.
+3. **Install** with `monitoring.enabled: true`. On a release's first install Helm installs the
+   operator's CRDs before it renders anything, so ABOM's ServiceMonitor and alerts come up with it.
+   Turning monitoring on in a release that exists is an upgrade, which installs no CRD: apply them
+   first, as [Upgrade](#upgrade-the-stack) says.
+
+With it on, the chart wires the stack to ABOM:
+
+- **Traces.** An empty `tracing.endpoint` is the release's Tempo, OTLP/HTTP on 4318.
+- **Scraping.** An empty `networkPolicy.scrapeFrom` admits the release's Prometheus alone to the probe
+  port and each egress listener's metrics.
+- **Other charts.** Prometheus selects the ServiceMonitors, PodMonitors, Probes, ScrapeConfigs and
+  PrometheusRules labelled `release: <ABOM's release>` in every namespace, as kube-prometheus-stack does
+  by default, so no other chart's monitor is read until it asks to be. ABOM's own carry it; another
+  chart's monitor joins this Prometheus by carrying `release: abom` for a release named `abom`. Grafana
+  reads dashboards and datasources from the release's namespace alone.
+- **Dashboards.** The chart's, in
+  [`dashboards/`](../../infra/k8s/helm/codeql-abom/dashboards), are the ConfigMap `<release>-dashboards`,
+  labelled `grafana_dashboard: "1"`. Each reads one release's series, picked by namespace and Service.
+- **Priority.** Every pod of the stack but its install hooks runs at the PriorityClass
+  `<release>-monitoring`, ranked by `priority.monitoring` (50000) below the coordinator and above
+  analysis, so a full node evicts analysis before what measures it. The stack's values name
+  `abom-monitoring`: a release named otherwise names its own class in each `priorityClassName`, which
+  the chart checks, and with `priority.create=false` you name your administrators' class there.
+- **Network.** A NetworkPolicy, selecting the stack's pods by name since ABOM's own share the namespace,
+  admits them to one another, the coordinator to Tempo on 4318 and the API server to the operator's
+  webhook on 10250, and nothing else. You reach Grafana and Prometheus by port-forward:
+
+  ```bash
+  kubectl -n abom port-forward svc/monitoring-grafana 3000:80
+  kubectl -n abom port-forward svc/prometheus-operated 9090
+  ```
+
+- **Series.** The kubelet's and kube-state-metrics' scrapes keep an analysis pod's CPU, working-set
+  memory and phase, and drop the rest of what each analysis would add, as step 12 of
+  [On EKS](#on-eks) describes.
+- **Secrets.** Grafana's sidecars read the ConfigMaps of the release's namespace alone, through a Role,
+  and kube-state-metrics lists no Secret, so neither can read ABOM's database credential; the operator
+  reads Secrets in every namespace, as any Prometheus Operator does.
+
+Its objects are named the same whatever the release is called: `monitoring-prometheus` (served as
+`prometheus-operated`), `monitoring-grafana`, `monitoring-tempo`, `monitoring-operator`,
+`monitoring-kube-state-metrics`, `monitoring-node-exporter` and `monitoring-postgres-exporter`.
+What it leaves to you:
+
+- **Alertmanager** is off. The rules still evaluate; name yours in
+  `kube-prometheus-stack.prometheus.prometheusSpec.alertingEndpoints`.
+- **Node exporter** is off. It reads each node's host, which a namespace labelled with the
+  `restricted` Pod Security Standard, as step 7 of [On EKS](#on-eks) labels ABOM's, refuses. To run it,
+  set `kube-prometheus-stack.nodeExporter.enabled=true` and name a namespace that admits it in
+  `kube-prometheus-stack.prometheus-node-exporter.namespaceOverride`.
+- **Storage.** Prometheus keeps its series in an emptyDir, and Tempo its traces for 72 hours on its
+  pod, unless `kube-prometheus-stack.prometheus.prometheusSpec.storageSpec` and `tempo.persistence`
+  give them volumes.
+
+### Upgrade the stack
+
+Helm installs CRDs with a release's first install and never again, so an upgrade of the chart applies
+none: not those of a newer kube-prometheus-stack, and none at all to a release installed without
+monitoring. Before every upgrade with monitoring on, apply the CRDs of the kube-prometheus-stack the
+chart vendors, server-side, since the largest is too big for a client-side apply's annotation:
+
+```bash
+helm show crds infra/k8s/helm/codeql-abom | kubectl apply --server-side --force-conflicts -f -
+```
+
+`helm uninstall` leaves them, and with them every ServiceMonitor and PrometheusRule in the cluster.
 
 ## Check it
 
@@ -273,7 +372,7 @@ These figures come from kind, against simulated enterprises of up to 100,000 rep
   of a second; 80 Jobs on 24 cores ran about 4,000 analyses an hour, with the workers' CPU the limit.
 - **The store's one writer is the next limit.** Each cycle's derivation of reach still reads the
   whole graph: about 4 seconds at 3,500 of 100,000 analyzed, and a full recompute about 9, holding the
-  writer. Watch *Deriving reach, by step* in `infra/k8s/dashboards/abom-where-time-goes.json`.
+  writer. Watch *Deriving reach, by step* in `infra/k8s/helm/codeql-abom/dashboards/abom-where-time-goes.json`.
 - **The interface reads through connections of its own** ([`database.readPool`](configuration.md#the-read-pool)),
   so a write never holds a page back. A full recompute of reach waits nine times as long as the last
   one took.
