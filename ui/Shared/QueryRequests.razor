@@ -346,9 +346,16 @@
 
     protected override async Task OnInitializedAsync()
     {
+        // Claimed before the first await, so no render can show the grid with the named row closed.
+        _focused = FocusRequest;
+        if (FocusRequest != 0)
+        {
+            _opened.Add(FocusRequest);
+        }
         Follow.Changed += Arm;
         var catalog = Api.GetQueryCatalogAsync();
         _list = await Api.GetQueryRequestsAsync();
+        _page = Math.Max(0, _list?.Requests.Select(r => r.RowId).ToList().IndexOf(FocusRequest) ?? 0) / PerPage;
         _read = true;
         _catalog = await catalog;
         Arm();
@@ -364,7 +371,6 @@
         {
             return;
         }
-        var arrived = _focused is null;
         _focused = FocusRequest;
         if (FocusRequest == 0)
         {
@@ -378,7 +384,7 @@
         }
         _page = at / PerPage;
         // The grid applies InitiallyExpandedFunc only to rows it has not seen, so a shown row is opened directly.
-        if (!arrived && opening && _grid is not null)
+        if (opening && _grid is not null)
         {
             await _grid.ToggleHierarchyVisibilityAsync(_list!.Requests[at]);
         }
