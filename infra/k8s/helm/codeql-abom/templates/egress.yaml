@@ -34,6 +34,8 @@ spec:
         runAsNonRoot: true
         runAsUser: 10001
         runAsGroup: 10001
+        # The identity volume is root-owned. This group is what lets the listener read it.
+        fsGroup: 10001
         seccompProfile: {type: RuntimeDefault}
       containers:
         {{- range $pool := fromYamlArray (include "abom.pools" .) }}

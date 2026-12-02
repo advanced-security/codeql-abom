@@ -14,7 +14,6 @@ import (
 	"maps"
 	"net"
 	"net/http"
-	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -24,7 +23,8 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
-	"k8s.io/client-go/informers"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/kubernetes"
 	discoverylisters "k8s.io/client-go/listers/discovery/v1"
 	"k8s.io/client-go/tools/cache"
@@ -60,6 +60,10 @@ type Listeners struct {
 	listeners map[string]*listener
 	// unwatched is why the listeners cannot be watched, nil while they are or before Watch.
 	unwatched error
+	// watchAuth is set when a watch of the listeners, rather than the list, was refused. authFailed
+	// carries that to Watch, which must not stop a watch it is still retrying.
+	watchAuth  bool
+	authFailed chan error
 	// settling lets one pass at a time read what the listeners publish, outside mu.
 	settling sync.Mutex
 }
@@ -75,6 +79,9 @@ type listener struct {
 	refused       error
 	// again is when a listener refused is read again.
 	again time.Time
+	// generation advances when the listener goes unready, so a read started before that is discarded:
+	// it may have restarted, and be holding other authorities, by the time the read answers.
+	generation uint64
 	// live are the sessions pinned to it now.
 	live int
 	// gone closes once it is removed from the Service or terminating.
@@ -103,12 +110,28 @@ func (l *Listeners) say(format string, a ...any) {
 
 // Watch follows the listeners' EndpointSlices until ctx ends, reading each ready listener's authorities
 // as it appears and again as they rotate. It answers once the endpoints are first read, or why they
-// cannot be: every session is then refused, saying so.
+// cannot be: every session is then refused, saying so. A list having synced is not a watch. A watch the
+// API server refuses is recorded, and retried: a token rotating or a role being reapplied clears when
+// the watch is opened.
 func (l *Listeners) Watch(ctx context.Context) error {
 	selector := labels.SelectorFromSet(labels.Set{discoveryv1.LabelServiceName: l.Service}).String()
-	factory := informers.NewSharedInformerFactoryWithOptions(l.Client, 0, informers.WithNamespace(l.Namespace),
-		informers.WithTweakListOptions(func(o *metav1.ListOptions) { o.LabelSelector = selector }))
-	endpointSlices := factory.Discovery().V1().EndpointSlices()
+	authFailed := make(chan error, 1)
+	l.mu.Lock()
+	l.authFailed = authFailed
+	l.watchAuth = false
+	l.mu.Unlock()
+	informer := cache.NewSharedIndexInformer(&cache.ListWatch{
+		ListWithContextFunc: func(ctx context.Context, opts metav1.ListOptions) (runtime.Object, error) {
+			opts.LabelSelector = selector
+			return l.Client.DiscoveryV1().EndpointSlices(l.Namespace).List(ctx, opts)
+		},
+		WatchFuncWithContext: func(ctx context.Context, opts metav1.ListOptions) (watch.Interface, error) {
+			opts.LabelSelector = selector
+			w, err := l.Client.DiscoveryV1().EndpointSlices(l.Namespace).Watch(ctx, opts)
+			l.noteWatch(err)
+			return w, err
+		},
+	}, &discoveryv1.EndpointSlice{}, 0, cache.Indexers{cache.NamespaceIndex: cache.MetaNamespaceIndexFunc})
 	changed := make(chan struct{}, 1)
 	wake := func(any) {
 		select {
@@ -116,8 +139,6 @@ func (l *Listeners) Watch(ctx context.Context) error {
 		default:
 		}
 	}
-	informer := endpointSlices.Informer()
-	refused := make(chan error, 1)
 	if _, err := informer.AddEventHandler(cache.ResourceEventHandlerFuncs{AddFunc: wake, DeleteFunc: wake,
 		UpdateFunc: func(was, now any) {
 			l.changed(was, now)
@@ -125,38 +146,93 @@ func (l *Listeners) Watch(ctx context.Context) error {
 		}}); err != nil {
 		return l.refuse(err)
 	}
-	// Retried once the watch has started: then a refusal is a token rotating or a role being reapplied.
 	if err := informer.SetWatchErrorHandlerWithContext(func(ctx context.Context, r *cache.Reflector, err error) {
 		cache.DefaultWatchErrorHandler(ctx, r, err)
-		if apierrors.IsForbidden(err) || apierrors.IsUnauthorized(err) {
-			select {
-			case refused <- err:
-			default:
-			}
+		if !apierrors.IsForbidden(err) && !apierrors.IsUnauthorized(err) {
+			return
+		}
+		// A watch the client refused was recorded as it was opened. What remains is a list refused,
+		// which Watch returns, or a watch that dropped after it had opened, which is retried.
+		l.mu.Lock()
+		opened := l.watchAuth
+		if !opened {
+			l.unwatched = fmt.Errorf("watching the EndpointSlices of %s: %w", l.Service, err)
+		}
+		l.mu.Unlock()
+		select {
+		case authFailed <- err:
+		default:
 		}
 	}); err != nil {
 		return l.refuse(err)
 	}
 	watching, stop := context.WithCancel(ctx)
-	factory.Start(watching.Done())
-	synced := make(chan map[reflect.Type]bool, 1)
-	go func() { synced <- factory.WaitForCacheSync(watching.Done()) }()
+	go informer.Run(watching.Done())
+	synced := make(chan bool, 1)
+	go func() { synced <- cache.WaitForCacheSync(watching.Done(), informer.HasSynced) }()
 	select {
-	case err := <-refused:
-		stop()
-		factory.Shutdown()
-		return l.refuse(err)
-	case all := <-synced:
-		for _, ok := range all {
-			if !ok {
+	case err := <-authFailed:
+		l.mu.Lock()
+		fromWatch := l.watchAuth
+		l.mu.Unlock()
+		// A list the API server refuses never syncs, and there is nothing to retry into. A watch it
+		// refuses can follow a list that did: that one is retried, and sessions stay refused until it opens.
+		if fromWatch || informer.HasSynced() {
+			select {
+			case ok := <-synced:
+				if !ok {
+					stop()
+					return l.refuse(err)
+				}
+			case <-ctx.Done():
 				stop()
-				factory.Shutdown()
 				return l.refuse(ctx.Err())
 			}
+			break
+		}
+		stop()
+		return l.refuse(err)
+	case ok := <-synced:
+		if !ok {
+			stop()
+			l.mu.Lock()
+			err := l.unwatched
+			l.mu.Unlock()
+			if err != nil {
+				return err
+			}
+			return l.refuse(ctx.Err())
 		}
 	}
-	go l.follow(watching, stop, endpointSlices.Lister(), changed)
+	go l.follow(watching, stop, discoverylisters.NewEndpointSliceLister(informer.GetIndexer()), changed)
 	return nil
+}
+
+// noteWatch records a watch of the listeners opening or being refused. A refusal is kept until a later
+// watch opens, so sessions are not pinned from a list the coordinator can no longer see change.
+func (l *Listeners) noteWatch(err error) {
+	if err == nil {
+		l.mu.Lock()
+		l.unwatched = nil
+		l.watchAuth = false
+		l.mu.Unlock()
+		return
+	}
+	if !apierrors.IsForbidden(err) && !apierrors.IsUnauthorized(err) {
+		return
+	}
+	wrapped := fmt.Errorf("watching the EndpointSlices of %s: %w", l.Service, err)
+	l.mu.Lock()
+	l.unwatched = wrapped
+	l.watchAuth = true
+	ch := l.authFailed
+	l.mu.Unlock()
+	if ch != nil {
+		select {
+		case ch <- wrapped:
+		default:
+		}
+	}
 }
 
 // refuse records why the listeners cannot be watched, and answers it.
@@ -227,6 +303,7 @@ func (l *Listeners) changed(was, now any) {
 		key, _ := endpointKey(e)
 		if found := l.listeners[key]; found != nil && ready(e) && !still[key] {
 			found.bundle, found.refused = nil, nil
+			found.generation++
 		}
 	}
 }
@@ -278,6 +355,10 @@ func (l *Listeners) observe(endpointSlices []*discoveryv1.EndpointSlice) {
 	}
 	for key, found := range seen {
 		if e, ok := l.listeners[key]; ok {
+			if e.ready && !found.ready {
+				e.bundle, e.refused = nil, nil
+				e.generation++
+			}
 			e.ready, e.proxy, e.publishing = found.ready, found.proxy, found.publishing
 			continue
 		}
@@ -303,7 +384,10 @@ func port(s *discoveryv1.EndpointSlice, name string) int32 {
 func (l *Listeners) settle(ctx context.Context) {
 	l.settling.Lock()
 	defer l.settling.Unlock()
-	type due struct{ key, name, address, url string }
+	type due struct {
+		key, name, address, url string
+		generation              uint64
+	}
 	var reading []due
 	l.mu.Lock()
 	now := l.now()
@@ -312,7 +396,7 @@ func (l *Listeners) settle(ctx context.Context) {
 		waiting := e.refused != nil && now.Before(e.again)
 		if e.ready && !fresh && !waiting {
 			reading = append(reading, due{key, e.name, e.address,
-				"http://" + net.JoinHostPort(e.address, fmt.Sprint(e.publishing)) + "/authority"})
+				"http://" + net.JoinHostPort(e.address, fmt.Sprint(e.publishing)) + "/authority", e.generation})
 		}
 	}
 	l.mu.Unlock()
@@ -320,7 +404,7 @@ func (l *Listeners) settle(ctx context.Context) {
 	for _, d := range reading {
 		bundle, err := l.read(ctx, d.url)
 		l.mu.Lock()
-		if e := l.listeners[d.key]; e != nil {
+		if e := l.listeners[d.key]; e != nil && e.generation == d.generation {
 			l.verified(e, bundle, err)
 		}
 		l.mu.Unlock()

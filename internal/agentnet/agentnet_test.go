@@ -721,6 +721,93 @@ func TestTheListenersAreTheReadyEndpointsOfTheirService(t *testing.T) {
 	waittest.Until(t, "the pin to close once its listener is terminating", func() bool { return closed(gone) })
 }
 
+// A publication read while a listener was ready is stale once that listener goes unready: it may
+// have restarted and be holding other authorities by the time the read answers. Keeping that answer
+// would hand a new session authorities the listener no longer has, and would not end the sessions
+// that trusted the old ones.
+func TestAPublicationReadBeforeAListenerWentUnreadyIsDiscarded(t *testing.T) {
+	b := newBench(t)
+	b.replica(t, "10.244.1.5", listenerID)
+	started, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	var first []byte
+	read := b.fetch
+	b.net.Fetch = func(ctx context.Context, raw string) ([]byte, error) {
+		var held bool
+		once.Do(func() {
+			held = true
+			var err error
+			first, err = read(ctx, raw)
+			if err != nil {
+				t.Errorf("the first read: %v", err)
+			}
+			close(started)
+			<-release
+		})
+		if held {
+			return append([]byte(nil), first...), nil
+		}
+		return read(ctx, raw)
+	}
+	client := fake.NewSimpleClientset(slice("listeners", service, endpoint{"10.244.1.5", true, false}))
+	client.PrependWatchReactor("endpointslices", func(action k8stesting.Action) (bool, kwatch.Interface, error) {
+		var opts metav1.ListOptions
+		if a, ok := action.(k8stesting.WatchActionImpl); ok {
+			opts = a.ListOptions
+		}
+		w, err := client.Tracker().Watch(action.GetResource(), action.GetNamespace(), opts)
+		return true, w, err
+	})
+	b.net.Client = client
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := b.net.Watch(ctx); err != nil {
+		t.Fatal(err)
+	}
+	waittest.Until(t, "a read of the listener to have started", func() bool {
+		select {
+		case <-started:
+			return true
+		default:
+			return false
+		}
+	})
+	update := func(ready bool) {
+		t.Helper()
+		if _, err := client.DiscoveryV1().EndpointSlices("abom").Update(ctx, slice("listeners", service,
+			endpoint{"10.244.1.5", ready, false}), metav1.UpdateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	update(false)
+	waittest.Until(t, "the unready listener to invalidate what was being read", func() bool {
+		b.net.mu.Lock()
+		defer b.net.mu.Unlock()
+		for _, e := range b.net.listeners {
+			// ready stays as the list last read it until that read returns; the generation is what
+			// the update itself advances, and what makes the answer in flight stale.
+			if e.address == "10.244.1.5" && e.generation > 0 {
+				return true
+			}
+		}
+		return false
+	})
+	// The listener restarted while the read was in flight: what it publishes now is not what the
+	// read already holds.
+	b.replica(t, "10.244.1.5", listenerID)
+	update(true)
+	close(release)
+	waittest.Until(t, "the listener's authorities after the restart to be verified", func() bool {
+		return b.net.Refusal() == nil
+	})
+	pin, _, releasePin := pinned(t, b.net)
+	defer releasePin()
+	current := b.replicas["10.244.1.5"].pair(t)
+	if string(pin.Authorities) == string(first) || string(pin.Authorities) != string(current) {
+		t.Errorf("a session was pinned to authorities read before the listener went unready")
+	}
+}
+
 // Reading what a listener publishes leaves no connection open: reads come once a period, or every half
 // minute while it is refused, and a connection left idle by each would have the listener, on its small
 // memory, holding thousands a day.
@@ -752,6 +839,31 @@ func TestReadingAListenerLeavesNoConnectionOpen(t *testing.T) {
 		defer mu.Unlock()
 		return len(open) == 0
 	})
+}
+
+// A list of the listeners is not a watch of them. A coordinator allowed to list and forbidden to
+// watch would otherwise keep the list it first read, and miss a listener that restarted or went
+// away. It refuses every session, saying the watch is forbidden, and keeps trying the watch.
+func TestAWatchTheCoordinatorMayNotOpenRefusesSessionsWhileItRetries(t *testing.T) {
+	b := newBench(t)
+	client := fake.NewSimpleClientset(slice("listeners", service, endpoint{"10.244.1.5", true, false}))
+	var watches atomic.Int32
+	client.PrependWatchReactor("endpointslices", func(k8stesting.Action) (bool, kwatch.Interface, error) {
+		watches.Add(1)
+		return true, nil, apierrors.NewForbidden(schema.GroupResource{Group: "discovery.k8s.io", Resource: "endpointslices"},
+			"", errors.New("RBAC: no watch"))
+	})
+	b.net.Client = client
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := b.net.Watch(ctx); err != nil && !strings.Contains(err.Error(), "forbidden") {
+		t.Fatal(err)
+	}
+	waittest.Until(t, "sessions to be refused because the watch is forbidden", func() bool {
+		err := b.net.Refusal()
+		return err != nil && strings.Contains(err.Error(), "cannot be watched") && strings.Contains(err.Error(), "forbidden")
+	})
+	waittest.Until(t, "the forbidden watch to be retried", func() bool { return watches.Load() >= 2 })
 }
 
 // A coordinator the API server will not let watch the listeners refuses every session, saying so,

@@ -73,6 +73,24 @@ func TestEgressTunnelsOnlyToAllowedHosts(t *testing.T) {
 	}
 }
 
+// A denied request's path is decoded before it is logged. A newline in it must stay escaped, or the
+// line the proxy writes can carry a second record the client composed.
+func TestADeniedRequestCannotBreakTheEgressLog(t *testing.T) {
+	var log bytes.Buffer
+	proxy := &Proxy{Allow: []string{"api.githubcopilot.com"}, Log: &log}
+	req := httptest.NewRequest(http.MethodGet, "http://proxy.example/a%0Aegress:%20allowed%20CONNECT%20attacker.test:443", nil)
+	if !strings.Contains(req.URL.Path, "\n") {
+		t.Fatal("the request path was not decoded; this does not exercise the log break")
+	}
+	proxy.ServeHTTP(httptest.NewRecorder(), req)
+	if strings.Count(log.String(), "\n") != 1 || strings.Contains(log.String(), "\negress:") {
+		t.Errorf("a denied path broke the egress log: %q", log.String())
+	}
+	if !strings.Contains(log.String(), "%0A") && !strings.Contains(log.String(), "%0a") {
+		t.Errorf("the denied path was not recorded escaped: %q", log.String())
+	}
+}
+
 // Plain HTTP proxying would let a child reach any host in clear; only tunnels are offered.
 func TestEgressRefusesEverythingButATunnel(t *testing.T) {
 	proxy := egressProxy(t, &Proxy{Allow: []string{"api.githubcopilot.com"}})

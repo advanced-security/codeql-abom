@@ -98,7 +98,7 @@ func (e *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method != http.MethodConnect {
 		egressConnects.WithLabelValues("denied").Inc()
-		e.record("denied %s %s%s: only tunnels to allowed hosts are offered", r.Method, r.URL.Host, r.URL.Path)
+		e.record("denied %s %s%s: only tunnels to allowed hosts are offered", r.Method, r.URL.Host, r.URL.EscapedPath())
 		http.Error(w, "the egress proxy offers only tunnels to allowed hosts", http.StatusForbidden)
 		return
 	}
@@ -341,12 +341,13 @@ func (e *Proxy) inspect(w http.ResponseWriter, host, target string) {
 
 func (e *Proxy) forward(req *http.Request, host, target string, upstream http.RoundTripper) *http.Response {
 	path := req.URL.Path
+	logged := req.URL.EscapedPath()
 	admitted := (req.Method == http.MethodGet || req.Method == http.MethodHead) &&
 		path == stdpath.Clean(path) && slices.ContainsFunc(e.Inspect[host], func(prefix string) bool {
 		return strings.HasPrefix(path, prefix)
 	})
 	if !admitted {
-		e.record("denied %s %s%s", req.Method, host, path)
+		e.record("denied %s %s%s", req.Method, host, logged)
 		return refusal(req, "the egress proxy does not reach "+host+path)
 	}
 	out := req.Clone(req.Context())
@@ -355,10 +356,10 @@ func (e *Proxy) forward(req *http.Request, host, target string, upstream http.Ro
 	out.Host = ""
 	resp, err := upstream.RoundTrip(out)
 	if err != nil {
-		e.record("failed %s %s%s: %v", req.Method, host, path, err)
+		e.record("failed %s %s%s: %v", req.Method, host, logged, err)
 		return refusal(req, "the egress proxy could not reach "+host)
 	}
-	e.record("allowed %s %s%s: %d", req.Method, host, path, resp.StatusCode)
+	e.record("allowed %s %s%s: %d", req.Method, host, logged, resp.StatusCode)
 	// The client spoke HTTP/1.1 to this proxy, whatever upstream answered in.
 	resp.Proto, resp.ProtoMajor, resp.ProtoMinor = "HTTP/1.1", 1, 1
 	// Without a length, HTTP/1.1 ends a body at close, and this connection stays open.

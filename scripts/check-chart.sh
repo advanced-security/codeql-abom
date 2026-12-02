@@ -154,6 +154,7 @@ done
 [ "$(deployment abom-egress-proxy | grep -c 'mountPath: /var/run/secrets/spiffe.io')" = 1 ] ||
 	note "an identity is mounted in the egress proxy other than by the listener for sessions"
 for want in 'replicas: 1' 'serviceAccountName: abom-egress-proxy' 'automountServiceAccountToken: false' \
+	'fsGroup: 10001' \
 	'csi: {driver: spiffe.csi.cert-manager.io, readOnly: true}'; do
 	deployment abom-egress-proxy | has -F -- "$want" || note "the egress proxy does not render $want"
 done
