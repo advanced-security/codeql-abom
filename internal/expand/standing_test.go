@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -175,6 +176,32 @@ func (h *harness) watchClaims() *watchedClaims {
 	w := &watchedClaims{Frontier: h.queue}
 	h.expander.Queue = w
 	return w
+}
+
+// gatedClaims holds each claim at the queue until let through, counting those under way: a claim that
+// has reached the queue has already looked at whether claiming is paused.
+type gatedClaims struct {
+	store.Frontier
+	gate     chan struct{}
+	open     sync.Once
+	underWay atomic.Int32
+}
+
+func (g *gatedClaims) Claim(limit int) ([]store.Item, error) {
+	g.underWay.Add(1)
+	defer g.underWay.Add(-1)
+	<-g.gate
+	return g.Frontier.Claim(limit)
+}
+
+func (g *gatedClaims) letThrough() { g.open.Do(func() { close(g.gate) }) }
+
+// gateClaims holds every claim until letThrough, letting them through when the test ends if nothing did.
+func (h *harness) gateClaims() *gatedClaims {
+	g := &gatedClaims{Frontier: h.queue, gate: make(chan struct{})}
+	h.expander.Queue = g
+	h.t.Cleanup(g.letThrough)
+	return g
 }
 
 // One repository taking long does not hold the slots the rest of the queue could use: a round claims
@@ -367,6 +394,43 @@ func TestAPausedRoundClaimsNothingMoreAndEndsOnceWhatItHoldsIsDone(t *testing.T)
 				t.Errorf("a paused round left b/two %q (fetched %v); want it unclaimed", h.status("b/two"), h.fetchedAll("b/two"))
 			}
 		})
+	}
+}
+
+// A pause returns only once a claim already under way is done: that claim looked before the pause, and
+// would otherwise take what is queued after it, so a paused crawl went on to start work it was told
+// not to. What it took still runs.
+func TestAPauseWaitsForAClaimAlreadyUnderWay(t *testing.T) {
+	h := newHarness(t)
+	claims := h.gateClaims()
+	h.enqueue(item("a", "one", "", 1))
+	ended := h.roundInBackground(1, time.Hour)
+	waittest.Until(t, "a claim under way", func() bool { return claims.underWay.Load() == 1 })
+	paused := make(chan struct{})
+	go func() {
+		h.expander.PauseClaiming()
+		close(paused)
+	}()
+
+	// The claim cannot end while it is held at the queue, so a pause that returns now returned with it
+	// under way. The window only bounds how long a wrong pause has to show itself: a right one never
+	// returns within it.
+	select {
+	case <-paused:
+		t.Fatalf("the pause returned with %d claims still under way, free to take what is queued after it",
+			claims.underWay.Load())
+	case <-time.After(250 * time.Millisecond):
+	}
+	claims.letThrough()
+
+	select {
+	case <-paused:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the pause never returned once the claim under way was done")
+	}
+	h.roundEnds(ended)
+	if status := h.status("a/one"); status != store.StatusDone {
+		t.Errorf("a/one, claimed as the pause was asked for, is %q after the round; want it done", status)
 	}
 }
 
