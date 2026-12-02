@@ -84,6 +84,8 @@ priority:
   create: true
   control: 100000
   worker: 1000
+  # The monitoring stack's pods, between the two: a full node evicts analysis before what measures it.
+  monitoring: 50000
 
 # The nodeSelector and tolerations of the coordinator and egress proxy, and of every Job.
 placement:
@@ -112,7 +114,138 @@ metrics:
   # Seconds a change may wait to be analyzed before the lag alerts fire.
   lagObjectiveSeconds: 3600
 
-# An OTLP/HTTP collector the coordinator's traces go to, https or a cluster Service; empty traces nothing.
+# Prometheus, Grafana and Tempo in this release, which other charts' monitors may join: kube-prometheus-stack
+# and tempo below are on with this unless their own enabled says otherwise. Turn it on only where no other
+# Prometheus Operator runs; an upgrade applies no new CRD, as docs/deployment/kubernetes.md says.
+monitoring:
+  enabled: false
+
+# The stack as this release runs it. Its names stay put whatever the release is called (monitoring-prometheus,
+# monitoring-grafana, monitoring-tempo and so on), every image it runs is pinned by digest, and every pod runs
+# at the release's monitoring PriorityClass: abom-monitoring, for a release named abom.
+kube-prometheus-stack:
+  fullnameOverride: monitoring
+  # Its rules still evaluate: name your Alertmanager in prometheus.prometheusSpec.alertingEndpoints.
+  alertmanager: {enabled: false}
+  prometheusOperator:
+    priorityClassName: abom-monitoring
+    image: {registry: quay.io, repository: prometheus-operator/prometheus-operator, tag: v0.95.2,
+      sha: 7986c2afa118c9dea07d01c5e1a29555824582e92f6ee8607591d1a7178acf29}
+    prometheusConfigReloader:
+      image: {registry: quay.io, repository: prometheus-operator/prometheus-config-reloader, tag: v0.95.2,
+        sha: cc74ddedad4ab1c49446971f6d51302ad4303d8660a2018af925c7f62c114304}
+    # A hook that runs before the release's PriorityClass exists, so it names none.
+    admissionWebhooks:
+      patch:
+        image: {registry: ghcr.io, repository: jkroepke/kube-webhook-certgen, tag: 1.11.1,
+          sha: 8009b04f9873f7279b5adee37fdd03b6a9aa7b6751d4f69fde2683010e41cd1f}
+  # Prometheus selects the monitors and rules labelled release: <this release>, in every namespace.
+  prometheus:
+    prometheusSpec:
+      priorityClassName: abom-monitoring
+      image: {registry: quay.io, repository: prometheus/prometheus, tag: v3.16.0-distroless,
+        sha: 9764044e09eb2c9e1abdb12d0f0188d4efb7384b0262d3c080f0fc59045c89ba}
+      # It deletes series and writes snapshots for anyone who reaches Prometheus.
+      enableAdminAPI: false
+      # A dashboard's point links to the trace of the change it measured.
+      enableFeatures: [exemplar-storage]
+  grafana:
+    fullnameOverride: monitoring-grafana
+    priorityClassName: abom-monitoring
+    image: {registry: docker.io, repository: grafana/grafana, tag: 13.3.2-distroless,
+      sha: d9425e704fa9dff189966b827fbc9b63befc5b443999c7b82193f1b1a73c74f7}
+    # A Secret holding admin-user and admin-password, which the chart requires; nobody signs in without one.
+    admin: {existingSecret: ""}
+    grafana.ini:
+      auth.anonymous: {enabled: false}
+      analytics: {reporting_enabled: false, check_for_updates: false, check_for_plugin_updates: false}
+    # The grafana chart's role reads every Secret in the cluster: this chart's Role reads the ConfigMaps of the
+    # release's namespace alone.
+    rbac: {create: false}
+    testFramework: {enabled: false}
+    sidecar:
+      image: {registry: quay.io, repository: kiwigrid/k8s-sidecar, tag: 2.14.3,
+        sha: 52d311dcedd587421a236c4d6c621f05614c40a51386e955e0699dca97ec0880}
+      # Dashboards and datasources from ConfigMaps in the release's namespace alone, where kube-prometheus-stack
+      # would read dashboards from every namespace.
+      dashboards: {resource: configmap, searchNamespace: "{{ .Release.Namespace }}"}
+      datasources:
+        resource: configmap
+        searchNamespace: "{{ .Release.Namespace }}"
+        exemplarTraceIdDestinations: {datasourceUid: tempo, traceIdLabelName: trace_id}
+        alertmanager: {enabled: false}
+    additionalDataSources:
+      - {name: Tempo, type: tempo, uid: tempo, access: proxy, url: "http://monitoring-tempo:3200"}
+  kube-state-metrics:
+    fullnameOverride: monitoring-kube-state-metrics
+    priorityClassName: abom-monitoring
+    image: {registry: registry.k8s.io, repository: kube-state-metrics/kube-state-metrics, tag: v2.20.0,
+      sha: "sha256:42cfe3723a5f058171c627537fb57a3ea0f26e4380fa18555a95cb1a1b4cfc5b"}
+    # Listing Secrets reads every one in the cluster.
+    collectorsExclude: [secrets]
+    # Every analysis is a pod and a Job of its own: of each, only the pod's phase is kept.
+    prometheus:
+      monitor:
+        metricRelabelings:
+          - {sourceLabels: [pod, __name__], regex: 'abom-.+-[0-9a-f]{16}-[a-z0-9]{5};kube_pod_status_phase',
+             targetLabel: __tmp_abom_keep, replacement: "1", action: replace}
+          - {sourceLabels: [pod, __tmp_abom_keep], regex: 'abom-.+-[0-9a-f]{16}-[a-z0-9]{5};', action: drop}
+          - {sourceLabels: [job_name], regex: 'abom-.+-[0-9a-f]{16}', action: drop}
+  # Off: it reads each node's host, which a namespace enforcing the restricted Pod Security Standard refuses, as
+  # the one the docs give ABOM does. To run it, name a namespace that admits it in namespaceOverride below.
+  nodeExporter: {enabled: false}
+  prometheus-node-exporter:
+    fullnameOverride: monitoring-node-exporter
+    priorityClassName: abom-monitoring
+    image: {registry: quay.io, repository: prometheus/node-exporter, tag: v1.13.1, distroless: true,
+      digest: "sha256:dbc46b5381ae47c5634a6ad16d7b4862191979b0ba4f4cfbdee85e5aa2fcd1e3"}
+  kubelet:
+    serviceMonitor:
+      # The chart's own drops, then: an analysis pod's containers keep their CPU and working-set memory,
+      # which size the pools, and nothing else.
+      cAdvisorMetricRelabelings:
+        - {sourceLabels: [__name__], action: drop, regex: 'container_cpu_(cfs_throttled_seconds_total|load_average_10s|system_seconds_total|user_seconds_total)'}
+        - {sourceLabels: [__name__], action: drop, regex: 'container_fs_(io_current|io_time_seconds_total|io_time_weighted_seconds_total|reads_merged_total|sector_reads_total|sector_writes_total|writes_merged_total)'}
+        - {sourceLabels: [__name__], action: drop, regex: 'container_memory_mapped_file'}
+        - {sourceLabels: [__name__], action: drop, regex: 'container_(file_descriptors|tasks_state|threads_max)'}
+        - {sourceLabels: [__name__, scope], action: drop, regex: 'container_memory_failures_total;hierarchy'}
+        - {sourceLabels: [__name__, interface], action: drop, regex: 'container_network_.*;(cali|cilium|cni|lxc|nodelocaldns|tunl).*'}
+        - {sourceLabels: [__name__], action: drop, regex: 'container_spec.*'}
+        - {sourceLabels: [id, pod], action: drop, regex: '.+;'}
+        - {sourceLabels: [pod, __name__, container], regex: 'abom-.+-[0-9a-f]{16}-[a-z0-9]{5};container_(cpu_usage_seconds_total|memory_working_set_bytes);.+',
+           targetLabel: __tmp_abom_keep, replacement: "1", action: replace}
+        - {sourceLabels: [pod, __tmp_abom_keep], regex: 'abom-.+-[0-9a-f]{16}-[a-z0-9]{5};', action: drop}
+
+# Where the coordinator's traces go unless tracing.endpoint names a collector: OTLP/HTTP on 4318.
+tempo:
+  fullnameOverride: monitoring-tempo
+  priorityClassName: abom-monitoring
+  tempo:
+    registry: docker.io
+    repository: grafana/tempo
+    tag: 2.9.0@sha256:65a5789759435f1ef696f1953258b9bbdb18eb571d5ce711ff812d2e128288a4
+    # Long enough to follow a slow change's exemplar back to its trace after a weekend.
+    retention: 72h
+    # Usage reports to Grafana Labs: nothing leaves the cluster that nobody asked to send.
+    reportingEnabled: false
+    securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+  securityContext: {runAsUser: 10001, runAsGroup: 10001, fsGroup: 10001, runAsNonRoot: true,
+    seccompProfile: {type: RuntimeDefault}}
+
+# PostgreSQL's exporter, on only where you turn it on, scraped by this chart's own ServiceMonitor.
+prometheus-postgres-exporter:
+  enabled: false
+  fullnameOverride: monitoring-postgres-exporter
+  priorityClassName: abom-monitoring
+  image: {registry: quay.io, repository: prometheuscommunity/postgres-exporter,
+    tag: v0.21.1@sha256:a88794758ad461c75f3825b51cde4bde730bdff04b3b24d00efe14217e41f615}
+  config:
+    # A Secret holding DATA_SOURCE_NAME, the URL of a role of its own with pg_monitor, which the chart requires:
+    # never database.secretName, which is ABOM's.
+    datasourceSecret: {name: "", key: DATA_SOURCE_NAME}
+
+# An OTLP/HTTP collector the coordinator's traces go to, https or a cluster Service; empty is the release's own
+# Tempo where monitoring runs it, and otherwise traces nothing.
 tracing:
   endpoint: ""
   slow: 30m
@@ -123,7 +256,8 @@ networkPolicy:
   enabled: true
   # Peers that may reach the interface with sign-in on, such as the ingress controller; required with an ingress.
   webFrom: []
-  # Peers that may read the probe port's metrics, such as Prometheus's namespace.
+  # Peers that may read the probe port's metrics, such as Prometheus's namespace; empty is the release's own
+  # Prometheus where monitoring runs it.
   scrapeFrom: []
   # Ranges the egress proxy never tunnels to: the cluster, its database and instance metadata sit inside them.
   workerEgressExcept: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16]

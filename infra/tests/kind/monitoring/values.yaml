@@ -1,5 +1,43 @@
-# The chart measured by what a stress run installs: Prometheus scrapes it and Tempo keeps its traces.
-metrics: {enabled: true, interval: 15s}
-networkPolicy:
-  scrapeFrom: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: monitoring}}}]
-tracing: {endpoint: "http://tempo.monitoring.svc:4318"}
+# The chart's monitoring as a stress run measures with it, on a kind cluster reached only from this machine:
+# what that allows and the chart's defaults do not, and where it runs. stress.sh writes the Secrets named here.
+monitoring: {enabled: true}
+metrics: {interval: 15s}
+
+kube-prometheus-stack:
+  # kind binds these to the node's loopback, where nothing outside it can scrape them.
+  kubeControllerManager: {enabled: false}
+  kubeScheduler: {enabled: false}
+  kubeEtcd: {enabled: false}
+  kubeProxy: {enabled: false}
+  prometheusOperator:
+    nodeSelector: {abom.github.com/nodes: system}
+    admissionWebhooks:
+      patch: {nodeSelector: {abom.github.com/nodes: system}}
+  prometheus:
+    prometheusSpec:
+      nodeSelector: {abom.github.com/nodes: system}
+      # The harness keeps every run's series as a TSDB snapshot, which only the admin API writes.
+      enableAdminAPI: true
+      scrapeInterval: 15s
+      evaluationInterval: 15s
+      retention: 7d
+      resources: {requests: {cpu: "1", memory: 4Gi}, limits: {memory: 16Gi}}
+  grafana:
+    nodeSelector: {abom.github.com/nodes: system}
+    admin: {existingSecret: abom-grafana-admin}
+    # Read-only without signing in: nothing but a port-forward on this machine reaches it.
+    grafana.ini:
+      auth.anonymous: {enabled: true, org_role: Viewer}
+  kube-state-metrics:
+    nodeSelector: {abom.github.com/nodes: system}
+    metricLabelsAllowlist: ["nodes=[abom.github.com/nodes]"]
+
+tempo:
+  nodeSelector: {abom.github.com/nodes: system}
+
+# The store kind runs, read through the role stress.sh makes there for the exporter.
+prometheus-postgres-exporter:
+  enabled: true
+  nodeSelector: {abom.github.com/nodes: system}
+  config:
+    datasourceSecret: {name: abom-postgres-exporter}

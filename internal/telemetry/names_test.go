@@ -40,7 +40,7 @@ func TestEverySeriesTheDashboardsRulesAndHarnessReadIsDeclared(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	dashboards, err := filepath.Glob(filepath.Join(root, "infra", "k8s", "dashboards", "*.json"))
+	dashboards, err := filepath.Glob(filepath.Join(root, "infra", "k8s", "helm", "codeql-abom", "dashboards", "*.json"))
 	if err != nil || len(dashboards) == 0 || len(readers) == 0 {
 		t.Fatalf("no dashboards or abom-sim report to check (%v)", err)
 	}
@@ -82,7 +82,7 @@ var releaseSeries = regexp.MustCompile(`\b(abom:[a-z0-9_:]+|abom_[a-z0-9_]+|go_s
 // Releases sharing a Prometheus are told apart by namespace and Service, as the chart's rules read
 // them: a dashboard summing every release's series draws numbers no one release has.
 func TestEveryDashboardReadsOneRelease(t *testing.T) {
-	dashboards, err := filepath.Glob(filepath.Join("..", "..", "infra", "k8s", "dashboards", "*.json"))
+	dashboards, err := filepath.Glob(filepath.Join("..", "..", "infra", "k8s", "helm", "codeql-abom", "dashboards", "*.json"))
 	if err != nil || len(dashboards) == 0 {
 		t.Fatalf("no dashboards to check (%v)", err)
 	}

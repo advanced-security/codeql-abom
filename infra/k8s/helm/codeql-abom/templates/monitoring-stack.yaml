@@ -1,0 +1,96 @@
+{{- if and (not .Values.monitoring.enabled) .Subcharts }}
+{{- fail (printf "monitoring.enabled is off, so %s cannot run: the chart wires the stack to ABOM only with it" (keys .Subcharts | sortAlpha | join " and ")) }}
+{{- end }}
+{{- if .Values.monitoring.enabled }}
+{{- with index .Subcharts "kube-prometheus-stack" }}{{ with index .Subcharts "grafana" }}
+{{- if not .Values.admin.existingSecret }}
+{{- fail "kube-prometheus-stack.grafana.admin.existingSecret is required: a Secret holding admin-user and admin-password, without which nobody signs in to Grafana" }}
+{{- end }}
+{{- end }}{{ end }}
+{{- with index .Subcharts "prometheus-postgres-exporter" }}
+{{- $dsn := (.Values.config.datasourceSecret | default dict).name }}
+{{- if not $dsn }}
+{{- fail "prometheus-postgres-exporter.config.datasourceSecret.name is required: a Secret holding DATA_SOURCE_NAME, for a role of the exporter's own with pg_monitor" }}
+{{- else if eq $dsn $.Values.database.secretName }}
+{{- fail "prometheus-postgres-exporter.config.datasourceSecret.name names database.secretName, ABOM's own credential: give the exporter a role of its own with pg_monitor" }}
+{{- end }}
+{{- end }}
+{{- if .Values.priority.create }}
+{{- $class := printf "%s-monitoring" (include "abom.name" .) }}
+{{- range $path := fromYamlArray (include "abom.stackPriorities" .) }}
+{{- $named := $.Values }}
+{{- range $key := $path }}{{ if kindIs "map" $named }}{{ $named = get $named $key }}{{ else }}{{ $named = "" }}{{ end }}{{ end }}
+{{- if and $named (ne $named $class) }}
+{{- fail (printf "%s is %s, but this release runs its monitoring stack at %s: name that class there, or turn priority.create off" (join "." $path) $named $class) }}
+{{- end }}
+{{- end }}
+{{- end }}
+# The dashboards, which the release's Grafana loads from its namespace.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "abom.name" . }}-dashboards
+  labels: {{- include "abom.labels" . | nindent 4 }}
+    grafana_dashboard: "1"
+data: {{- (.Files.Glob "dashboards/*.json").AsConfig | nindent 2 }}
+{{- with index .Subcharts "kube-prometheus-stack" }}{{ with index .Subcharts "grafana" }}{{ if not .Values.rbac.create }}
+---
+# Grafana's sidecars load dashboards and datasources from the ConfigMaps in the release's namespace, and read
+# no Secret and nothing beyond it.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "abom.name" $ }}-monitoring-grafana
+  labels: {{- include "abom.labels" $ | nindent 4 }}
+rules:
+  - {apiGroups: [""], resources: [configmaps], verbs: [get, list, watch]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "abom.name" $ }}-monitoring-grafana
+  labels: {{- include "abom.labels" $ | nindent 4 }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ include "abom.name" $ }}-monitoring-grafana}
+subjects: [{kind: ServiceAccount, name: {{ include "grafana.serviceAccountName" . }}, namespace: {{ include "grafana.namespace" . }}}]
+{{- end }}{{ end }}{{ end }}
+{{- with index .Subcharts "prometheus-postgres-exporter" }}
+---
+# The store's own view of where its time goes, read beside ABOM's.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ include "prometheus-postgres-exporter.fullname" . }}
+  labels: {{- include "abom.labels" $ | nindent 4 }}
+    release: {{ $.Release.Name }}
+spec:
+  selector:
+    matchLabels: {{- include "prometheus-postgres-exporter.selectorLabels" . | nindent 6 }}
+  endpoints:
+    - {port: {{ .Values.service.name }}, path: /metrics, interval: {{ $.Values.metrics.interval }}}
+{{- end }}
+{{- if .Values.networkPolicy.enabled }}
+---
+# The stack's pods reach one another, the coordinator sends Tempo its traces, the API server calls the
+# operator's webhook, and nothing else reaches them: you reach Grafana and Prometheus by port-forward, which
+# arrives from the node. ABOM's own pods share the namespace, so the stack's are selected by name.
+{{- $stack := include "abom.stackPods" . }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "abom.name" . }}-monitoring
+  labels: {{- include "abom.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchExpressions: [{key: app.kubernetes.io/name, operator: In, values: {{ $stack }}}]
+  policyTypes: [Ingress]
+  ingress:
+    - from: [{podSelector: {matchExpressions: [{key: app.kubernetes.io/name, operator: In, values: {{ $stack }}}]}}]
+    {{- if index .Subcharts "tempo" }}
+    - from: [{podSelector: {matchLabels: {{ include "abom.coordinatorSelector" . }}}}]
+      ports: [{port: 4318, protocol: TCP}]
+    {{- end }}
+    {{- if index .Subcharts "kube-prometheus-stack" }}
+    - ports: [{port: 10250, protocol: TCP}]
+    {{- end }}
+{{- end }}
+{{- end }}

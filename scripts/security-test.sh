@@ -9,7 +9,7 @@ set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 
 packages=(./internal/serve ./internal/customql ./internal/store ./cmd/codeql-abom ./internal/execution ./internal/harness
-	./internal/authz ./internal/access ./internal/egress ./internal/loopback ./internal/authoringpool)
+	./internal/authz ./internal/access ./internal/egress ./internal/loopback ./internal/authoringpool ./internal/telemetry)
 prefixes=(
 	TestHTTPBoundary
 	TestQueryLifecycle
@@ -75,6 +75,7 @@ prefixes=(
 	TestAPrivateDestinationIs
 	TestAWaitingSessionIsCheckedAgainAsItBegins
 	TestASessionWhoseTestsLeftSomethingElsewhereLandsNothing
+	TestOnlyKindOpensGrafanaToAnonymousViewersOrPrometheusAdminAPI
 )
 
 pattern="^($(IFS='|'; echo "${prefixes[*]}"))"
