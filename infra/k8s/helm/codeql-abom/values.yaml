@@ -93,7 +93,8 @@ placement:
   workers: {nodeSelector: {}, tolerations: []}
 
 # abom-sim read in GitHub's place, for scale tests: nothing it serves is real, so it is off wherever ABOM reads
-# GitHub, and only the pools that read GitHub reach it.
+# GitHub, and only the pools that read GitHub reach it. This chart only reads a simulator: abom-sim's own chart,
+# infra/k8s/helm/abom-sim, runs it, as a release of its own in a namespace of its own.
 simulation:
   enabled: false
   # The world abom-sim serves, as its /_sim/identity names it.
@@ -102,8 +103,9 @@ simulation:
   apiUrl: ""
   # A ConfigMap in this namespace holding ca.crt, the authority abom-sim's certificate chains to.
   caConfigMap: ""
-  # Where abom-sim's pods run, which the egress proxy alone of ABOM's pods may reach.
+  # Where abom-sim's pods run, which the egress proxy alone of ABOM's pods may reach: never this release's own.
   namespace: abom-sim
+  # The labels abom-sim's chart gives its pod, and the port it serves GitHub's surface on.
   podLabels: {app.kubernetes.io/name: abom-sim}
   podPort: 8443
 

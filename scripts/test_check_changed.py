@@ -57,6 +57,10 @@ class CheckChangedTest(unittest.TestCase):
             "infra/k8s/helm/codeql-abom/values.yaml": "checks:check-versions,chart",
             "infra/tests/kind/values.yaml": "checks:check-versions,chart",
             "infra/tests/kind/simulator/values.yaml": "checks:check-versions,chart",
+            "infra/k8s/helm/abom-sim/templates/deployment.yaml": "checks:check-versions,chart",
+            "infra/k8s/helm/abom-sim/values.yaml": "checks:check-versions,chart",
+            # check-chart gives it to the simulator's chart, as stress.sh does.
+            "infra/tests/kind/profiles/ten-organizations.json": "checks:check-versions,chart",
             "infra/tests/kind/deps.yaml": "checks:check-versions",
             "infra/tests/kind/up.sh": "checks:check-versions,shellcheck",
             "scripts/verify.sh": "checks:check-versions,shellcheck,script-test",
@@ -88,6 +92,7 @@ class CheckChangedTest(unittest.TestCase):
             "infra/k8s/helm/codeql-abom/templates/monitoring.yaml": [M + "/cmd/abom-sim", M + "/internal/telemetry"],
             "infra/k8s/helm/codeql-abom/values.yaml": [M + "/internal/egress", M + "/internal/telemetry"],
             "infra/k8s/eks/values.yaml": [M + "/internal/telemetry"],
+            "infra/k8s/helm/abom-sim/values.yaml": [M + "/internal/telemetry"],
             "infra/tests/kind/values.yaml": [M + "/internal/telemetry"],
             "infra/tests/kind/simulator/values.yaml": [M + "/internal/telemetry"],
             "infra/tests/kind/monitoring/values.yaml": [M + "/internal/telemetry"],
