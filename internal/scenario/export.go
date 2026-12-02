@@ -61,7 +61,7 @@ func Export(recording, out string) error {
 			return err
 		}
 	}
-	s := Scenario{Format: Format, CodeQL: authored.CodeQL, Personas: authored.Personas}
+	s := Scenario{Format: Format, CodeQL: authored.CodeQL, ActionsAll: authored.Scaffolded(), Personas: authored.Personas}
 	for i, c := range controls {
 		if _, ok := authored.Persona(c.Persona); !ok {
 			return fmt.Errorf("control %d was made as %q, who is not one of the scenario's personas", i+1, c.Persona)
@@ -358,7 +358,10 @@ func (x *exporter) leaks(text string) string {
 	switch {
 	case x.home != "" && strings.Contains(text, x.home):
 		return "names the home directory it was recorded in"
-	case len(x.user) > 2 && strings.Contains(text, "/"+x.user+"/"):
+	case len(x.user) > 2 && slices.ContainsFunc([]string{"/home/", "/Users/", `\Users\`}, func(dir string) bool {
+		sep := dir[len(dir)-1:]
+		return strings.Contains(text, dir+x.user+sep)
+	}):
 		return "names the account it was recorded by"
 	case token.MatchString(text):
 		return "holds a GitHub credential"

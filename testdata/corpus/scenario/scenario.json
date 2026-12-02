@@ -1,6 +1,7 @@
 {
   "format": 1,
   "codeql": "2.27.6",
+  "actionsAll": "0.7.3",
   "personas": [
     {
       "username": "avery-analyst",

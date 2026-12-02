@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"time"
+
+	"github.com/advanced-security/codeql-abom/internal/store"
 )
 
 // Append adds a recording, such as a re-test, to the scenario at out, gap after its last step.
@@ -93,13 +95,21 @@ func numberedAfter(dir string, s Scenario, shift Offset) (numbering, error) {
 			continue
 		}
 		n.sessions++
-		body, err := os.ReadFile(filepath.Join(dir, sessionsDir, c.Session+".json"))
-		if err != nil {
+		if !filepath.IsLocal(c.Session) {
+			return n, outside(c.Session)
+		}
+		var s struct {
+			Entries []struct {
+				Kind string `json:"kind"`
+			} `json:"entries"`
+		}
+		if err := readJSON(filepath.Join(dir, sessionsDir, c.Session+".json"), &s); err != nil {
 			return n, err
 		}
-		for _, m := range treePlaceholder.FindAllStringSubmatch(string(body), -1) {
-			tree, _ := strconv.Atoi(m[1])
-			n.trees = max(n.trees, tree)
+		for _, e := range s.Entries {
+			if e.Kind == store.EntryTree {
+				n.trees++
+			}
 		}
 	}
 	runs, err := filepath.Glob(filepath.Join(dir, runsDir, "*.sarif"))
@@ -120,7 +130,11 @@ func (n *numbering) tool(scratch, out string, t ToolCall) (ToolCall, error) {
 	}
 	n.runs++
 	name := filepath.ToSlash(filepath.Join(runsDir, fmt.Sprintf("%03d.sarif", n.runs)))
-	if err := os.Rename(filepath.Join(scratch, filepath.FromSlash(t.File)),
+	from := filepath.FromSlash(t.File)
+	if !filepath.IsLocal(from) {
+		return t, outside(t.File)
+	}
+	if err := os.Rename(filepath.Join(scratch, from),
 		filepath.Join(out, filepath.FromSlash(name))); err != nil {
 		return t, err
 	}
@@ -143,6 +157,9 @@ func (n numbering) text(text string) string {
 
 // session moves an appended session into out under the next number.
 func (n *numbering) session(scratch, out, name string) (string, error) {
+	if !filepath.IsLocal(name) {
+		return "", outside(name)
+	}
 	n.sessions++
 	renamed := fmt.Sprintf("%02d", n.sessions)
 	body, err := os.ReadFile(filepath.Join(scratch, sessionsDir, name+".json"))

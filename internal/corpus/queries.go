@@ -16,12 +16,12 @@ const scenarioDir = "scenario"
 const corpusMarker = ".abom-corpus"
 
 // layOutQueries scaffolds the query pack in dir, replacing any existing one.
-func layOutQueries(dir, codeql string) error {
+func layOutQueries(dir, codeql, actionsAll string) error {
 	// Leftover files would be read as the operator's.
 	if err := clearQueries(dir); err != nil {
 		return err
 	}
-	if _, err := customql.Scaffold(dir, codeql); err != nil {
+	if _, err := customql.ScaffoldPinned(dir, codeql, actionsAll); err != nil {
 		return err
 	}
 	return put(filepath.Join(dir, corpusMarker), "written by cmd/abom-corpus; a rebuild replaces this directory\n")

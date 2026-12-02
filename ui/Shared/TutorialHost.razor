@@ -80,7 +80,7 @@
         }
         <aside class="abom-tutorial-coach mud-paper" role="dialog" aria-labelledby="abom-tutorial-heading"
                aria-describedby="abom-tutorial-copy" data-abom-tutorial-coach
-               data-abom-tutorial-step="@step.Id" data-abom-tutorial-ready="@_state" tabindex="-1">
+               data-abom-tutorial-step="@step.Id" data-abom-tutorial-ready="@State" tabindex="-1">
             <div class="abom-tutorial-progress-row">
                 <span class="abom-tutorial-wheel" role="progressbar" data-abom-tutorial-progress
                       aria-label="Tutorial steps completed" aria-valuemin="0"
@@ -108,11 +108,11 @@
                     <p>@step.Detail</p>
                 </details>
             }
-            @if (_state == "missing")
+            @if (State == "missing")
             {
                 <p role="status" data-abom-tutorial-missing>@MissingText</p>
             }
-            else if (_state == "loading")
+            else if (State == "loading")
             {
                 <p role="status" class="mud-text-secondary">Waiting for the page...</p>
             }
@@ -186,7 +186,9 @@
     private DotNetObjectReference<TutorialHost>? _self;
 
     private bool StartBlocked => Tutorial.StartRefusal.Length > 0;
-    private bool CanContinue => _state == "missing" || _state == "ready" && ActionKind.Length == 0;
+    // The render that shows a new step comes before that step is looked up, so what it found is not yet known.
+    private string State => Tutorial.Step != _shownStep || Tutorial.Active?.Id != _shownLesson ? "loading" : _state;
+    private bool CanContinue => State == "missing" || State == "ready" && ActionKind.Length == 0;
     private bool ShowsPreview => Tutorial.Step is { Preview.Length: > 0 } step &&
         !(step.Preview == "improve-form" && _query.Length == 0) &&
         !(step.Route == TutorialLessons.WorkedRequest && _worked > 0);
@@ -261,7 +263,7 @@
             _state = "loading";
             _missing = "";
             await LookUpAsync(Tutorial.Step!.Route);
-            if (_disposed || generation != _generation || Tutorial.Step != _shownStep) return;
+            if (Superseded(generation) || Tutorial.Step != _shownStep) return;
             Tutorial.Navigate(ResolveRoute(Tutorial.Step!.Route));
             _preview = new QueryRequest
             {
@@ -284,6 +286,9 @@
             await Js.InvokeVoidAsync("abomTutorial.show", Target, _self, _generation, ActionSelector, ActionKind);
         }
     }
+
+    // Disposal or a newer step can land during any await, so each continuation asks again.
+    private bool Superseded(int generation) => _disposed || generation != _generation;
 
     // Once per lesson; a failed read counts as none.
     private async Task LookUpAsync(string route)
@@ -368,7 +373,7 @@
             else if (action.Kind == "query" && action.Value.Length > 0)
             {
                 var catalog = await Api.GetQueryCatalogAsync();
-                if (_disposed || generation != _generation) return;
+                if (Superseded(generation)) return;
                 if (catalog is null || Api.LastError is not null)
                 {
                     Tutorial.Report("The query catalog could not be read: " + Api.LastError);

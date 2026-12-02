@@ -82,8 +82,8 @@ personas and the CodeQL it was recorded under; `requests.json` is the recording'
 from a live Demo, never by hand:
 
 ```bash
-ABOM_QLMCP=<ql-mcp from the pinned CodeQL release> scripts/record-demo-scenario.py --rehearse  # no Copilot
-ABOM_QLMCP=<ql-mcp from the pinned CodeQL release> scripts/record-demo-scenario.py             # spends credits
+scripts/record-demo-scenario.py --rehearse  # no Copilot
+PATH=<ql-mcp from the pinned CodeQL release>:$PATH scripts/record-demo-scenario.py  # spends credits
 scripts/record-demo-scenario.py --retest   # after .codeql-version moves; CodeQL only, as update-codeql.yml runs it
 ```
 

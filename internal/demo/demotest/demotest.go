@@ -44,7 +44,7 @@ func Sources(t testing.TB, corpus string) string {
 		t.Fatal(err)
 	}
 	body, err := json.Marshal(scenario.Scenario{Format: history.Format, CodeQL: history.Began(),
-		Personas: history.Personas})
+		ActionsAll: history.ActionsAll, Personas: history.Personas})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -61,14 +61,15 @@ def pin():
 
 def codeql_cli():
     """The CodeQL executable itself, not a gh codeql shim, which gives gh no credential."""
-    out = json.loads(run(os.environ.get("CODEQL", "codeql"), "version", "--format=json"))
+    out = json.loads(run(tool("codeql"), "version", "--format=json"))
     cli = Path(out["unpackedLocation"]) / "codeql"
     if out["version"] != pin():
         die(f"CodeQL {out['version']} is installed, and the scenario is recorded under {pin()}")
     return cli
 
 
-def tool(name, env):
+def tool(name):
+    # By name on PATH only, so no environment variable names what runs; choose one by putting it first on PATH.
     found = shutil.which(name)
     if not found:
         die(f"{name} is not on PATH")
@@ -175,16 +176,25 @@ class Demo:
 
     def spawn(self, args, log):
         handle = open(WORK / log, "w")
-        self.processes.append(subprocess.Popen([str(a) for a in args], stdout=handle, stderr=subprocess.STDOUT))
+        try:
+            process = subprocess.Popen([str(a) for a in args], stdout=handle, stderr=subprocess.STDOUT)
+        except BaseException:
+            handle.close()
+            raise
+        self.processes.append((process, handle))
 
     def stop(self):
         # SIGINT first, so the recording writes the sessions it holds.
-        for p in reversed(self.processes):
-            p.send_signal(signal.SIGINT)
+        for p, handle in reversed(self.processes):
             try:
-                p.wait(timeout=60)
-            except subprocess.TimeoutExpired:
-                p.kill()
+                p.send_signal(signal.SIGINT)
+                try:
+                    p.wait(timeout=60)
+                except subprocess.TimeoutExpired:
+                    p.kill()
+                    p.wait()
+            finally:
+                handle.close()
 
 
 def example(persona, e):
@@ -375,13 +385,12 @@ def main():
     run("go", "build", "-o", binary, "./cmd/codeql-abom", cwd=ROOT,
         env=dict(os.environ, GOTOOLCHAIN=os.environ.get("GOTOOLCHAIN", "go1.26.0")))
     cli = codeql_cli()
-    sessions = not (args.rehearse or args.retest)
+    sessions = not args.rehearse and not args.retest
     from_history = args.retest or args.extend
-    copilot = tool("copilot", os.environ) if sessions else None
-    qlmcp = None
+    copilot = qlmcp = None
     if sessions:
-        qlmcp = Path(os.environ["ABOM_QLMCP"]) if os.environ.get("ABOM_QLMCP") else tool(
-            "codeql-development-mcp-server", os.environ)
+        copilot = tool("copilot")
+        qlmcp = tool("codeql-development-mcp-server")
     plan = json.loads((SCENARIO / "requests.json").read_text())
 
     demo = Demo(sessions, from_history)

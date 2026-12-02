@@ -185,6 +185,10 @@ func (a *answered) WriteHeader(code int) {
 }
 
 func (a *answered) Write(b []byte) (int, error) {
+	// As serve's recorder: net/http would sniff an undeclared body, and serve markup it merely resembles.
+	if header := a.Header(); header.Get("Content-Type") == "" {
+		header.Set("Content-Type", "text/plain; charset=utf-8")
+	}
 	a.wrote = true
 	return a.ResponseWriter.Write(b)
 }

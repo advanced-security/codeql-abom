@@ -98,10 +98,6 @@ func (c *checker) persona(subject, did, username string) (scenario.Persona, bool
 
 // decisions checks each decision verifies and was made for a persona whose role allows it.
 func (c *checker) decisions() error {
-	bundle, err := authz.ReadBundle(store.DefaultAuthzDir(c.ws.Layout.Database()))
-	if err != nil {
-		return fmt.Errorf("reading the Demo's decision key: %w", err)
-	}
 	logged, err := c.ws.Store.Assertions(0, 0)
 	if err != nil {
 		return err
@@ -112,7 +108,7 @@ func (c *checker) decisions() error {
 			continue
 		}
 		subject := "decision " + short(e.Digest)
-		d, err := bundle.DecisionOf(e, c.ws.Store, &authz.Pins{})
+		d, err := c.ws.Store.VerifiedDecision(e.Digest)
 		if err != nil {
 			c.problem(RuleDecision, subject, "does not verify against the Demo's own key: %v", err)
 			continue

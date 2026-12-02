@@ -150,6 +150,25 @@ public class TutorialServedSubjectsTests : AbomTestContext
         });
     }
 
+    // The step a reader has just reached is not ready until its own target was found; the last step's was.
+    [Fact]
+    public async Task AStepJustReachedIsNotReadyOnThePreviousStepsTarget()
+    {
+        var release = Withhold("api/query-requests");
+        var (tutorial, host) = await StartAt("new-rule", "author");
+        host.WaitForAssertion(() => Assert.NotEmpty(JSInterop.Invocations["abomTutorial.show"]));
+        var generation = (int)JSInterop.Invocations["abomTutorial.show"][^1].Arguments[2]!;
+        await host.InvokeAsync(() => host.Instance.TargetChanged(generation, "ready"));
+        Assert.False(host.Find("[data-abom-tutorial-next]").HasAttribute("disabled"));
+
+        await host.InvokeAsync(tutorial.Next);
+
+        Assert.Equal("tests", tutorial.Step!.Id);
+        Assert.Equal("loading", host.Find("[data-abom-tutorial-coach]").GetAttribute("data-abom-tutorial-ready"));
+        Assert.True(host.Find("[data-abom-tutorial-next]").HasAttribute("disabled"));
+        release();
+    }
+
     // The newest run is the one a lesson about runs opens; with none it shows the list it would be in.
     [Fact]
     public async Task ALessonAboutRunsOpensTheNewestRun()

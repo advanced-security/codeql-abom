@@ -664,7 +664,7 @@ func TestALandedDatabaseIsNewerThanEveryFixtureItWasExtractedFrom(t *testing.T) 
 		t.Fatal(err)
 	}
 	r := &replayer{setup: Setup{Dir: dir, Pack: landed}}
-	if err := r.land(&recordedSession{Session: Session{Landing: landing}, name: "01"}); err != nil {
+	if err := r.land(&recordedSession{Session: Session{Landing: landing}, name: "01"}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	modified := func(path string) time.Time {
@@ -726,9 +726,25 @@ func TestAReplayedTestRunKeepsWhatTheCLIAnswered(t *testing.T) {
 		t.Errorf("the replayed tests are\n%s\nand the recorded ones were\n%s", strings.Join(have, "\n"),
 			strings.Join(want, "\n"))
 	}
-	if _, err := os.Stat(filepath.Join(built.pack, "test", "SelfHosted", "SelfHosted.testproj",
-		"codeql-database.yml")); err != nil {
-		t.Errorf("the database the tests were run against is not in the replayed pack: %v", err)
+	info, err := os.Stat(filepath.Join(built.pack, "test", "SelfHosted", "SelfHosted.testproj",
+		"codeql-database.yml"))
+	if err != nil {
+		t.Fatalf("the database the tests were run against is not in the replayed pack: %v", err)
+	}
+	tests, err := built.st.QueryTestsOf("acme/self-hosted")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var newest time.Time
+	for _, q := range tests {
+		if at := parse(t, q.RanAt); at.After(newest) {
+			newest = at
+		}
+	}
+	// The interface shows both to the second, and the store keeps a run's time no finer.
+	if at := info.ModTime().Truncate(time.Second); at.After(newest) || at.Before(anchor) {
+		t.Errorf("the replayed database was extracted at %s, off the replayed timeline from %s to the newest test run at %s",
+			at.UTC().Format(time.RFC3339Nano), anchor.Format(time.RFC3339Nano), newest.Format(time.RFC3339Nano))
 	}
 }
 
@@ -897,5 +913,49 @@ func TestASessionAppendedToAHistoryReplaysAfterIt(t *testing.T) {
 	}
 	if len(trees) != 1 || trees[0].SessionID != second[0].RowID {
 		t.Errorf("the appended session printed %+v, want its own one tree", trees)
+	}
+}
+
+// An account name is only a leak inside a home directory: GitHub's own runner account is "runner",
+// and every SARIF rule help linking github.com/actions/runner would otherwise refuse to export.
+func TestAnAccountIsALeakOnlyInsideAHomeDirectory(t *testing.T) {
+	x := &exporter{home: "/somewhere/else", user: "runner"}
+	for _, text := range []string{
+		"see https://github.com/actions/runner/issues/1173",
+		"/opt/actions/runner/bin",
+	} {
+		if why := x.leaks(text); why != "" {
+			t.Errorf("%q %s", text, why)
+		}
+	}
+	for _, text := range []string{
+		"file:///home/runner/.codeql/packages/x.ql",
+		"/Users/runner/work/x",
+		`C:\Users\runner\work\x`,
+	} {
+		if why := x.leaks(text); why == "" {
+			t.Errorf("%q names the recording account, and was kept", text)
+		}
+	}
+}
+
+// Replay numbers every tree a session printed, referenced or not, so a tree appended after one
+// nothing referenced must be numbered past it, not resolve to it.
+func TestAppendedTreesAreNumberedPastEveryPrintedTree(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, sessionsDir), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	session := `{"entries":[{"kind":"tree","at":1},{"kind":"event","at":2,"event":{"text":"{{abom:tree:1}}"}},` +
+		`{"kind":"tree","at":3}]}`
+	if err := os.WriteFile(filepath.Join(dir, sessionsDir, "01.json"), []byte(session), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	n, err := numberedAfter(dir, Scenario{Controls: []Control{{Session: "01"}}}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := n.text("{{abom:tree:1}}"); got != "{{abom:tree:3}}" {
+		t.Errorf("the first appended tree is %s, want {{abom:tree:3}} after the two printed", got)
 	}
 }

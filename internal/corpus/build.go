@@ -64,6 +64,10 @@ func Build(o Options) error {
 	if err != nil {
 		return err
 	}
+	if o.Without["findings"] && len(history.Controls) > 0 {
+		return fmt.Errorf("--without=findings cannot replay the recorded scenario, whose runs report findings; " +
+			"build without --queries")
+	}
 	s, err := openBuilt(o, clock)
 	if err != nil {
 		return err
@@ -80,7 +84,7 @@ func Build(o Options) error {
 		return err
 	}
 	if o.Queries != "" {
-		if err := layOutQueries(o.Queries, history.Began()); err != nil {
+		if err := layOutQueries(o.Queries, history.Began(), history.Scaffolded()); err != nil {
 			return fmt.Errorf("laying out the query pack: %w", err)
 		}
 		if len(history.Controls) > 0 {

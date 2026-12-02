@@ -19,6 +19,7 @@ import (
 
 	"github.com/advanced-security/codeql-abom/internal/access"
 	"github.com/advanced-security/codeql-abom/internal/authz"
+	"github.com/advanced-security/codeql-abom/internal/customql"
 	"github.com/advanced-security/codeql-abom/internal/store"
 )
 
@@ -47,8 +48,10 @@ const (
 type Scenario struct {
 	Format int `json:"format"`
 	// CodeQL is the release every recorded answer came from.
-	CodeQL   string    `json:"codeql"`
-	Personas []Persona `json:"personas"`
+	CodeQL string `json:"codeql"`
+	// ActionsAll is the codeql/actions-all the query pack was scaffolded with when the history began.
+	ActionsAll string    `json:"actionsAll,omitempty"`
+	Personas   []Persona `json:"personas"`
 	// Controls are what the server was asked to do, in the order it was asked.
 	Controls []Control `json:"controls"`
 }
@@ -199,6 +202,9 @@ func (s Scenario) check() error {
 	if s.CodeQL == "" {
 		return errors.New("a scenario names the CodeQL its answers came from")
 	}
+	if len(s.Controls) > 0 && s.ActionsAll == "" {
+		return errors.New("a scenario with a history names the codeql/actions-all its pack began with")
+	}
 	named := map[string]bool{}
 	for _, p := range s.Personas {
 		if p.Username == "" || authz.Rank(p.Role) == 0 {
@@ -234,9 +240,23 @@ func (s Scenario) Began() string {
 	return cmp.Or(s.Controls[0].CodeQL, s.CodeQL)
 }
 
+// Scaffolded is the codeql/actions-all the history's query pack began with; one not yet
+// recorded is begun now, under the scaffold's own.
+func (s Scenario) Scaffolded() string {
+	return cmp.Or(s.ActionsAll, customql.ActionsAll)
+}
+
+// outside refuses a name a scenario holds that would reach out of the scenario's directory.
+func outside(name string) error {
+	return fmt.Errorf("%q names a path outside the scenario", name)
+}
+
 // LoadSession reads the session a control names.
 func LoadSession(dir, name string) (Session, error) {
 	var s Session
+	if !filepath.IsLocal(name) {
+		return s, outside(name)
+	}
 	body, err := os.ReadFile(filepath.Join(dir, sessionsDir, name+".json"))
 	if err != nil {
 		return Session{}, err

@@ -137,7 +137,8 @@ func (r *replayer) control(h http.Handler, seq int, c Control) error {
 		return err
 	}
 	if len(c.Landing) > 0 {
-		if err := r.landFiles(filepath.Join(r.setup.Dir, controlLanding(seq)), c.Landing, true); err != nil {
+		if err := r.landFiles(filepath.Join(r.setup.Dir, controlLanding(seq)), c.Landing, true,
+			c.At.From(r.setup.Anchor)); err != nil {
 			return err
 		}
 	}
@@ -401,6 +402,9 @@ func (e *rawEntry) UnmarshalJSON(b []byte) error {
 
 func loadRecordedSession(dir, name string) (recordedSession, error) {
 	var s recordedSession
+	if !filepath.IsLocal(name) {
+		return s, outside(name)
+	}
 	body, err := os.ReadFile(filepath.Join(dir, sessionsDir, name+".json"))
 	if err != nil {
 		return s, err
@@ -449,6 +453,8 @@ func (r *replayer) keep(s *recordedSession, by string) error {
 	if err != nil {
 		return err
 	}
+	// The CLI extracts a test's database when it runs the test, so the last run dates what lands.
+	var extracted time.Time
 	for i, raw := range s.Entries {
 		r.setup.Clock.Set(raw.At.From(r.setup.Anchor))
 		text, err := r.resolve(string(raw.Body))
@@ -462,8 +468,16 @@ func (r *replayer) keep(s *recordedSession, by string) error {
 		if err := r.apply(id, s, e); err != nil {
 			return fmt.Errorf("entry %d of session %s, a %s: %w", i+1, s.name, e.Kind, err)
 		}
+		if e.Kind == store.EntryTest {
+			if ran, err := time.Parse(time.RFC3339Nano, e.Test.RanAt); err == nil {
+				extracted = ran
+			}
+		}
 	}
-	return r.land(s)
+	if extracted.IsZero() {
+		extracted = r.setup.Clock.Now()
+	}
+	return r.land(s, extracted)
 }
 
 // apply keeps one entry through the call that kept it in the recording.
@@ -502,13 +516,14 @@ func (r *replayer) apply(session int64, s *recordedSession, e store.AuthoringEnt
 	return fmt.Errorf("no entry of kind %q", e.Kind)
 }
 
-// land writes a session's pack changes; test databases go last so they are newer than their fixtures.
-func (r *replayer) land(s *recordedSession) error {
-	return r.landFiles(filepath.Join(r.setup.Dir, sessionsDir, s.name+".tar.gz"), s.Landing, false)
+// land writes a session's pack changes as of at; test databases go last so they are newer than their fixtures.
+func (r *replayer) land(s *recordedSession, at time.Time) error {
+	return r.landFiles(filepath.Join(r.setup.Dir, sessionsDir, s.name+".tar.gz"), s.Landing, false, at)
 }
 
-// landFiles extracts landing's files from path, skipping ones already reproduced.
-func (r *replayer) landFiles(path string, landing []Landed, reproduced bool) error {
+// landFiles extracts landing's files from path, skipping ones already reproduced, and dates every file
+// it leaves at, so the pack keeps the replayed timeline rather than the wall clock's.
+func (r *replayer) landFiles(path string, landing []Landed, reproduced bool, at time.Time) error {
 	bodies, err := readLanding(path)
 	if err != nil {
 		return err
@@ -522,13 +537,18 @@ func (r *replayer) landFiles(path string, landing []Landed, reproduced bool) err
 		return cmp.Compare(inDatabase(a.Path), inDatabase(b.Path))
 	})
 	for _, l := range landing {
+		path := filepath.Join(r.setup.Pack, filepath.FromSlash(l.Path))
 		if reproduced && have[l.Path] == l.After {
+			if l.After != "" {
+				if err := os.Chtimes(path, at, at); err != nil {
+					return err
+				}
+			}
 			continue
 		}
 		if have[l.Path] != l.Before {
 			return fmt.Errorf("the instance found %s otherwise than the recording's did", l.Path)
 		}
-		path := filepath.Join(r.setup.Pack, filepath.FromSlash(l.Path))
 		if l.After == "" {
 			if err := os.Remove(path); err != nil {
 				return err
@@ -543,6 +563,9 @@ func (r *replayer) landFiles(path string, landing []Landed, reproduced bool) err
 			return err
 		}
 		if err := os.WriteFile(path, body, 0o644); err != nil {
+			return err
+		}
+		if err := os.Chtimes(path, at, at); err != nil {
 			return err
 		}
 	}
