@@ -13,6 +13,16 @@ Analysis runs as Jobs under the worker pools' ServiceAccounts. Nothing is crawle
 declaration is confirmed in Settings.
 {{- if .Values.priority.create }}
 
-The chart created the PriorityClasses {{ include "abom.name" . }}-control and {{ include "abom.name" . }}-worker, which are
+The chart created the PriorityClasses {{ include "abom.name" . }}-control{{ if .Values.monitoring.enabled }}, {{ include "abom.name" . }}-monitoring{{ end }} and {{ include "abom.name" . }}-worker, which are
 cluster-wide: installing it needs the right to create them, or priority.create=false.
+{{- end }}
+{{- with index .Subcharts "kube-prometheus-stack" }}
+
+Grafana and Prometheus are reached only by a port-forward, Grafana as the admin its Secret names:
+{{ with index .Subcharts "grafana" }}
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "grafana.fullname" . }} 3000:80
+{{- end }}
+  kubectl -n {{ .Release.Namespace }} port-forward svc/prometheus-operated 9090
+
+Other charts' ServiceMonitors and PrometheusRules join this Prometheus labelled release: {{ .Release.Name }}.
 {{- end }}

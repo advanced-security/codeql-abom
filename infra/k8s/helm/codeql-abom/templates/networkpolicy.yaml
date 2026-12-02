@@ -1,4 +1,5 @@
 {{- if .Values.networkPolicy.enabled }}
+{{- $scrapeFrom := include "abom.scrapeFrom" . }}
 # Nothing connects to a worker: it fetches, analyzes and uploads, and the coordinator learns the
 # outcome from the object store and the Job's status. A worker's pod reaches DNS and its own pool's
 # listener of the egress proxy, and whatever workerEgress adds, and nothing directly: what it analyzes
@@ -43,9 +44,9 @@ spec:
     {{- if include "abom.egressAllow" (dict "pool" $pool "root" $) }}
     - from: [{podSelector: {matchLabels: {app.kubernetes.io/instance: {{ $.Release.Name }}, abom.github.com/pool: {{ $pool.name }}}}}]
       ports: [{port: {{ $pool.port }}, protocol: TCP}]
-    {{- if and $.Values.metrics.enabled $.Values.networkPolicy.scrapeFrom }}
+    {{- if and $.Values.metrics.enabled $scrapeFrom }}
     # What scrapes the coordinator reads each listener's metrics too, and nothing else does.
-    - from: {{- toYaml $.Values.networkPolicy.scrapeFrom | nindent 8 }}
+    - from: {{- $scrapeFrom | nindent 8 }}
       ports: [{port: {{ $pool.metricsPort }}, protocol: TCP}]
     {{- end }}
     {{- end }}
@@ -78,14 +79,14 @@ spec:
   podSelector:
     matchLabels: {{ include "abom.coordinatorSelector" . }}
   policyTypes: [Ingress]
-  {{- if or $web .Values.networkPolicy.scrapeFrom }}
+  {{- if or $web $scrapeFrom }}
   ingress:
     {{- if $web }}
     - from: {{- toYaml .Values.networkPolicy.webFrom | nindent 8 }}
       ports: [{port: http}]
     {{- end }}
-    {{- with .Values.networkPolicy.scrapeFrom }}
-    - from: {{- toYaml . | nindent 8 }}
+    {{- with $scrapeFrom }}
+    - from: {{- . | nindent 8 }}
       ports: [{port: probes}]
     {{- end }}
   {{- else }}

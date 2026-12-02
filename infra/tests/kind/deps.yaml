@@ -91,7 +91,8 @@ kind: Service
 metadata: {name: s3, namespace: abom-deps}
 spec: {selector: {app: s3}, ports: [{port: 9000, targetPort: 9000}]}
 ---
-# The store is reached by the coordinator, and by what runs beside it here.
+# The store is reached by the coordinator, by the exporter the chart's monitoring runs beside it when a stress
+# run turns it on, and by what runs beside it here.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata: {name: postgres, namespace: abom-deps}
@@ -102,9 +103,11 @@ spec:
     - from:
         - podSelector: {}
         - {namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: abom}}, podSelector: {matchLabels: {app.kubernetes.io/component: coordinator}}}
+        - {namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: abom}}, podSelector: {matchLabels: {app.kubernetes.io/name: prometheus-postgres-exporter}}}
       ports: [{port: 5432}]
 ---
-# The object store is reached by ABOM's own pods, workers among them, and by what runs beside it here.
+# The object store is reached by ABOM's own pods, workers among them, and by what runs beside it here; the
+# monitoring stack shares ABOM's namespace and its instance label, and not its name.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata: {name: s3, namespace: abom-deps}
@@ -114,15 +117,5 @@ spec:
   ingress:
     - from:
         - podSelector: {}
-        - {namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: abom}}, podSelector: {matchLabels: {app.kubernetes.io/instance: abom}}}
+        - {namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: abom}}, podSelector: {matchLabels: {app.kubernetes.io/name: codeql-abom, app.kubernetes.io/instance: abom}}}
       ports: [{port: 9000}]
----
-# The store's exporter, which a stress run installs, is read by what measures the run alone.
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata: {name: postgres-exporter, namespace: abom-deps}
-spec:
-  podSelector: {matchLabels: {app.kubernetes.io/name: prometheus-postgres-exporter}}
-  policyTypes: [Ingress]
-  ingress:
-    - from: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: monitoring}}}]
