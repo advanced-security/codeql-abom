@@ -382,7 +382,7 @@
         {
             return;
         }
-        _page = at / PerPage;
+        _page = at / (_grid?.RowsPerPage ?? PerPage);
         // The grid applies InitiallyExpandedFunc only to rows it has not seen, so a shown row is opened directly.
         if (opening && _grid is not null)
         {

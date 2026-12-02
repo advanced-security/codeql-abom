@@ -130,6 +130,22 @@ public class QueryRequestsTests : AbomTestContext
         cut.WaitForAssertion(() => cut.Find("[data-abom-request-open='23']"));
     }
 
+    /// <summary>A request named after the reader chose a smaller page is shown on its page at that size.</summary>
+    [Fact]
+    public async Task ARequestNamedAfterThePageSizeChangedIsShownOnItsPage()
+    {
+        Answer("api/query-requests", Many(25));
+        Answer("api/queries", Catalog);
+        var cut = Render<Shared.QueryRequests>();
+        cut.WaitForAssertion(() => cut.Find("[data-abom-request-title-cell]"));
+        var grid = cut.FindComponent<MudBlazor.MudDataGrid<Models.QueryRequest>>().Instance;
+        await cut.InvokeAsync(() => grid.SetRowsPerPageAsync(10));
+
+        cut.Render(p => p.Add(c => c.FocusRequest, 23L));
+
+        cut.WaitForAssertion(() => cut.Find("[data-abom-request-open='23']"));
+    }
+
     /// <summary>A server that said nothing about where a request stands is not read as ready.</summary>
     [Fact]
     public void ARequestWithNoOutcomeShowsNone()
