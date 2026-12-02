@@ -330,7 +330,7 @@ else
 }
 
 @code {
-    // An id breaks only after a slash or a hyphen, so a long one wraps without splitting a word.
+    // Break only after "/" or "-".
     private static IEnumerable<string> Breakable(string id) =>
         System.Text.RegularExpressions.Regex.Split(id, "(?<=[/-])").Where(part => part.Length > 0);
 

@@ -19,11 +19,7 @@ import (
 	"github.com/advanced-security/codeql-abom/internal/store"
 )
 
-// Export turns the recording at recording into the scenario at out. Every offset is taken from the
-// first control; wherever the recording names the directories it was made in, a time it was made at
-// or a tree it printed, a placeholder stands instead; and a recording that still names the machine
-// it was made on, or holds a credential, is refused. The personas and the CodeQL are the scenario's
-// own, as authored in out before recording began.
+// Export turns a recording into a scenario, with placeholders for paths, times and trees.
 func Export(recording, out string) error {
 	authored, _, err := Load(out)
 	if err != nil {
@@ -127,8 +123,7 @@ func homeDir() string {
 	return home
 }
 
-// session writes the recorded session named, under the next number, and answers that and the pack it
-// left.
+// session writes a recorded session under the next number.
 func (x *exporter) session(recorded string) (string, string, error) {
 	var raw struct {
 		Session
@@ -168,8 +163,7 @@ func (x *exporter) session(recorded string) (string, string, error) {
 	return name, raw.Pack, nil
 }
 
-// entry is one kept entry as a scenario holds it: its tree's digest a placeholder wherever it is named,
-// its offset from the scenario's start, and nothing of where or when it was recorded.
+// entry is a kept entry with placeholders and its offset from the scenario's start.
 func (x *exporter) entry(raw json.RawMessage) (json.RawMessage, error) {
 	var e Entry
 	if err := json.Unmarshal(raw, &e); err != nil {
@@ -179,8 +173,7 @@ func (x *exporter) entry(raw json.RawMessage) (json.RawMessage, error) {
 	for _, t := range x.treeDigests {
 		text = strings.ReplaceAll(text, t.digest, "{{abom:tree:"+t.n+"}}")
 	}
-	// A tree is named by number only after it is printed: its own entry keeps the digest it was printed
-	// with, which a replay prints again and takes its own digest from.
+	// A tree's own entry keeps its digest; only later entries name it by number.
 	if e.Kind == store.EntryTree && e.Tree != nil {
 		x.trees++
 		x.treeDigests = append(x.treeDigests, treeName{store.TreeDigest(e.Tree.Body), strconv.Itoa(x.trees)})
@@ -204,8 +197,7 @@ func (x *exporter) entry(raw json.RawMessage) (json.RawMessage, error) {
 
 type treeName struct{ digest, n string }
 
-// tools keeps every answer given once the first control arrived, its offset from there, and the
-// analyses it names copied beside the scenario.
+// tools keeps every answer after the first control, with the analyses it names.
 func (x *exporter) tools(calls []ToolCall, codeql string) ([]ToolCall, error) {
 	kept := []ToolCall{}
 	for _, t := range calls {
@@ -254,8 +246,7 @@ func (x *exporter) tools(calls []ToolCall, codeql string) ([]ToolCall, error) {
 	return kept, nil
 }
 
-// landing copies what a session left in the pack, refusing a file that names the machine it was made
-// on: those are what the agent wrote, and are kept as written or not at all.
+// landing copies a session's pack changes, refusing files that name the machine.
 func (x *exporter) landing(from, to string) error {
 	bodies, err := readLanding(from)
 	if err != nil {
@@ -293,8 +284,7 @@ func (x *exporter) landing(from, to string) error {
 // stamp is a time as ABOM writes one, in UTC or with an offset.
 var stamp = regexp.MustCompile(`\b(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(\.\d{1,9})?(Z|[+-]\d{2}:\d{2})`)
 
-// sanitize puts placeholders where text names the recording's directories or a time it was made at,
-// and refuses what still names the machine.
+// sanitize replaces directories and times with placeholders, refusing machine names.
 func (x *exporter) sanitize(text string) (string, error) {
 	text, err := x.paths(text)
 	if err != nil {
@@ -315,8 +305,7 @@ func (x *exporter) sanitize(text string) (string, error) {
 	return text, nil
 }
 
-// paths puts placeholders where text names the recording's directories, the pack's before the
-// workspace's that holds it, and refuses what still names the machine.
+// paths replaces the recording's directories with placeholders, refusing machine names.
 func (x *exporter) paths(text string) (string, error) {
 	text = x.rooted(text)
 	if why := x.leaks(text); why != "" {
@@ -325,8 +314,7 @@ func (x *exporter) paths(text string) (string, error) {
 	return text, nil
 }
 
-// rooted puts placeholders where text names the recording's directories, in either form a path to
-// them takes.
+// rooted replaces the recording's directories in either path form.
 func (x *exporter) rooted(text string) string {
 	for _, root := range []struct{ dir, placeholder string }{{x.rec.Pack, PackRoot}, {x.rec.Demo, DemoRoot}} {
 		forms := []string{root.dir}
@@ -342,9 +330,7 @@ func (x *exporter) rooted(text string) string {
 	return text
 }
 
-// outside is whether an answer is about queries outside the instance, as the suites of the machine a
-// recording was made on are: a replay resolves only the instance's own pack, so it never asks, and no
-// replay elsewhere could read the files the answer names.
+// outside reports whether an answer is about queries outside the instance's pack.
 func (x *exporter) outside(t ToolCall) bool {
 	inside := func(path string) bool {
 		rooted := x.rooted(path)
@@ -415,13 +401,10 @@ func readLines(path string, each func([]byte) error) error {
 	return lines.Err()
 }
 
-// sarifPlaceholder stands for where the CLI resolved a pack, as scripts/normalize-sarif-fixture.py
-// writes it.
+// sarifPlaceholder matches scripts/normalize-sarif-fixture.py.
 const sarifPlaceholder = "file:///codeql/"
 
-// normalizeSARIF drops what CodeQL writes of the machine and the moment it ran, as the corpus fixtures
-// are normalized: each run's invocations, and the location of every pack the tool resolved. Only
-// fields ingest never reads are touched.
+// normalizeSARIF drops machine- and time-specific fields that ingest ignores.
 func normalizeSARIF(body []byte) ([]byte, error) {
 	var doc map[string]any
 	if err := json.Unmarshal(body, &doc); err != nil {

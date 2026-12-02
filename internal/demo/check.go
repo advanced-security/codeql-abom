@@ -40,12 +40,7 @@ type Problem struct {
 
 func (p Problem) String() string { return p.Rule + ": " + p.Subject + ": " + p.Detail }
 
-// Check names every way the history a Demo was made with, everything stamped up to at, contradicts
-// itself: a principal outside its roster, a decision that does not verify or that allowed a role
-// what it may not do, a step taken before what it follows, a session that skipped what ABOM's gate
-// requires, a citation of lines or a commit its repositories do not hold, or a mark made under
-// another CodeQL. A history ABOM made through its own paths, from what its sessions and CodeQL
-// answered, has none. What is stamped after at is the Demo user's own.
+// Check lists where the history stamped up to at contradicts itself.
 func Check(ctx context.Context, ws Workspace, at time.Time) ([]Problem, error) {
 	c := &checker{ctx: ctx, ws: ws, at: at, files: Files{Layout: ws.Layout, Manifest: ws.Manifest},
 		lines: map[string][]string{}}
@@ -71,8 +66,7 @@ func (c *checker) problem(rule, subject, format string, a ...any) {
 	c.problems = append(c.problems, Problem{Rule: rule, Subject: subject, Detail: fmt.Sprintf(format, a...)})
 }
 
-// stamp reads a time the history recorded, and whether it belongs to the history the Demo was made
-// with; a stamp that cannot be read is a problem.
+// stamp parses a recorded time and reports whether it belongs to the Demo's history.
 func (c *checker) stamp(subject, what, at string) (time.Time, bool) {
 	t, err := time.Parse(time.RFC3339Nano, at)
 	if err != nil {
@@ -82,8 +76,7 @@ func (c *checker) stamp(subject, what, at string) (time.Time, bool) {
 	return t, !t.After(c.at)
 }
 
-// before reports that what a stamp follows came after it. Stamps kept to the second are compared
-// as such, so a later stamp in the same second is not read as earlier.
+// before reports a stamp earlier than one it follows, at second precision where stamps have it.
 func (c *checker) before(subject, what string, at time.Time, follows string, from time.Time) {
 	if at.Before(from.Truncate(time.Second)) {
 		c.problem(RuleTimeline, subject, "%s at %s, before %s at %s", what, stamped(at), follows, stamped(from))
@@ -103,8 +96,7 @@ func (c *checker) persona(subject, did, username string) (scenario.Persona, bool
 	return scenario.Persona{}, false
 }
 
-// decisions checks every decision the history holds verifies against the Demo's own key, and was
-// made for a persona whose role may make it, or by demo init declaring what the Demo owns.
+// decisions checks each decision verifies and was made for a persona whose role allows it.
 func (c *checker) decisions() error {
 	bundle, err := authz.ReadBundle(store.DefaultAuthzDir(c.ws.Layout.Database()))
 	if err != nil {
@@ -224,8 +216,7 @@ func (c *checker) read(repository, commit, path string) []string {
 	return lines
 }
 
-// session checks a session ran after its request was filed, kept every entry while it ran, and,
-// once finished, says what it spent.
+// session checks a session started after its request, kept its entries in range, and reports its spend.
 func (c *checker) session(s store.AuthoringSession, filed time.Time, trees []store.AuthoringAST) error {
 	subject := fmt.Sprintf("session %d", s.RowID)
 	started, ours := c.stamp(subject, "start", s.StartedAt)
@@ -281,8 +272,7 @@ func (c *checker) session(s store.AuthoringSession, filed time.Time, trees []sto
 	return nil
 }
 
-// queries checks each query a request is about was proven as ABOM's gate proves one, under the CodeQL
-// the Demo's history ran, and each version somebody advanced had passed before they did.
+// queries checks each requested query was proven and each advanced version had passed first.
 func (c *checker) queries() error {
 	ids, printed, err := c.targets()
 	if err != nil {
@@ -328,9 +318,7 @@ func (c *checker) targets() ([]string, map[string][]time.Time, error) {
 // testedVersions is when each version of a query, by id@version, first passed and was last tested.
 type testedVersions struct{ passed, newest map[string]time.Time }
 
-// proven checks a query's tests failed on what its fixtures mark, and a tree of them was printed,
-// before they first passed, and that its newest ran under the release the history ends under, noting
-// when each of its versions first passed and was last tested.
+// proven checks a query's tests failed before they passed, and notes when each version passed and was last tested.
 func (c *checker) proven(id string, printed []time.Time, tested testedVersions) error {
 	tests, err := c.ws.Store.QueryTestsOf(id)
 	if err != nil {
@@ -367,8 +355,7 @@ func (c *checker) proven(id string, printed []time.Time, tested testedVersions) 
 			c.problem(RuleSession, subject, "passed before any tree of %s's fixtures was printed", id)
 		}
 	}
-	// What marks a query current is its newest test, which a history re-tested after an upgrade ran under
-	// the release it ends under.
+	// The newest test must have run under the release the history ends under.
 	if newest != nil && newest.CLIVersion != c.ws.Manifest.CodeQL {
 		c.problem(RuleToolchain, id, "was last tested under CodeQL %q, and the Demo's history ends under %s",
 			newest.CLIVersion, c.ws.Manifest.CodeQL)
@@ -376,8 +363,7 @@ func (c *checker) proven(id string, printed []time.Time, tested testedVersions) 
 	return nil
 }
 
-// staged checks each version of a requested query somebody advanced was advanced by a persona, after its
-// tests passed.
+// staged checks each advanced version was advanced by a persona after its tests passed.
 func (c *checker) staged(ids []string, tested testedVersions) error {
 	catalog, err := c.ws.Store.QueryCatalog()
 	if err != nil {
@@ -395,9 +381,7 @@ func (c *checker) staged(ids []string, tested testedVersions) error {
 		c.persona(subject, "advanced to "+q.Stage, q.StagedBy)
 		key := q.QueryID + "@" + q.QueryVersion
 		if passed, ok := tested.passed[key]; !ok {
-			// ABOM keeps a version's newest test, so one tested again after it was advanced -- against
-			// fixtures written since, which it may rightly fail -- no longer shows the pass it was
-			// advanced on, and nothing contradicts it.
+			// Only the newest test is kept, so a re-test after the advance replaces the pass.
 			if newest, again := tested.newest[key]; !again || !newest.After(staged) {
 				c.problem(RuleTimeline, subject, "is at %s, and no test of it passed", q.Stage)
 			}
@@ -423,8 +407,7 @@ func sortedByRun(tests []store.QueryTest) []store.QueryTest {
 	return out
 }
 
-// runs checks each run was asked for by a persona, under the Demo's CodeQL, over repositories at the
-// commits the Demo serves, and that what it reported cites lines they hold.
+// runs checks each run's requester, CodeQL, commits and cited lines.
 func (c *checker) runs() error {
 	runs, err := c.ws.Store.AnalysisRuns()
 	if err != nil {
@@ -461,8 +444,7 @@ func (c *checker) runs() error {
 	return nil
 }
 
-// member checks one repository of a run: analyzed at the commit the Demo serves, every result citing
-// a line its file holds there, and every result made a finding made one by a persona, after the run.
+// member checks one repository of a run: its commit, cited lines and who made findings.
 func (c *checker) member(run string, r store.AnalysisRun, m store.AnalysisMember, finished time.Time) error {
 	subject := run + " member " + m.Repository
 	repo, ok := c.ws.Manifest.Has(m.Repository)

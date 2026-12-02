@@ -1,7 +1,4 @@
-// Package scenario keeps a record of what a Demo did over its own repositories, and builds another
-// instance from that record through the same code. Every control goes back through the server's own
-// handlers, as the persona who asked; only what Copilot and CodeQL answered is read from the record,
-// so nothing an instance holds was written by anything but ABOM.
+// Package scenario records a Demo's history and replays it into other instances.
 package scenario
 
 import (
@@ -37,12 +34,10 @@ const (
 	controlsDir  = "controls"
 )
 
-// PersonaHeader names who a control was made as while a scenario was recorded. The recording server
-// writes it down and acts on nothing it says; only a replay, in process, signs that persona in.
+// PersonaHeader names the persona for a control; only an in-process replay acts on it.
 const PersonaHeader = "X-Abom-Demo-Persona"
 
-// Placeholders stand for the directories a recording was made in, which a replay puts its own in place
-// of, so no instance names another machine's paths.
+// Placeholders stand for the recording's directories.
 const (
 	PackRoot = "{{abom:pack}}"
 	DemoRoot = "{{abom:demo}}"
@@ -93,11 +88,9 @@ type Control struct {
 	Session string `json:"session,omitempty"`
 	// Pack is the digest of the query pack once the control, and any session it began, was done.
 	Pack string `json:"pack"`
-	// CodeQL is the release the instance ran when the control arrived, where it is not the one the
-	// scenario's history ends under: a step before an upgrade the history re-tested after.
+	// CodeQL is the release in use when the control arrived, where it differs from the scenario's.
 	CodeQL string `json:"codeql,omitempty"`
-	// Landing is every file of the pack the control itself left different, outside any session, as a
-	// test run leaves the database it extracted; their content is in controls/NNN.tar.gz.
+	// Landing lists pack files the control changed outside a session; contents are in controls/NNN.tar.gz.
 	Landing []Landed `json:"landing,omitempty"`
 }
 
@@ -127,7 +120,7 @@ type Session struct {
 	Start     Offset `json:"start"`
 	// Entries are what it kept, in the order it kept them; its end is one of them.
 	Entries []Entry `json:"entries"`
-	// Landing is every file of the pack it left different, whose content is in the archive beside.
+	// Landing lists pack files the session changed; contents are in the archive beside it.
 	Landing []Landed `json:"landing"`
 }
 
@@ -137,8 +130,7 @@ type Entry struct {
 	store.AuthoringEntry
 }
 
-// Landed is a file a session left different: its digest before, empty for one it created, and after,
-// empty for one it removed.
+// Landed is a changed file's digest before and after; empty means created or removed.
 type Landed struct {
 	Path   string `json:"path"`
 	Before string `json:"before,omitempty"`
@@ -234,8 +226,7 @@ func (s Scenario) Persona(username string) (Persona, bool) {
 	return s.Personas[i], true
 }
 
-// Began is the CodeQL the history began under, which the pack its first control was answered over
-// was laid out for.
+// Began is the CodeQL release the history began under.
 func (s Scenario) Began() string {
 	if len(s.Controls) == 0 {
 		return s.CodeQL
@@ -291,8 +282,7 @@ func NewClock(t time.Time) *Clock {
 // Now is the time the clock stands at.
 func (c *Clock) Now() time.Time { return time.Unix(0, c.at.Load()).UTC() }
 
-// Set moves the clock to t, never back: two things a record says happened in one millisecond keep
-// the order they happened in.
+// Set moves the clock forward to t, never back.
 func (c *Clock) Set(t time.Time) {
 	for {
 		at := c.at.Load()
@@ -305,8 +295,7 @@ func (c *Clock) Set(t time.Time) {
 	}
 }
 
-// PackDigest names the query pack at root by what its files hold, leaving out what CodeQL resolves and
-// caches there for the machine it runs on.
+// PackDigest hashes the pack at root, ignoring CodeQL's caches.
 func PackDigest(root string) (string, error) { return packDigest(root, nil) }
 
 func packDigest(root string, seen map[string]fileStamp) (string, error) {
@@ -330,8 +319,7 @@ type fileStamp struct {
 	digest         string
 }
 
-// packFiles is PackFiles reading again only what changed since seen digested it, as a replay asks after
-// every control and the test databases in a pack hold most of its files; nil reads every file.
+// packFiles is PackFiles, re-reading only files changed since seen; nil reads all.
 func packFiles(root string, seen map[string]fileStamp) (map[string]string, error) {
 	out := map[string]string{}
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
@@ -383,9 +371,7 @@ func digestOf(body []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// rebuilt is whether a path in the pack is what CodeQL resolves and caches there for the machine it runs
-// on: a pack's cache and its lock, which provisioning writes. A test database is what a session's tests
-// extracted, and is carried with what the session left; an instance with CodeQL extracts it again.
+// rebuilt reports whether a pack path is CodeQL's machine-specific cache or lock.
 func rebuilt(rel string, dir bool) bool {
 	base := filepath.Base(rel)
 	return (dir && base == ".codeql") || (!dir && base == "codeql-pack.lock.yml")

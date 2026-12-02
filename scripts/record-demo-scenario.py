@@ -1,24 +1,14 @@
 #!/usr/bin/env python3
-"""Records the history a Demo is built from, testdata/corpus/scenario, by working a live Demo.
+"""Records testdata/corpus/scenario by driving a live Demo through its API.
 
-Copilot sessions develop the corpus's custom queries over the Demo's own repositories, and the
-queries are promoted as far as the lifecycle lets them go and run over every repository. All of it
-goes through the API a person uses, as the scenario's personas, from scenario/requests.json. The
-recording the Demo kept is then exported, and a fresh Demo is built from it to show it replays.
+Spends Copilot credits. Needs the pinned CodeQL CLI, the Copilot CLI, ql-mcp and gh.
 
-Spends Copilot credits: one session at a time, on ABOM's default model. Needs the CodeQL CLI that
-.codeql-version pins, the Copilot CLI, ql-mcp from the same CodeQL release, and gh signed in.
+  scripts/record-demo-scenario.py              # record, export, replay
+  scripts/record-demo-scenario.py --rehearse   # no sessions; export and replay under /tmp only
+  scripts/record-demo-scenario.py --retest     # re-test under the pinned CodeQL and append (no Copilot)
+  scripts/record-demo-scenario.py --extend     # record more sessions and append
 
-  scripts/record-demo-scenario.py              # record from a fresh Demo, export, replay
-  scripts/record-demo-scenario.py --rehearse   # no sessions; exported and replayed under /tmp only
-  scripts/record-demo-scenario.py --retest     # once .codeql-version moves: re-test, append, replay
-  scripts/record-demo-scenario.py --extend     # record the improvements over the history, appended
-
-A re-test needs no Copilot and no ql-mcp: it builds a Demo from the recorded history, runs every
-working query's tests under the CodeQL now pinned, and appends that a day after the history.
-
-The Demo lives under /tmp/abom-scenario so nothing it records names a home directory: the test
-databases its sessions extract keep the path they were extracted at.
+Runs under /tmp/abom-scenario so recorded test databases name no home directory.
 """
 
 import argparse
@@ -133,8 +123,7 @@ class Demo:
             # The history as recorded: what is appended begins from exactly the instance it replays into.
             shutil.copytree(CORPUS, self.sources)
         else:
-            # The corpus as it stands, with a history of no controls yet: the recording begins from
-            # exactly the instance a replay builds before the first control.
+            # Start from the corpus with an empty history, as a replay does.
             shutil.copytree(CORPUS, self.sources, ignore=shutil.ignore_patterns("scenario"))
             authored = json.loads((SCENARIO / "scenario.json").read_text())
             (self.sources / "scenario").mkdir()
@@ -361,7 +350,7 @@ def rehearse(demo, plan):
 
 
 def retest(demo, plan):
-    """Every working query's tests, run again by Avery under the CodeQL now pinned."""
+    """Re-runs every working query's tests as Avery under the pinned CodeQL."""
     for q in api("GET", "/api/queries")[1]["queries"]:
         if not q.get("working"):
             continue
@@ -377,7 +366,7 @@ def main():
     mode.add_argument("--rehearse", action="store_true",
                       help="every control that needs no session, exported and replayed beside the corpus")
     mode.add_argument("--retest", action="store_true",
-                      help="re-test the recorded history under the CodeQL now pinned, and append it")
+                      help="re-test the recorded history under the pinned CodeQL, and append it")
     mode.add_argument("--extend", action="store_true",
                       help="record the improvements over a Demo built from the history, and append them")
     args = parser.parse_args()

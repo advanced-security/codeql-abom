@@ -171,7 +171,7 @@
     private string _query = "";
     private long _finding;
     private string _branch = "advisory";
-    // The request a session worked to its end, and the newest run, once looked up: null until then, 0 for none.
+    // null until looked up; 0 when there is none.
     private long? _worked;
     private long? _run;
     private string _state = "loading";
@@ -285,7 +285,7 @@
         }
     }
 
-    // Reads what a served step opens, once per lesson; what cannot be read is treated as nothing served.
+    // Once per lesson; a failed read counts as none.
     private async Task LookUpAsync(string route)
     {
         if (route == TutorialLessons.WorkedRequest && _worked is null)

@@ -14,9 +14,6 @@ import (
 	"github.com/advanced-security/codeql-abom/internal/authz"
 )
 
-// A Demo's history is built in one pass, and every row it holds must read as written when the history
-// says, or the instance asserts a session that ended before it began. So a store opened with a clock
-// stamps what it writes, and what it signs, with that clock and with nothing else.
 func TestAStoreStampsWhatItWritesAndSignsWithItsClock(t *testing.T) {
 	at := time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
 	s, err := openTestStore(t, filepath.Join(t.TempDir(), "abom.db"),
@@ -88,8 +85,6 @@ func TestAStoreStampsWhatItWritesAndSignsWithItsClock(t *testing.T) {
 	}
 }
 
-// A stamp that reads the wall clock rather than the store's is a row a replayed history dates to the
-// moment it was built, after everything it records.
 func TestEveryStampTheStoreWritesComesFromItsClock(t *testing.T) {
 	files, err := filepath.Glob("*.go")
 	if err != nil {
@@ -125,8 +120,7 @@ func TestEveryStampTheStoreWritesComesFromItsClock(t *testing.T) {
 	}
 }
 
-// clockSource is whether pos lies in the one function that falls back to the wall clock for a store
-// given none.
+// clockSource reports whether pos is in the store's wall-clock fallback.
 func clockSource(file *ast.File, pos token.Pos) bool {
 	for _, decl := range file.Decls {
 		fn, ok := decl.(*ast.FuncDecl)

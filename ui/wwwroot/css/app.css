@@ -1717,9 +1717,7 @@ code {
 
 /* A pack name breaks at every hyphen, so left in a column of its own it set the height of every
    row in the table. Under the id it wraps at most once and the row is one line of data again. */
-/* An id holds no spaces, so a long one may break after a slash or a hyphen; its column is sized to
-   what it holds, and without a floor every id would break at each of them. A run of several queries is
-   listed as their ids with spaces between, which break too. */
+/* The floor stops every id breaking at each slash and hyphen. */
 .abom-grid .abom-identity-col .abom-query-id { font-weight: 500; white-space: normal; min-width: 15rem; }
 .abom-query-pack { display: block; line-height: 1.25; }
 

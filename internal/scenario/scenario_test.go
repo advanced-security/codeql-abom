@@ -71,8 +71,7 @@ where job.getARunsOnLabel() = "self-hosted"
 select job, "This job runs on a self-hosted runner."
 `
 
-// fakeAgent keeps a session as the local harness keeps one: through the records it is handed, as it
-// works, with what it writes landing in the pack.
+// fakeAgent records a session as the local harness does.
 type fakeAgent struct {
 	records harness.Records
 	pack    string
@@ -170,8 +169,7 @@ func control(t *testing.T, h http.Handler, persona, method, path, body string) *
 	return got
 }
 
-// recording is an instance as `demo serve --record` keeps one: the practitioner signed in, every
-// control and session kept, and an agent working its sessions.
+// recording is an instance as `demo serve --record` keeps one.
 type recording struct {
 	instance
 	dir   string
@@ -232,8 +230,7 @@ func (r recording) export(t *testing.T, codeql string) string {
 	return out
 }
 
-// replayed builds a fresh instance from the scenario at dir over the same base, its history beginning
-// at anchor.
+// replayed builds an instance from the scenario at dir, starting at anchor.
 func replayed(t *testing.T, dir string, anchor time.Time, repositories ...string) instance {
 	t.Helper()
 	clock := NewClock(anchor.Add(-24 * time.Hour))
@@ -248,9 +245,6 @@ func replayed(t *testing.T, dir string, anchor time.Time, repositories ...string
 	return built
 }
 
-// A replay keeps the history a recording kept, as the personas who made it: the same request, a
-// session with every entry its agent kept at the times it kept them, what it left in the pack, and
-// nothing that names where it was recorded.
 func TestAReplayKeepsWhatTheRecordedInstanceKept(t *testing.T) {
 	recorded := startRecording(t)
 	agent := recorded.agent
@@ -324,8 +318,7 @@ func replayedSession(t *testing.T, recorded, built *store.Store, anchor time.Tim
 	return got[0]
 }
 
-// replayedTimeline checks every event the session kept fell within it, naming the instance's own
-// directories and the tree the instance printed, and that what it left is in the pack.
+// replayedTimeline checks a session's events, paths, trees and pack changes.
 func replayedTimeline(t *testing.T, recorded, built instance, session store.AuthoringSession) {
 	t.Helper()
 	started, ended := parse(t, session.StartedAt), parse(t, session.EndedAt)
@@ -361,8 +354,7 @@ func replayedTimeline(t *testing.T, recorded, built instance, session store.Auth
 	}
 }
 
-// replayedDecisions checks every decision verifies against the instance's own key, issued within the
-// history, four of them Avery's.
+// replayedDecisions checks every decision verifies; four are Avery's.
 func replayedDecisions(t *testing.T, built instance, anchor time.Time) {
 	t.Helper()
 	bundle, err := authz.ReadBundle(filepath.Join(built.demo, "authz"))
@@ -394,8 +386,7 @@ func replayedDecisions(t *testing.T, built instance, anchor time.Time) {
 	}
 }
 
-// packResolver answers as CodeQL cli does over the pack the fake session wrote: the suite holds its
-// one query, which declares every pair a finding's severity and precision are read from.
+// packResolver answers as the CodeQL CLI does for the fake session's pack.
 type packResolver struct{ pack, cli string }
 
 func (x packResolver) ResolveQueries(_ context.Context, suite string) ([]string, error) {
@@ -423,8 +414,7 @@ type packTester struct{ packResolver }
 
 func (packTester) InstallPack(context.Context) error { return nil }
 
-// RunTests answers as the CLI does for tests that pass, extracting the database they ran against
-// into the pack beside them.
+// RunTests passes and extracts a test database into the pack.
 func (x packTester) RunTests(context.Context, []string) (runner.TestResult, error) {
 	db := filepath.Join(x.pack, "test", "SelfHosted", "SelfHosted.testproj")
 	if err := os.MkdirAll(db, 0o755); err != nil {
@@ -474,8 +464,7 @@ func (x workerAnalysis) Run(_ context.Context, _ expand.RemoteTask, dir string) 
 	return out, os.WriteFile(out.SarifPath, body, 0o644)
 }
 
-// runsOver carries out runs as a Demo does: every member analyzed by a worker, admitted as the
-// simulated GitHub's public repositories are, from the instance's own pack and any other suites.
+// runsOver runs analyses as a Demo does.
 func runsOver(st *store.Store, work string, resolver expand.Resolver, remote expand.RemoteRunner,
 	suites ...string) *expand.Executor {
 	crawl := &expand.Expander{Store: st, Fetcher: &expand.Checkout{BaseURL: "https://github.demo.invalid"},
@@ -536,9 +525,6 @@ func reported(t *testing.T, st *store.Store, run int64, repository string) []str
 	return out
 }
 
-// A replayed run reports what the recorded run reported: the same members at the same commits, the
-// same results under the rules that reported them, what its query declared, and the result somebody
-// made a finding of, as the persona who did.
 func TestAReplayedRunKeepsWhatTheRecordedRunKept(t *testing.T) {
 	served := []string{"acme-corp/payments"}
 	recorded := startRecording(t, served...)
@@ -596,8 +582,7 @@ func TestAReplayedRunKeepsWhatTheRecordedRunKept(t *testing.T) {
 	sameRun(t, recorded.st, built.st, anchor)
 }
 
-// sameRun checks the replayed run reports what the recorded run reported, its query declaring what the
-// recorded one declared, and its converted result made a finding by Avery within the history.
+// sameRun checks a replayed run matches the recorded one.
 func sameRun(t *testing.T, recorded, built *store.Store, anchor time.Time) {
 	t.Helper()
 	was, err := recorded.AnalysisRun(1)
@@ -652,8 +637,6 @@ func parse(t *testing.T, at string) time.Time {
 	return parsed
 }
 
-// A test database is extracted from its fixtures, so it lands after them whatever their paths: one
-// landed older than a fixture beside it reads as stale, and holds back the step that needs it.
 func TestALandedDatabaseIsNewerThanEveryFixtureItWasExtractedFrom(t *testing.T) {
 	recorded, landed := t.TempDir(), t.TempDir()
 	files := map[string]string{
@@ -699,8 +682,6 @@ func TestALandedDatabaseIsNewerThanEveryFixtureItWasExtractedFrom(t *testing.T) 
 	}
 }
 
-// A test somebody ran outside a session replays as the CLI answered it: the same verdict over the
-// same files, at its place in the history.
 func TestAReplayedTestRunKeepsWhatTheCLIAnswered(t *testing.T) {
 	recorded := startRecording(t)
 	resolver := packResolver{recorded.pack, testCodeQL}
@@ -751,8 +732,7 @@ func TestAReplayedTestRunKeepsWhatTheCLIAnswered(t *testing.T) {
 	}
 }
 
-// extension is a recording over a Demo built from a scenario, served as one is: on the wall clock, as
-// the practitioner.
+// extension records over a Demo built from a scenario, on the wall clock.
 type extension struct {
 	base instance
 	st   *store.Store
@@ -788,8 +768,6 @@ func (x extension) appendTo(t *testing.T, out, codeql string) {
 	}
 }
 
-// A re-test after an upgrade joins the history as later steps: what came before replays under the
-// CodeQL it ran under, and the re-test under the newer one, a day after the history it re-tests.
 func TestAReTestIsAppendedAfterTheHistoryItReTests(t *testing.T) {
 	const upgraded = "2.27.7"
 	recorded := startRecording(t)
@@ -859,8 +837,6 @@ func TestAReTestIsAppendedAfterTheHistoryItReTests(t *testing.T) {
 	}
 }
 
-// A session recorded over a Demo built from a history joins it as the next session, after everything
-// already there, its tree numbered after the trees printed before it.
 func TestASessionAppendedToAHistoryReplaysAfterIt(t *testing.T) {
 	recorded := startRecording(t)
 	srv := &serve.Server{Store: recorded.st, Config: serve.Config{Instance: serve.Instance{Mode: serve.ModeDemo},

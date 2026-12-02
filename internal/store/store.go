@@ -67,8 +67,7 @@ type Options struct {
 	// waited for its connection. Empty serves nothing, as for every store but a server's own.
 	Measured string
 
-	// Now is the clock every row and decision is stamped with; nil is the wall clock. Only a build
-	// writing a history it did not live through, as a Demo's is, names another.
+	// Now stamps every row and decision; nil is the wall clock.
 	Now func() time.Time
 }
 

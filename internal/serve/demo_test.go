@@ -179,8 +179,6 @@ func TestAnOrdinaryRunHasNothingOutside(t *testing.T) {
 	}
 }
 
-// A request cites the lines its examples came from, so a Demo reads a linked example from its own
-// repositories rather than refusing the link a request is filed with.
 func TestDemoReadsALinkedExample(t *testing.T) {
 	handler := demoServer(t).Handler()
 	r := localRequest(http.MethodPost, "/api/query-requests/example",

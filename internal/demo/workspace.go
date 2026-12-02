@@ -25,8 +25,7 @@ import (
 	"github.com/advanced-security/codeql-abom/internal/store"
 )
 
-// Scenario is the version of the practice data this build initializes and accepts: the corpus, and the
-// history recorded over it under testdata/corpus/scenario.
+// Scenario is the practice-data version this build accepts.
 const Scenario = "corpus-2"
 
 const manifestFormat = 1
@@ -69,11 +68,9 @@ type Manifest struct {
 	Scenario     string       `json:"scenario"`
 	CreatedAt    string       `json:"createdAt"`
 	Repositories []Repository `json:"repositories"`
-	// Personas are the fictional people whose history the dataset holds, and CodeQL the release it
-	// was recorded under.
+	// Personas are the fictional people in the history.
 	Personas []scenario.Persona `json:"personas"`
-	// CodeQL is the release the Demo's history ends under, and Earlier any it ran under before an
-	// upgrade the history re-tested after.
+	// CodeQL is the release the history ends under; Earlier lists releases it ran under before.
 	CodeQL  string   `json:"codeql"`
 	Earlier []string `json:"earlierCodeql,omitempty"`
 }

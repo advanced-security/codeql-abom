@@ -25,10 +25,7 @@ func TestADemoMadeFromItsScenarioIsConsistent(t *testing.T) {
 	}
 }
 
-// What the contrived seed got wrong, each written the way it wrote it: a request by nobody in the
-// Demo, citing lines its repository does not hold; a session that began and finished at once, spent
-// nothing, and kept an event before it began; a test that passed under another CodeQL with nothing
-// failing first; and decisions for a stranger, and for an analyst doing an operator's work.
+// Each mistake a hand-written history makes.
 func TestTheCheckNamesWhatAContrivedHistoryGetsWrong(t *testing.T) {
 	ws := initialized(t)
 	repo, _ := ws.Manifest.Has("acme-corp/payments")

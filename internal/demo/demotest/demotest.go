@@ -10,10 +10,7 @@ import (
 	"github.com/advanced-security/codeql-abom/internal/scenario"
 )
 
-// Sources copies the corpus at corpus into a directory of t's own with no history recorded over it:
-// the same repositories, personas and CodeQL, as the corpus stood before anybody used it. A workspace
-// built from it takes seconds where replaying the recorded history takes many, so a test of the
-// workspace itself builds from this, and only a test of the history builds from the corpus.
+// Sources copies the corpus without its recorded history, so a workspace builds in seconds.
 func Sources(t testing.TB, corpus string) string {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), "corpus")

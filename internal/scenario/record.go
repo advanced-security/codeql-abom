@@ -42,8 +42,7 @@ type Recording struct {
 	Start time.Time `json:"start"`
 }
 
-// Recorder writes down what a Demo did while a scenario was recorded: every control it was asked for,
-// what each session kept and left in the pack, and what CodeQL answered outside a session.
+// Recorder records a Demo's controls, sessions and CodeQL answers.
 type Recorder struct {
 	dir  string
 	pack string
@@ -71,8 +70,7 @@ type liveSession struct {
 	Session
 }
 
-// NewRecorder starts a recording in dir, which must not hold one, of the Demo at demo whose query pack
-// is pack.
+// NewRecorder starts a recording in dir, which must not hold one.
 func NewRecorder(dir, demo, pack string) (*Recorder, error) {
 	if entries, err := os.ReadDir(dir); err == nil && len(entries) > 0 {
 		return nil, fmt.Errorf("%s already holds a recording; record into an empty directory", dir)
@@ -228,8 +226,7 @@ func (r *Recorder) fail(err error) {
 	fmt.Fprintf(os.Stderr, "scenario: the recording lost something: %v\n", err)
 }
 
-// flush writes down every session that has ended, with what it left in the pack. A session's last
-// events arrive after its end, so it is written once the next control, or the close, comes.
+// flush writes ended sessions; their last events arrive late, so it runs on the next control or close.
 func (r *Recorder) flush() error {
 	r.mu.Lock()
 	ended := r.ended
@@ -276,9 +273,7 @@ func (r *Recorder) writeSession(l *liveSession) error {
 	return os.WriteFile(filepath.Join(r.dir, sessionsDir, sessionName(l.id)+".json"), append(body, '\n'), 0o644)
 }
 
-// landed keeps what the control numbered seq changed in the pack outside any session, as a test run
-// leaves the database it extracted. With a session working in the pack too, what each changed cannot
-// be told apart, and is refused.
+// landed returns the pack files control seq changed outside a session.
 func (r *Recorder) landed(seq int, before map[string]string) ([]Landed, error) {
 	after, err := PackFiles(r.pack)
 	if err != nil {
@@ -453,8 +448,7 @@ func (r *Recorder) keep(session int64, e store.AuthoringEntry) {
 	r.keepFor(func(l *liveSession) bool { return l.id == session }, e)
 }
 
-// keepFor keeps an entry for the one session in flight it belongs to; one kept with no session to
-// name, or with two it could be, is lost, and says so.
+// keepFor files an entry under its one in-flight session, or drops it with a warning.
 func (r *Recorder) keepFor(belongs func(*liveSession) bool, e store.AuthoringEntry) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -511,8 +505,7 @@ func (x resolver) ResolveMetadata(ctx context.Context, path string) (runner.Meta
 	return got, err
 }
 
-// declaredPairs is a query's metadata as CodeQL prints it: every pair the query declares, which is
-// the form runner.Metadata reads back whole. Its own JSON keeps only the four pairs it names.
+// declaredPairs returns every metadata pair a query declares, as runner.Metadata reads it.
 func declaredPairs(md runner.Metadata) map[string]string {
 	pairs := maps.Clone(md.Pairs)
 	if pairs == nil {
@@ -532,8 +525,7 @@ func (x resolver) Version(ctx context.Context) (string, error) {
 	return got, err
 }
 
-// MetadataKey is what a query's metadata is looked up by: its path, and what the file held when
-// asked, since one path holds a different query once it is edited.
+// MetadataKey is a query's path and content, since an edit changes its metadata.
 func MetadataKey(path string) string {
 	body, err := os.ReadFile(path)
 	if err != nil {
@@ -604,8 +596,7 @@ func (x files) CommitFiles(ctx context.Context, repository, commit string, paths
 	return got, err
 }
 
-// Tester keeps what CodeQL answered the server about what a query declares and what its tests found
-// where somebody ran them; a tree it prints outside a session is no part of a scenario.
+// Tester records CodeQL's metadata and test answers outside sessions.
 func (r *Recorder) Tester(inner serve.QueryTester) serve.QueryTester { return tester{inner, r} }
 
 func (x tester) RunTests(ctx context.Context, tests []string) (runner.TestResult, error) {

@@ -90,5 +90,4 @@ codeql resolve queries "$findings" --additional-packs=ql 2>/dev/null | grep '\.q
 done | sort -u > "$rules"
 echo "recorded $(wc -l < "$rules" | tr -d ' ') suite rules in $rules"
 
-# The history replayed over these trees, testdata/corpus/scenario, is recorded from a live Demo by
-# scripts/record-demo-scenario.py, since it needs Copilot as well as CodeQL.
+# testdata/corpus/scenario is recorded separately, by scripts/record-demo-scenario.py.

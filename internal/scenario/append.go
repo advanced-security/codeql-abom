@@ -10,10 +10,7 @@ import (
 	"time"
 )
 
-// Append adds what the recording at recording kept to the history the scenario at out already holds,
-// as later steps, gap after its last: a re-test under CodeQL codeql once the pin moved, recorded over
-// a Demo built from the scenario. The steps already there keep the CodeQL they ran under, and the
-// scenario names codeql, which its history now ends under.
+// Append adds a recording, such as a re-test, to the scenario at out, gap after its last step.
 func Append(recording, out, codeql string, gap time.Duration) error {
 	was, wasTools, err := Load(out)
 	if err != nil {
@@ -82,8 +79,7 @@ func Append(recording, out, codeql string, gap time.Duration) error {
 	return writeJSON(filepath.Join(out, scenarioFile), was)
 }
 
-// numbering places what a recording appends after what a scenario holds: its offsets after the
-// scenario's last, and its sessions, runs and trees numbered after the scenario's.
+// numbering places appended steps, sessions, runs and trees after the scenario's.
 type numbering struct {
 	shift                    Offset
 	controls, sessions, runs int
@@ -111,8 +107,7 @@ func numberedAfter(dir string, s Scenario, shift Offset) (numbering, error) {
 	return n, err
 }
 
-// tool places an appended answer after the scenario's, moving the analysis it names from scratch into
-// out under the next number.
+// tool appends an answer, moving its analysis into out under the next number.
 func (n *numbering) tool(scratch, out string, t ToolCall) (ToolCall, error) {
 	t.Control += n.controls
 	t.At += n.shift
@@ -146,8 +141,7 @@ func (n numbering) text(text string) string {
 	})
 }
 
-// session moves the appended session named from scratch into out under the next number, its entries
-// at their places after the scenario's history, answering the name it now has.
+// session moves an appended session into out under the next number.
 func (n *numbering) session(scratch, out, name string) (string, error) {
 	n.sessions++
 	renamed := fmt.Sprintf("%02d", n.sessions)

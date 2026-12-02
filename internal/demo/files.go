@@ -11,8 +11,7 @@ import (
 	"github.com/advanced-security/codeql-abom/internal/catalog"
 )
 
-// Files reads a Demo repository's files at the one commit its default branch holds, as the simulated
-// GitHub answers for them, so a request can link an example in one.
+// Files reads a Demo repository at its single commit, as the simulated GitHub serves it.
 type Files struct {
 	Layout   Layout
 	Manifest Manifest
@@ -20,9 +19,7 @@ type Files struct {
 	Git string
 }
 
-// ResolveRefs answers where each reference points: the default branch, HEAD and the commit itself, by
-// any prefix of seven characters or more where the question allows one, point at the one commit, and
-// nothing else exists.
+// ResolveRefs resolves the default branch, HEAD and commit prefixes of 7+ characters to the one commit.
 func (f Files) ResolveRefs(_ context.Context, qs []catalog.RefQuestion) (catalog.RefBatch, error) {
 	out := catalog.RefBatch{Answers: make([]catalog.RefAnswer, len(qs)), Requests: 1}
 	for i, q := range qs {

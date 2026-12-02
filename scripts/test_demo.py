@@ -70,8 +70,7 @@ class ServeTests(unittest.TestCase):
 class InstallPacksTests(unittest.TestCase):
     """install_packs, which demo.sh setup and reset run once the workspace exists."""
 
-    # A test database a recorded session extracted names the directory it was recorded in and the
-    # CodeQL that built it, so each one the history left is extracted again with this machine's CodeQL.
+    # Recorded test databases are re-extracted with the local CodeQL.
     def test_each_test_database_the_history_left_is_extracted_again(self):
         scratch = Path(tempfile.mkdtemp())
         self.addCleanup(subprocess.run, ["rm", "-rf", str(scratch)], check=False)

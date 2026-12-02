@@ -32,8 +32,7 @@ type Options struct {
 	Database string
 	// Fixtures is the recorded CodeQL output, beside the source trees it was recorded from.
 	Fixtures string
-	// Queries is where the operator's query pack is laid out, replacing it, and the scenario recorded
-	// beside the fixtures is replayed into it; empty lays out none and replays nothing.
+	// Queries is where the query pack is laid out and the scenario replayed; empty skips both.
 	Queries string
 	// Without names facts to leave out: advisories, findings.
 	Without map[string]bool
@@ -42,14 +41,11 @@ type Options struct {
 	Demo *store.DemoDataset
 	// Out receives the counts of what was built.
 	Out io.Writer
-	// Root is the directory the instance lives in, which the scenario's placeholders name; empty is the
-	// directory holding the query pack.
+	// Root is the instance directory the scenario's placeholders resolve to; empty is the query pack's.
 	Root string
-	// Served is whether the instance serves a repository its runs analyze; nil serves every one the
-	// fixtures hold.
+	// Served limits which repositories runs analyze; nil serves all.
 	Served func(string) bool
-	// Prepare runs before anything is declared or ingested: who the instance verified before it was
-	// used, so what it declares is judged against them.
+	// Prepare runs before anything is declared or ingested.
 	Prepare func(store.Backend) error
 	// Now is when the instance is built, an hour after its history ends; zero is now.
 	Now time.Time
@@ -96,9 +92,7 @@ func Build(o Options) error {
 	return report(o.Out, s, o.Database)
 }
 
-// timeline is the history a corpus with a query pack is built with, when its first control arrives, and
-// the clock the build stamps with: the history ends an hour before now, and the corpus it ran over was
-// built a day before it began.
+// timeline returns the scenario, its replay clock, and when the corpus was built.
 func timeline(o Options, recorded string) (scenario.Scenario, *scenario.Clock, time.Time, error) {
 	var history scenario.Scenario
 	var span scenario.Offset
@@ -142,8 +136,7 @@ func openBuilt(o Options, clock *scenario.Clock) (store.Backend, error) {
 	return s, nil
 }
 
-// buildBase is the corpus before anybody used it: who it was verified as, what it declares, and what
-// its crawl of the fixtures found.
+// buildBase builds the corpus with no history: identity, declarations and crawl.
 func buildBase(o Options, s store.Backend, repos []string) error {
 	if o.Prepare != nil {
 		if err := o.Prepare(s); err != nil {

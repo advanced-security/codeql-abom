@@ -19,9 +19,7 @@ func main() {
 	// the only reason to keep a second rendering of every component alive.
 	without := flag.String("without", "",
 		"comma-separated facts to leave out: advisories, findings")
-	// The operator's query pack a server is given with --custom-ql-dir, laid out beside the
-	// database, with the history recorded over the corpus: without one no custom query, mark or
-	// session can be drawn.
+	// The query pack to lay out beside the database and replay the recorded history into.
 	queries := flag.String("queries", "", "directory to lay the query pack out in, replacing it, and replay "+
 		"the recorded scenario into")
 	flag.Parse()

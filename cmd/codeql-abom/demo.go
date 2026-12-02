@@ -174,8 +174,7 @@ type demoServeConfig struct {
 	egress    string
 	egressCA  string
 	authoring authoringOptions
-	// record is where this Demo keeps what it is asked to do and what its sessions and runs keep,
-	// as scripts/record-demo-scenario.py records the corpus's history; empty keeps nothing.
+	// record is where the Demo records its controls, sessions and runs; empty records nothing.
 	record   string
 	recorder *scenario.Recorder
 }
@@ -407,9 +406,7 @@ func demoPeople(m demo.Manifest) []serve.Person {
 	return out
 }
 
-// demoRunExecutor carries out a Demo's runs. A recording analyzes each member as a worker would, in this
-// process, from the Demo's own pack alone, so what it keeps is exactly what a replay asks for and hands
-// back through the same path.
+// demoRunExecutor analyzes a Demo's runs in process, from the Demo's own pack.
 func demoRunExecutor(s store.Backend, x *expand.Expander, work string, stderr io.Writer,
 	rec *scenario.Recorder) *expand.Executor {
 	e := newRunExecutor(s, x, work, stderr)

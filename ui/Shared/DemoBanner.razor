@@ -40,8 +40,7 @@
         "This instance reaches no real repository, and nothing here is exported or shared. " +
         "To stop using Demo, stop this instance and start ABOM on your own database.";
 
-    // The requests, sessions and runs this Demo starts with were made through ABOM by real Copilot
-    // sessions and CodeQL, as these fictional people.
+    // The fictional people who made the Demo's recorded history.
     private string HistoryText => Instance.Info.People.Count == 0 ? "" :
         "Its history was recorded from real Copilot sessions and CodeQL runs, made as " +
         string.Join(", ", Instance.Info.People.Select(p => $"{p.Name} ({p.Username}, {p.Role})")) + ". ";

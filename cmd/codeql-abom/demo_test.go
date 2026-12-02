@@ -31,8 +31,7 @@ func demoWorkspace(t *testing.T) string {
 	}
 	root := filepath.Join(t.TempDir(), "demo")
 	var out bytes.Buffer
-	// The corpus as it stood before anybody used it: these are tests of serving a workspace, not of its
-	// history, which internal/demo checks.
+	// History-free corpus: these tests cover serving, not history.
 	sources := demotest.Sources(t, filepath.Join("..", "..", "testdata", "corpus"))
 	if err := run(t.Context(), []string{"demo", "init", "--dir", root, "--sources", sources}, &out, &out); err != nil {
 		t.Fatalf("demo init: %v\n%s", err, out.String())
@@ -149,8 +148,7 @@ func TestDemoServerIsComposedOnlyFromLocalBackends(t *testing.T) {
 	runsOnlyLocally(t, srv.Executor)
 }
 
-// runsOnlyLocally checks a Demo's runs evaluate offline and fetch only from its simulated GitHub,
-// admitting what they fetch.
+// runsOnlyLocally checks a Demo's runs fetch only from its simulated GitHub.
 func runsOnlyLocally(t *testing.T, e serve.RunExecutor) {
 	t.Helper()
 	executor, ok := e.(*expand.Executor)

@@ -169,7 +169,7 @@
                            data-abom-audit-next="@(position == "top" ? "" : null)" />
         </Tip>
     </nav>;
-    // Read once and shared, so whether exports are offered is known before the first page arrives.
+    // Loaded before the first page so the export control renders correctly.
     protected override Task OnInitializedAsync() => Instance.LoadAsync();
 
     protected override async Task OnParametersSetAsync()

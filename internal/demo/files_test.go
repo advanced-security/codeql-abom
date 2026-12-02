@@ -7,9 +7,6 @@ import (
 	"github.com/advanced-security/codeql-abom/internal/catalog"
 )
 
-// A request links its examples to the lines they came from, so a Demo answers a link into one of its
-// repositories as the simulated GitHub serves it: the branch and the commit resolve, and the file
-// reads as the commit holds it.
 func TestADemoReadsAnExampleFromItsOwnRepository(t *testing.T) {
 	ws := initialized(t)
 	repo, ok := ws.Manifest.Has("acme-corp/payments")

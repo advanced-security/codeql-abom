@@ -9,18 +9,15 @@ import (
 	"github.com/advanced-security/codeql-abom/internal/customql"
 )
 
-// scenarioDir is where the corpus keeps the history recorded over its repositories, beside the source
-// trees rather than among the fixtures, every one of which is read as a repository.
+// scenarioDir is outside the fixtures, every one of which is read as a repository.
 const scenarioDir = "scenario"
 
 // corpusMarker is left in a directory the corpus wrote, and is what lets a rebuild replace it.
 const corpusMarker = ".abom-corpus"
 
-// layOutQueries scaffolds the operator's query pack in dir as ABOM scaffolds one under codeql, which the
-// scenario's sessions then write into, replacing a pack the corpus wrote.
+// layOutQueries scaffolds the query pack in dir, replacing any existing one.
 func layOutQueries(dir, codeql string) error {
-	// Replaced rather than merged, as the database is: files left from another build would be read as
-	// the operator's.
+	// Leftover files would be read as the operator's.
 	if err := clearQueries(dir); err != nil {
 		return err
 	}

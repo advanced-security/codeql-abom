@@ -417,9 +417,6 @@ func TestAVersionThatHasNeverRunCarriesItsTestsAndStage(t *testing.T) {
 	}
 }
 
-// A run of several queries is one evaluation, recorded under every id it ran and each one's own
-// version. Each of those versions ran, so the version on disk says when and where, rather than
-// reading "not run yet" while its findings are listed.
 func TestEachQueryOfARunOfSeveralCountsTheRunAgainstItsOwnVersion(t *testing.T) {
 	s := newTestStore(t)
 	for _, repository := range []string{"octo/app", "octo/tool"} {

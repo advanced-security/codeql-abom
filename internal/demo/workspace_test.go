@@ -200,8 +200,6 @@ func TestInitRecordsAFictionalPractitionerWhoAdministersTheDemoAccounts(t *testi
 	}
 }
 
-// The practitioner is verified before anything is declared, so what the Demo owns is judged against
-// somebody who administers it, as a declaration by an operator who has verified their identity is.
 func TestTheDemoScopeIsJudgedAgainstThePractitionerWhoAdministersIt(t *testing.T) {
 	ws := initialized(t)
 	bundle, err := authz.ReadBundle(store.DefaultAuthzDir(ws.Layout.Database()))

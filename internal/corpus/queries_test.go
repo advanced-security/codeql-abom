@@ -33,9 +33,6 @@ func TestARebuildRefusesADirectoryTheCorpusDidNotWrite(t *testing.T) {
 	}
 }
 
-// The scenario's sessions tested and printed under one CodeQL, and its runs evaluated under it. A
-// Demo built from it under another reads every mark as stale and every run as another CLI's, so an
-// upgrade of the pin re-tests the scenario before it lands.
 func TestTheScenarioWasRecordedUnderThePinnedCodeQL(t *testing.T) {
 	pinned, err := os.ReadFile(filepath.Join("..", "..", ".codeql-version"))
 	if err != nil {
@@ -51,9 +48,6 @@ func TestTheScenarioWasRecordedUnderThePinnedCodeQL(t *testing.T) {
 	}
 }
 
-// A history re-tested after an upgrade replays over the pack it began with: the scaffold names the
-// release it was laid out for, and the first control was answered over the pack laid out then, not
-// for the release the history ends under.
 func TestAReTestedHistoryReplaysOverThePackItBeganWith(t *testing.T) {
 	const began, upgraded = "2.27.6", "2.27.7"
 	sources := t.TempDir()

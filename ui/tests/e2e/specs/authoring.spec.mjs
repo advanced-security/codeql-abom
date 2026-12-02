@@ -1,8 +1,6 @@
 import { test, expect, ready, on } from '../harness.mjs';
 
-// The marks and a session are drawn only by a server given a query directory. `make e2e-corpus`
-// serves the corpus pack, built by replaying the sessions recorded in testdata/corpus/scenario, so
-// what is asserted here is what the server serves; every test skips against a server without one.
+// Needs a server given a query directory, as `make e2e-corpus` provides; otherwise every test skips.
 
 async function served(request, baseURL, path) {
     const res = await request.get(`${baseURL}${path}`);
@@ -104,8 +102,7 @@ test.describe('authoring', () => {
         const over = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
         expect(over, 'the open request scrolls wider than the window').toBeLessThanOrEqual(0);
 
-        // What a session was refused is the security record: the card counts what the server kept,
-        // and opens the Audit log on those calls, each read with the reason the agent was given.
+        // The refused-calls card counts what the server kept and links to the Audit log.
         if (session.refused > 0) {
             const refusals = await served(request, baseURL,
                 `/api/authoring-events?session=${session.rowId}&decision=refused`);

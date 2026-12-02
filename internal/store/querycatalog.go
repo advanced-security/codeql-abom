@@ -479,8 +479,7 @@ func (s *Store) ledgerStats() (
 	return byQuery, bySuite, byVersion, s.severalStats(byVersion)
 }
 
-// severalStats counts each query of a run of several against its own version, recorded beside the run:
-// the run's row names them all under one version, which no single query's version is.
+// severalStats counts each query of a multi-query run against its own version.
 func (s *Store) severalStats(byVersion map[string]runStats) error {
 	rows, err := s.db.Query(`
 		SELECT q.query_id, r.rule_id, r.query_version, q.repository, q.ran_at,

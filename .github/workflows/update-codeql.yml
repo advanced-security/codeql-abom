@@ -202,9 +202,6 @@ jobs:
       - name: Upgrade - Setup Graphviz
         run: bash scripts/setup-graphviz.sh
 
-      # The Demo's history was recorded under the CLI just replaced, and its marks read as stale under
-      # the new one, so a guard fails until it is re-tested: every working query's tests run again
-      # under the new CLI and are appended to the history a day after it. No Copilot is involved.
       - name: Upgrade - Re-test the Demo's recorded history
         run: python3 scripts/record-demo-scenario.py --retest
 

@@ -20,8 +20,7 @@ type database struct {
 	fence      *Lease
 	ownerStore *Store
 	readOnly   bool
-	// clock stamps what is written through this database and what its decisions sign; nil is the wall
-	// clock. A Demo's history is written in one pass on a clock of its own.
+	// clock stamps rows and decisions; nil is the wall clock.
 	clock func() time.Time
 }
 

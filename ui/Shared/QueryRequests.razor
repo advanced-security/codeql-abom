@@ -505,7 +505,7 @@
     private static string KindText(string kind) => QueryRequestForm.KindText(kind);
 
     // A query id breaks only after a slash, so a long one takes two lines rather than the table's width.
-    // A query id breaks only after a slash or a hyphen, so a narrow column keeps its words whole.
+    // Break only after "/" or "-".
     private static IEnumerable<string> Slashed(string id) =>
         System.Text.RegularExpressions.Regex.Split(id, "(?<=[/-])").Where(part => part.Length > 0);
 

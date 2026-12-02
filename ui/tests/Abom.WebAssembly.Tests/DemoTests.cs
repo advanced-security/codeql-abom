@@ -105,8 +105,6 @@ public class DemoTests : AbomTestContext
         Assert.Empty(cut.FindAll("[data-abom-tutorial-practice]"));
     }
 
-    // A reader is told who they are in a Demo, and who made the history it starts with, rather than
-    // meeting names in its records they cannot place.
     [Fact]
     public async Task ADemoSaysWhoYouAreAndWhoMadeItsHistory()
     {
@@ -122,8 +120,6 @@ public class DemoTests : AbomTestContext
         Assert.Contains("Omar Haddad (omar-operator, operator)", about);
     }
 
-    // The server refuses an export in a Demo, so its control is disabled and says so where it can be
-    // read, rather than offering a download that can only fail.
     [Fact]
     public async Task ADemoDisablesTheAuditExportAndSaysWhy()
     {

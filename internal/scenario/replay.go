@@ -53,9 +53,7 @@ type Setup struct {
 	Log      io.Writer
 }
 
-// Replay builds the history the scenario records into the instance, control by control, through the
-// server's own handlers. A control the instance answers otherwise than the recording did, or a pack
-// that comes out otherwise, stops it: the history would no longer be the one recorded.
+// Replay rebuilds the recorded history through the server's handlers, stopping on any divergence.
 func Replay(ctx context.Context, setup Setup) error {
 	s, tools, err := Load(setup.Dir)
 	if err != nil {
@@ -183,8 +181,7 @@ func (r *replayer) awaitRun(c Control) error {
 	return fmt.Errorf("run %d did not finish", id)
 }
 
-// answer is what CodeQL, or the simulated GitHub, answered the control under way, in the order asked;
-// asked more often than the recording was, the last answer stands, since every one kept is a read.
+// answer returns the recorded answer for the current control; repeats reuse the last.
 func (r *replayer) answer(tool, key string) (ToolCall, error) {
 	k := answerKey{control: r.seq, tool: tool, key: key}
 	calls := r.answers[k]
@@ -210,8 +207,7 @@ func (r *replayer) decode(tool, key string, v any) error {
 	return json.Unmarshal([]byte(r.setup.rooted(string(call.Answer))), v)
 }
 
-// server is the instance's own server, answering from the record wherever it would ask CodeQL,
-// Copilot or GitHub, and signing each control in as the persona who made it.
+// server answers from the record instead of CodeQL, Copilot or GitHub, as each control's persona.
 func (r *replayer) server() *serve.Server {
 	st := r.setup.Store
 	crawl := &expand.Expander{Store: st, Fetcher: &expand.Checkout{BaseURL: "https://github.demo.invalid"},
@@ -277,8 +273,7 @@ func (x replayResolver) ResolveMetadata(_ context.Context, path string) (runner.
 
 func (x replayResolver) Version(context.Context) (string, error) { return x.r.cli, nil }
 
-// replayTester is the CodeQL a replayed server runs: the release the scenario was recorded under,
-// which runs nothing a session did not already record.
+// replayTester answers tests from the record instead of running CodeQL.
 type replayTester struct{ r *replayer }
 
 func (x replayTester) Version(context.Context) (string, error) { return x.r.cli, nil }
@@ -351,8 +346,7 @@ func (x replayFiles) CommitFiles(_ context.Context, repository, commit string, p
 	return b, x.r.decode(ToolCommitFiles, FilesKey(repository, commit, paths), &b)
 }
 
-// replayAuthoring is the agent of a replayed server: each session the recording began is kept again
-// as it was kept, entry by entry and at the time each was, and what it left in the pack is landed.
+// replayAuthoring replays each recorded session's entries and pack changes.
 type replayAuthoring struct{ r *replayer }
 
 func (x replayAuthoring) Start(request int64, by, _ string) (store.AuthoringSession, error) {
@@ -382,8 +376,7 @@ func (x replayAuthoring) Draft(int64, string, []harness.Picked, string, string) 
 	return store.AuthoringSession{}, errors.New("a scenario holds no drafting session")
 }
 
-// recordedSession is a session as a scenario keeps it, its entries still text, since a placeholder in
-// one names a tree an earlier one printed.
+// recordedSession keeps entries as text, since placeholders name earlier trees.
 type recordedSession struct {
 	Session
 	Entries []rawEntry `json:"entries"`
@@ -424,8 +417,7 @@ var (
 	treePlaceholder = regexp.MustCompile(`\{\{abom:tree:([0-9]+)\}\}`)
 )
 
-// resolve puts the instance's own directories, times and printed trees in place of a scenario's
-// placeholders.
+// resolve replaces a scenario's placeholders with the instance's directories, times and trees.
 func (r *replayer) resolve(text string) (string, error) {
 	text = r.setup.rooted(text)
 	text = atPlaceholder.ReplaceAllStringFunc(text, func(m string) string {
@@ -510,15 +502,12 @@ func (r *replayer) apply(session int64, s *recordedSession, e store.AuthoringEnt
 	return fmt.Errorf("no entry of kind %q", e.Kind)
 }
 
-// land writes what the session left in the pack, refusing a file that is not as it found it. Test
-// databases land last: each was extracted from fixtures beside it, so it is newer than all of them,
-// which is what says it describes them.
+// land writes a session's pack changes; test databases go last so they are newer than their fixtures.
 func (r *replayer) land(s *recordedSession) error {
 	return r.landFiles(filepath.Join(r.setup.Dir, sessionsDir, s.name+".tar.gz"), s.Landing, false)
 }
 
-// landFiles writes the files landing names from the archive at path. Where reproduced, a file the
-// instance already holds as landed is left: the handler that made the change made it here too.
+// landFiles extracts landing's files from path, skipping ones already reproduced.
 func (r *replayer) landFiles(path string, landing []Landed, reproduced bool) error {
 	bodies, err := readLanding(path)
 	if err != nil {

@@ -23,8 +23,6 @@ public class AnalysisRunsTests : AbomTestContext
         return cut;
     }
 
-    // A run of many queries keeps its row short: it names the first two and how many more, which
-    // opening the run lists one by one.
     [Fact]
     public void ARunOfManyQueriesNamesTwoAndCountsTheRest()
     {

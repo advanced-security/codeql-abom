@@ -23,8 +23,7 @@ public static class TutorialLessons
     public const string QueryLink = "tr:has([data-abom-query-working='true']) [data-abom-query-detail]";
     public const string ReferenceLink = "[data-abom-version-ref]";
 
-    // What the server holds, found as the step opens: the first request a session worked to its end,
-    // and the newest run. Where there is none, the step shows its read-only example instead.
+    // Resolved when the step opens; with none, the step shows its example.
     public const string WorkedRequest = "$worked";
     public const string NewestRun = "$run";
     public const string OpenRequest = "$request";

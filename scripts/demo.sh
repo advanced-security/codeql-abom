@@ -130,10 +130,7 @@ check() {
 	say "everything required is installed"
 }
 
-# install_packs installs what the Demo's own query pack and its tests depend on, while the network
-# is allowed, so the running Demo installs nothing. Then each test database the Demo's history left is
-# extracted again with this machine's CodeQL, as running the tests would: the history carries the ones
-# its sessions' tests extracted, which name the directory they were recorded in.
+# install_packs installs the Demo pack's dependencies and re-extracts its test databases locally.
 install_packs() {
 	local cli=$1 db
 	quietly "$cli" pack install "$dir/ql"
