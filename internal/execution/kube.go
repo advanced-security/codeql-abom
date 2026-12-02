@@ -233,6 +233,7 @@ func (k *Kubernetes) hostAliases(ctx context.Context) ([]corev1.HostAlias, error
 		return addrs, nil
 	}
 	named := map[string][]string{}
+	direct := map[string]bool{}
 	name := func(host string, of string) error {
 		addrs, err := lookup(of)
 		if err != nil {
@@ -251,6 +252,7 @@ func (k *Kubernetes) hostAliases(ctx context.Context) ([]corev1.HostAlias, error
 		if _, err := netip.ParseAddr(host); err == nil || !directHost.MatchString(host) {
 			continue
 		}
+		direct[host] = true
 		if err := name(host, host); err != nil {
 			return nil, err
 		}
@@ -260,7 +262,7 @@ func (k *Kubernetes) hostAliases(ctx context.Context) ([]corev1.HostAlias, error
 		env[e.Name] = e.Value
 	}
 	if virtual, host := S3VirtualHost(env["ABOM_S3_ENDPOINT"], env["ABOM_S3_BUCKET"], env["ABOM_S3_PATH_STYLE"] == "true"); virtual != "" &&
-		slices.Contains(k.NoProxy, host) {
+		direct[host] {
 		if err := name(virtual, host); err != nil {
 			return nil, err
 		}

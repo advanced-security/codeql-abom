@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/netip"
 	"net/url"
 	"os"
@@ -57,18 +58,34 @@ type S3Store struct {
 // S3Env is every variable S3FromEnv reads, which a worker needs as its coordinator has them.
 var S3Env = []string{"ABOM_S3_ENDPOINT", "ABOM_S3_REGION", "ABOM_S3_BUCKET", "ABOM_S3_PREFIX", "ABOM_S3_PATH_STYLE"}
 
-// bucketLabel is a bucket name the SDK puts in a host: one host label, so not one with a dot.
-var bucketLabel = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$`)
+// hostLabel is a bucket name, or a part of one, as the SDK puts it in a host: 3 to 63 lowercase letters,
+// digits and hyphens.
+var hostLabel = regexp.MustCompile(`^[a-z0-9-]{3,63}$`)
+
+// virtualHostable is the SDK's rule for a bucket that can be a host's name: each of its labels, which are
+// its dotted parts where subdomains are allowed and all of it where not, is a host label, and the whole
+// is not an IP address.
+func virtualHostable(bucket string, subdomains bool) bool {
+	if net.ParseIP(bucket) != nil {
+		return false
+	}
+	labels := []string{bucket}
+	if subdomains {
+		labels = strings.Split(bucket, ".")
+	}
+	return !slices.ContainsFunc(labels, func(l string) bool { return !hostLabel.MatchString(l) })
+}
 
 // S3VirtualHost is the host the SDK addresses bucket at on a store of its own, which is the bucket's name
 // ahead of the endpoint's host, and that endpoint host. Both are empty where it addresses the endpoint
-// itself: with path-style addressing, at an address, or for a bucket whose name is not a host label.
+// itself: with path-style addressing, at an address, or for a bucket whose name cannot be a host. Over
+// http the SDK lets a dotted name be one; over https it does not.
 func S3VirtualHost(endpoint, bucket string, pathStyle bool) (virtual, host string) {
-	if endpoint == "" || pathStyle || !bucketLabel.MatchString(bucket) {
+	if endpoint == "" || pathStyle {
 		return "", ""
 	}
 	u, err := url.Parse(endpoint)
-	if err != nil || u.Hostname() == "" {
+	if err != nil || u.Hostname() == "" || !virtualHostable(bucket, u.Scheme == "http") {
 		return "", ""
 	}
 	if _, err := netip.ParseAddr(u.Hostname()); err == nil {

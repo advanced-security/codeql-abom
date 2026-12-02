@@ -98,9 +98,9 @@ header or a query. It tunnels to Copilot's own hosts as every listener does.
   `objectStore.endpoint` of its own and those in `egressProxy.direct`, the coordinator resolves as it
   launches the pod and writes into the pod's hosts file. Name them as hosts or addresses: a suffix
   resolves nothing for a session's pod. An object store whose bucket the SDK addresses under the
-  endpoint's host (`<bucket>.<endpoint host>`, unless `objectStore.pathStyle`) is answered at the
-  endpoint's addresses too. An S3 bucket's host is in every listener and is reached through
-  it.
+  endpoint's host (`<bucket>.<endpoint host>`, unless `objectStore.pathStyle`; a dotted bucket name
+  only over `http`) is answered at the endpoint's addresses too. An S3 bucket's host is in every
+  listener and is reached through it.
 
 ## On kind
 
