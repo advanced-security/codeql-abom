@@ -273,7 +273,7 @@ func runDemoServe(ctx context.Context, args []string, stdout, stderr io.Writer) 
 	}
 	openCustomQueries(ws.Layout.Pack(), cfg.codeql, stdout, stderr)
 	if cfg.record != "" {
-		if cfg.recorder, err = scenario.NewRecorder(cfg.record, ws.Layout.Root, ws.Layout.Pack()); err != nil {
+		if cfg.recorder, err = scenario.NewRecorder(cfg.record, ws.Layout.Root, ws.Layout.Pack(), ws.Store); err != nil {
 			return fmt.Errorf("demo serve: %w", err)
 		}
 		defer func() {

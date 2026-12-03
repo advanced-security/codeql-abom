@@ -3,6 +3,7 @@ package scenario
 import (
 	"archive/tar"
 	"bufio"
+	"cmp"
 	"compress/gzip"
 	"encoding/json"
 	"errors"
@@ -50,43 +51,29 @@ func Export(recording, out string) error {
 	}); err != nil {
 		return err
 	}
-	x := &exporter{rec: rec, recording: recording, out: out, first: controls[0].At,
+	x := &exporter{rec: rec, recording: recording, first: controls[0].At,
 		home: homeDir(), user: os.Getenv("USER")}
 	x.start = x.first.From(rec.Start)
+	// Written beside out and moved in only once every check has passed, so a refusal leaves the scenario whole.
+	staging, err := os.MkdirTemp(filepath.Dir(out), "."+filepath.Base(out)+"-export-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(staging)
+	x.out = staging
 	for _, dir := range []string{sessionsDir, runsDir, controlsDir} {
-		if err := os.RemoveAll(filepath.Join(out, dir)); err != nil {
-			return err
-		}
-		if err := os.MkdirAll(filepath.Join(out, dir), 0o755); err != nil {
+		if err := os.MkdirAll(filepath.Join(staging, dir), 0o755); err != nil {
 			return err
 		}
 	}
-	s := Scenario{Format: Format, CodeQL: authored.CodeQL, ActionsAll: authored.Scaffolded(), Personas: authored.Personas}
+	s := Scenario{Format: Format, CodeQL: authored.CodeQL, ActionsAll: cmp.Or(rec.ActionsAll, authored.Scaffolded()),
+		Personas: authored.Personas}
 	for i, c := range controls {
 		if _, ok := authored.Persona(c.Persona); !ok {
 			return fmt.Errorf("control %d was made as %q, who is not one of the scenario's personas", i+1, c.Persona)
 		}
-		c.At -= x.first
-		if c.Body != nil {
-			body, err := x.sanitize(string(c.Body))
-			if err != nil {
-				return fmt.Errorf("control %d: %w", i+1, err)
-			}
-			c.Body = json.RawMessage(body)
-		}
-		if c.Path, err = x.sanitize(c.Path); err != nil {
+		if c, err = x.control(i+1, c); err != nil {
 			return fmt.Errorf("control %d: %w", i+1, err)
-		}
-		if c.Session != "" {
-			if c.Session, c.Pack, err = x.session(c.Session); err != nil {
-				return fmt.Errorf("control %d: %w", i+1, err)
-			}
-		}
-		if len(c.Landing) > 0 {
-			if err := x.landing(filepath.Join(recording, controlLanding(i+1)),
-				filepath.Join(out, controlLanding(i+1))); err != nil {
-				return fmt.Errorf("control %d: %w", i+1, err)
-			}
 		}
 		s.Controls = append(s.Controls, c)
 	}
@@ -94,10 +81,56 @@ func Export(recording, out string) error {
 	if err != nil {
 		return err
 	}
-	if err := writeJSON(filepath.Join(out, toolsFile), kept); err != nil {
+	if err := writeJSON(filepath.Join(staging, toolsFile), kept); err != nil {
 		return err
 	}
-	return writeJSON(filepath.Join(out, scenarioFile), s)
+	if err := writeJSON(filepath.Join(staging, scenarioFile), s); err != nil {
+		return err
+	}
+	return replaceWith(staging, out)
+}
+
+// control is the seq-th recorded control with placeholders, and what it changed in the pack exported.
+func (x *exporter) control(seq int, c Control) (Control, error) {
+	c.At -= x.first
+	var err error
+	if c.Body != nil {
+		body, err := x.sanitize(string(c.Body))
+		if err != nil {
+			return c, err
+		}
+		c.Body = json.RawMessage(body)
+	}
+	if c.Path, err = x.sanitize(c.Path); err != nil {
+		return c, err
+	}
+	if c.Session != "" {
+		if c.Session, c.Pack, err = x.session(c.Session); err != nil {
+			return c, err
+		}
+	}
+	if len(c.Landing) > 0 {
+		err = x.landing(filepath.Join(x.recording, controlLanding(seq)), filepath.Join(x.out, controlLanding(seq)))
+	}
+	return c, err
+}
+
+// replaceWith moves an export's directories and files from staging into out, over what was there.
+func replaceWith(staging, out string) error {
+	for _, dir := range []string{sessionsDir, runsDir, controlsDir} {
+		if err := os.RemoveAll(filepath.Join(out, dir)); err != nil {
+			return err
+		}
+		if err := os.Rename(filepath.Join(staging, dir), filepath.Join(out, dir)); err != nil {
+			return err
+		}
+	}
+	for _, file := range []string{toolsFile, scenarioFile} {
+		if err := os.Rename(filepath.Join(staging, file), filepath.Join(out, file)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 type exporter struct {
@@ -214,6 +247,9 @@ func (x *exporter) tools(calls []ToolCall, codeql string) ([]ToolCall, error) {
 		var err error
 		if t.Key, err = x.sanitize(t.Key); err != nil {
 			return nil, err
+		}
+		if t.Err, err = x.sanitize(t.Err); err != nil {
+			return nil, fmt.Errorf("the %s error for %s: %w", t.Tool, t.Key, err)
 		}
 		if t.Answer != nil {
 			answer, err := x.sanitize(string(t.Answer))

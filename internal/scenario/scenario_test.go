@@ -204,7 +204,7 @@ func startRecording(t *testing.T, repositories ...string) recording {
 	track(t, r.st, repositories)
 	practitioner(t, r.st)
 	var err error
-	if r.rec, err = NewRecorder(r.dir, r.demo, r.pack); err != nil {
+	if r.rec, err = NewRecorder(r.dir, r.demo, r.pack, r.st); err != nil {
 		t.Fatal(err)
 	}
 	r.agent = &fakeAgent{records: r.rec.Records(r.st), pack: r.pack, done: make(chan struct{})}
@@ -233,16 +233,144 @@ func (r recording) export(t *testing.T, codeql string) string {
 // replayed builds an instance from the scenario at dir, starting at anchor.
 func replayed(t *testing.T, dir string, anchor time.Time, repositories ...string) instance {
 	t.Helper()
-	clock := NewClock(anchor.Add(-24 * time.Hour))
-	built := newInstance(t, clock.Now)
-	track(t, built.st, repositories)
-	if err := Replay(context.Background(), Setup{Dir: dir, Store: built.st, Clock: clock, Anchor: anchor,
-		Pack: built.pack, Demo: built.demo, Work: filepath.Join(built.demo, "work"),
-		Served:   func(string) bool { return true },
-		Instance: serve.Instance{Mode: serve.ModeDemo}}); err != nil {
+	built, err := replay(t, dir, anchor, repositories...)
+	if err != nil {
 		t.Fatalf("Replay: %v", err)
 	}
 	return built
+}
+
+// replay builds an instance from the scenario at dir, and says whether the replay held.
+func replay(t *testing.T, dir string, anchor time.Time, repositories ...string) (instance, error) {
+	t.Helper()
+	clock := NewClock(anchor.Add(-24 * time.Hour))
+	built := newInstance(t, clock.Now)
+	track(t, built.st, repositories)
+	return built, Replay(context.Background(), Setup{Dir: dir, Store: built.st, Clock: clock, Anchor: anchor,
+		Pack: built.pack, Demo: built.demo, Work: filepath.Join(built.demo, "work"),
+		Served:   func(string) bool { return true },
+		Instance: serve.Instance{Mode: serve.ModeDemo}})
+}
+
+func TestAFailedExportKeepsTheScenarioItWouldHaveReplaced(t *testing.T) {
+	recorded := startRecording(t)
+	srv := &serve.Server{Store: recorded.st, Config: serve.Config{Instance: serve.Instance{Mode: serve.ModeDemo},
+		WorkDir: recorded.work(), QueryDir: recorded.pack, Authoring: recorded.agent}}
+	h := recorded.rec.Handler(srv.Handler())
+	request := `{"description":"Report a self-hosted runner.","compliant":"a","nonCompliant":"b","kind":"missed"}`
+	control(t, h, "mallory-nobody", http.MethodPost, "/api/query-requests", request)
+	if err := recorded.rec.Close(); err != nil {
+		t.Fatal(err)
+	}
+	out := t.TempDir()
+	if err := writeJSON(filepath.Join(out, scenarioFile), Scenario{Format: Format, CodeQL: testCodeQL,
+		Personas: testPersonas}); err != nil {
+		t.Fatal(err)
+	}
+	kept := filepath.Join(out, sessionsDir, "01.json")
+	if err := os.MkdirAll(filepath.Dir(kept), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(kept, []byte("{}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := Export(recorded.dir, out); err == nil {
+		t.Fatal("a control made as somebody outside the roster was exported")
+	}
+	if _, err := os.Stat(kept); err != nil {
+		t.Errorf("a refused export removed the scenario's own session: %v", err)
+	}
+}
+
+func TestAToolErrorIsExportedWithoutTheDirectoryItWasRecordedIn(t *testing.T) {
+	demo := filepath.Join(t.TempDir(), "demo")
+	pack := filepath.Join(demo, "ql")
+	query := filepath.Join(pack, "src", "Q.ql")
+	at := time.Now().UTC()
+	x := &exporter{rec: Recording{Pack: pack, Demo: demo, Start: at}, start: at}
+	kept, err := x.tools([]ToolCall{{Control: 1, Tool: ToolResolveMetadata, Key: MetadataKey(query),
+		Err: "resolving the metadata of " + query + ": exit status 2"}}, testCodeQL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(kept) != 1 || strings.Contains(kept[0].Err, demo) || !strings.Contains(kept[0].Err, PackRoot) {
+		t.Fatalf("the kept error is %+v, want the pack named by its placeholder", kept)
+	}
+}
+
+func TestAScenarioKeepsThePinItsPackWasScaffoldedWith(t *testing.T) {
+	recorded := newInstance(t, nil)
+	manifest := filepath.Join(recorded.pack, "qlpack.yml")
+	body, err := os.ReadFile(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pinned := strings.Replace(string(body), "codeql/actions-all: "+customql.ActionsAll, "codeql/actions-all: 9.9.9", 1)
+	if err := os.WriteFile(manifest, []byte(pinned), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	practitioner(t, recorded.st)
+	dir := filepath.Join(t.TempDir(), "recording")
+	rec, err := NewRecorder(dir, recorded.demo, recorded.pack, recorded.st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &serve.Server{Store: recorded.st, Config: serve.Config{Instance: serve.Instance{Mode: serve.ModeDemo},
+		WorkDir: filepath.Join(recorded.demo, "work"), QueryDir: recorded.pack}}
+	request := `{"description":"Report a self-hosted runner.","compliant":"a","nonCompliant":"b","kind":"missed"}`
+	if got := control(t, rec.Handler(srv.Handler()), "avery-analyst", http.MethodPost, "/api/query-requests",
+		request); got.Code != http.StatusOK {
+		t.Fatalf("filing the request: %d %s", got.Code, got.Body)
+	}
+	if err := rec.Close(); err != nil {
+		t.Fatal(err)
+	}
+	out := t.TempDir()
+	if err := writeJSON(filepath.Join(out, scenarioFile), Scenario{Format: Format, CodeQL: testCodeQL,
+		ActionsAll: "0.0.1", Personas: testPersonas}); err != nil {
+		t.Fatal(err)
+	}
+	if err := Export(dir, out); err != nil {
+		t.Fatal(err)
+	}
+
+	s, _, err := Load(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.ActionsAll != "9.9.9" {
+		t.Errorf("the scenario says its pack began on codeql/actions-all %s; the recorded pack pinned 9.9.9", s.ActionsAll)
+	}
+}
+
+func TestATimeAPersonWroteIsReplayedOnTheHistorysTimeline(t *testing.T) {
+	recorded := startRecording(t)
+	srv := &serve.Server{Store: recorded.st, Config: serve.Config{Instance: serve.Instance{Mode: serve.ModeDemo},
+		WorkDir: recorded.work(), QueryDir: recorded.pack, Authoring: recorded.agent}}
+	h := recorded.rec.Handler(srv.Handler())
+	written := time.Now().UTC().Truncate(time.Second)
+	request := fmt.Sprintf(`{"description":"Seen in a run at %s.","compliant":"a","nonCompliant":"b","kind":"missed"}`,
+		written.Format(time.RFC3339))
+	if got := control(t, h, "avery-analyst", http.MethodPost, "/api/query-requests", request); got.Code != http.StatusOK {
+		t.Fatalf("filing the request: %d %s", got.Code, got.Body)
+	}
+	out := recorded.export(t, testCodeQL)
+
+	anchor := time.Date(2026, 6, 1, 9, 0, 0, 0, time.UTC)
+	built := replayed(t, out, anchor)
+	requests, err := built.st.QueryRequests()
+	if err != nil {
+		t.Fatal(err)
+	}
+	said := strings.TrimSuffix(strings.TrimPrefix(requests[0].Description, "Seen in a run at "), ".")
+	at, err := time.Parse(time.RFC3339, said)
+	if err != nil {
+		t.Fatalf("the replayed request says %q, want a time", requests[0].Description)
+	}
+	if apart := at.Sub(anchor); apart < -2*time.Second || apart > 2*time.Second {
+		t.Errorf("the replayed request names %s, which is not where the history began, at %s", at, anchor)
+	}
 }
 
 func TestAReplayKeepsWhatTheRecordedInstanceKept(t *testing.T) {
@@ -525,17 +653,18 @@ func reported(t *testing.T, st *store.Store, run int64, repository string) []str
 	return out
 }
 
-func TestAReplayedRunKeepsWhatTheRecordedRunKept(t *testing.T) {
-	served := []string{"acme-corp/payments"}
-	recorded := startRecording(t, served...)
+// recordedRun records a session leaving acme/self-hosted and asks for a held run of it over
+// acme-corp/payments, whose analyses worker answers; it returns the handler and the run's CodeQL.
+func recordedRun(t *testing.T, worker expand.RemoteRunner) (recording, http.Handler, string) {
+	t.Helper()
+	recorded := startRecording(t, "acme-corp/payments")
 	cli := workerCLI(t)
 	resolver := packResolver{recorded.pack, cli}
 	srv := &serve.Server{Store: recorded.st, Config: serve.Config{Instance: serve.Instance{Mode: serve.ModeDemo},
 		WorkDir: recorded.work(), QueryDir: recorded.pack, Authoring: recorded.agent,
 		Served: func(string) bool { return true }, Tester: recorded.rec.Tester(packTester{resolver}),
 		Executor: runsOver(recorded.st, recorded.work(), recorded.rec.Resolver(resolver),
-			recorded.rec.Remote(workerAnalysis{commit: "0123456789abcdef0123456789abcdef01234567"}),
-			"advanced-security/abom-shipped:codeql-suites/shipped.qls")}}
+			recorded.rec.Remote(worker), "advanced-security/abom-shipped:codeql-suites/shipped.qls")}}
 	h := recorded.rec.Handler(srv.Handler())
 
 	request := `{"description":"Report a job on a self-hosted runner reached from a pull request.",` +
@@ -556,13 +685,26 @@ func TestAReplayedRunKeepsWhatTheRecordedRunKept(t *testing.T) {
 		run); got.Code != http.StatusOK {
 		t.Fatalf("asking for the run: %d %s", got.Code, got.Body)
 	}
-	if got := control(t, h, "avery-analyst", http.MethodPost, "/api/runs/1/start", `{}`); got.Code != http.StatusOK {
-		t.Fatalf("starting the run: %d %s", got.Code, got.Body)
-	}
-	if was := ended(t, recorded.st, 1); was.State != store.RunComplete || len(was.Members) != 1 ||
+	return recorded, h, cli
+}
+
+const workerCommit = "0123456789abcdef0123456789abcdef01234567"
+
+// recordedRunEnded checks the recorded run 1 analyzed its one member and counted it.
+func recordedRunEnded(t *testing.T, st *store.Store) {
+	t.Helper()
+	if was := ended(t, st, 1); was.State != store.RunComplete || len(was.Members) != 1 ||
 		was.Members[0].Status != store.AnalysisSucceeded || !was.Members[0].Counted {
 		t.Fatalf("the recorded run ended %s (%s) with %+v", was.State, was.Refusal, was.Members)
 	}
+}
+
+func TestAReplayedRunKeepsWhatTheRecordedRunKept(t *testing.T) {
+	recorded, h, cli := recordedRun(t, workerAnalysis{commit: workerCommit})
+	if got := control(t, h, "avery-analyst", http.MethodPost, "/api/runs/1/start", `{}`); got.Code != http.StatusOK {
+		t.Fatalf("starting the run: %d %s", got.Code, got.Body)
+	}
+	recordedRunEnded(t, recorded.st)
 	held, err := recorded.st.RunFindings(1, "acme-corp/payments", "", 500)
 	if err != nil || len(held.Findings) == 0 {
 		t.Fatalf("the recorded run held %+v (%v), want the fixture's results", held, err)
@@ -577,9 +719,68 @@ func TestAReplayedRunKeepsWhatTheRecordedRunKept(t *testing.T) {
 	if kept, err := os.ReadFile(filepath.Join(out, toolsFile)); err != nil || bytes.Contains(kept, []byte("elsewhere")) {
 		t.Errorf("the scenario keeps what was resolved outside the instance (%v)", err)
 	}
-	built := replayed(t, out, anchor, served...)
+	built := replayed(t, out, anchor, "acme-corp/payments")
 
 	sameRun(t, recorded.st, built.st, anchor)
+}
+
+// gatedAnalysis is a worker that analyzes only once its gate opens.
+type gatedAnalysis struct {
+	workerAnalysis
+	gate chan struct{}
+}
+
+func (x gatedAnalysis) Run(ctx context.Context, task expand.RemoteTask, dir string) (expand.RemoteOutput, error) {
+	<-x.gate
+	return x.workerAnalysis.Run(ctx, task, dir)
+}
+
+func TestAControlDuringARunLeavesTheRunItsOwnAnswers(t *testing.T) {
+	gate := make(chan struct{})
+	recorded, h, cli := recordedRun(t, gatedAnalysis{workerAnalysis{commit: workerCommit}, gate})
+	if got := control(t, h, "avery-analyst", http.MethodPost, "/api/runs/1/start", `{}`); got.Code != http.StatusOK {
+		t.Fatalf("starting the run: %d %s", got.Code, got.Body)
+	}
+	viewed := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		viewed <- control(t, h, "avery-analyst", http.MethodPut, "/api/views/actions",
+			`{"predicate":"flags=findings&scope=owned"}`)
+	}()
+	// A control that does not wait for the run answers while its analysis is still held.
+	var view *httptest.ResponseRecorder
+	select {
+	case view = <-viewed:
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(gate)
+	if view == nil {
+		view = <-viewed
+	}
+	if view.Code != http.StatusOK {
+		t.Fatalf("saving a view: %d %s", view.Code, view.Body)
+	}
+	recordedRunEnded(t, recorded.st)
+
+	anchor := time.Date(2026, 6, 1, 9, 0, 0, 0, time.UTC)
+	built := replayed(t, recorded.export(t, cli), anchor, "acme-corp/payments")
+	sameRun(t, recorded.st, built.st, anchor)
+}
+
+func TestAReplayMissingARecordedAnalysisStops(t *testing.T) {
+	recorded, h, cli := recordedRun(t, workerAnalysis{commit: workerCommit})
+	if got := control(t, h, "avery-analyst", http.MethodPost, "/api/runs/1/start", `{}`); got.Code != http.StatusOK {
+		t.Fatalf("starting the run: %d %s", got.Code, got.Body)
+	}
+	recordedRunEnded(t, recorded.st)
+	out := recorded.export(t, cli)
+	if err := os.Remove(filepath.Join(out, runsDir, "001.sarif")); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := replay(t, out, time.Date(2026, 6, 1, 9, 0, 0, 0, time.UTC), "acme-corp/payments"); err == nil ||
+		!strings.Contains(err.Error(), "001.sarif") {
+		t.Fatalf("a replay missing the run's recorded findings answered %v, want it refused naming them", err)
+	}
 }
 
 // sameRun checks a replayed run matches the recorded one.
@@ -766,7 +967,7 @@ func extend(t *testing.T, scenario string, anchor time.Time) extension {
 	t.Cleanup(func() { _ = st.Close() })
 	practitioner(t, st)
 	dir := filepath.Join(t.TempDir(), "extension")
-	rec, err := NewRecorder(dir, base.demo, base.pack)
+	rec, err := NewRecorder(dir, base.demo, base.pack, st)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -821,7 +1022,11 @@ func TestAReTestIsAppendedAfterTheHistoryItReTests(t *testing.T) {
 		testOf(x.base.pack)); got.Code != http.StatusOK {
 		t.Fatalf("re-testing: %d %s", got.Code, got.Body)
 	}
+	// An append stages beside the scenario, so a temporary directory on another filesystem cannot fail its renames.
+	previous := os.Getenv("TMPDIR")
+	t.Setenv("TMPDIR", filepath.Join(t.TempDir(), "absent"))
 	x.appendTo(t, out, upgraded)
+	t.Setenv("TMPDIR", previous)
 
 	merged, _, err := Load(out)
 	if err != nil {

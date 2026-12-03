@@ -22,7 +22,8 @@ func Append(recording, out, codeql string, gap time.Duration) error {
 	if err != nil {
 		return err
 	}
-	scratch, err := os.MkdirTemp("", "abom-scenario-")
+	// Beside out, so moving what it holds into out is a rename on one filesystem.
+	scratch, err := os.MkdirTemp(filepath.Dir(out), "."+filepath.Base(out)+"-append-")
 	if err != nil {
 		return err
 	}

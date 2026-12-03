@@ -18,6 +18,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/advanced-security/codeql-abom/internal/access"
@@ -65,7 +66,7 @@ func Replay(ctx context.Context, setup Setup) error {
 	r := &replayer{setup: setup, scenario: s, answers: map[answerKey][]ToolCall{},
 		trees: map[string]string{}, seen: map[string]fileStamp{}}
 	for _, call := range tools {
-		k := answerKey{control: call.Control, tool: call.Tool, key: setup.rooted(call.Key)}
+		k := answerKey{control: call.Control, tool: call.Tool, key: setup.timed(call.Key)}
 		r.answers[k] = append(r.answers[k], call)
 	}
 	previous := runner.CustomPackRoot()
@@ -86,7 +87,11 @@ func Replay(ctx context.Context, setup Setup) error {
 type replayer struct {
 	setup    Setup
 	scenario Scenario
-	answers  map[answerKey][]ToolCall
+	// mu guards answers and fault, which a run's analyses reach from its workers.
+	mu      sync.Mutex
+	answers map[answerKey][]ToolCall
+	// fault is a divergence a run's workers met, which its control reports once the run ends.
+	fault error
 	// seq is the control under way, whose answers alone are read.
 	seq int
 	// session is the one the control under way began, in the recording.
@@ -106,6 +111,27 @@ type answerKey struct {
 
 func (s Setup) rooted(text string) string { return Rooted(text, s.Pack, s.Demo) }
 
+// timed resolves a scenario's directories and its times, as on the instance's history.
+func (s Setup) timed(text string) string {
+	return atPlaceholder.ReplaceAllStringFunc(s.rooted(text), func(m string) string {
+		parts := atPlaceholder.FindStringSubmatch(m)
+		ns, _ := strconv.ParseInt(parts[1], 10, 64)
+		at := s.Anchor.Add(time.Duration(ns)).UTC()
+		if parts[2] == "s" {
+			return at.Format(time.RFC3339)
+		}
+		return at.Format(time.RFC3339Nano)
+	})
+}
+
+// diverged keeps a divergence met where no handler answers for it, for its control to report.
+func (r *replayer) diverged(err error) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.fault = errors.Join(r.fault, err)
+	return err
+}
+
 func (r *replayer) control(h http.Handler, seq int, c Control) error {
 	r.seq, r.cli = seq, cmp.Or(c.CodeQL, r.scenario.CodeQL)
 	r.setup.Clock.Set(c.At.From(r.setup.Anchor))
@@ -117,8 +143,8 @@ func (r *replayer) control(h http.Handler, seq int, c Control) error {
 		}
 		r.session = &session
 	}
-	req := httptest.NewRequest(c.Method, r.setup.rooted(c.Path),
-		bytes.NewReader([]byte(r.setup.rooted(string(c.Body)))))
+	req := httptest.NewRequest(c.Method, r.setup.timed(c.Path),
+		bytes.NewReader([]byte(r.setup.timed(string(c.Body)))))
 	req.Host = "127.0.0.1"
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Sec-Fetch-Site", "same-origin")
@@ -135,6 +161,13 @@ func (r *replayer) control(h http.Handler, seq int, c Control) error {
 	}
 	if err := r.awaitRun(c); err != nil {
 		return err
+	}
+	r.mu.Lock()
+	fault := r.fault
+	r.fault = nil
+	r.mu.Unlock()
+	if fault != nil {
+		return fault
 	}
 	if len(c.Landing) > 0 {
 		if err := r.landFiles(filepath.Join(r.setup.Dir, controlLanding(seq)), c.Landing, true,
@@ -184,18 +217,21 @@ func (r *replayer) awaitRun(c Control) error {
 
 // answer returns the recorded answer for the current control; repeats reuse the last.
 func (r *replayer) answer(tool, key string) (ToolCall, error) {
+	r.mu.Lock()
 	k := answerKey{control: r.seq, tool: tool, key: key}
 	calls := r.answers[k]
 	if len(calls) == 0 {
-		return ToolCall{}, fmt.Errorf("the recording holds no %s answer for %q during control %d", tool, key, r.seq)
+		r.mu.Unlock()
+		return ToolCall{}, fmt.Errorf("the recording holds no %s answer for %q during control %d", tool, key, k.control)
 	}
 	call := calls[0]
 	if len(calls) > 1 {
 		r.answers[k] = calls[1:]
 	}
+	r.mu.Unlock()
 	r.setup.Clock.Set(call.At.From(r.setup.Anchor))
 	if call.Err != "" {
-		return call, errors.New(call.Err)
+		return call, errors.New(r.setup.timed(call.Err))
 	}
 	return call, nil
 }
@@ -205,7 +241,7 @@ func (r *replayer) decode(tool, key string, v any) error {
 	if err != nil {
 		return err
 	}
-	return json.Unmarshal([]byte(r.setup.rooted(string(call.Answer))), v)
+	return json.Unmarshal([]byte(r.setup.timed(string(call.Answer))), v)
 }
 
 // server answers from the record instead of CodeQL, Copilot or GitHub, as each control's persona.
@@ -294,11 +330,24 @@ func (replayTester) PrintAST(context.Context, string, []string) (runner.PrintedT
 
 type replayRemote struct{ r *replayer }
 
+// Run answers an analysis as recorded; one the recording cannot answer stops the replay, since the
+// run would otherwise end with a failed member the recorded run never had.
 func (x replayRemote) Run(_ context.Context, t expand.RemoteTask, dir string) (expand.RemoteOutput, error) {
 	call, err := x.r.answer(ToolAnalyze, AnalysisKey(t))
-	if err != nil {
+	if err != nil && call.Err != "" {
 		return expand.RemoteOutput{}, err
 	}
+	if err != nil {
+		return expand.RemoteOutput{}, x.r.diverged(err)
+	}
+	out, err := x.analysis(call, dir)
+	if err != nil {
+		return expand.RemoteOutput{}, x.r.diverged(fmt.Errorf("the recorded analysis of %s: %w", AnalysisKey(t), err))
+	}
+	return out, nil
+}
+
+func (x replayRemote) analysis(call ToolCall, dir string) (expand.RemoteOutput, error) {
 	var a Analysis
 	if err := json.Unmarshal(call.Answer, &a); err != nil {
 		return expand.RemoteOutput{}, err
@@ -423,16 +472,7 @@ var (
 
 // resolve replaces a scenario's placeholders with the instance's directories, times and trees.
 func (r *replayer) resolve(text string) (string, error) {
-	text = r.setup.rooted(text)
-	text = atPlaceholder.ReplaceAllStringFunc(text, func(m string) string {
-		parts := atPlaceholder.FindStringSubmatch(m)
-		ns, _ := strconv.ParseInt(parts[1], 10, 64)
-		at := r.setup.Anchor.Add(time.Duration(ns)).UTC()
-		if parts[2] == "s" {
-			return at.Format(time.RFC3339)
-		}
-		return at.Format(time.RFC3339Nano)
-	})
+	text = r.setup.timed(text)
 	var missing error
 	text = treePlaceholder.ReplaceAllStringFunc(text, func(m string) string {
 		n := treePlaceholder.FindStringSubmatch(m)[1]

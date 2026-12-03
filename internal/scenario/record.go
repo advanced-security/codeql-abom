@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/advanced-security/codeql-abom/internal/catalog"
+	"github.com/advanced-security/codeql-abom/internal/customql"
 	"github.com/advanced-security/codeql-abom/internal/expand"
 	"github.com/advanced-security/codeql-abom/internal/harness"
 	"github.com/advanced-security/codeql-abom/internal/runner"
@@ -38,6 +39,8 @@ type Recording struct {
 	Format int    `json:"format"`
 	Demo   string `json:"demo"`
 	Pack   string `json:"pack"`
+	// ActionsAll is the codeql/actions-all the pack depended on when recording began.
+	ActionsAll string `json:"actionsAll,omitempty"`
 	// Start is when recording began; every offset in it is from here.
 	Start time.Time `json:"start"`
 }
@@ -46,10 +49,13 @@ type Recording struct {
 type Recorder struct {
 	dir  string
 	pack string
+	runs Runs
 	now  func() time.Time
 
 	// control holds one control at a time, so a session's changes to the pack are its own.
 	control sync.Mutex
+	// running are runs a control started, which may still be answering it; control guards it.
+	running []int64
 
 	mu       sync.Mutex
 	start    time.Time
@@ -70,8 +76,13 @@ type liveSession struct {
 	Session
 }
 
+// Runs is where a recorder reads a run a control started, which it waits for before the next control.
+type Runs interface {
+	AnalysisRun(id int64) (store.AnalysisRun, error)
+}
+
 // NewRecorder starts a recording in dir, which must not hold one.
-func NewRecorder(dir, demo, pack string) (*Recorder, error) {
+func NewRecorder(dir, demo, pack string, runs Runs) (*Recorder, error) {
 	if entries, err := os.ReadDir(dir); err == nil && len(entries) > 0 {
 		return nil, fmt.Errorf("%s already holds a recording; record into an empty directory", dir)
 	}
@@ -80,9 +91,14 @@ func NewRecorder(dir, demo, pack string) (*Recorder, error) {
 			return nil, err
 		}
 	}
-	r := &Recorder{dir: dir, pack: pack, now: time.Now, live: map[int64]*liveSession{}}
+	pinned, err := customql.PinnedActionsAll(pack)
+	if err != nil {
+		return nil, err
+	}
+	r := &Recorder{dir: dir, pack: pack, runs: runs, now: time.Now, live: map[int64]*liveSession{}}
 	r.start = r.now().UTC()
-	body, err := json.MarshalIndent(Recording{Format: Format, Demo: demo, Pack: pack, Start: r.start}, "", "  ")
+	body, err := json.MarshalIndent(Recording{Format: Format, Demo: demo, Pack: pack, ActionsAll: pinned,
+		Start: r.start}, "", "  ")
 	if err != nil {
 		return nil, err
 	}
@@ -98,14 +114,40 @@ func NewRecorder(dir, demo, pack string) (*Recorder, error) {
 	return r, nil
 }
 
-// Close writes down every session that ended and closes the logs.
+// Close writes down every session that ended and closes the logs, once every run has answered.
 func (r *Recorder) Close() error {
 	r.control.Lock()
 	defer r.control.Unlock()
-	err := r.flush()
+	ctx, cancel := context.WithTimeout(context.Background(), closeWait)
+	defer cancel()
+	err := errors.Join(r.settle(ctx), r.flush())
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return errors.Join(err, r.controls.Close(), r.tools.Close())
+}
+
+// closeWait is how long closing waits for a run still answering, whose later answers it would lose.
+const closeWait = 5 * time.Minute
+
+// settle waits for every run an earlier control started, since what a run's analyses answer
+// belongs to that control and a replay waits for it there.
+func (r *Recorder) settle(ctx context.Context) error {
+	for len(r.running) > 0 {
+		run, err := r.runs.AnalysisRun(r.running[0])
+		if err != nil {
+			return err
+		}
+		if run.State != store.RunPending && run.State != store.RunRunning {
+			r.running = r.running[1:]
+			continue
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("run %d is still answering the control that started it: %w", r.running[0], ctx.Err())
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+	return nil
 }
 
 // recorded is whether a request is a control a scenario keeps: anything but a read, of the API.
@@ -124,6 +166,9 @@ func (r *Recorder) Handler(next http.Handler) http.Handler {
 		r.control.Lock()
 		defer r.control.Unlock()
 		body, err := io.ReadAll(req.Body)
+		if err == nil {
+			err = r.settle(req.Context())
+		}
 		if err == nil {
 			err = r.flush()
 		}
@@ -165,6 +210,10 @@ func (r *Recorder) Handler(next http.Handler) http.Handler {
 			if c.Pack, err = PackDigest(r.pack); err != nil {
 				r.fail(err)
 			}
+		}
+		if m := runStart.FindStringSubmatch(req.URL.Path); m != nil && c.Method == http.MethodPost && c.Status == http.StatusOK {
+			id, _ := strconv.ParseInt(m[1], 10, 64)
+			r.running = append(r.running, id)
 		}
 		r.write(r.controls, c)
 	})
