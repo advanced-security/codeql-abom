@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/advanced-security/codeql-abom/internal/regular"
 	"github.com/advanced-security/codeql-abom/internal/store"
 )
 
@@ -290,16 +291,27 @@ func (x *exporter) landing(from, to string) error {
 			return fmt.Errorf("%s, which the session left in the pack, %s", path, why)
 		}
 	}
+	if len(bodies) == 0 {
+		return nil
+	}
 	// As plain files, by their paths in the pack, so a reviewer reads them and git stores each once.
+	if err := os.MkdirAll(to, 0o755); err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(to)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
 	for path, body := range bodies {
-		if !filepath.IsLocal(filepath.FromSlash(path)) {
+		if !regular.Plain(path) {
 			return outside(path)
 		}
-		file := filepath.Join(to, filepath.FromSlash(path))
-		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+		file := filepath.FromSlash(path)
+		if err := root.MkdirAll(filepath.Dir(file), 0o755); err != nil {
 			return err
 		}
-		if err := os.WriteFile(file, body, 0o644); err != nil {
+		if err := root.WriteFile(file, body, 0o644); err != nil {
 			return err
 		}
 	}
