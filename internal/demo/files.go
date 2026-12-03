@@ -38,15 +38,23 @@ func (f Files) ResolveRefs(_ context.Context, qs []catalog.RefQuestion) (catalog
 	return out, nil
 }
 
-// CommitFiles reads each path at the repository's commit, saying of one that is not there why.
+// CommitFiles reads each path at the repository's commit, saying of one that is not there why; as
+// GitHub does, a repository or commit that is not there leaves every path unread rather than failing.
 func (f Files) CommitFiles(ctx context.Context, repository, commit string, paths []string) (catalog.FileBatch, error) {
 	out := catalog.FileBatch{Files: make(map[string]catalog.CommitFile, len(paths)), Requests: 1}
 	repo, ok := f.Manifest.Has(repository)
-	if !ok {
-		return out, fmt.Errorf("the Demo serves no repository %s", repository)
+	why := ""
+	switch {
+	case !ok:
+		why = "the Demo serves no repository " + repository
+	case commit != repo.Commit:
+		why = fmt.Sprintf("%s holds one commit, %s, and not %s", repository, repo.Commit, commit)
 	}
-	if commit != repo.Commit {
-		return out, fmt.Errorf("%s holds one commit, %s, and not %s", repository, repo.Commit, commit)
+	if why != "" {
+		for _, path := range paths {
+			out.Files[path] = catalog.CommitFile{Unread: why}
+		}
+		return out, nil
 	}
 	git := f.Git
 	if git == "" {

@@ -134,7 +134,7 @@
                         {
                             <div>
                                 <Tip Text="@($"Open version {q.QueryVersion} of this query in the catalog.")">
-                                    <MudLink Href="@($"/codeql?tab=catalog&query={Uri.EscapeDataString(q.QueryId)}")"
+                                    <MudLink Href="@CatalogHref(q)"
                                              Typo="Typo.body2" Class="abom-path"
                                              data-abom-run-query-link>@q.QueryId</MudLink>
                                 </Tip>
@@ -201,7 +201,7 @@
                                 {
                                     <li>
                                         <Tip Text="@($"Open version {q.QueryVersion} of this query in the catalog.")">
-                                            <MudLink Href="@($"/codeql?tab=catalog&query={Uri.EscapeDataString(q.QueryId)}")"
+                                            <MudLink Href="@CatalogHref(q)"
                                                      Typo="Typo.body2" Class="abom-path"
                                                      data-abom-run-query-link>@q.QueryId</MudLink>
                                         </Tip>
@@ -233,6 +233,10 @@
 @code {
     /// <summary>A run to open on arrival, such as the one just asked for.</summary>
     [Parameter] public long FocusRun { get; set; }
+
+    // The version a run evaluated, so a query changed since still opens what produced its results.
+    private static string CatalogHref(AnalysisQueryRef q) => $"/codeql?tab=catalog&query={Uri.EscapeDataString(q.QueryId)}" +
+        (q.QueryVersion.Length > 0 ? "&version=" + Uri.EscapeDataString(q.QueryVersion) : "");
 
     // Past this, a row names two queries and counts the rest.
     private const int QueriesListed = 3;

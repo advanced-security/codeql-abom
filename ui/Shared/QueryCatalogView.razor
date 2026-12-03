@@ -340,6 +340,7 @@ else
 
     /// <summary>A query to open on arrival, such as the one a request or a run named.</summary>
     [Parameter] public string FocusQuery { get; set; } = string.Empty;
+    [Parameter] public string FocusVersion { get; set; } = string.Empty;
 
     private QueryCatalog? _catalog;
     private ApiProblem? _refusal;
@@ -395,9 +396,12 @@ else
     private int Unstaged => Shown.Count(q => q.Stage.Length == 0);
 
     /// <summary>The named query's version on disk, or every version of it when none is.</summary>
+    // The version named, where the catalog holds it; otherwise the working one, else the only one.
     private bool Focused(CatalogQuery q) =>
         FocusQuery.Length > 0 && q.QueryId == FocusQuery &&
-        (q.Working || _catalog?.Queries.Any(o => o.QueryId == FocusQuery && o.Working) != true);
+        (_catalog?.Queries.Any(o => o.QueryId == FocusQuery && FocusVersion.Length > 0 && o.QueryVersion == FocusVersion) == true
+            ? q.QueryVersion == FocusVersion
+            : q.Working || _catalog?.Queries.Any(o => o.QueryId == FocusQuery && o.Working) != true);
 
     /// <summary>A discovery query builds the graph, so running one on demand answers nothing.</summary>
     private static bool CanRun(CatalogQuery q) => !q.Discovery && !q.Lane && q.QueryVersion.Length > 0;

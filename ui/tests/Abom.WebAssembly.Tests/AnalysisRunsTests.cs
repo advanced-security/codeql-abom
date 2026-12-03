@@ -60,7 +60,7 @@ public class AnalysisRunsTests : AbomTestContext
         {
             var listed = cut.FindAll("[data-abom-run-queries-all] [data-abom-run-query-version]");
             Assert.Equal(Enumerable.Range(1, 5).Select(i => $"{i}aaaabbbbccc"), listed.Select(v => v.TextContent.Trim()));
-            Assert.Equal("/codeql?tab=catalog&query=acme%2Fq5",
+            Assert.Equal("/codeql?tab=catalog&query=acme%2Fq5&version=5aaaabbbbccccdddd",
                 cut.FindAll("[data-abom-run-queries-all] [data-abom-run-query-link]")[4].GetAttribute("href"));
         });
     }
@@ -225,7 +225,7 @@ public class AnalysisRunsTests : AbomTestContext
         var cut = Render(RunJson(1, "complete"));
 
         var link = cut.Find("[data-abom-run-query-link]");
-        Assert.Equal("/codeql?tab=catalog&query=acme%2Frule", link.GetAttribute("href"));
+        Assert.Equal("/codeql?tab=catalog&query=acme%2Frule&version=v1aabbccddee", link.GetAttribute("href"));
         Assert.Equal("acme/rule", link.TextContent.Trim());
     }
 

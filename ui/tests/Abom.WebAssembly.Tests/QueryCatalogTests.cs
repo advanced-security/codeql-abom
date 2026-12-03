@@ -448,6 +448,30 @@ public class QueryCatalogTests : AbomTestContext
         });
     }
 
+    /// <summary>
+    /// A run names the version it evaluated, and following it opens that version's row even after the
+    /// query has changed, so what produced a run's results stays reachable from it.
+    /// </summary>
+    [Fact]
+    public void AnAddressNamingAVersionOpensThatVersionsRow()
+    {
+        const string older = """
+            {"queryId":"acme/self-hosted-runner","queryVersion":"0ld0ld0ld0ld","pack":"abom/custom-queries",
+             "packVersion":"2.27.0","cliVersion":"2.27.0","source":"custom","suite":"","kind":"problem",
+             "kindRecorded":true,"discovery":false,"lane":false,"stage":"","stagedBy":"","stagedAt":"",
+             "tested":false,"passing":false,"testDetail":"","working":false,"steps":[],
+             "runs":3,"repositories":3,"analyses":0,"firstRunAt":"","lastRunAt":"2026-09-20T17:40:00Z"},
+            """;
+        var page = Render(OperatorWritten.Replace("""{"queries":[""", """{"queries":[""" + older),
+            address: "/codeql?tab=catalog&query=acme%2Fself-hosted-runner&version=0ld0ld0ld0ld");
+
+        page.WaitForAssertion(() =>
+        {
+            var runs = Assert.Single(page.FindAll("[data-abom-query-runs]"));
+            Assert.NotNull(runs.Closest("tr")!.PreviousElementSibling!.QuerySelector("[data-abom-query-version='0ld0ld0ld0ld']"));
+        });
+    }
+
     /// <summary>A catalog row names the requests about its query, and each opens its own row.</summary>
     [Fact]
     public void ARowNamesTheRequestsAboutItsQuery()

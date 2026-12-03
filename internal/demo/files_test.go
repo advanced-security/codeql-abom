@@ -42,8 +42,16 @@ func TestADemoReadsAnExampleFromItsOwnRepository(t *testing.T) {
 			t.Errorf("%s reads %+v, want nothing and why", path, f)
 		}
 	}
-	if _, err := files.CommitFiles(t.Context(), "acme-corp/payments", strings.Repeat("0", 40),
-		[]string{".github/workflows/ci.yml"}); err == nil {
-		t.Error("a commit the repository does not hold was read")
+	// As GitHub answers: a link naming a commit or repository that is not there is a file nobody can read.
+	for _, at := range []struct{ repository, commit string }{
+		{"acme-corp/payments", strings.Repeat("0", 40)}, {"acme-corp/nowhere", repo.Commit}} {
+		read, err := files.CommitFiles(t.Context(), at.repository, at.commit, []string{".github/workflows/ci.yml"})
+		if err != nil {
+			t.Errorf("reading %s at %s failed as the server's fault: %v", at.repository, at.commit[:7], err)
+			continue
+		}
+		if f := read.Files[".github/workflows/ci.yml"]; f.Text != "" || f.Unread == "" {
+			t.Errorf("%s at %s reads %+v, want nothing and why", at.repository, at.commit[:7], f)
+		}
 	}
 }

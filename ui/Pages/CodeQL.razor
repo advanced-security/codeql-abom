@@ -13,7 +13,7 @@
 @switch (_tab)
 {
     case TabCatalog:
-        <QueryCatalogView FocusQuery="@(QueryParam ?? string.Empty)" />
+        <QueryCatalogView FocusQuery="@(QueryParam ?? string.Empty)" FocusVersion="@(VersionParam ?? string.Empty)" />
         break;
     case TabRuns:
         <AnalysisRuns FocusRun="@(RunParam ?? 0)" />
@@ -53,6 +53,9 @@
 
     /// <summary>A query to open on arrival, such as the one a request is about.</summary>
     [SupplyParameterFromQuery(Name = "query")] public string? QueryParam { get; set; }
+
+    /// <summary>The version of that query to open, such as the one a run evaluated; empty is the working one.</summary>
+    [SupplyParameterFromQuery(Name = "version")] public string? VersionParam { get; set; }
 
     /// <summary>A request to open on arrival, such as one a catalog row names.</summary>
     [SupplyParameterFromQuery(Name = "request")] public long? RequestParam { get; set; }
