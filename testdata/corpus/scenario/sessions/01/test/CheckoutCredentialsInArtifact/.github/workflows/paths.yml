@@ -1,0 +1,51 @@
+name: Paths
+on: push
+jobs:
+  nested:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v3
+        with:
+          path: src/project
+          persist-credentials: true
+      - uses: actions/upload-artifact@v3 # $ Alert
+        with:
+          path: src
+      - uses: actions/upload-artifact@v3 # $ Alert
+        with:
+          path: ./src/project/
+      - uses: actions/upload-artifact@v3 # $ Alert
+        with:
+          path: src/project/.git/config
+      - uses: actions/upload-artifact@v3 # $ Alert
+        with:
+          path: ${{ github.workspace }}
+      - uses: actions/upload-artifact@v3 # $ Alert
+        with:
+          path: |
+            dist
+            src/project
+      - uses: actions/upload-artifact@v3
+        with:
+          path: src/project/dist
+      - uses: actions/upload-artifact@v3
+        with:
+          path: src/project-other
+      - uses: actions/upload-artifact@v3
+        with:
+          path: |
+            src/project
+            !src/project/.git
+  root:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/upload-artifact@v4 # $ Alert
+        with:
+          path: ./.git
+      - uses: actions/upload-artifact@v4 # $ Alert
+        with:
+          path: ./
+      - uses: actions/upload-artifact@v4
+        with:
+          path: build

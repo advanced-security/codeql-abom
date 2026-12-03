@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -558,13 +559,13 @@ func (r *replayer) apply(session int64, s *recordedSession, e store.AuthoringEnt
 
 // land writes a session's pack changes as of at; test databases go last so they are newer than their fixtures.
 func (r *replayer) land(s *recordedSession, at time.Time) error {
-	return r.landFiles(filepath.Join(r.setup.Dir, sessionsDir, s.name+".tar.gz"), s.Landing, false, at)
+	return r.landFiles(filepath.Join(r.setup.Dir, sessionLanding(s.name)), s.Landing, false, at)
 }
 
-// landFiles extracts landing's files from path, skipping ones already reproduced, and dates every file
-// it leaves at, so the pack keeps the replayed timeline rather than the wall clock's.
-func (r *replayer) landFiles(path string, landing []Landed, reproduced bool, at time.Time) error {
-	bodies, err := readLanding(path)
+// landFiles copies landing's files from the directory from, skipping ones already reproduced, and dates
+// every file it leaves at, so the pack keeps the replayed timeline rather than the wall clock's.
+func (r *replayer) landFiles(from string, landing []Landed, reproduced bool, at time.Time) error {
+	bodies, err := readTree(from)
 	if err != nil {
 		return err
 	}
@@ -622,6 +623,35 @@ func inDatabase(path string) int {
 	return 0
 }
 
+// readTree reads every file under dir by its slash path within it; a landing that only removed files
+// has no directory, since git keeps none that is empty.
+func readTree(dir string) (map[string][]byte, error) {
+	out := map[string][]byte{}
+	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) && path == dir {
+				return filepath.SkipDir
+			}
+			return err
+		}
+		if d.IsDir() {
+			return nil
+		}
+		rel, err := filepath.Rel(dir, path)
+		if err != nil {
+			return err
+		}
+		body, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		out[filepath.ToSlash(rel)] = body
+		return nil
+	})
+	return out, err
+}
+
+// readLanding reads a recording's archive of what a control or session left in the pack.
 func readLanding(path string) (map[string][]byte, error) {
 	f, err := os.Open(path)
 	if err != nil {

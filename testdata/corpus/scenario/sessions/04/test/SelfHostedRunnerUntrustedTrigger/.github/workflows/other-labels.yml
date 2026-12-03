@@ -1,0 +1,16 @@
+on: pull_request
+jobs:
+  custom:
+    runs-on: [linux, not-self-hosted]
+    steps:
+      - run: echo test
+  group:
+    runs-on:
+      group: self-hosted
+      labels: ubuntu-latest
+    steps:
+      - run: echo test
+  dynamic:
+    runs-on: ${{ inputs.runner }}
+    steps:
+      - run: echo test

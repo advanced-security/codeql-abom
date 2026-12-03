@@ -1,0 +1,21 @@
+name: Other permissions
+on: push
+permissions: {}
+jobs:
+  read:
+    permissions: read-all
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo read
+  named:
+    permissions:
+      contents: write
+      packages: write
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo named
+  none:
+    permissions: {}
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo none

@@ -1,0 +1,11 @@
+name: Workflow grant
+on: push
+permissions:
+  contents: read
+  id-token: write # $ Alert
+  pages: write
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo deploy

@@ -1,0 +1,8 @@
+| .github/workflows/example-bad.yml:8:44:8:47 | true | Unsecure workflow commands are enabled. |
+| .github/workflows/job-env.yml:7:40:7:45 | true | Unsecure workflow commands are enabled. |
+| .github/workflows/step-env.yml:8:44:8:47 | TrUe | Unsecure workflow commands are enabled. |
+| .github/workflows/step-env.yml:11:44:11:54 | ${{ true }} | Unsecure workflow commands are enabled. |
+| .github/workflows/step-env.yml:14:44:14:56 | ${{ 'true' }} | Unsecure workflow commands are enabled. |
+| .github/workflows/step-env.yml:28:44:28:49 | true | Unsecure workflow commands are enabled. |
+| .github/workflows/workflow-env.yml:4:36:4:39 | true | Unsecure workflow commands are enabled. |
+| action.yml:8:42:8:45 | true | Unsecure workflow commands are enabled. |

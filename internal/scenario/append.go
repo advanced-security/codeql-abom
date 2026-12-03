@@ -3,7 +3,9 @@ package scenario
 import (
 	"cmp"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -62,7 +64,7 @@ func Append(recording, out, codeql string, gap time.Duration) error {
 			if err := os.MkdirAll(filepath.Join(out, controlsDir), 0o755); err != nil {
 				return err
 			}
-			if err := os.Rename(filepath.Join(scratch, controlLanding(i+1)),
+			if err := moveLanding(filepath.Join(scratch, controlLanding(i+1)),
 				filepath.Join(out, controlLanding(n.controls+i+1))); err != nil {
 				return err
 			}
@@ -194,6 +196,16 @@ func (n *numbering) session(scratch, out, name string) (string, error) {
 	if err := writeJSON(filepath.Join(out, sessionsDir, renamed+".json"), s); err != nil {
 		return "", err
 	}
-	return renamed, os.Rename(filepath.Join(scratch, sessionsDir, name+".tar.gz"),
-		filepath.Join(out, sessionsDir, renamed+".tar.gz"))
+	return renamed, moveLanding(filepath.Join(scratch, sessionLanding(name)), filepath.Join(out, sessionLanding(renamed)))
+}
+
+// moveLanding moves a landing's directory, which a landing that only removed files does not have.
+func moveLanding(from, to string) error {
+	if _, err := os.Stat(from); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err := os.RemoveAll(to); err != nil {
+		return err
+	}
+	return os.Rename(from, to)
 }

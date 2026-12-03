@@ -350,7 +350,7 @@ func (r *Recorder) landed(seq int, before map[string]string) ([]Landed, error) {
 	if err := os.MkdirAll(filepath.Join(r.dir, controlsDir), 0o755); err != nil {
 		return nil, err
 	}
-	return landed, writeLanding(filepath.Join(r.dir, controlLanding(seq)), r.pack, landed)
+	return landed, writeLanding(filepath.Join(r.dir, recordedLanding(seq)), r.pack, landed)
 }
 
 func union(a, b map[string]string) map[string]string {

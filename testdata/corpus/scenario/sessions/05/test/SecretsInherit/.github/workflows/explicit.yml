@@ -1,0 +1,19 @@
+name: Explicit secrets
+on: workflow_dispatch
+jobs:
+  release:
+    uses: example-org/shared-ci/.github/workflows/publish.yml@v3
+    secrets:
+      npm-token: ${{ secrets.NPM_TOKEN }}
+  named-inherit:
+    uses: ./.github/workflows/called.yml
+    secrets:
+      inherit: ${{ secrets.RELEASE_TOKEN }}
+  no-secrets:
+    uses: ./.github/workflows/called.yml
+  ordinary:
+    runs-on: ubuntu-latest
+    env:
+      SECRETS: inherit
+    steps:
+      - run: echo ok

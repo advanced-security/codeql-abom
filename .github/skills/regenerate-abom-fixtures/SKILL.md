@@ -76,10 +76,14 @@ is going; pause with `make stop` first. Tests name the generated commit and synt
 ### The corpus scenario
 
 `testdata/corpus/scenario` is the history every Demo and `make corpus` replay over the corpus:
-each control a person made, what each Copilot session kept and left in the pack (its test
-databases included), and what CodeQL and the simulated GitHub answered. `scenario.json` names the
-personas and the CodeQL it was recorded under; `requests.json` is the recording's input. Record it
-from a live Demo, never by hand:
+each control a person made, what each Copilot session kept and left in the pack, and what CodeQL
+and the simulated GitHub answered. What a session or control left is kept as plain files under
+`sessions/NN/` and `controls/NNN/`, by their paths in the pack. Of a test database only its
+`codeql-database.yml` is kept: the rest differs on every machine, the pack digest leaves it out like
+CodeQL's caches, and `scripts/demo.sh` extracts every database again with the CLI. `scenario.json`
+names the personas and the CodeQL it was recorded under; `requests.json` is the recording's input.
+`.gitattributes` marks everything but `requests.json` as generated. Record it from a live Demo,
+never by hand:
 
 ```bash
 scripts/record-demo-scenario.py --rehearse  # no Copilot

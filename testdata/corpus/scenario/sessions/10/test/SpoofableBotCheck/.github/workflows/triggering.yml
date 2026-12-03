@@ -1,0 +1,8 @@
+name: Triggering bot
+on: pull_request
+jobs:
+  metadata:
+    runs-on: ubuntu-latest
+    if: github.triggering_actor == 'dependabot[bot]' # $ Alert
+    steps:
+      - run: echo metadata

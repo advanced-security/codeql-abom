@@ -93,14 +93,20 @@ type Control struct {
 	Pack string `json:"pack"`
 	// CodeQL is the release in use when the control arrived, where it differs from the scenario's.
 	CodeQL string `json:"codeql,omitempty"`
-	// Landing lists pack files the control changed outside a session; contents are in controls/NNN.tar.gz.
+	// Landing lists pack files the control changed outside a session; contents are under controls/NNN.
 	Landing []Landed `json:"landing,omitempty"`
 }
 
-// controlLanding names the archive of what the control numbered seq left in the pack.
+// controlLanding names the directory holding what the control numbered seq left in the pack.
 func controlLanding(seq int) string {
-	return filepath.Join(controlsDir, fmt.Sprintf("%03d.tar.gz", seq))
+	return filepath.Join(controlsDir, fmt.Sprintf("%03d", seq))
 }
+
+// recordedLanding names a recording's archive of what the control numbered seq left in the pack.
+func recordedLanding(seq int) string { return controlLanding(seq) + ".tar.gz" }
+
+// sessionLanding names the directory holding what the session named name left in the pack.
+func sessionLanding(name string) string { return filepath.Join(sessionsDir, name) }
 
 // Offset is how long after the scenario's first control something happened, in milliseconds.
 type Offset int64
@@ -123,7 +129,7 @@ type Session struct {
 	Start     Offset `json:"start"`
 	// Entries are what it kept, in the order it kept them; its end is one of them.
 	Entries []Entry `json:"entries"`
-	// Landing lists pack files the session changed; contents are in the archive beside it.
+	// Landing lists pack files the session changed; contents are in the directory of its name beside it.
 	Landing []Landed `json:"landing"`
 }
 
@@ -391,9 +397,17 @@ func digestOf(body []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// rebuilt reports whether a pack path is CodeQL's machine-specific cache or lock.
+// rebuilt reports whether a pack path is rebuilt on each machine rather than carried: CodeQL's cache
+// and lock, and a test database's contents, which the CLI extracts again from its fixtures. Of a test
+// database only codeql-database.yml is carried, which says it was extracted and when.
 func rebuilt(rel string, dir bool) bool {
-	base := filepath.Base(rel)
+	parts := strings.Split(rel, "/")
+	for _, part := range parts[:len(parts)-1] {
+		if strings.HasSuffix(part, ".testproj") {
+			return dir || parts[len(parts)-1] != "codeql-database.yml"
+		}
+	}
+	base := parts[len(parts)-1]
 	return (dir && base == ".codeql") || (!dir && base == "codeql-pack.lock.yml")
 }
 

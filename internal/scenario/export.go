@@ -1,10 +1,8 @@
 package scenario
 
 import (
-	"archive/tar"
 	"bufio"
 	"cmp"
-	"compress/gzip"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,7 +10,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -110,7 +107,7 @@ func (x *exporter) control(seq int, c Control) (Control, error) {
 		}
 	}
 	if len(c.Landing) > 0 {
-		err = x.landing(filepath.Join(x.recording, controlLanding(seq)), filepath.Join(x.out, controlLanding(seq)))
+		err = x.landing(filepath.Join(x.recording, recordedLanding(seq)), filepath.Join(x.out, controlLanding(seq)))
 	}
 	return c, err
 }
@@ -190,7 +187,7 @@ func (x *exporter) session(recorded string) (string, string, error) {
 		return "", "", err
 	}
 	if err := x.landing(filepath.Join(x.recording, sessionsDir, recorded+".tar.gz"),
-		filepath.Join(x.out, sessionsDir, name+".tar.gz")); err != nil {
+		filepath.Join(x.out, sessionLanding(name))); err != nil {
 		return "", "", err
 	}
 	return name, raw.Pack, nil
@@ -293,28 +290,20 @@ func (x *exporter) landing(from, to string) error {
 			return fmt.Errorf("%s, which the session left in the pack, %s", path, why)
 		}
 	}
-	f, err := os.Create(to)
-	if err != nil {
-		return err
-	}
-	zw := gzip.NewWriter(f)
-	tw := tar.NewWriter(zw)
-	names := make([]string, 0, len(bodies))
-	for path := range bodies {
-		names = append(names, path)
-	}
-	sort.Strings(names)
-	for _, path := range names {
-		body := bodies[path]
-		if err := tw.WriteHeader(&tar.Header{Name: path, Mode: 0o644, Size: int64(len(body)),
-			ModTime: time.Unix(0, 0)}); err != nil {
-			return errors.Join(err, f.Close())
+	// As plain files, by their paths in the pack, so a reviewer reads them and git stores each once.
+	for path, body := range bodies {
+		if !filepath.IsLocal(filepath.FromSlash(path)) {
+			return outside(path)
 		}
-		if _, err := tw.Write(body); err != nil {
-			return errors.Join(err, f.Close())
+		file := filepath.Join(to, filepath.FromSlash(path))
+		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(file, body, 0o644); err != nil {
+			return err
 		}
 	}
-	return errors.Join(tw.Close(), zw.Close(), f.Close())
+	return nil
 }
 
 // stamp is a time as ABOM writes one, in UTC or with an offset.

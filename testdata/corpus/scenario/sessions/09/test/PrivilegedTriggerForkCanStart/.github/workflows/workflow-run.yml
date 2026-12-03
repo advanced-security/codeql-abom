@@ -1,0 +1,9 @@
+on:
+  workflow_run: # $ Alert
+    workflows: [Build]
+    types: [completed]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo test

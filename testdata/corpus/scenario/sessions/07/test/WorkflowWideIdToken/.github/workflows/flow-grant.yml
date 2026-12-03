@@ -1,0 +1,8 @@
+name: Flow grant
+on: push
+permissions: {id-token: write, contents: read} # $ Alert
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo test

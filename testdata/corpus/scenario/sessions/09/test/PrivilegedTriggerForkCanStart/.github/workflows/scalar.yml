@@ -1,0 +1,6 @@
+on: pull_request_target # $ Alert
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo test

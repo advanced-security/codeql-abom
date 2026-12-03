@@ -1,0 +1,7 @@
+name: Container action references
+description: Exercise composite action steps
+runs:
+  using: composite
+  steps:
+    - uses: docker://alpine:3.20 # $ Alert
+    - uses: docker://alpine@sha256:4bcff63911fcb4448bd4fdacec207030997caf25e9bea4045fa6c8c44de311d1

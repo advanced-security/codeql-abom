@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -545,7 +546,12 @@ func (packTester) InstallPack(context.Context) error { return nil }
 // RunTests passes and extracts a test database into the pack.
 func (x packTester) RunTests(context.Context, []string) (runner.TestResult, error) {
 	db := filepath.Join(x.pack, "test", "SelfHosted", "SelfHosted.testproj")
-	if err := os.MkdirAll(db, 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(db, "db-actions", "default"), 0o755); err != nil {
+		return runner.TestResult{}, err
+	}
+	// What an extraction leaves besides its yml, which differs on every machine and run.
+	if err := os.WriteFile(filepath.Join(db, "db-actions", "default", "strings.dat"),
+		[]byte(time.Now().String()), 0o644); err != nil {
 		return runner.TestResult{}, err
 	}
 	yml := "creationMetadata:\n  cliVersion: " + x.cli + "\n"
@@ -839,7 +845,8 @@ func parse(t *testing.T, at string) time.Time {
 }
 
 func TestALandedDatabaseIsNewerThanEveryFixtureItWasExtractedFrom(t *testing.T) {
-	recorded, landed := t.TempDir(), t.TempDir()
+	dir, landed := t.TempDir(), t.TempDir()
+	recorded := filepath.Join(dir, sessionLanding("01"))
 	files := map[string]string{
 		"test/Query/Query.testproj/codeql-database.yml": "creationMetadata:\n  cliVersion: " + testCodeQL + "\n",
 		"test/Query/action/action.yml":                  "runs:\n  using: composite\n",
@@ -856,13 +863,6 @@ func TestALandedDatabaseIsNewerThanEveryFixtureItWasExtractedFrom(t *testing.T) 
 			t.Fatal(err)
 		}
 		landing = append(landing, Landed{Path: path, After: digestOf([]byte(files[path]))})
-	}
-	dir := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(dir, sessionsDir), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := writeLanding(filepath.Join(dir, sessionsDir, "01.tar.gz"), recorded, landing); err != nil {
-		t.Fatal(err)
 	}
 	r := &replayer{setup: Setup{Dir: dir, Pack: landed}}
 	if err := r.land(&recordedSession{Session: Session{Landing: landing}, name: "01"}, time.Now()); err != nil {
@@ -909,7 +909,9 @@ func TestAReplayedTestRunKeepsWhatTheCLIAnswered(t *testing.T) {
 	}
 
 	anchor := time.Date(2026, 6, 1, 9, 0, 0, 0, time.UTC)
-	built := replayed(t, recorded.export(t, testCodeQL), anchor)
+	out := recorded.export(t, testCodeQL)
+	carriedAsText(t, out)
+	built := replayed(t, out, anchor)
 	verdicts := func(st *store.Store) []string {
 		tests, err := st.QueryTestsOf("acme/self-hosted")
 		if err != nil {
@@ -946,6 +948,33 @@ func TestAReplayedTestRunKeepsWhatTheCLIAnswered(t *testing.T) {
 	if at := info.ModTime().Truncate(time.Second); at.After(newest) || at.Before(anchor) {
 		t.Errorf("the replayed database was extracted at %s, off the replayed timeline from %s to the newest test run at %s",
 			at.UTC().Format(time.RFC3339Nano), anchor.Format(time.RFC3339Nano), newest.Format(time.RFC3339Nano))
+	}
+}
+
+// carriedAsText checks a scenario holds what was left in the pack as plain files, and of a test
+// database only the codeql-database.yml that says it was extracted.
+func carriedAsText(t *testing.T, out string) {
+	t.Helper()
+	var yml int
+	err := filepath.WalkDir(out, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		switch {
+		case strings.HasSuffix(path, ".tar.gz"):
+			t.Errorf("the scenario holds an archive, %s, where a reviewer can read nothing", path)
+		case strings.Contains(path, ".testproj"+string(filepath.Separator)) && d.Name() != "codeql-database.yml":
+			t.Errorf("the scenario holds %s, which a test database's extraction rebuilds", path)
+		case d.Name() == "codeql-database.yml":
+			yml++
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if yml == 0 {
+		t.Error("the scenario holds no test database's codeql-database.yml, so nothing says one was extracted")
 	}
 }
 

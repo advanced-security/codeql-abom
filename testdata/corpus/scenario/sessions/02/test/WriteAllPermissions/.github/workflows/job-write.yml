@@ -1,0 +1,8 @@
+name: Job write access
+on: push
+jobs:
+  test:
+    permissions: write-all # $ Alert
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo test

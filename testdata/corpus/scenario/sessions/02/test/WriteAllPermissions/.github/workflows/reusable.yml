@@ -1,0 +1,11 @@
+name: Reusable workflow
+on: push
+permissions: read-all
+jobs:
+  call:
+    permissions: 'write-all' # $ Alert
+    uses: example/project/.github/workflows/build.yml@v1
+  limited:
+    permissions:
+      contents: read
+    uses: example/project/.github/workflows/build.yml@v1

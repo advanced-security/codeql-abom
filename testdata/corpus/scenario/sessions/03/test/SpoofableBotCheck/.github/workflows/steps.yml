@@ -1,0 +1,24 @@
+name: Bot conditions
+on: pull_request
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo bot
+        if: github.actor == 'renovate[bot]' # $ Alert
+      - run: echo reverse
+        if: ${{ 'release[bot]' == github.actor }} # $ Alert
+      - run: echo compound
+        if: github.actor == 'ci-bot' && success() # $ Alert
+      - run: echo bracket
+        if: github['actor'] == 'dependabot[bot]' # $ Alert
+      - run: echo human
+        if: github.actor == 'developer'
+      - run: echo exclude
+        if: github.actor != 'dependabot[bot]'
+      - run: echo author
+        if: github.event.pull_request.user.login == 'renovate[bot]'
+      - run: echo different-field
+        if: github.event.sender.login == 'dependabot[bot]'
+      - run: echo trigger
+        if: github.triggering_actor == 'dependabot[bot]'

@@ -1,0 +1,13 @@
+name: Example composite action
+description: Example step environments
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        ACTIONS_ALLOW_UNSECURE_COMMANDS: true # $ Alert
+      run: echo ok
+    - shell: bash
+      env:
+        ACTIONS_ALLOW_UNSECURE_COMMANDS: false
+      run: echo ok

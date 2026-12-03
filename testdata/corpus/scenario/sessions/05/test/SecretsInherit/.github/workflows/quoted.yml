@@ -1,0 +1,9 @@
+name: Quoted inherit
+on: workflow_dispatch
+jobs:
+  local:
+    uses: ./.github/workflows/called.yml
+    secrets: 'inherit' # $ Alert
+  remote:
+    uses: example-org/shared-ci/.github/workflows/publish.yml@v3
+    secrets: "inherit" # $ Alert

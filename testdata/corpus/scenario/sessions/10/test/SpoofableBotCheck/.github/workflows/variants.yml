@@ -1,0 +1,30 @@
+name: Actor variants
+on: pull_request
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo reversed
+        if: "'renovate[bot]' == github.triggering_actor" # $ Alert
+      - run: echo bracket
+        if: github['triggering_actor'] == 'ci-bot' # $ Alert
+      - run: echo prefix-bracket
+        if: startsWith(github['actor'], 'Renovate') # $ Alert
+      - run: echo trigger-prefix
+        if: startsWith(github.triggering_actor, 'dependabot') # $ Alert
+      - run: echo compound
+        if: success() && startsWith(github.actor, 'ci-bot') # $ Alert
+      - run: echo author-prefix
+        if: startsWith(github.event.pull_request.user.login, 'dependabot')
+      - run: echo author-equality
+        if: github.event.pull_request.user.login == 'dependabot[bot]'
+      - run: echo human
+        if: startsWith(github.actor, 'developer')
+      - run: echo trigger-human
+        if: github.triggering_actor == 'developer'
+      - run: echo excluded
+        if: github.triggering_actor != 'dependabot[bot]'
+      - run: echo negated
+        if: ${{ !startsWith(github.actor, 'dependabot') }}
+      - run: echo false
+        if: startsWith(github.actor, 'dependabot') == false
