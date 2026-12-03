@@ -1,0 +1,8 @@
+name: Bot prefix
+on: pull_request
+jobs:
+  metadata:
+    runs-on: ubuntu-latest
+    if: startsWith(github.actor, 'dependabot') # $ Alert
+    steps:
+      - run: echo metadata

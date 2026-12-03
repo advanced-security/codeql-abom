@@ -21,6 +21,8 @@
 *.testproj/
 *.actual
 !internal/runner/testdata/testrun-*.actual
+# A recorded scenario carries only each test database's codeql-database.yml, which says it was extracted.
+!testdata/corpus/scenario/**/*.testproj/
 
 ## ABOM artifacts and databases
 /analyses/

@@ -80,7 +80,7 @@
         }
         <aside class="abom-tutorial-coach mud-paper" role="dialog" aria-labelledby="abom-tutorial-heading"
                aria-describedby="abom-tutorial-copy" data-abom-tutorial-coach
-               data-abom-tutorial-step="@step.Id" data-abom-tutorial-ready="@_state" tabindex="-1">
+               data-abom-tutorial-step="@step.Id" data-abom-tutorial-ready="@State" tabindex="-1">
             <div class="abom-tutorial-progress-row">
                 <span class="abom-tutorial-wheel" role="progressbar" data-abom-tutorial-progress
                       aria-label="Tutorial steps completed" aria-valuemin="0"
@@ -108,11 +108,11 @@
                     <p>@step.Detail</p>
                 </details>
             }
-            @if (_state == "missing")
+            @if (State == "missing")
             {
                 <p role="status" data-abom-tutorial-missing>@MissingText</p>
             }
-            else if (_state == "loading")
+            else if (State == "loading")
             {
                 <p role="status" class="mud-text-secondary">Waiting for the page...</p>
             }
@@ -171,6 +171,9 @@
     private string _query = "";
     private long _finding;
     private string _branch = "advisory";
+    // null until looked up; 0 when there is none.
+    private long? _worked;
+    private long? _run;
     private string _state = "loading";
     private string _missing = "";
     private string? _shownLesson;
@@ -183,9 +186,12 @@
     private DotNetObjectReference<TutorialHost>? _self;
 
     private bool StartBlocked => Tutorial.StartRefusal.Length > 0;
-    private bool CanContinue => _state == "missing" || _state == "ready" && ActionKind.Length == 0;
+    // The render that shows a new step comes before that step is looked up, so what it found is not yet known.
+    private string State => Tutorial.Step != _shownStep || Tutorial.Active?.Id != _shownLesson ? "loading" : _state;
+    private bool CanContinue => State == "missing" || State == "ready" && ActionKind.Length == 0;
     private bool ShowsPreview => Tutorial.Step is { Preview.Length: > 0 } step &&
-        !(step.Preview == "improve-form" && _query.Length == 0);
+        !(step.Preview == "improve-form" && _query.Length == 0) &&
+        !(step.Route == TutorialLessons.WorkedRequest && _worked > 0);
     private string MissingText => _missing.Length > 0 ? _missing
         : Tutorial.Step?.Empty is { Length: > 0 } empty ? empty
         : "This section is not available in the current view. Continue to the next topic.";
@@ -199,11 +205,17 @@
     };
     private string Target => Tutorial.Step?.Target switch
     {
+        TutorialLessons.OpenRequest => _worked > 0 ? $"[data-abom-request-open='{_worked}']" : "[data-abom-requests]",
+        TutorialLessons.Session => _worked > 0 ? $"[data-abom-request-open='{_worked}'] [data-abom-session]"
+            : "[data-abom-tutorial-preview]",
         "$evidence-link" => _branch == "finding" ? "[data-abom-review-finding]" : "[data-abom-advisory-action]",
         "$evidence-detail-target" => _branch == "finding" ? "[data-abom-finding-detail]" : "[data-abom-node-versions]",
         { } target => target,
         _ => "",
     };
+    // Read-only controls inside the target that the reader opens in place rather than being led through.
+    private string UsableSelector => Tutorial.Step?.Target == TutorialLessons.Session && _worked > 0
+        ? "[data-abom-session-tab]" : "";
     private string ActionSelector => Tutorial.Step?.Action switch
     {
         "evidence-tab" => "[data-abom-unit='findings'], [data-abom-unit='advisories']",
@@ -238,6 +250,7 @@
                 _nodeAddress = _query = "";
                 _finding = 0;
                 _catalog = null;
+                _worked = _run = null;
                 _branch = "advisory";
                 if (Tutorial.StepIndex > 0 && _selections.TryGetValue(_shownLesson, out var kept))
                 {
@@ -249,9 +262,12 @@
                 }
             }
             _shownStep = Tutorial.Step;
-            _generation++;
+            var generation = ++_generation;
             _state = "loading";
             _missing = "";
+            var (worked, run) = await LookUpAsync(Tutorial.Step!.Route, generation);
+            if (Superseded(generation) || Tutorial.Step != _shownStep) return;
+            (_worked, _run) = (worked, run);
             Tutorial.Navigate(ResolveRoute(Tutorial.Step!.Route));
             _preview = new QueryRequest
             {
@@ -271,12 +287,43 @@
         {
             _refreshTarget = false;
             _self ??= DotNetObjectReference.Create(this);
-            await Js.InvokeVoidAsync("abomTutorial.show", Target, _self, _generation, ActionSelector, ActionKind);
+            await Js.InvokeVoidAsync("abomTutorial.show", Target, _self, _generation, ActionSelector, ActionKind, UsableSelector);
         }
+    }
+
+    // Disposal or a newer step can land during any await, so each continuation asks again.
+    private bool Superseded(int generation) => _disposed || generation != _generation;
+
+    // Once per lesson; a failed read counts as none. Only a session that finished its work is a worked example.
+    private async Task<(long? Worked, long? Run)> LookUpAsync(string route, int generation)
+    {
+        var (worked, run) = (_worked, _run);
+        if (route == TutorialLessons.WorkedRequest && worked is null)
+        {
+            worked = 0;
+            var requests = await Api.GetQueryRequestsAsync();
+            foreach (var request in (requests?.Requests ?? []).OrderBy(r => r.RowId))
+            {
+                if (Superseded(generation)) break;
+                var sessions = await Api.GetAuthoringSessionsAsync(request.RowId);
+                if (sessions?.Sessions.Any(s => s.State == "finished") == true)
+                {
+                    worked = request.RowId;
+                    break;
+                }
+            }
+        }
+        if (route == TutorialLessons.NewestRun && run is null)
+            run = (await Api.GetAnalysisRunsAsync())?.Select(r => r.RowId).DefaultIfEmpty(0).Max() ?? 0;
+        return (worked, run);
     }
 
     private string ResolveRoute(string route)
     {
+        if (route == TutorialLessons.WorkedRequest)
+            return "/codeql?tab=requests" + (_worked > 0 ? "&request=" + _worked : "");
+        if (route == TutorialLessons.NewestRun)
+            return "/codeql?tab=runs" + (_run > 0 ? "&run=" + _run : "");
         if (route == "$query")
         {
             if (_query.Length == 0) _missing = "No custom query was opened. Continue to see how an improvement request is prepared.";
@@ -333,7 +380,7 @@
             else if (action.Kind == "query" && action.Value.Length > 0)
             {
                 var catalog = await Api.GetQueryCatalogAsync();
-                if (_disposed || generation != _generation) return;
+                if (Superseded(generation)) return;
                 if (catalog is null || Api.LastError is not null)
                 {
                     Tutorial.Report("The query catalog could not be read: " + Api.LastError);

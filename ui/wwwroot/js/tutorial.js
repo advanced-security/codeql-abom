@@ -73,7 +73,7 @@ window.abomTutorial = (() => {
         walk(document.body);
         if (target && !coach.contains(target)) {
             for (const control of [target, ...target.querySelectorAll(focusable)]) {
-                if (!control.matches(focusable) || state.actions.includes(control)) continue;
+                if (!control.matches(focusable) || state.actions.includes(control) || state.usable.includes(control)) continue;
                 state.disabled.set(control, control.getAttribute('aria-disabled'));
                 control.setAttribute('aria-disabled', 'true');
             }
@@ -102,6 +102,8 @@ window.abomTutorial = (() => {
         const primary = state.actionSelector === state.selector && state.kind
             ? actions[0] : [...document.querySelectorAll(state.selector)].find(visible);
         const target = primary ?? document.querySelector('.mud-main-content h1');
+        state.usable = primary && state.usableSelector
+            ? [...primary.querySelectorAll(state.usableSelector)].filter(el => visible(el) && !el.disabled) : [];
         if (target && state.scroll) {
             state.scroll = false;
             target.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
@@ -140,13 +142,14 @@ window.abomTutorial = (() => {
     function allowed(element, state) {
         return element instanceof window.Element &&
             (!!element.closest('[data-abom-tutorial-coach]') ||
-                state.actions.some(action => action === element || action.contains(element)));
+                [...state.actions, ...state.usable].some(control => control === element || control.contains(element)));
     }
 
-    function show(selector, dotnet, generation, actionSelector = '', kind = '') {
+    // usableSelector names read-only controls inside the target that keep working in place.
+    function show(selector, dotnet, generation, actionSelector = '', kind = '', usableSelector = '') {
         if (!active) {
             const state = {
-                inert: new Map(), disabled: new Map(), marked: new Set(), actions: [], frame: 0, target: null,
+                inert: new Map(), disabled: new Map(), marked: new Set(), actions: [], usable: [], frame: 0, target: null,
                 previousFocus: document.activeElement,
             };
             active = state;
@@ -182,7 +185,7 @@ window.abomTutorial = (() => {
                     return;
                 }
                 if (event.key === 'Tab') {
-                    const items = [...state.actions, ...document.querySelector('[data-abom-tutorial-coach]').querySelectorAll(focusable)]
+                    const items = [...state.actions, ...state.usable, ...document.querySelector('[data-abom-tutorial-coach]').querySelectorAll(focusable)]
                         .filter(el => visible(el) && !el.disabled && el.tabIndex >= 0);
                     const index = items.indexOf(document.activeElement);
                     const next = event.shiftKey ? (index <= 0 ? items.length - 1 : index - 1)
@@ -206,8 +209,8 @@ window.abomTutorial = (() => {
             window.addEventListener('resize', state.refresh);
             window.addEventListener('scroll', state.refresh, true);
         }
-        Object.assign(active, { selector, dotnet, generation, actionSelector, kind, actionKey: '',
-            status: null, pending: false, scroll: true, focus: true });
+        Object.assign(active, { selector, dotnet, generation, actionSelector, kind, usableSelector, actionKey: '',
+            usable: [], status: null, pending: false, scroll: true, focus: true });
         queue(active);
     }
 

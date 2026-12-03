@@ -105,3 +105,129 @@ public class TutorialFlowTests : AbomTestContext
         });
     }
 }
+
+public class TutorialServedSubjectsTests : AbomTestContext
+{
+    private async Task<(TutorialService Tutorial, IRenderedComponent<Shared.TutorialHost> Host)> StartAt(string lesson, string step)
+    {
+        var tutorial = Services.GetRequiredService<TutorialService>();
+        await tutorial.InitializeAsync();
+        await tutorial.StartAsync(lesson);
+        var host = Render<Shared.TutorialHost>();
+        while (tutorial.Step!.Id != step) await host.InvokeAsync(tutorial.Next);
+        return (tutorial, host);
+    }
+
+    private string Address => Services.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>().Uri;
+
+    // A lesson about sessions opens one the server holds, ended, rather than describing one.
+    [Fact]
+    public async Task ALessonOpensARequestASessionWorkedRatherThanAPreview()
+    {
+        Answer("api/query-requests", """{"requests":[{"rowId":2,"title":"Unworked"},{"rowId":5,"title":"Worked"}]}""");
+        Answer("api/query-requests/2/sessions", """{"sessions":[]}""");
+        Answer("api/query-requests/5/sessions", """{"sessions":[{"rowId":9,"state":"finished","endedAt":"2026-01-02T00:00:00Z"}]}""");
+        var (_, host) = await StartAt("lifecycle", "session");
+
+        host.WaitForAssertion(() =>
+        {
+            Assert.EndsWith("/codeql?tab=requests&request=5", Address);
+            Assert.Empty(host.FindAll("[data-abom-tutorial-preview]"));
+        });
+    }
+
+    // A session stopped while it waited has an end but did no work, so it records no failing or passing test.
+    [Fact]
+    public async Task ASessionStoppedBeforeItsWorkIsNotAWorkedExample()
+    {
+        Answer("api/query-requests", """{"requests":[{"rowId":2,"title":"Stopped"},{"rowId":5,"title":"Worked"}]}""");
+        Answer("api/query-requests/2/sessions", """{"sessions":[{"rowId":3,"state":"stopped","endedAt":"2026-01-02T00:00:00Z"}]}""");
+        Answer("api/query-requests/5/sessions", """{"sessions":[{"rowId":9,"state":"finished","startedAt":"2026-01-01T00:00:00Z","endedAt":"2026-01-02T00:00:00Z"}]}""");
+        var (_, host) = await StartAt("new-rule", "tests");
+
+        host.WaitForAssertion(() => Assert.EndsWith("/codeql?tab=requests&request=5", Address));
+    }
+
+    // A lookup still in flight is not "none", and one a newer step superseded must not decide that step.
+    [Fact]
+    public async Task SteppingAwayAndBackDuringTheLookupStillOpensTheWorkedRequest()
+    {
+        var release = Withhold("api/query-requests");
+        Answer("api/query-requests", """{"requests":[{"rowId":5,"title":"Worked"}]}""");
+        Answer("api/query-requests/5/sessions", """{"sessions":[{"rowId":9,"state":"finished","endedAt":"2026-01-02T00:00:00Z"}]}""");
+        var (tutorial, host) = await StartAt("lifecycle", "requests");
+
+        await host.InvokeAsync(tutorial.Next);
+        await host.InvokeAsync(tutorial.Back);
+        await host.InvokeAsync(tutorial.Next);
+        release();
+
+        host.WaitForAssertion(() =>
+        {
+            Assert.Equal("session", tutorial.Step!.Id);
+            Assert.EndsWith("/codeql?tab=requests&request=5", Address);
+            Assert.Empty(host.FindAll("[data-abom-tutorial-preview]"));
+        });
+        // The target is handed over after the render that removed the preview, which no render follows.
+        host.Render();
+        Assert.Equal("[data-abom-request-open='5'] [data-abom-session]",
+            JSInterop.Invocations["abomTutorial.show"][^1].Arguments[0]);
+    }
+
+    // The session's tabs are its evidence; the reader opens them in place, while its other controls stay closed.
+    [Fact]
+    public async Task TheSessionStepLetsTheReaderOpenTheSessionsTabs()
+    {
+        Answer("api/query-requests", """{"requests":[{"rowId":5,"title":"Worked"}]}""");
+        Answer("api/query-requests/5/sessions", """{"sessions":[{"rowId":9,"state":"finished","endedAt":"2026-01-02T00:00:00Z"}]}""");
+        var (_, host) = await StartAt("lifecycle", "session");
+
+        host.WaitForAssertion(() => Assert.EndsWith("&request=5", Address));
+        host.Render();
+        var show = JSInterop.Invocations["abomTutorial.show"][^1].Arguments;
+        Assert.Equal("[data-abom-request-open='5'] [data-abom-session]", show[0]);
+        Assert.Equal("[data-abom-session-tab]", show[5]);
+    }
+
+    [Fact]
+    public async Task WithNoSessionWorkedTheLessonKeepsItsReadOnlyExample()
+    {
+        Answer("api/query-requests", """{"requests":[{"rowId":2,"title":"Unworked"}]}""");
+        Answer("api/query-requests/2/sessions", """{"sessions":[{"rowId":3,"state":"running"}]}""");
+        var (_, host) = await StartAt("new-rule", "tests");
+
+        host.WaitForAssertion(() =>
+        {
+            Assert.EndsWith("/codeql?tab=requests", Address);
+            Assert.NotNull(host.Find("[data-abom-tutorial-preview]"));
+        });
+    }
+
+    // The step a reader has just reached is not ready until its own target was found; the last step's was.
+    [Fact]
+    public async Task AStepJustReachedIsNotReadyOnThePreviousStepsTarget()
+    {
+        var release = Withhold("api/query-requests");
+        var (tutorial, host) = await StartAt("new-rule", "author");
+        host.WaitForAssertion(() => Assert.NotEmpty(JSInterop.Invocations["abomTutorial.show"]));
+        var generation = (int)JSInterop.Invocations["abomTutorial.show"][^1].Arguments[2]!;
+        await host.InvokeAsync(() => host.Instance.TargetChanged(generation, "ready"));
+        Assert.False(host.Find("[data-abom-tutorial-next]").HasAttribute("disabled"));
+
+        await host.InvokeAsync(tutorial.Next);
+
+        Assert.Equal("tests", tutorial.Step!.Id);
+        Assert.Equal("loading", host.Find("[data-abom-tutorial-coach]").GetAttribute("data-abom-tutorial-ready"));
+        Assert.True(host.Find("[data-abom-tutorial-next]").HasAttribute("disabled"));
+        release();
+    }
+
+    // The newest run is the one a lesson about runs opens; with none it shows the list it would be in.
+    [Fact]
+    public async Task ALessonAboutRunsOpensTheNewestRun()
+    {
+        Answer("api/runs", """{"runs":[{"rowId":3,"state":"complete"},{"rowId":7,"state":"complete"}]}""");
+        var (_, host) = await StartAt("lifecycle", "run");
+        host.WaitForAssertion(() => Assert.EndsWith("/codeql?tab=runs&run=7", Address));
+    }
+}

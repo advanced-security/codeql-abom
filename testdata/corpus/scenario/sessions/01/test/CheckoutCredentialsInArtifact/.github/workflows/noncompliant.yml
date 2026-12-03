@@ -1,0 +1,11 @@
+name: Noncompliant
+on: push
+jobs:
+  example:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/upload-artifact@v4 # $ Alert
+        with:
+          name: file
+          path: .

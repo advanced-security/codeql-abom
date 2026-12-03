@@ -1,0 +1,2 @@
+query: src/DockerImageByTag.ql
+postprocess: utils/InlineExpectationsTestQuery.ql

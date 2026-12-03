@@ -1,0 +1,9 @@
+name: Quoted grant
+on: workflow_dispatch
+permissions:
+  'id-token': "write" # $ Alert
+jobs:
+  restricted:
+    permissions:
+      id-token: none
+    uses: example/project/.github/workflows/reusable.yml@main

@@ -1,0 +1,6 @@
+on: [push, pull_request_review]
+jobs:
+  test:
+    runs-on: self-hosted # $ Alert
+    steps:
+      - run: echo test

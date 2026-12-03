@@ -1,5 +1,6 @@
 @using System.Text.Json
 @inject AbomApi Api
+@inject InstanceService Instance
 @implements IDisposable
 
 <section class="abom-audit-events" data-abom-audit-events>
@@ -25,11 +26,21 @@
                     <MudSwitch T="bool" Value="_follow" ValueChanged="FollowChanged" Color="Color.Primary" Size="Size.Small" Class="abom-audit-follow"
                                data-abom-audit-follow>Follow</MudSwitch>
                 </Tip>
-                <Tip Text="Download every matching event at this cutoff, not just this page, as JSON Lines.">
-                    <MudIconButton Icon="@Icons.Material.Outlined.Download" Size="Size.Small"
-                                   Href="@($"api/authoring-events/export?{ExportSpec.Query}")"
-                                   aria-label="Download the matching events as JSON Lines" data-abom-audit-export />
-                </Tip>
+                @if (Instance.IsDemo)
+                {
+                    <Tip Text="This Demo does not download practice data, so the matching events cannot be exported here.">
+                        <MudIconButton Icon="@Icons.Material.Outlined.Download" Size="Size.Small" Disabled="true"
+                                       aria-label="Downloading events is not available in this Demo" data-abom-audit-export />
+                    </Tip>
+                }
+                else
+                {
+                    <Tip Text="Download every matching event at this cutoff, not just this page, as JSON Lines.">
+                        <MudIconButton Icon="@Icons.Material.Outlined.Download" Size="Size.Small"
+                                       Href="@($"api/authoring-events/export?{ExportSpec.Query}")"
+                                       aria-label="Download the matching events as JSON Lines" data-abom-audit-export />
+                    </Tip>
+                }
             </div>
         </div>
         @if (_newer)
@@ -158,6 +169,9 @@
                            data-abom-audit-next="@(position == "top" ? "" : null)" />
         </Tip>
     </nav>;
+    // Loaded before the first page so the export control renders correctly.
+    protected override Task OnInitializedAsync() => Instance.LoadAsync();
+
     protected override async Task OnParametersSetAsync()
     {
         if (_loadedFilter == Filter) return;

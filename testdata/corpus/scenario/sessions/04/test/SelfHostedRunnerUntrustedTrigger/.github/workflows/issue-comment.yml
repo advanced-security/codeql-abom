@@ -1,0 +1,14 @@
+on:
+  issue_comment:
+    types: [created]
+jobs:
+  deploy:
+    name: Update deployment
+    if: >-
+      ${{ github.event.issue.pull_request &&
+          (contains(github.event.comment.body, '/deploy') || contains(github.event.comment.body, '/rollback')) &&
+          contains(github.event.issue.labels.*.name, 'Deployment Update') &&
+          github.event.comment.user.type != 'Bot' }}
+    runs-on: [self-hosted, production] # $ Alert
+    steps:
+      - run: echo deploy

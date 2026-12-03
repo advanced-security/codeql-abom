@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/advanced-security/codeql-abom/internal/demo"
+	"github.com/advanced-security/codeql-abom/internal/demo/demotest"
 	"github.com/advanced-security/codeql-abom/internal/egress"
 	"github.com/advanced-security/codeql-abom/internal/expand"
 	"github.com/advanced-security/codeql-abom/internal/runner"
@@ -30,11 +31,24 @@ func demoWorkspace(t *testing.T) string {
 	}
 	root := filepath.Join(t.TempDir(), "demo")
 	var out bytes.Buffer
-	if err := run(t.Context(), []string{"demo", "init", "--dir", root,
-		"--sources", filepath.Join("..", "..", "testdata", "corpus")}, &out, &out); err != nil {
+	// History-free corpus: these tests cover serving, not history.
+	sources := demotest.Sources(t, filepath.Join("..", "..", "testdata", "corpus"))
+	if err := run(t.Context(), []string{"demo", "init", "--dir", root, "--sources", sources}, &out, &out); err != nil {
 		t.Fatalf("demo init: %v\n%s", err, out.String())
 	}
 	return root
+}
+
+// demo check reads the history a workspace was made with and says it contradicts itself nowhere.
+func TestDemoCheckFindsAFreshWorkspaceConsistent(t *testing.T) {
+	root := demoWorkspace(t)
+	var out, errs bytes.Buffer
+	if err := run(t.Context(), []string{"demo", "check", "--dir", root}, &out, &errs); err != nil {
+		t.Fatalf("demo check: %v\n%s%s", err, out.String(), errs.String())
+	}
+	if !strings.Contains(out.String(), "contradicts itself nowhere") {
+		t.Errorf("demo check printed %q", out.String())
+	}
 }
 
 // An ordinary server over practice data would treat synthetic ownership as an operator's estate.
@@ -94,7 +108,6 @@ func TestDemoServerIsComposedOnlyFromLocalBackends(t *testing.T) {
 		"Enumeration":        srv.Enumeration == nil,
 		"CodeScanningWrites": srv.CodeScanningWrites == nil,
 		"FindDatabase":       srv.FindDatabase == nil,
-		"Files":              srv.Files == nil,
 		"Comparer":           srv.Comparer == nil,
 		"VerifyLock":         srv.VerifyLock == nil,
 		"SnapshotSubmit":     srv.SnapshotSubmit == nil,
@@ -103,6 +116,23 @@ func TestDemoServerIsComposedOnlyFromLocalBackends(t *testing.T) {
 		if !absent {
 			t.Errorf("a Demo server was given %s", name)
 		}
+	}
+	// Who you are in it, and who made its history, as its manifest names them.
+	var made []string
+	for _, p := range srv.Instance.People {
+		made = append(made, p.Username+" "+p.Role)
+	}
+	var want []string
+	for _, p := range ws.Manifest.Personas {
+		want = append(want, p.Username+" "+p.Role)
+	}
+	if srv.Instance.Practitioner != demo.Practitioner || len(want) == 0 || !slices.Equal(made, want) {
+		t.Errorf("the Demo says you are %q and its history was made by %v; want %q and %v",
+			srv.Instance.Practitioner, made, demo.Practitioner, want)
+	}
+	// An example is read from the repositories this Demo serves, never from GitHub.
+	if files, ok := srv.Files.(demo.Files); !ok || files.Layout != ws.Layout {
+		t.Errorf("a Demo server reads examples through %#v", srv.Files)
 	}
 	// A run reaches only what the simulated GitHub holds; an upstream Action is named, never fetched.
 	if srv.Served == nil || !srv.Served("acme-corp/payments") || srv.Served("actions/checkout") {
@@ -115,9 +145,15 @@ func TestDemoServerIsComposedOnlyFromLocalBackends(t *testing.T) {
 	if _, err := srv.Verify(t.Context()); err == nil {
 		t.Error("a Demo server verified an identity")
 	}
-	executor, ok := srv.Executor.(*expand.Executor)
+	runsOnlyLocally(t, srv.Executor)
+}
+
+// runsOnlyLocally checks a Demo's runs fetch only from its simulated GitHub.
+func runsOnlyLocally(t *testing.T, e serve.RunExecutor) {
+	t.Helper()
+	executor, ok := e.(*expand.Executor)
 	if !ok {
-		t.Fatalf("executor %T", srv.Executor)
+		t.Fatalf("executor %T", e)
 	}
 	// Installing a pack reaches a registry even when every dependency is cached.
 	if r, ok := executor.Resolver.(*runner.Runner); !ok || !r.Offline {

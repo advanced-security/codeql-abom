@@ -1,0 +1,2 @@
+query: src/PrivilegedTriggerForkCanStart.ql
+postprocess: utils/InlineExpectationsTestQuery.ql

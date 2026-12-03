@@ -1,0 +1,8 @@
+on:
+  pull_request_review_comment:
+    types: [created]
+jobs:
+  test:
+    runs-on: self-hosted # $ Alert
+    steps:
+      - run: echo test

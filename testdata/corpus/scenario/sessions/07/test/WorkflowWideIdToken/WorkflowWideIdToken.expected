@@ -1,0 +1,3 @@
+| .github/workflows/flow-grant.yml:3:25:3:29 | write | Workflow grants id-token: write to all jobs by default. |
+| .github/workflows/quoted-grant.yml:4:15:4:21 | write | Workflow grants id-token: write to all jobs by default. |
+| .github/workflows/workflow-grant.yml:5:13:5:17 | write | Workflow grants id-token: write to all jobs by default. |

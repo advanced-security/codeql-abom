@@ -24,6 +24,12 @@ completion, not a saved request, passing query, deployment or resolved vulnerabi
 
 Tutorials use the current dataset and do not require [Demo](demo.md) data; in a Demo their progress is kept per dataset. If an item is missing, the
 current step says so and lets you continue without inventing a result or adding extra steps.
+
+Where the server holds the real thing, a lesson opens it rather than describing it. The session
+steps open the first request an authoring session worked to its end, and the run steps open the
+newest run. With none recorded, those steps show their read-only example instead. In a Demo they
+open the history it starts with: the requests, sessions and runs recorded from real Copilot
+sessions and CodeQL over its repositories.
 The progress wheel uses the fixed lesson length shown from the start. Suggested next tutorials
 appear on the last step; choosing one finishes this lesson and starts the named lesson.
 Request forms remain read-only previews. Editor/MCP tools mentioned in lessons are not executed

@@ -1309,6 +1309,10 @@ code {
     contain: inline-size;
 }
 .abom-query-run + .abom-query-run { margin-top: 12px; }
+.abom-run-queries { margin-bottom: 12px; }
+.abom-run-queries ul { margin: 4px 0 0; padding: 0; list-style: none; }
+.abom-run-queries li { display: flex; align-items: baseline; gap: 0.5rem; }
+.abom-run-queries code { font-family: var(--abom-mono); font-size: var(--abom-text-xs); }
 
 /* What a version declares, pair by pair, laid out as the node panel lays out its facts. */
 .abom-query-metadata {
@@ -1358,6 +1362,11 @@ code {
    the table, and pushed Query, Status and Updated past the edge at 1280px. */
 .abom-request-progress { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
 .abom-request-outcome { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.abom-request-tally { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+/* A slug wrapped under a two-line title made a 93px row; on one line it takes width Kind and Updated had to spare. */
+.abom-request-slug { font-size: var(--abom-text-xs); white-space: nowrap; }
+/* Without a floor the query id broke at every hyphen into four lines. */
+.abom-request-query { display: inline-block; min-width: 18ch; }
 
 /* Each step read out with its evidence: the strip's tooltips, without hovering. */
 .abom-request-steps {
@@ -1717,7 +1726,8 @@ code {
 
 /* A pack name breaks at every hyphen, so left in a column of its own it set the height of every
    row in the table. Under the id it wraps at most once and the row is one line of data again. */
-.abom-query-id { font-weight: 500; }
+/* The floor stops every id breaking at each slash and hyphen; 15rem pushed the catalog past 1280px. */
+.abom-grid .abom-identity-col .abom-query-id { font-weight: 500; white-space: normal; min-width: 13rem; }
 .abom-query-pack { display: block; line-height: 1.25; }
 
 /* Row actions on the catalog: a run and a stage change sit together, and neither squashes. */

@@ -1,0 +1,4 @@
+| .github/workflows/edge-cases.yml:11:15:11:36 | docker://alpine:latest | This container action uses a mutable image tag. |
+| .github/workflows/edge-cases.yml:12:15:12:44 | docker://localhost:5000/app:v2 | This container action uses a mutable image tag. |
+| .github/workflows/tag.yml:7:15:7:34 | docker://alpine:3.20 | This container action uses a mutable image tag. |
+| action.yml:6:13:6:32 | docker://alpine:3.20 | This container action uses a mutable image tag. |

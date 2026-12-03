@@ -1,0 +1,10 @@
+name: No workflow grant
+on: push
+permissions:
+  id-token: none
+  contents: write
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo test

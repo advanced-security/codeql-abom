@@ -1,0 +1,2 @@
+query: src/InsecureCommandsEnabled.ql
+postprocess: utils/InlineExpectationsTestQuery.ql

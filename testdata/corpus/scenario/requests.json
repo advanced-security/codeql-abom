@@ -1,0 +1,292 @@
+{
+  "requests": [
+    {
+      "title": "Checkout keeps its credential in an uploaded artifact",
+      "slug": "checkout-credentials-in-artifact",
+      "queryId": "acme/checkout-credentials-in-artifact",
+      "kind": "missed",
+      "description": "Report a job that checks out the repository with its credential persisted in .git/config, which actions/checkout does unless persist-credentials is false, and then uploads an artifact of the checkout itself: anyone who can download the artifact can read the token.",
+      "recommendation": "Set persist-credentials: false on the checkout, or upload only the build output rather than the workspace.",
+      "metadata": {
+        "precision": "high",
+        "problemSeverity": "error",
+        "securitySeverity": 7.5,
+        "tags": [
+          "security",
+          "external/cwe/cwe-522"
+        ]
+      },
+      "examples": [
+        {
+          "side": "non-compliant",
+          "url": "https://github.com/globex-industries/config-service/blob/main/.github/workflows/secrets-in-artifacts.yml#L6-L13"
+        },
+        {
+          "side": "compliant",
+          "url": "https://github.com/globex-industries/config-service/blob/main/.github/workflows/secrets-in-artifacts.yml#L66-L75"
+        }
+      ]
+    },
+    {
+      "title": "Workflow or job grants write-all",
+      "slug": "write-all-permissions",
+      "queryId": "acme/write-all-permissions",
+      "kind": "missed",
+      "description": "Report a workflow or a job whose permissions are write-all, which hands every step a token that can change the repository, its packages and its deployments.",
+      "recommendation": "Name only the permissions the job needs, such as contents: read.",
+      "metadata": {
+        "precision": "very-high",
+        "problemSeverity": "warning",
+        "securitySeverity": 5.0,
+        "tags": [
+          "security",
+          "external/cwe/cwe-250"
+        ]
+      },
+      "examples": [
+        {
+          "side": "non-compliant",
+          "url": "https://github.com/globex-industries/mobile-app/blob/main/.github/workflows/test29.yml#L4-L6"
+        },
+        {
+          "side": "compliant",
+          "url": "https://github.com/acme-corp/payments/blob/main/.github/workflows/ci.yml#L18-L22"
+        }
+      ]
+    },
+    {
+      "title": "Spoofable bot check on github.actor",
+      "slug": "spoofable-bot-check",
+      "queryId": "acme/spoofable-bot-check",
+      "kind": "missed",
+      "description": "Report an if condition that trusts a run because github.actor names a bot such as dependabot[bot]. The actor is whoever last caused the run, so a person can make a bot's pull request run their own changes with the bot's trust.",
+      "recommendation": "Check who opened the pull request, github.event.pull_request.user.login, rather than who triggered the run.",
+      "metadata": {
+        "precision": "high",
+        "problemSeverity": "warning",
+        "securitySeverity": 6.5,
+        "tags": [
+          "security",
+          "external/cwe/cwe-290"
+        ]
+      },
+      "examples": [
+        {
+          "side": "non-compliant",
+          "url": "https://github.com/globex-industries/mobile-app/blob/main/.github/workflows/dependabot2.yml#L10-L15"
+        },
+        {
+          "side": "compliant",
+          "text": "if: github.event.pull_request.user.login == 'dependabot[bot]'"
+        }
+      ]
+    },
+    {
+      "title": "Self-hosted runner reached by an untrusted trigger",
+      "slug": "self-hosted-runner-untrusted-trigger",
+      "queryId": "acme/self-hosted-runner-untrusted-trigger",
+      "kind": "missed",
+      "description": "Report a job that runs on a self-hosted runner in a workflow that a pull request, or a comment on one, can start. A self-hosted runner keeps what one job leaves behind for the next, so whoever can start the workflow can persist code on the machine.",
+      "recommendation": "Run jobs that untrusted events start on GitHub-hosted runners, or on ephemeral self-hosted runners.",
+      "metadata": {
+        "precision": "medium",
+        "problemSeverity": "warning",
+        "securitySeverity": 7.0,
+        "tags": [
+          "security",
+          "external/cwe/cwe-284"
+        ]
+      },
+      "examples": [
+        {
+          "side": "non-compliant",
+          "url": "https://github.com/globex-industries/mobile-app/blob/main/.github/workflows/test11.yml#L3-L20"
+        },
+        {
+          "side": "compliant",
+          "url": "https://github.com/acme-corp/payments/blob/main/.github/workflows/ci.yml#L2-L12"
+        }
+      ]
+    },
+    {
+      "title": "Reusable workflow call passes secrets: inherit",
+      "slug": "secrets-inherit",
+      "queryId": "acme/secrets-inherit",
+      "kind": "missed",
+      "description": "Report a call to a reusable workflow that passes secrets: inherit, which hands the called workflow every secret the caller can read rather than the ones it needs.",
+      "recommendation": "Pass the called workflow only the secrets it uses, by name.",
+      "metadata": {
+        "precision": "very-high",
+        "problemSeverity": "recommendation",
+        "securitySeverity": 4.0,
+        "tags": [
+          "security",
+          "external/cwe/cwe-200"
+        ]
+      },
+      "examples": [
+        {
+          "side": "non-compliant",
+          "url": "https://github.com/acme-corp/storefront/blob/main/.github/workflows/release.yml#L8-L10"
+        },
+        {
+          "side": "compliant",
+          "text": "release:\n  uses: acme-corp/shared-ci/.github/workflows/publish.yml@v3\n  secrets:\n    npm-token: ${{ secrets.NPM_TOKEN }}"
+        }
+      ]
+    },
+    {
+      "title": "Workflow re-enables unsecure commands",
+      "slug": "insecure-commands-enabled",
+      "queryId": "acme/insecure-commands-enabled",
+      "kind": "missed",
+      "description": "Report a workflow, job or step that sets ACTIONS_ALLOW_UNSECURE_COMMANDS to true, which lets anything a step prints set environment variables and the path through ::set-env and ::add-path.",
+      "recommendation": "Remove the variable and write to $GITHUB_ENV or $GITHUB_PATH instead.",
+      "metadata": {
+        "precision": "very-high",
+        "problemSeverity": "error",
+        "securitySeverity": 8.0,
+        "tags": [
+          "security",
+          "external/cwe/cwe-78"
+        ]
+      },
+      "examples": [
+        {
+          "side": "non-compliant",
+          "url": "https://github.com/globex-industries/build-agents/blob/main/.github/workflows/path1.yml#L26-L29"
+        },
+        {
+          "side": "compliant",
+          "text": "- run: echo \"$HOME/.local/bin\" >> \"$GITHUB_PATH\""
+        }
+      ]
+    },
+    {
+      "title": "Workflow-wide id-token: write",
+      "slug": "workflow-wide-id-token",
+      "queryId": "acme/workflow-wide-id-token",
+      "kind": "missed",
+      "description": "Report a workflow that grants id-token: write in its top-level permissions, which lets every job mint an OIDC token for the cloud roles that trust this repository, rather than only the job that deploys.",
+      "recommendation": "Grant id-token: write on the one job that needs it.",
+      "metadata": {
+        "precision": "high",
+        "problemSeverity": "recommendation",
+        "securitySeverity": 5.5,
+        "tags": [
+          "security",
+          "external/cwe/cwe-250"
+        ]
+      },
+      "examples": [
+        {
+          "side": "non-compliant",
+          "url": "https://github.com/globex-industries/docs-site/blob/main/.github/workflows/perms12.yml#L4-L7"
+        },
+        {
+          "side": "compliant",
+          "url": "https://github.com/globex-industries/mobile-app/blob/main/.github/workflows/test26.yml#L14-L17"
+        }
+      ]
+    },
+    {
+      "title": "Container action referenced by a tag",
+      "slug": "docker-image-by-tag",
+      "queryId": "acme/docker-image-by-tag",
+      "kind": "missed",
+      "description": "Report a docker:// step that names its image by a tag, which its publisher can move to another image, rather than by the image's digest.",
+      "recommendation": "Name the image by its sha256 digest.",
+      "metadata": {
+        "precision": "very-high",
+        "problemSeverity": "recommendation",
+        "securitySeverity": 4.5,
+        "tags": [
+          "security",
+          "external/cwe/cwe-829"
+        ]
+      },
+      "examples": [
+        {
+          "side": "non-compliant",
+          "url": "https://github.com/octo-org/service/blob/main/.github/workflows/ci.yml#L42"
+        },
+        {
+          "side": "compliant",
+          "text": "- uses: docker://alpine@sha256:4bcff63911fcb4448bd4fdacec207030997caf25e9bea4045fa6c8c44de311d1"
+        }
+      ]
+    },
+    {
+      "title": "Privileged trigger a fork can start",
+      "slug": "privileged-trigger",
+      "kind": "missed",
+      "description": "Report a workflow that runs with the base repository's token and secrets on an event a fork can cause, pull_request_target or workflow_run, so each one is reviewed for what it does with the pull request's content.",
+      "recommendation": "Use pull_request where the workflow needs no secrets, and keep anything that reads the pull request's content away from the token.",
+      "metadata": {
+        "precision": "low",
+        "problemSeverity": "recommendation",
+        "securitySeverity": 3.0,
+        "tags": [
+          "security",
+          "external/cwe/cwe-284"
+        ]
+      },
+      "examples": [
+        {
+          "side": "non-compliant",
+          "url": "https://github.com/acme-corp/payments/blob/main/.github/workflows/preview.yml#L2-L3"
+        },
+        {
+          "side": "compliant",
+          "url": "https://github.com/acme-corp/payments/blob/main/.github/workflows/ci.yml#L2-L4"
+        }
+      ]
+    }
+  ],
+  "improvements": [
+    {
+      "title": "Spoofable bot check also on triggering_actor and prefixes",
+      "slug": "spoofable-bot-check-variants",
+      "queryId": "acme/spoofable-bot-check",
+      "kind": "missed",
+      "description": "The same check is spoofable when it compares github.triggering_actor with a bot, or matches the start of github.actor; report those as well, and keep leaving the pull request author's login alone.",
+      "examples": [
+        {
+          "side": "non-compliant",
+          "text": "if: github.triggering_actor == 'dependabot[bot]'"
+        },
+        {
+          "side": "non-compliant",
+          "text": "if: startsWith(github.actor, 'dependabot')"
+        },
+        {
+          "side": "compliant",
+          "text": "if: github.event.pull_request.user.login == 'dependabot[bot]'"
+        }
+      ]
+    },
+    {
+      "title": "An upload of build output carries no credential",
+      "slug": "checkout-credentials-build-output",
+      "queryId": "acme/checkout-credentials-in-artifact",
+      "kind": "false-alarm",
+      "description": "A job that uploads only a build directory such as dist does not upload the checkout's .git directory, so its credential is not in the artifact; report only uploads that include the checkout itself.",
+      "examples": [
+        {
+          "side": "non-compliant",
+          "url": "https://github.com/globex-industries/config-service/blob/main/.github/workflows/secrets-in-artifacts.yml#L6-L13"
+        },
+        {
+          "side": "compliant",
+          "url": "https://github.com/octo-org/tooling/blob/main/.github/workflows/ci.yml#L15-L22"
+        }
+      ]
+    }
+  ],
+  "views": [
+    {
+      "name": "custom-findings",
+      "predicate": "flags=findings&scope=owned"
+    }
+  ]
+}

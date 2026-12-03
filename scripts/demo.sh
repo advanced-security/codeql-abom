@@ -130,12 +130,15 @@ check() {
 	say "everything required is installed"
 }
 
-# install_packs installs what the Demo's own query pack and its tests depend on, while the network
-# is allowed, so the running Demo installs nothing.
+# install_packs installs the Demo pack's dependencies and re-extracts its test databases locally.
 install_packs() {
-	local cli=$1
+	local cli=$1 db
 	quietly "$cli" pack install "$dir/ql"
 	quietly "$cli" pack install --additional-packs "$dir/ql" "$dir/ql/test"
+	while IFS= read -r db; do
+		rm -rf "$db"
+		quietly "$cli" test extract "$(dirname "$db")"
+	done < <(find "$dir/ql/test" -type d -name '*.testproj' -prune | sort)
 }
 
 setup() {

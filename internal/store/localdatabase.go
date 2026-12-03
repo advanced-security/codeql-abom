@@ -56,7 +56,7 @@ func (s *Store) RetainDatabase(d RetainedDatabase) (int64, error) {
 		return 0, fmt.Errorf("retaining %s: %d bytes", d.Repository, d.Bytes)
 	}
 
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := s.db.now().Format(time.RFC3339)
 	if d.BuiltAt == "" {
 		d.BuiltAt = now
 	}
@@ -142,7 +142,7 @@ func (s *Store) UseDatabase(id DatabaseIdentity) (bool, error) {
 	res, err := tx.Exec(`
 		UPDATE abom_local_database SET last_used_at = ?, used_seq = ?
 		WHERE repository = ? AND db_commit = ? AND source_filter = ? AND analysis_mode = ?`,
-		time.Now().UTC().Format(time.RFC3339), seq,
+		s.db.now().Format(time.RFC3339), seq,
 		id.Repository, id.Commit, id.SourceFilter, id.Mode)
 	if err != nil {
 		return false, fmt.Errorf("using %s@%s: %w", id.Repository, id.Commit, err)

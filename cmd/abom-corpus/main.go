@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/advanced-security/codeql-abom/internal/authz"
 	"github.com/advanced-security/codeql-abom/internal/corpus"
 )
 
@@ -19,26 +20,19 @@ func main() {
 	// the only reason to keep a second rendering of every component alive.
 	without := flag.String("without", "",
 		"comma-separated facts to leave out: advisories, findings")
-	// The operator's query pack a server is given with --custom-ql-dir, laid out beside the
-	// database: without one no custom query, mark or session can be drawn.
-	queries := flag.String("queries", "", "directory to lay the corpus query pack out in, replacing it")
-	record := flag.String("record-queries", "",
-		"run the corpus query pack's tests with the CodeQL CLI and write what it said to this file")
+	// The query pack to lay out beside the database and replay the recorded history into.
+	queries := flag.String("queries", "", "directory to lay the query pack out in, replacing it, and replay "+
+		"the recorded scenario into")
+	authzDir := flag.String("authz-dir", os.Getenv(authz.KeyDirEnv),
+		"decision key directory (defaults to "+authz.KeyDirEnv+"; empty keeps it beside the database, which a rebuild starts over)")
 	flag.Parse()
-	if *record != "" {
-		if err := corpus.RecordQueries(*record); err != nil {
-			fmt.Fprintf(os.Stderr, "abom-corpus: recording the query pack: %v\n", err)
-			os.Exit(1)
-		}
-		return
-	}
 	if *dbPath == "" {
 		fmt.Fprintln(os.Stderr, "abom-corpus: --db is required")
 		os.Exit(2)
 	}
 	if err := corpus.Build(corpus.Options{
 		Database: *dbPath, Fixtures: *fixtures, Queries: *queries,
-		Without: corpus.Omitted(*without), Out: os.Stdout,
+		Without: corpus.Omitted(*without), AuthzDir: *authzDir, Out: os.Stdout,
 	}); err != nil {
 		fmt.Fprintf(os.Stderr, "abom-corpus: %v\n", err)
 		os.Exit(1)

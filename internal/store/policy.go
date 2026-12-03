@@ -167,7 +167,7 @@ ON CONFLICT(name) DO UPDATE SET
   -- it in force would enforce something nobody agreed to.
   state = ?, adopted_by = NULL, adopted_at = NULL, adopted_simulation = NULL`,
 		p.Name, p.Predicate, policyScopeOrganization, PolicyDraft, p.CreatedBy,
-		time.Now().UTC().Format(time.RFC3339Nano), PolicyDraft)
+		s.db.now().Format(time.RFC3339Nano), PolicyDraft)
 	if err != nil {
 		return err
 	}
@@ -325,7 +325,7 @@ func (s *Store) RecordSimulation(run Simulation) (int64, error) {
 INSERT INTO abom_policy_simulation
   (policy, ran_at, nodes, findings, repositories, refused, waived, advisories)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		run.Policy, time.Now().UTC().Format(time.RFC3339Nano),
+		run.Policy, s.db.now().Format(time.RFC3339Nano),
 		run.Nodes, run.Findings, run.Repositories, run.Refused, run.Waived, run.Advisories)
 	if err != nil {
 		return 0, err
@@ -381,13 +381,13 @@ func (s *Store) AdoptPolicy(name, by string) error {
 	_, err = s.db.Exec(`
 UPDATE abom_policy SET state = ?, adopted_by = ?, adopted_at = ?, adopted_simulation = ?
  WHERE name = ?`,
-		PolicyAdopted, by, time.Now().UTC().Format(time.RFC3339Nano), run.ID, name)
+		PolicyAdopted, by, s.db.now().Format(time.RFC3339Nano), run.ID, name)
 	return err
 }
 
 // GrantWaiver records an exclusion or an exception against one named repository.
 func (s *Store) GrantWaiver(w Waiver) error {
-	return s.grantWaiverAt(w, time.Now().UTC())
+	return s.grantWaiverAt(w, s.db.now())
 }
 
 // grantWaiverAt is GrantWaiver with the grant time supplied, so a test can place one in the past
@@ -482,7 +482,7 @@ SELECT row_id, policy, kind, repository, reason, granted_by, granted_at, expires
 	}
 	defer rows.Close()
 
-	now := time.Now().UTC()
+	now := s.db.now()
 	out := []Waiver{}
 	for rows.Next() {
 		var (

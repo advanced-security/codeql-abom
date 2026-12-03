@@ -14,6 +14,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"gopkg.in/yaml.v3"
 )
 
 // Pack is the name the operator's pack carries.
@@ -39,6 +41,11 @@ const Postprocess = "utils/InlineExpectationsTestQuery.ql"
 //
 // Idempotent, and it never overwrites: the operator's queries and dependencies live here.
 func Scaffold(dir, cliVersion string) (bool, error) {
+	return ScaffoldPinned(dir, cliVersion, ActionsAll)
+}
+
+// ScaffoldPinned is Scaffold pinning codeql/actions-all to actionsAll rather than to ActionsAll.
+func ScaffoldPinned(dir, cliVersion, actionsAll string) (bool, error) {
 	if dir == "" {
 		return false, fmt.Errorf("custom queries: no directory named")
 	}
@@ -59,8 +66,8 @@ func Scaffold(dir, cliVersion string) (bool, error) {
 	}
 
 	files := map[string]string{
-		"qlpack.yml":          manifestFor(cliVersion),
-		"test/qlpack.yml":     testManifestFor(cliVersion),
+		"qlpack.yml":          manifestFor(cliVersion, actionsAll),
+		"test/qlpack.yml":     testManifestFor(cliVersion, actionsAll),
 		"test/" + Postprocess: postprocessQuery,
 		SuitePath:             suiteFile,
 		"src/README.md":       srcReadme,
@@ -92,6 +99,25 @@ func TestScaffold(name string) map[string]string {
 
 func testQLRef(name string) string {
 	return fmt.Sprintf("query: src/%s.ql\npostprocess: %s\n", name, Postprocess)
+}
+
+// PinnedActionsAll is the codeql/actions-all the pack at dir depends on, as its manifest says.
+func PinnedActionsAll(dir string) (string, error) {
+	body, err := os.ReadFile(filepath.Join(dir, "qlpack.yml"))
+	if err != nil {
+		return "", fmt.Errorf("custom queries: %s holds no pack: %w", dir, err)
+	}
+	var manifest struct {
+		Dependencies map[string]string `yaml:"dependencies"`
+	}
+	if err := yaml.Unmarshal(body, &manifest); err != nil {
+		return "", fmt.Errorf("custom queries: reading %s: %w", filepath.Join(dir, "qlpack.yml"), err)
+	}
+	pinned := manifest.Dependencies["codeql/actions-all"]
+	if pinned == "" {
+		return "", fmt.Errorf("custom queries: %s depends on no codeql/actions-all", dir)
+	}
+	return pinned, nil
 }
 
 // ScaffoldTest lays out the test of src/<name>.ql, where its fixtures go and a .qlref naming it,
@@ -256,7 +282,7 @@ func stubHelp(name string, want Requested) string {
 // The authoring environment is part of a query's provenance: a query unit-tested against one
 // version of the `actions` library and executed under another can behave differently, and nothing
 // downstream would say which one produced a result.
-func manifestFor(cliVersion string) string {
+func manifestFor(cliVersion, actionsAll string) string {
 	version := cliVersion
 	if version == "" {
 		version = "0.0.1"
@@ -267,7 +293,7 @@ library: false
 dependencies:
   codeql/actions-all: %s
 suites: codeql-suites
-`, Pack, version, ActionsAll)
+`, Pack, version, actionsAll)
 }
 
 // TestPack is the pack the query tests live in, which is a separate pack from the queries.
@@ -279,7 +305,7 @@ const TestPack = Pack + "-tests"
 // to use" — and the failure reads as a broken query rather than a missing line. Scaffolding it is
 // the difference between a directory an operator can write a test in and one they have to debug
 // first.
-func testManifestFor(cliVersion string) string {
+func testManifestFor(cliVersion, actionsAll string) string {
 	version := cliVersion
 	if version == "" {
 		version = "0.0.1"
@@ -291,7 +317,7 @@ extractor: actions
 dependencies:
   %s: "*"
   codeql/actions-all: %s
-`, TestPack, version, Pack, ActionsAll)
+`, TestPack, version, Pack, actionsAll)
 }
 
 // postprocessQuery reads a fixture's `# $ Alert` comments as expectations of the query under test:

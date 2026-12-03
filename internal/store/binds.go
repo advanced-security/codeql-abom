@@ -6,17 +6,19 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 )
 
 // listLimit is how many rows one statement writes, and how many members a list binds one by one: at
 // fifteen values a row, well inside the 32,766 parameters SQLite binds and the 65,535 PostgreSQL does.
 const listLimit = 1000
 
-// execer is what a statement runs on: the database, or a transaction on it.
+// execer is what a statement runs on: the database, or a transaction on it, and the time it stamps.
 type execer interface {
 	Exec(string, ...any) (sql.Result, error)
 	Query(string, ...any) (*sql.Rows, error)
 	QueryRow(string, ...any) *row
+	now() time.Time
 }
 
 // inMember is what an IN list holds: a value, or a row value such as (node_key, ref), which a NodeRef

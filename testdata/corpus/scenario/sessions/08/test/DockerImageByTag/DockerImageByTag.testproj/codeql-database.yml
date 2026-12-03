@@ -1,0 +1,12 @@
+---
+sourceLocationPrefix: /private/tmp/abom-scenario/demo/ql/test/DockerImageByTag
+baselineLinesOfCode: 0
+unicodeNewlines: true
+columnKind: utf16
+primaryLanguage: actions
+creationMetadata:
+  cliVersion: 2.27.6
+  creationTime: 2026-12-02T02:25:04.488687Z
+overlayBaseDatabase: false
+overlayDatabase: false
+finalised: true

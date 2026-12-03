@@ -1,0 +1,10 @@
+name: Job grant
+on: push
+jobs:
+  scale:
+    permissions:
+      id-token: write
+      statuses: write
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo scale

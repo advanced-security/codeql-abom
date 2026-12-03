@@ -1,0 +1,8 @@
+name: Pull request author
+on: pull_request
+jobs:
+  metadata:
+    runs-on: ubuntu-latest
+    if: github.event.pull_request.user.login == 'dependabot[bot]'
+    steps:
+      - run: echo metadata

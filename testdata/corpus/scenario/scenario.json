@@ -1,0 +1,1309 @@
+{
+  "format": 1,
+  "codeql": "2.27.6",
+  "actionsAll": "0.7.3",
+  "personas": [
+    {
+      "username": "avery-analyst",
+      "name": "Avery Ng",
+      "role": "analyst"
+    },
+    {
+      "username": "omar-operator",
+      "name": "Omar Haddad",
+      "role": "operator"
+    },
+    {
+      "username": "ada-admin",
+      "name": "Ada Brooks",
+      "role": "admin"
+    }
+  ],
+  "controls": [
+    {
+      "at": 0,
+      "persona": "avery-analyst",
+      "method": "POST",
+      "path": "/api/query-requests/example",
+      "body": {
+        "side": "non-compliant",
+        "url": "https://github.com/globex-industries/config-service/blob/main/.github/workflows/secrets-in-artifacts.yml#L6-L13"
+      },
+      "status": 200,
+      "pack": "b5edfb39958ec43af3f5015bd1bfb14fab7a53aa2a11b0da94269aff169661e1"
+    },
+    {
+      "at": 48,
+      "persona": "avery-analyst",
+      "method": "POST",
+      "path": "/api/query-requests/example",
+      "body": {
+        "side": "compliant",
+        "url": "https://github.com/globex-industries/config-service/blob/main/.github/workflows/secrets-in-artifacts.yml#L66-L75"
+      },
+      "status": 200,
+      "pack": "b5edfb39958ec43af3f5015bd1bfb14fab7a53aa2a11b0da94269aff169661e1"
+    },
+    {
+      "at": 74,
+      "persona": "avery-analyst",
+      "method": "POST",
+      "path": "/api/query-requests",
+      "body": {
+        "title": "Checkout keeps its credential in an uploaded artifact",
+        "slug": "checkout-credentials-in-artifact",
+        "description": "Report a job that checks out the repository with its credential persisted in .git/config, which actions/checkout does unless persist-credentials is false, and then uploads an artifact of the checkout itself: anyone who can download the artifact can read the token.",
+        "kind": "missed",
+        "metadata": {
+          "precision": "high",
+          "problemSeverity": "error",
+          "securitySeverity": 7.5,
+          "tags": [
+            "security",
+            "external/cwe/cwe-522"
+          ]
+        },
+        "recommendation": "Set persist-credentials: false on the checkout, or upload only the build output rather than the workspace.",
+        "queryId": "acme/checkout-credentials-in-artifact",
+        "examples": [
+          {
+            "side": "non-compliant",
+            "text": "    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - name: \"Upload artifact\"\n        uses: actions/upload-artifact@1746f4ab65b179e0ea60a494b83293b640dd5bba # v4.3.2\n        with:\n          name: file\n          path: .\n",
+            "url": "https://github.com/globex-industries/config-service/blob/main/.github/workflows/secrets-in-artifacts.yml#L6-L13",
+            "repository": "globex-industries/config-service",
+            "path": ".github/workflows/secrets-in-artifacts.yml",
+            "ref": "main",
+            "commit": "ad78169ae5e117f0bef41946645ea927d72a6ae0",
+            "startLine": 6,
+            "endLine": 13
+          },
+          {
+            "side": "compliant",
+            "text": "    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n        with:\n          persist-credentials: false\n      - name: \"Upload artifact\"\n        uses: actions/upload-artifact@1746f4ab65b179e0ea60a494b83293b640dd5bba # v4.3.2\n        with:\n          name: file\n          path: .\n",
+            "url": "https://github.com/globex-industries/config-service/blob/main/.github/workflows/secrets-in-artifacts.yml#L66-L75",
+            "repository": "globex-industries/config-service",
+            "path": ".github/workflows/secrets-in-artifacts.yml",
+            "ref": "main",
+            "commit": "ad78169ae5e117f0bef41946645ea927d72a6ae0",
+            "startLine": 66,
+            "endLine": 75
+          }
+        ],
+        "compliant": "    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n        with:\n          persist-credentials: false\n      - name: \"Upload artifact\"\n        uses: actions/upload-artifact@1746f4ab65b179e0ea60a494b83293b640dd5bba # v4.3.2\n        with:\n          name: file\n          path: .",
+        "nonCompliant": "    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - name: \"Upload artifact\"\n        uses: actions/upload-artifact@1746f4ab65b179e0ea60a494b83293b640dd5bba # v4.3.2\n        with:\n          name: file\n          path: ."
+      },
+      "status": 200,
+      "pack": "b5edfb39958ec43af3f5015bd1bfb14fab7a53aa2a11b0da94269aff169661e1"
+    },
+    {
+      "at": 120,
+      "persona": "avery-analyst",
+      "method": "POST",
+      "path": "/api/query-requests/example",
+      "body": {
+        "side": "non-compliant",
+        "url": "https://github.com/globex-industries/mobile-app/blob/main/.github/workflows/test29.yml#L4-L6"
+      },
+      "status": 200,
+      "pack": "b5edfb39958ec43af3f5015bd1bfb14fab7a53aa2a11b0da94269aff169661e1"
+    },
+    {
+      "at": 188,
+      "persona": "avery-analyst",
+      "method": "POST",
+      "path": "/api/query-requests/example",
+      "body": {
+        "side": "compliant",
+        "url": "https://github.com/acme-corp/payments/blob/main/.github/workflows/ci.yml#L18-L22"
+      },
+      "status": 200,
+      "pack": "b5edfb39958ec43af3f5015bd1bfb14fab7a53aa2a11b0da94269aff169661e1"
+    },
+    {
+      "at": 232,
+      "persona": "avery-analyst",
+      "method": "POST",
+      "path": "/api/query-requests",
+      "body": {
+        "title": "Workflow or job grants write-all",
+        "slug": "write-all-permissions",
+        "description": "Report a workflow or a job whose permissions are write-all, which hands every step a token that can change the repository, its packages and its deployments.",
+        "kind": "missed",
+        "metadata": {
+          "precision": "very-high",
+          "problemSeverity": "warning",
+          "securitySeverity": 5.0,
+          "tags": [
+            "security",
+            "external/cwe/cwe-250"
+          ]
+        },
+        "recommendation": "Name only the permissions the job needs, such as contents: read.",
+        "queryId": "acme/write-all-permissions",
+        "examples": [
+          {
+            "side": "non-compliant",
+            "text": "  test:\n    permissions: write-all\n    runs-on: ubuntu-latest\n",
+            "url": "https://github.com/globex-industries/mobile-app/blob/main/.github/workflows/test29.yml#L4-L6",
+            "repository": "globex-industries/mobile-app",
+            "path": ".github/workflows/test29.yml",
+            "ref": "main",
+            "commit": "4b86915a353a7de5f7e97d34100568e3a321bada",
+            "startLine": 4,
+            "endLine": 6
+          },
+          {
+            "side": "compliant",
+            "text": "  package:\n    needs: build\n    runs-on: ubuntu-latest\n    permissions:\n      contents: read\n",
+            "url": "https://github.com/acme-corp/payments/blob/main/.github/workflows/ci.yml#L18-L22",
+            "repository": "acme-corp/payments",
+            "path": ".github/workflows/ci.yml",
+            "ref": "main",
+            "commit": "b1fa0163d7ed5bf3fe9ef99a56bc39eaf6639cab",
+            "startLine": 18,
+            "endLine": 22
+          }
+        ],
+        "compliant": "  package:\n    needs: build\n    runs-on: ubuntu-latest\n    permissions:\n      contents: read",
+        "nonCompliant": "  test:\n    permissions: write-all\n    runs-on: ubuntu-latest"
+      },
+      "status": 200,
+      "pack": "b5edfb39958ec43af3f5015bd1bfb14fab7a53aa2a11b0da94269aff169661e1"
+    },
+    {
+      "at": 279,
+      "persona": "avery-analyst",
+      "method": "POST",
+      "path": "/api/query-requests/example",
+      "body": {
+        "side": "non-compliant",
+        "url": "https://github.com/globex-industries/mobile-app/blob/main/.github/workflows/dependabot2.yml#L10-L15"
+      },
+      "status": 200,
+      "pack": "b5edfb39958ec43af3f5015bd1bfb14fab7a53aa2a11b0da94269aff169661e1"
+    },
+    {
+      "at": 309,
+      "persona": "avery-analyst",
+      "method": "POST",
+      "path": "/api/query-requests",
+      "body": {
+        "title": "Spoofable bot check on github.actor",
+        "slug": "spoofable-bot-check",
+        "description": "Report an if condition that trusts a run because github.actor names a bot such as dependabot[bot]. The actor is whoever last caused the run, so a person can make a bot's pull request run their own changes with the bot's trust.",
+        "kind": "missed",
+        "metadata": {
+          "precision": "high",
+          "problemSeverity": "warning",
+          "securitySeverity": 6.5,
+          "tags": [
+            "security",
+            "external/cwe/cwe-290"
+          ]
+        },
+        "recommendation": "Check who opened the pull request, github.event.pull_request.user.login, rather than who triggered the run.",
+        "queryId": "acme/spoofable-bot-check",
+        "examples": [
+          {
+            "side": "non-compliant",
+            "text": "  fetch-dependabot-metadata:\n    runs-on: ubuntu-latest\n    # We only want to check the metadata on pull_request events from Dependabot itself,\n    # any subsequent pushes to the PR should just skip this step so we don't go into\n    # a loop on commits created by the `build-dependabot-changes` job\n    if: ${{ github.actor == 'dependabot[bot]' }}\n",
+            "url": "https://github.com/globex-industries/mobile-app/blob/main/.github/workflows/dependabot2.yml#L10-L15",
+            "repository": "globex-industries/mobile-app",
+            "path": ".github/workflows/dependabot2.yml",
+            "ref": "main",
+            "commit": "4b86915a353a7de5f7e97d34100568e3a321bada",
+            "startLine": 10,
+            "endLine": 15
+          },
+          {
+            "side": "compliant",
+            "text": "if: github.event.pull_request.user.login == 'dependabot[bot]'"
+          }
+        ],
+        "compliant": "if: github.event.pull_request.user.login == 'dependabot[bot]'",
+        "nonCompliant": "  fetch-dependabot-metadata:\n    runs-on: ubuntu-latest\n    # We only want to check the metadata on pull_request events from Dependabot itself,\n    # any subsequent pushes to the PR should just skip this step so we don't go into\n    # a loop on commits created by the `build-dependabot-changes` job\n    if: ${{ github.actor == 'dependabot[bot]' }}"
+      },
+      "status": 200,
+      "pack": "b5edfb39958ec43af3f5015bd1bfb14fab7a53aa2a11b0da94269aff169661e1"
+    },
+    {
+      "at": 339,
+      "persona": "avery-analyst",
+      "method": "POST",
+      "path": "/api/query-requests/example",
+      "body": {
+        "side": "non-compliant",
+        "url": "https://github.com/globex-industries/mobile-app/blob/main/.github/workflows/test11.yml#L3-L20"
+      },
+      "status": 200,
+      "pack": "b5edfb39958ec43af3f5015bd1bfb14fab7a53aa2a11b0da94269aff169661e1"
+    },
+    {
+      "at": 369,
+      "persona": "avery-analyst",
+      "method": "POST",
+      "path": "/api/query-requests/example",
+      "body": {
+        "side": "compliant",
+        "url": "https://github.com/acme-corp/payments/blob/main/.github/workflows/ci.yml#L2-L12"
+      },
+      "status": 200,
+      "pack": "b5edfb39958ec43af3f5015bd1bfb14fab7a53aa2a11b0da94269aff169661e1"
+    },
+    {
+      "at": 392,
+      "persona": "avery-analyst",
+      "method": "POST",
+      "path": "/api/query-requests",
+      "body": {
+        "title": "Self-hosted runner reached by an untrusted trigger",
+        "slug": "self-hosted-runner-untrusted-trigger",
+        "description": "Report a job that runs on a self-hosted runner in a workflow that a pull request, or a comment on one, can start. A self-hosted runner keeps what one job leaves behind for the next, so whoever can start the workflow can persist code on the machine.",
+        "kind": "missed",
+        "metadata": {
+          "precision": "medium",
+          "problemSeverity": "warning",
+          "securitySeverity": 7.0,
+          "tags": [
+            "security",
+            "external/cwe/cwe-284"
+          ]
+        },
+        "recommendation": "Run jobs that untrusted events start on GitHub-hosted runners, or on ephemeral self-hosted runners.",
+        "queryId": "acme/self-hosted-runner-untrusted-trigger",
+        "examples": [
+          {
+            "side": "non-compliant",
+            "text": "on:\n\n  issue_comment:\n    types: [created]\n\njobs:\n\n  deploy:\n    name: Update deployment\n    if:  \u003e-\n         ${{\n            github.event.issue.pull_request \u0026\u0026\n            (contains(github.event.comment.body, '/deploy') || contains(github.event.comment.body, '/rollback')) \u0026\u0026\n            contains(github.event.issue.labels.*.name, 'Deployment Update') \u0026\u0026\n            github.event.comment.user.type != 'Bot'\n          }}\n\n    runs-on: [self-hosted, production]\n",
+            "url": "https://github.com/globex-industries/mobile-app/blob/main/.github/workflows/test11.yml#L3-L20",
+            "repository": "globex-industries/mobile-app",
+            "path": ".github/workflows/test11.yml",
+            "ref": "main",
+            "commit": "4b86915a353a7de5f7e97d34100568e3a321bada",
+            "startLine": 3,
+            "endLine": 20
+          },
+          {
+            "side": "compliant",
+            "text": "on:\n  push:\n  pull_request:\n\n# Shaped after github/codeql's own Actions query tests: a job with no `permissions:` block at all,\n# which is what `actions/missing-workflow-permissions` reports on. Nothing here ever runs on\n# GitHub \u2014 it exists to be parsed by CodeQL and to produce findings.\njobs:\n  build:\n    name: Build and test\n    runs-on: ubuntu-latest\n",
+            "url": "https://github.com/acme-corp/payments/blob/main/.github/workflows/ci.yml#L2-L12",
+            "repository": "acme-corp/payments",
+            "path": ".github/workflows/ci.yml",
+            "ref": "main",
+            "commit": "b1fa0163d7ed5bf3fe9ef99a56bc39eaf6639cab",
+            "startLine": 2,
+            "endLine": 12
+          }
+        ],
+        "compliant": "on:\n  push:\n  pull_request:\n\n# Shaped after github/codeql's own Actions query tests: a job with no `permissions:` block at all,\n# which is what `actions/missing-workflow-permissions` reports on. Nothing here ever runs on\n# GitHub \u2014 it exists to be parsed by CodeQL and to produce findings.\njobs:\n  build:\n    name: Build and test\n    runs-on: ubuntu-latest",
+        "nonCompliant": "on:\n\n  issue_comment:\n    types: [created]\n\njobs:\n\n  deploy:\n    name: Update deployment\n    if:  \u003e-\n         ${{\n            github.event.issue.pull_request \u0026\u0026\n            (contains(github.event.comment.body, '/deploy') || contains(github.event.comment.body, '/rollback')) \u0026\u0026\n            contains(github.event.issue.labels.*.name, 'Deployment Update') \u0026\u0026\n            github.event.comment.user.type != 'Bot'\n          }}\n\n    runs-on: [self-hosted, production]"
+      },
+      "status": 200,
+      "pack": "b5edfb39958ec43af3f5015bd1bfb14fab7a53aa2a11b0da94269aff169661e1"
+    },
+    {
+      "at": 437,
+      "persona": "avery-analyst",
+      "method": "POST",
+      "path": "/api/query-requests/example",
+      "body": {
+        "side": "non-compliant",
+        "url": "https://github.com/acme-corp/storefront/blob/main/.github/workflows/release.yml#L8-L10"
+      },
+      "status": 200,
+      "pack": "b5edfb39958ec43af3f5015bd1bfb14fab7a53aa2a11b0da94269aff169661e1"
+    },
+    {
+      "at": 499,
+      "persona": "avery-analyst",
+      "method": "POST",
+      "path": "/api/query-requests",
+      "body": {
+        "title": "Reusable workflow call passes secrets: inherit",
+        "slug": "secrets-inherit",
+        "description": "Report a call to a reusable workflow that passes secrets: inherit, which hands the called workflow every secret the caller can read rather than the ones it needs.",
+        "kind": "missed",
+        "metadata": {
+          "precision": "very-high",
+          "problemSeverity": "recommendation",
+          "securitySeverity": 4.0,
+          "tags": [
+            "security",
+            "external/cwe/cwe-200"
+          ]
+        },
+        "recommendation": "Pass the called workflow only the secrets it uses, by name.",
+        "queryId": "acme/secrets-inherit",
+        "examples": [
+          {
+            "side": "non-compliant",
+            "text": "  release:\n    uses: acme-corp/shared-ci/.github/workflows/publish.yml@v3\n    secrets: inherit\n",
+            "url": "https://github.com/acme-corp/storefront/blob/main/.github/workflows/release.yml#L8-L10",
+            "repository": "acme-corp/storefront",
+            "path": ".github/workflows/release.yml",
+            "ref": "main",
+            "commit": "51f698ed526989d3eedb5980e9cfea60aa2c6101",
+            "startLine": 8,
+            "endLine": 10
+          },
+          {
+            "side": "compliant",
+            "text": "release:\n  uses: acme-corp/shared-ci/.github/workflows/publish.yml@v3\n  secrets:\n    npm-token: ${{ secrets.NPM_TOKEN }}"
+          }
+        ],
+        "compliant": "release:\n  uses: acme-corp/shared-ci/.github/workflows/publish.yml@v3\n  secrets:\n    npm-token: ${{ secrets.NPM_TOKEN }}",
+        "nonCompliant": "  release:\n    uses: acme-corp/shared-ci/.github/workflows/publish.yml@v3\n    secrets: inherit"
+      },
+      "status": 200,
+      "pack": "b5edfb39958ec43af3f5015bd1bfb14fab7a53aa2a11b0da94269aff169661e1"
+    },
+    {
+      "at": 524,
+      "persona": "avery-analyst",
+      "method": "POST",
+      "path": "/api/query-requests/example",
+      "body": {
+        "side": "non-compliant",
+        "url": "https://github.com/globex-industries/build-agents/blob/main/.github/workflows/path1.yml#L26-L29"
+      },
+      "status": 200,
+      "pack": "b5edfb39958ec43af3f5015bd1bfb14fab7a53aa2a11b0da94269aff169661e1"
+    },
+    {
+      "at": 571,
+      "persona": "avery-analyst",
+      "method": "POST",
+      "path": "/api/query-requests",
+      "body": {
+        "title": "Workflow re-enables unsecure commands",
+        "slug": "insecure-commands-enabled",
+        "description": "Report a workflow, job or step that sets ACTIONS_ALLOW_UNSECURE_COMMANDS to true, which lets anything a step prints set environment variables and the path through ::set-env and ::add-path.",
+        "kind": "missed",
+        "metadata": {
+          "precision": "very-high",
+          "problemSeverity": "error",
+          "securitySeverity": 8.0,
+          "tags": [
+            "security",
+            "external/cwe/cwe-78"
+          ]
+        },
+        "recommendation": "Remove the variable and write to $GITHUB_ENV or $GITHUB_PATH instead.",
+        "queryId": "acme/insecure-commands-enabled",
+        "examples": [
+          {
+            "side": "non-compliant",
+            "text": "      - env:\n          ACTIONS_ALLOW_UNSECURE_COMMANDS: true\n          PATHINJ: ${{ github.event.pull_request.title }}\n        run: echo \"::add-path::$PATHINJ\"\n",
+            "url": "https://github.com/globex-industries/build-agents/blob/main/.github/workflows/path1.yml#L26-L29",
+            "repository": "globex-industries/build-agents",
+            "path": ".github/workflows/path1.yml",
+            "ref": "main",
+            "commit": "41612bddae4b2538a41b3fda7eb5464e99d1e68a",
+            "startLine": 26,
+            "endLine": 29
+          },
+          {
+            "side": "compliant",
+            "text": "- run: echo \"$HOME/.local/bin\" \u003e\u003e \"$GITHUB_PATH\""
+          }
+        ],
+        "compliant": "- run: echo \"$HOME/.local/bin\" \u003e\u003e \"$GITHUB_PATH\"",
+        "nonCompliant": "      - env:\n          ACTIONS_ALLOW_UNSECURE_COMMANDS: true\n          PATHINJ: ${{ github.event.pull_request.title }}\n        run: echo \"::add-path::$PATHINJ\""
+      },
+      "status": 200,
+      "pack": "b5edfb39958ec43af3f5015bd1bfb14fab7a53aa2a11b0da94269aff169661e1"
+    },
+    {
+      "at": 595,
+      "persona": "avery-analyst",
+      "method": "POST",
+      "path": "/api/query-requests/example",
+      "body": {
+        "side": "non-compliant",
+        "url": "https://github.com/globex-industries/docs-site/blob/main/.github/workflows/perms12.yml#L4-L7"
+      },
+      "status": 200,
+      "pack": "b5edfb39958ec43af3f5015bd1bfb14fab7a53aa2a11b0da94269aff169661e1"
+    },
+    {
+      "at": 641,
+      "persona": "avery-analyst",
+      "method": "POST",
+      "path": "/api/query-requests/example",
+      "body": {
+        "side": "compliant",
+        "url": "https://github.com/globex-industries/mobile-app/blob/main/.github/workflows/test26.yml#L14-L17"
+      },
+      "status": 200,
+      "pack": "b5edfb39958ec43af3f5015bd1bfb14fab7a53aa2a11b0da94269aff169661e1"
+    },
+    {
+      "at": 668,
+      "persona": "avery-analyst",
+      "method": "POST",
+      "path": "/api/query-requests",
+      "body": {
+        "title": "Workflow-wide id-token: write",
+        "slug": "workflow-wide-id-token",
+        "description": "Report a workflow that grants id-token: write in its top-level permissions, which lets every job mint an OIDC token for the cloud roles that trust this repository, rather than only the job that deploys.",
+        "kind": "missed",
+        "metadata": {
+          "precision": "high",
+          "problemSeverity": "recommendation",
+          "securitySeverity": 5.5,
+          "tags": [
+            "security",
+            "external/cwe/cwe-250"
+          ]
+        },
+        "recommendation": "Grant id-token: write on the one job that needs it.",
+        "queryId": "acme/workflow-wide-id-token",
+        "examples": [
+          {
+            "side": "non-compliant",
+            "text": "permissions:\n  contents: read\n  id-token: write\n  pages: write\n",
+            "url": "https://github.com/globex-industries/docs-site/blob/main/.github/workflows/perms12.yml#L4-L7",
+            "repository": "globex-industries/docs-site",
+            "path": ".github/workflows/perms12.yml",
+            "ref": "main",
+            "commit": "2c5ad79e2046841090f8db8092da3c5ecf147099",
+            "startLine": 4,
+            "endLine": 7
+          },
+          {
+            "side": "compliant",
+            "text": "  scale:\n    permissions:\n      id-token: write\n      statuses: write\n",
+            "url": "https://github.com/globex-industries/mobile-app/blob/main/.github/workflows/test26.yml#L14-L17",
+            "repository": "globex-industries/mobile-app",
+            "path": ".github/workflows/test26.yml",
+            "ref": "main",
+            "commit": "4b86915a353a7de5f7e97d34100568e3a321bada",
+            "startLine": 14,
+            "endLine": 17
+          }
+        ],
+        "compliant": "  scale:\n    permissions:\n      id-token: write\n      statuses: write",
+        "nonCompliant": "permissions:\n  contents: read\n  id-token: write\n  pages: write"
+      },
+      "status": 200,
+      "pack": "b5edfb39958ec43af3f5015bd1bfb14fab7a53aa2a11b0da94269aff169661e1"
+    },
+    {
+      "at": 710,
+      "persona": "avery-analyst",
+      "method": "POST",
+      "path": "/api/query-requests/example",
+      "body": {
+        "side": "non-compliant",
+        "url": "https://github.com/octo-org/service/blob/main/.github/workflows/ci.yml#L42"
+      },
+      "status": 200,
+      "pack": "b5edfb39958ec43af3f5015bd1bfb14fab7a53aa2a11b0da94269aff169661e1"
+    },
+    {
+      "at": 755,
+      "persona": "avery-analyst",
+      "method": "POST",
+      "path": "/api/query-requests",
+      "body": {
+        "title": "Container action referenced by a tag",
+        "slug": "docker-image-by-tag",
+        "description": "Report a docker:// step that names its image by a tag, which its publisher can move to another image, rather than by the image's digest.",
+        "kind": "missed",
+        "metadata": {
+          "precision": "very-high",
+          "problemSeverity": "recommendation",
+          "securitySeverity": 4.5,
+          "tags": [
+            "security",
+            "external/cwe/cwe-829"
+          ]
+        },
+        "recommendation": "Name the image by its sha256 digest.",
+        "queryId": "acme/docker-image-by-tag",
+        "examples": [
+          {
+            "side": "non-compliant",
+            "text": "      - uses: docker://alpine:3.20\n",
+            "url": "https://github.com/octo-org/service/blob/main/.github/workflows/ci.yml#L42",
+            "repository": "octo-org/service",
+            "path": ".github/workflows/ci.yml",
+            "ref": "main",
+            "commit": "fdb97970f17d872917df655ad2e7e09dd83ac738",
+            "startLine": 42,
+            "endLine": 42
+          },
+          {
+            "side": "compliant",
+            "text": "- uses: docker://alpine@sha256:4bcff63911fcb4448bd4fdacec207030997caf25e9bea4045fa6c8c44de311d1"
+          }
+        ],
+        "compliant": "- uses: docker://alpine@sha256:4bcff63911fcb4448bd4fdacec207030997caf25e9bea4045fa6c8c44de311d1",
+        "nonCompliant": "      - uses: docker://alpine:3.20"
+      },
+      "status": 200,
+      "pack": "b5edfb39958ec43af3f5015bd1bfb14fab7a53aa2a11b0da94269aff169661e1"
+    },
+    {
+      "at": 777,
+      "persona": "avery-analyst",
+      "method": "POST",
+      "path": "/api/query-requests/example",
+      "body": {
+        "side": "non-compliant",
+        "url": "https://github.com/acme-corp/payments/blob/main/.github/workflows/preview.yml#L2-L3"
+      },
+      "status": 200,
+      "pack": "b5edfb39958ec43af3f5015bd1bfb14fab7a53aa2a11b0da94269aff169661e1"
+    },
+    {
+      "at": 807,
+      "persona": "avery-analyst",
+      "method": "POST",
+      "path": "/api/query-requests/example",
+      "body": {
+        "side": "compliant",
+        "url": "https://github.com/acme-corp/payments/blob/main/.github/workflows/ci.yml#L2-L4"
+      },
+      "status": 200,
+      "pack": "b5edfb39958ec43af3f5015bd1bfb14fab7a53aa2a11b0da94269aff169661e1"
+    },
+    {
+      "at": 828,
+      "persona": "avery-analyst",
+      "method": "POST",
+      "path": "/api/query-requests",
+      "body": {
+        "title": "Privileged trigger a fork can start",
+        "slug": "privileged-trigger",
+        "description": "Report a workflow that runs with the base repository's token and secrets on an event a fork can cause, pull_request_target or workflow_run, so each one is reviewed for what it does with the pull request's content.",
+        "kind": "missed",
+        "metadata": {
+          "precision": "low",
+          "problemSeverity": "recommendation",
+          "securitySeverity": 3.0,
+          "tags": [
+            "security",
+            "external/cwe/cwe-284"
+          ]
+        },
+        "recommendation": "Use pull_request where the workflow needs no secrets, and keep anything that reads the pull request's content away from the token.",
+        "queryId": "",
+        "examples": [
+          {
+            "side": "non-compliant",
+            "text": "on:\n  pull_request_target:\n",
+            "url": "https://github.com/acme-corp/payments/blob/main/.github/workflows/preview.yml#L2-L3",
+            "repository": "acme-corp/payments",
+            "path": ".github/workflows/preview.yml",
+            "ref": "main",
+            "commit": "b1fa0163d7ed5bf3fe9ef99a56bc39eaf6639cab",
+            "startLine": 2,
+            "endLine": 3
+          },
+          {
+            "side": "compliant",
+            "text": "on:\n  push:\n  pull_request:\n",
+            "url": "https://github.com/acme-corp/payments/blob/main/.github/workflows/ci.yml#L2-L4",
+            "repository": "acme-corp/payments",
+            "path": ".github/workflows/ci.yml",
+            "ref": "main",
+            "commit": "b1fa0163d7ed5bf3fe9ef99a56bc39eaf6639cab",
+            "startLine": 2,
+            "endLine": 4
+          }
+        ],
+        "compliant": "on:\n  push:\n  pull_request:",
+        "nonCompliant": "on:\n  pull_request_target:"
+      },
+      "status": 200,
+      "pack": "b5edfb39958ec43af3f5015bd1bfb14fab7a53aa2a11b0da94269aff169661e1"
+    },
+    {
+      "at": 870,
+      "persona": "avery-analyst",
+      "method": "POST",
+      "path": "/api/query-requests/1/sessions",
+      "body": {},
+      "status": 200,
+      "session": "01",
+      "pack": "328c68c274647cb9108073a9f022ad0e7e7c3999c2d1380432499f6ca7bf46bb"
+    },
+    {
+      "at": 181246,
+      "persona": "avery-analyst",
+      "method": "POST",
+      "path": "/api/query-requests/2/sessions",
+      "body": {},
+      "status": 200,
+      "session": "02",
+      "pack": "d3426209d83e361fe0c5c2e72753fd874e664387806e8f01a2e0d28ef14a2599"
+    },
+    {
+      "at": 281669,
+      "persona": "avery-analyst",
+      "method": "POST",
+      "path": "/api/query-requests/3/sessions",
+      "body": {},
+      "status": 200,
+      "session": "03",
+      "pack": "35e284af65602aa51596d479568cc43fea285116289305878068dfdc12ff5fc3"
+    },
+    {
+      "at": 462329,
+      "persona": "avery-analyst",
+      "method": "POST",
+      "path": "/api/query-requests/4/sessions",
+      "body": {},
+      "status": 200,
+      "session": "04",
+      "pack": "b79c486e656a65996a1983fe05a7598bf47a93fa65bfbf74771d74bd3e3b0cac"
+    },
+    {
+      "at": 643015,
+      "persona": "avery-analyst",
+      "method": "POST",
+      "path": "/api/query-requests/5/sessions",
+      "body": {},
+      "status": 200,
+      "session": "05",
+      "pack": "6e5050ae37aa5452da259afeebffc2c6d1827a9b57fb2cdf7972981657cede73"
+    },
+    {
+      "at": 783769,
+      "persona": "avery-analyst",
+      "method": "POST",
+      "path": "/api/query-requests/6/sessions",
+      "body": {},
+      "status": 200,
+      "session": "06",
+      "pack": "658a6d6ad7bd774912d57d462007041747ffc492d5a96f404ae109919c3edaf6"
+    },
+    {
+      "at": 944704,
+      "persona": "avery-analyst",
+      "method": "POST",
+      "path": "/api/query-requests/7/sessions",
+      "body": {},
+      "status": 200,
+      "session": "07",
+      "pack": "bf67f6c536e4f45f4c4b9b5600496b6d1414c0ca8054f75d64cac2cbb76e2d95"
+    },
+    {
+      "at": 1085584,
+      "persona": "avery-analyst",
+      "method": "POST",
+      "path": "/api/query-requests/8/sessions",
+      "body": {},
+      "status": 200,
+      "session": "08",
+      "pack": "dd37337860daba3c31bb026caf1a09ba7c86fca3e59cc7b2339bae685200c804"
+    },
+    {
+      "at": 1186560,
+      "persona": "avery-analyst",
+      "method": "POST",
+      "path": "/api/query-requests/9/sessions",
+      "body": {},
+      "status": 200,
+      "session": "09",
+      "pack": "cf02d2c4579de5feab4cf8987be7b1758412e3d124a1acfc837a4e655cd7a793"
+    },
+    {
+      "at": 1329945,
+      "persona": "omar-operator",
+      "method": "POST",
+      "path": "/api/queries/stage",
+      "body": {
+        "queryId": "acme/checkout-credentials-in-artifact",
+        "queryVersion": "1dca8c986489ad421feae01b1e6f2fb002a4a25d93dfd468c50ad8113d533f63",
+        "stage": "test"
+      },
+      "status": 200,
+      "pack": "b8383efe51ecc3a6a159af328040ecf1e66117f8c5d05931e057af47a34abc46"
+    },
+    {
+      "at": 1330518,
+      "persona": "omar-operator",
+      "method": "POST",
+      "path": "/api/queries/stage",
+      "body": {
+        "queryId": "acme/checkout-credentials-in-artifact",
+        "queryVersion": "1dca8c986489ad421feae01b1e6f2fb002a4a25d93dfd468c50ad8113d533f63",
+        "stage": "extended-test"
+      },
+      "status": 200,
+      "pack": "b8383efe51ecc3a6a159af328040ecf1e66117f8c5d05931e057af47a34abc46"
+    },
+    {
+      "at": 1331136,
+      "persona": "omar-operator",
+      "method": "POST",
+      "path": "/api/queries/stage",
+      "body": {
+        "queryId": "acme/write-all-permissions",
+        "queryVersion": "63513162b428c17b6cd62ef844085be4626fa197ceaa87730af071d229aef3d9",
+        "stage": "test"
+      },
+      "status": 200,
+      "pack": "b8383efe51ecc3a6a159af328040ecf1e66117f8c5d05931e057af47a34abc46"
+    },
+    {
+      "at": 1331724,
+      "persona": "omar-operator",
+      "method": "POST",
+      "path": "/api/queries/stage",
+      "body": {
+        "queryId": "acme/write-all-permissions",
+        "queryVersion": "63513162b428c17b6cd62ef844085be4626fa197ceaa87730af071d229aef3d9",
+        "stage": "extended-test"
+      },
+      "status": 200,
+      "pack": "b8383efe51ecc3a6a159af328040ecf1e66117f8c5d05931e057af47a34abc46"
+    },
+    {
+      "at": 1332332,
+      "persona": "omar-operator",
+      "method": "POST",
+      "path": "/api/queries/stage",
+      "body": {
+        "queryId": "acme/spoofable-bot-check",
+        "queryVersion": "8525e1f21290c0f69a8bb2c82e40c61f9af8b29c8a0a6c30284e418781375354",
+        "stage": "test"
+      },
+      "status": 200,
+      "pack": "b8383efe51ecc3a6a159af328040ecf1e66117f8c5d05931e057af47a34abc46"
+    },
+    {
+      "at": 1332920,
+      "persona": "omar-operator",
+      "method": "POST",
+      "path": "/api/queries/stage",
+      "body": {
+        "queryId": "acme/spoofable-bot-check",
+        "queryVersion": "8525e1f21290c0f69a8bb2c82e40c61f9af8b29c8a0a6c30284e418781375354",
+        "stage": "extended-test"
+      },
+      "status": 200,
+      "pack": "b8383efe51ecc3a6a159af328040ecf1e66117f8c5d05931e057af47a34abc46"
+    },
+    {
+      "at": 1333552,
+      "persona": "omar-operator",
+      "method": "POST",
+      "path": "/api/queries/stage",
+      "body": {
+        "queryId": "acme/self-hosted-runner-untrusted-trigger",
+        "queryVersion": "ae7e6f281c586942e3c7e416f8b410afa84a4519acb05b3738d3a31f93a74e88",
+        "stage": "test"
+      },
+      "status": 200,
+      "pack": "b8383efe51ecc3a6a159af328040ecf1e66117f8c5d05931e057af47a34abc46"
+    },
+    {
+      "at": 1334133,
+      "persona": "omar-operator",
+      "method": "POST",
+      "path": "/api/queries/stage",
+      "body": {
+        "queryId": "acme/self-hosted-runner-untrusted-trigger",
+        "queryVersion": "ae7e6f281c586942e3c7e416f8b410afa84a4519acb05b3738d3a31f93a74e88",
+        "stage": "extended-test"
+      },
+      "status": 200,
+      "pack": "b8383efe51ecc3a6a159af328040ecf1e66117f8c5d05931e057af47a34abc46"
+    },
+    {
+      "at": 1334750,
+      "persona": "omar-operator",
+      "method": "POST",
+      "path": "/api/queries/stage",
+      "body": {
+        "queryId": "acme/secrets-inherit",
+        "queryVersion": "00a625bb319b00414ceda4d6eb2e839c2262a0ff0ae6e73827a1c75f3cf05c8e",
+        "stage": "test"
+      },
+      "status": 200,
+      "pack": "b8383efe51ecc3a6a159af328040ecf1e66117f8c5d05931e057af47a34abc46"
+    },
+    {
+      "at": 1335341,
+      "persona": "omar-operator",
+      "method": "POST",
+      "path": "/api/queries/stage",
+      "body": {
+        "queryId": "acme/secrets-inherit",
+        "queryVersion": "00a625bb319b00414ceda4d6eb2e839c2262a0ff0ae6e73827a1c75f3cf05c8e",
+        "stage": "extended-test"
+      },
+      "status": 200,
+      "pack": "b8383efe51ecc3a6a159af328040ecf1e66117f8c5d05931e057af47a34abc46"
+    },
+    {
+      "at": 1335954,
+      "persona": "omar-operator",
+      "method": "POST",
+      "path": "/api/queries/stage",
+      "body": {
+        "queryId": "acme/insecure-commands-enabled",
+        "queryVersion": "af39916e1391f1e9c9ce0ef4c0ad113ac92dab0fa4a25ca7e9d0511083776f3d",
+        "stage": "test"
+      },
+      "status": 200,
+      "pack": "b8383efe51ecc3a6a159af328040ecf1e66117f8c5d05931e057af47a34abc46"
+    },
+    {
+      "at": 1336528,
+      "persona": "omar-operator",
+      "method": "POST",
+      "path": "/api/queries/stage",
+      "body": {
+        "queryId": "acme/insecure-commands-enabled",
+        "queryVersion": "af39916e1391f1e9c9ce0ef4c0ad113ac92dab0fa4a25ca7e9d0511083776f3d",
+        "stage": "extended-test"
+      },
+      "status": 200,
+      "pack": "b8383efe51ecc3a6a159af328040ecf1e66117f8c5d05931e057af47a34abc46"
+    },
+    {
+      "at": 1337134,
+      "persona": "omar-operator",
+      "method": "POST",
+      "path": "/api/queries/stage",
+      "body": {
+        "queryId": "acme/workflow-wide-id-token",
+        "queryVersion": "5ea1f990d4b8042ae5c6d40541f55acd2dcea0a49e5747460f3a5cf0515ede72",
+        "stage": "test"
+      },
+      "status": 200,
+      "pack": "b8383efe51ecc3a6a159af328040ecf1e66117f8c5d05931e057af47a34abc46"
+    },
+    {
+      "at": 1337785,
+      "persona": "omar-operator",
+      "method": "POST",
+      "path": "/api/queries/stage",
+      "body": {
+        "queryId": "acme/workflow-wide-id-token",
+        "queryVersion": "5ea1f990d4b8042ae5c6d40541f55acd2dcea0a49e5747460f3a5cf0515ede72",
+        "stage": "extended-test"
+      },
+      "status": 200,
+      "pack": "b8383efe51ecc3a6a159af328040ecf1e66117f8c5d05931e057af47a34abc46"
+    },
+    {
+      "at": 1338389,
+      "persona": "omar-operator",
+      "method": "POST",
+      "path": "/api/queries/stage",
+      "body": {
+        "queryId": "acme/docker-image-by-tag",
+        "queryVersion": "4950f2d0970b3d44ff380dac4d0ef25def12023e142a96e98e935b8502478a43",
+        "stage": "test"
+      },
+      "status": 200,
+      "pack": "b8383efe51ecc3a6a159af328040ecf1e66117f8c5d05931e057af47a34abc46"
+    },
+    {
+      "at": 1338973,
+      "persona": "omar-operator",
+      "method": "POST",
+      "path": "/api/queries/stage",
+      "body": {
+        "queryId": "acme/docker-image-by-tag",
+        "queryVersion": "4950f2d0970b3d44ff380dac4d0ef25def12023e142a96e98e935b8502478a43",
+        "stage": "extended-test"
+      },
+      "status": 200,
+      "pack": "b8383efe51ecc3a6a159af328040ecf1e66117f8c5d05931e057af47a34abc46"
+    },
+    {
+      "at": 1339582,
+      "persona": "omar-operator",
+      "method": "POST",
+      "path": "/api/queries/stage",
+      "body": {
+        "queryId": "acme/privileged-trigger-fork-can-start",
+        "queryVersion": "28c50fb6be20b9a98b093f3fb481eb602e3c1abb76ee55b46eb2b740fa8adaed",
+        "stage": "test"
+      },
+      "status": 200,
+      "pack": "b8383efe51ecc3a6a159af328040ecf1e66117f8c5d05931e057af47a34abc46"
+    },
+    {
+      "at": 1340156,
+      "persona": "omar-operator",
+      "method": "POST",
+      "path": "/api/queries/stage",
+      "body": {
+        "queryId": "acme/privileged-trigger-fork-can-start",
+        "queryVersion": "28c50fb6be20b9a98b093f3fb481eb602e3c1abb76ee55b46eb2b740fa8adaed",
+        "stage": "extended-test"
+      },
+      "status": 200,
+      "pack": "b8383efe51ecc3a6a159af328040ecf1e66117f8c5d05931e057af47a34abc46"
+    },
+    {
+      "at": 1341073,
+      "persona": "avery-analyst",
+      "method": "POST",
+      "path": "/api/runs?scope=owned",
+      "body": {
+        "queries": [
+          {
+            "queryId": "acme/checkout-credentials-in-artifact",
+            "queryVersion": "1dca8c986489ad421feae01b1e6f2fb002a4a25d93dfd468c50ad8113d533f63"
+          },
+          {
+            "queryId": "acme/write-all-permissions",
+            "queryVersion": "63513162b428c17b6cd62ef844085be4626fa197ceaa87730af071d229aef3d9"
+          },
+          {
+            "queryId": "acme/spoofable-bot-check",
+            "queryVersion": "8525e1f21290c0f69a8bb2c82e40c61f9af8b29c8a0a6c30284e418781375354"
+          },
+          {
+            "queryId": "acme/self-hosted-runner-untrusted-trigger",
+            "queryVersion": "ae7e6f281c586942e3c7e416f8b410afa84a4519acb05b3738d3a31f93a74e88"
+          },
+          {
+            "queryId": "acme/secrets-inherit",
+            "queryVersion": "00a625bb319b00414ceda4d6eb2e839c2262a0ff0ae6e73827a1c75f3cf05c8e"
+          },
+          {
+            "queryId": "acme/insecure-commands-enabled",
+            "queryVersion": "af39916e1391f1e9c9ce0ef4c0ad113ac92dab0fa4a25ca7e9d0511083776f3d"
+          },
+          {
+            "queryId": "acme/workflow-wide-id-token",
+            "queryVersion": "5ea1f990d4b8042ae5c6d40541f55acd2dcea0a49e5747460f3a5cf0515ede72"
+          },
+          {
+            "queryId": "acme/docker-image-by-tag",
+            "queryVersion": "4950f2d0970b3d44ff380dac4d0ef25def12023e142a96e98e935b8502478a43"
+          }
+        ],
+        "held": false
+      },
+      "status": 200,
+      "pack": "b8383efe51ecc3a6a159af328040ecf1e66117f8c5d05931e057af47a34abc46"
+    },
+    {
+      "at": 1342130,
+      "persona": "avery-analyst",
+      "method": "POST",
+      "path": "/api/runs/1/start",
+      "body": {},
+      "status": 200,
+      "pack": "b8383efe51ecc3a6a159af328040ecf1e66117f8c5d05931e057af47a34abc46"
+    },
+    {
+      "at": 1661068,
+      "persona": "avery-analyst",
+      "method": "POST",
+      "path": "/api/runs?scope=owned",
+      "body": {
+        "queries": [
+          {
+            "queryId": "acme/privileged-trigger-fork-can-start",
+            "queryVersion": "28c50fb6be20b9a98b093f3fb481eb602e3c1abb76ee55b46eb2b740fa8adaed"
+          }
+        ],
+        "held": true
+      },
+      "status": 200,
+      "pack": "b8383efe51ecc3a6a159af328040ecf1e66117f8c5d05931e057af47a34abc46"
+    },
+    {
+      "at": 1661619,
+      "persona": "avery-analyst",
+      "method": "POST",
+      "path": "/api/runs/2/start",
+      "body": {},
+      "status": 200,
+      "pack": "b8383efe51ecc3a6a159af328040ecf1e66117f8c5d05931e057af47a34abc46"
+    },
+    {
+      "at": 1917427,
+      "persona": "avery-analyst",
+      "method": "POST",
+      "path": "/api/query-requests",
+      "body": {
+        "title": "Spoofable bot check also on triggering_actor and prefixes",
+        "slug": "spoofable-bot-check-variants",
+        "description": "The same check is spoofable when it compares github.triggering_actor with a bot, or matches the start of github.actor; report those as well, and keep leaving the pull request author's login alone.",
+        "kind": "missed",
+        "metadata": {
+          "precision": "high",
+          "problemSeverity": "warning",
+          "securitySeverity": 6.5,
+          "tags": [
+            "security",
+            "external/cwe/cwe-290"
+          ]
+        },
+        "recommendation": "",
+        "queryId": "acme/spoofable-bot-check",
+        "examples": [
+          {
+            "side": "non-compliant",
+            "text": "if: github.triggering_actor == 'dependabot[bot]'"
+          },
+          {
+            "side": "non-compliant",
+            "text": "if: startsWith(github.actor, 'dependabot')"
+          },
+          {
+            "side": "compliant",
+            "text": "if: github.event.pull_request.user.login == 'dependabot[bot]'"
+          }
+        ],
+        "compliant": "if: github.event.pull_request.user.login == 'dependabot[bot]'",
+        "nonCompliant": "if: github.triggering_actor == 'dependabot[bot]'\nif: startsWith(github.actor, 'dependabot')"
+      },
+      "status": 400,
+      "pack": "b8383efe51ecc3a6a159af328040ecf1e66117f8c5d05931e057af47a34abc46"
+    },
+    {
+      "at": 88317427,
+      "persona": "avery-analyst",
+      "method": "POST",
+      "path": "/api/query-requests",
+      "body": {
+        "title": "Spoofable bot check also on triggering_actor and prefixes",
+        "slug": "spoofable-bot-check-variants",
+        "description": "The same check is spoofable when it compares github.triggering_actor with a bot, or matches the start of github.actor; report those as well, and keep leaving the pull request author's login alone.",
+        "kind": "missed",
+        "recommendation": "",
+        "queryId": "acme/spoofable-bot-check",
+        "examples": [
+          {
+            "side": "non-compliant",
+            "text": "if: github.triggering_actor == 'dependabot[bot]'"
+          },
+          {
+            "side": "non-compliant",
+            "text": "if: startsWith(github.actor, 'dependabot')"
+          },
+          {
+            "side": "compliant",
+            "text": "if: github.event.pull_request.user.login == 'dependabot[bot]'"
+          }
+        ],
+        "compliant": "if: github.event.pull_request.user.login == 'dependabot[bot]'",
+        "nonCompliant": "if: github.triggering_actor == 'dependabot[bot]'\nif: startsWith(github.actor, 'dependabot')"
+      },
+      "status": 200,
+      "pack": "b8383efe51ecc3a6a159af328040ecf1e66117f8c5d05931e057af47a34abc46"
+    },
+    {
+      "at": 88319724,
+      "persona": "avery-analyst",
+      "method": "POST",
+      "path": "/api/query-requests/example",
+      "body": {
+        "side": "non-compliant",
+        "url": "https://github.com/globex-industries/config-service/blob/main/.github/workflows/secrets-in-artifacts.yml#L6-L13"
+      },
+      "status": 200,
+      "pack": "b8383efe51ecc3a6a159af328040ecf1e66117f8c5d05931e057af47a34abc46"
+    },
+    {
+      "at": 88324150,
+      "persona": "avery-analyst",
+      "method": "POST",
+      "path": "/api/query-requests/example",
+      "body": {
+        "side": "compliant",
+        "url": "https://github.com/octo-org/tooling/blob/main/.github/workflows/ci.yml#L15-L22"
+      },
+      "status": 200,
+      "pack": "b8383efe51ecc3a6a159af328040ecf1e66117f8c5d05931e057af47a34abc46"
+    },
+    {
+      "at": 88330003,
+      "persona": "avery-analyst",
+      "method": "POST",
+      "path": "/api/query-requests",
+      "body": {
+        "title": "An upload of build output carries no credential",
+        "slug": "checkout-credentials-build-output",
+        "description": "A job that uploads only a build directory such as dist does not upload the checkout's .git directory, so its credential is not in the artifact; report only uploads that include the checkout itself.",
+        "kind": "false-alarm",
+        "recommendation": "",
+        "queryId": "acme/checkout-credentials-in-artifact",
+        "examples": [
+          {
+            "side": "non-compliant",
+            "text": "    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - name: \"Upload artifact\"\n        uses: actions/upload-artifact@1746f4ab65b179e0ea60a494b83293b640dd5bba # v4.3.2\n        with:\n          name: file\n          path: .\n",
+            "url": "https://github.com/globex-industries/config-service/blob/main/.github/workflows/secrets-in-artifacts.yml#L6-L13",
+            "repository": "globex-industries/config-service",
+            "path": ".github/workflows/secrets-in-artifacts.yml",
+            "ref": "main",
+            "commit": "ad78169ae5e117f0bef41946645ea927d72a6ae0",
+            "startLine": 6,
+            "endLine": 13
+          },
+          {
+            "side": "compliant",
+            "text": "  publish:\n    needs: check\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@a1b2c3d4e5f60718293a4b5c6d7e8f9012345678\n      - uses: actions/upload-artifact@v4\n        with:\n          path: dist\n",
+            "url": "https://github.com/octo-org/tooling/blob/main/.github/workflows/ci.yml#L15-L22",
+            "repository": "octo-org/tooling",
+            "path": ".github/workflows/ci.yml",
+            "ref": "main",
+            "commit": "336860bcee3a80baba699ea80b54fd14a73db5ef",
+            "startLine": 15,
+            "endLine": 22
+          }
+        ],
+        "compliant": "  publish:\n    needs: check\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@a1b2c3d4e5f60718293a4b5c6d7e8f9012345678\n      - uses: actions/upload-artifact@v4\n        with:\n          path: dist",
+        "nonCompliant": "    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - name: \"Upload artifact\"\n        uses: actions/upload-artifact@1746f4ab65b179e0ea60a494b83293b640dd5bba # v4.3.2\n        with:\n          name: file\n          path: ."
+      },
+      "status": 200,
+      "pack": "b8383efe51ecc3a6a159af328040ecf1e66117f8c5d05931e057af47a34abc46"
+    },
+    {
+      "at": 88331125,
+      "persona": "avery-analyst",
+      "method": "POST",
+      "path": "/api/query-requests/10/sessions",
+      "body": {},
+      "status": 200,
+      "session": "10",
+      "pack": "a9c8daa295cb8a4f3eee6c5b39c5728476e434b448d9ee3bc0a51dae8b739121"
+    },
+    {
+      "at": 88492252,
+      "persona": "avery-analyst",
+      "method": "POST",
+      "path": "/api/query-requests/11/sessions",
+      "body": {},
+      "status": 200,
+      "session": "11",
+      "pack": "b0076596831124d4e369574b9b6c22dba6f0c781013a0843bd27d2f26368b6a0"
+    },
+    {
+      "at": 88613523,
+      "persona": "omar-operator",
+      "method": "POST",
+      "path": "/api/queries/stage",
+      "body": {
+        "queryId": "acme/spoofable-bot-check",
+        "queryVersion": "6ca0292ef0827e5b09e2d3f2154de9e5809a24540db11b50f2724d80c8625688",
+        "stage": "test"
+      },
+      "status": 200,
+      "pack": "b0076596831124d4e369574b9b6c22dba6f0c781013a0843bd27d2f26368b6a0"
+    },
+    {
+      "at": 88614391,
+      "persona": "omar-operator",
+      "method": "POST",
+      "path": "/api/queries/stage",
+      "body": {
+        "queryId": "acme/spoofable-bot-check",
+        "queryVersion": "6ca0292ef0827e5b09e2d3f2154de9e5809a24540db11b50f2724d80c8625688",
+        "stage": "extended-test"
+      },
+      "status": 200,
+      "pack": "b0076596831124d4e369574b9b6c22dba6f0c781013a0843bd27d2f26368b6a0"
+    },
+    {
+      "at": 88615247,
+      "persona": "omar-operator",
+      "method": "POST",
+      "path": "/api/queries/stage",
+      "body": {
+        "queryId": "acme/checkout-credentials-in-artifact",
+        "queryVersion": "c927717b3b83ec559673bb1e07ddfa7fa6a33c5b56d27ca2c1f23627b25ac9c6",
+        "stage": "test"
+      },
+      "status": 200,
+      "pack": "b0076596831124d4e369574b9b6c22dba6f0c781013a0843bd27d2f26368b6a0"
+    },
+    {
+      "at": 88616004,
+      "persona": "omar-operator",
+      "method": "POST",
+      "path": "/api/queries/stage",
+      "body": {
+        "queryId": "acme/checkout-credentials-in-artifact",
+        "queryVersion": "c927717b3b83ec559673bb1e07ddfa7fa6a33c5b56d27ca2c1f23627b25ac9c6",
+        "stage": "extended-test"
+      },
+      "status": 200,
+      "pack": "b0076596831124d4e369574b9b6c22dba6f0c781013a0843bd27d2f26368b6a0"
+    },
+    {
+      "at": 88616811,
+      "persona": "avery-analyst",
+      "method": "POST",
+      "path": "/api/runs?scope=owned",
+      "body": {
+        "queries": [
+          {
+            "queryId": "acme/spoofable-bot-check",
+            "queryVersion": "6ca0292ef0827e5b09e2d3f2154de9e5809a24540db11b50f2724d80c8625688"
+          },
+          {
+            "queryId": "acme/checkout-credentials-in-artifact",
+            "queryVersion": "c927717b3b83ec559673bb1e07ddfa7fa6a33c5b56d27ca2c1f23627b25ac9c6"
+          }
+        ],
+        "held": true
+      },
+      "status": 200,
+      "pack": "b0076596831124d4e369574b9b6c22dba6f0c781013a0843bd27d2f26368b6a0"
+    },
+    {
+      "at": 88617531,
+      "persona": "avery-analyst",
+      "method": "POST",
+      "path": "/api/runs/3/start",
+      "body": {},
+      "status": 200,
+      "pack": "b0076596831124d4e369574b9b6c22dba6f0c781013a0843bd27d2f26368b6a0"
+    },
+    {
+      "at": 88890591,
+      "persona": "avery-analyst",
+      "method": "POST",
+      "path": "/api/runs/3/convert",
+      "body": {
+        "repository": "globex-industries/feature-flags",
+        "results": [
+          161
+        ]
+      },
+      "status": 200,
+      "pack": "b0076596831124d4e369574b9b6c22dba6f0c781013a0843bd27d2f26368b6a0"
+    },
+    {
+      "at": 88891432,
+      "persona": "avery-analyst",
+      "method": "POST",
+      "path": "/api/runs/3/convert",
+      "body": {
+        "repository": "globex-industries/config-service",
+        "results": [
+          157,
+          158,
+          159
+        ]
+      },
+      "status": 200,
+      "pack": "b0076596831124d4e369574b9b6c22dba6f0c781013a0843bd27d2f26368b6a0"
+    },
+    {
+      "at": 88892246,
+      "persona": "avery-analyst",
+      "method": "PUT",
+      "path": "/api/views/custom-findings",
+      "body": {
+        "predicate": "flags=findings\u0026scope=owned"
+      },
+      "status": 200,
+      "pack": "b0076596831124d4e369574b9b6c22dba6f0c781013a0843bd27d2f26368b6a0"
+    }
+  ]
+}

@@ -1,0 +1,36 @@
+name: Order and scope
+on: push
+jobs:
+  before:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/upload-artifact@v4
+        with:
+          path: .
+      - uses: actions/checkout@v4
+  other:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/upload-artifact@v4
+        with:
+          path: .
+  no-persistence:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: 'false'
+      - uses: actions/upload-artifact@v4
+        with:
+          path: .
+  different-action:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: example/checkout@v4
+      - uses: actions/upload-artifact@v4
+        with:
+          path: .
+      - uses: actions/checkout@v4
+      - uses: example/upload-artifact@v4
+        with:
+          path: .

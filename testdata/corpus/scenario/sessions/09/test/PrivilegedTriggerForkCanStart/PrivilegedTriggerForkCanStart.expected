@@ -1,0 +1,6 @@
+| .github/workflows/filtered.yml:2:3:2:21 | pull_request_target | A privileged workflow trigger can be started by a fork. |
+| .github/workflows/filtered.yml:5:3:5:14 | workflow_run | A privileged workflow trigger can be started by a fork. |
+| .github/workflows/list.yml:3:5:3:23 | pull_request_target | A privileged workflow trigger can be started by a fork. |
+| .github/workflows/preview.yml:2:3:2:21 | pull_request_target | A privileged workflow trigger can be started by a fork. |
+| .github/workflows/scalar.yml:1:5:1:23 | pull_request_target | A privileged workflow trigger can be started by a fork. |
+| .github/workflows/workflow-run.yml:2:3:2:14 | workflow_run | A privileged workflow trigger can be started by a fork. |

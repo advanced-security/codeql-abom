@@ -231,10 +231,10 @@ func (s *Store) insertSession(n newSession) (int64, error) {
 	case under > 0:
 		return 0, fmt.Errorf("request %d: %w", n.request, ErrSessionUnderWay)
 	}
-	state, started, queuedAt, picks := SessionRunning, time.Now().UTC().Format(time.RFC3339), "", ""
+	state, started, queuedAt, picks := SessionRunning, s.db.now().Format(time.RFC3339), "", ""
 	if n.queued {
 		// At a fixed width, so the text order sessions wait in is the order they were asked for.
-		state, started, queuedAt = SessionQueued, "", sessionTime(time.Now())
+		state, started, queuedAt = SessionQueued, "", sessionTime(s.db.now())
 	}
 	if len(n.picks) > 0 {
 		body, err := json.Marshal(n.picks)
@@ -276,7 +276,7 @@ func (s *Store) EndAuthoringSession(session int64, state, detail string) error {
 	res, err := s.db.Exec(`
 		UPDATE abom_authoring_session SET state = ?, detail = ?, ended_at = ?
 		WHERE row_id = ? AND state IN (?, ?)`,
-		state, audit.Text(detail), time.Now().UTC().Format(time.RFC3339), session, SessionRunning, SessionQueued)
+		state, audit.Text(detail), s.db.now().Format(time.RFC3339), session, SessionRunning, SessionQueued)
 	if err != nil {
 		return fmt.Errorf("ending session %d: %w", session, err)
 	}
@@ -293,7 +293,7 @@ func (s *Store) InterruptAuthoringSessions() (int, error) {
 		return 0, err
 	}
 	defer tx.Rollback()
-	at := time.Now().UTC().Format(time.RFC3339Nano)
+	at := s.db.now().Format(time.RFC3339Nano)
 	capture, err := marshalCapture(AuditCapture{Version: audit.Version, Correlation: "ABOM restart recovery; the missing terminal callback was not observed"})
 	if err != nil {
 		return 0, err
@@ -478,7 +478,7 @@ func recordAuthoringEvent(w execer, e AuthoringEvent) (int64, error) {
 		took = *e.TookMs
 	}
 	if e.ReceivedAt == "" {
-		e.ReceivedAt = time.Now().UTC().Format(time.RFC3339Nano)
+		e.ReceivedAt = w.now().Format(time.RFC3339Nano)
 	}
 	if e.PolicyID == 0 && e.Capture.Policy == nil {
 		if err := w.QueryRow(`SELECT COALESCE(MAX(row_id),0) FROM abom_authoring_event
@@ -562,7 +562,7 @@ func decideTarget(w execer, request int64, queryID, rationale string) error {
 	res, err := w.Exec(`
 		UPDATE abom_query_request SET query_id = ?, target_source = ?, target_detail = ?, updated_at = ?
 		WHERE row_id = ? AND query_id = ''`,
-		queryID, TargetAgent, rationale, time.Now().UTC().Format(time.RFC3339), request)
+		queryID, TargetAgent, rationale, w.now().Format(time.RFC3339), request)
 	if err != nil {
 		return fmt.Errorf("deciding the target of request %d: %w", request, err)
 	}

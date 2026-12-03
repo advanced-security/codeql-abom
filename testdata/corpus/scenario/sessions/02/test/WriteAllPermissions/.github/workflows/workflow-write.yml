@@ -1,0 +1,14 @@
+name: Workflow write access
+on: push
+permissions: write-all # $ Alert
+jobs:
+  limited:
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo limited
+  inherited:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo inherited

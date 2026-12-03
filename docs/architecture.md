@@ -1806,7 +1806,10 @@ names the plan that builds it rather than reporting zero.
 change the real numbers*, and only exists where somebody has a token and has waited. The shared
 fixture set answers *does this still work where nobody has crawled anything*: `make corpus` replays
 recorded CodeQL output, so it needs no CLI, no network and no token, and it is the only one that
-can gate a pull request. The browser suite gates on both an empty database and the fixture set,
+can gate a pull request. A rebuild starts the database over, and with it the decision key beside
+it, since its history is signed as of times before that key was made; a key directory named with
+`ABOM_AUTHZ_DIR` is never replaced, and one trusted only from after the history begins is refused
+before anything is reset. The browser suite gates on both an empty database and the fixture set,
 because a defect visible only when there is data is exactly the class the empty run cannot see.
 
 The fixture set is ABOM's org-level answer to a per-query unit test. Rather than an `.expected`

@@ -157,7 +157,7 @@ func (s *Server) table() []route {
 		{pattern: "POST /api/query-requests", h: s.saveQueryRequest, op: authz.OpQueryRequest, attributed: true, demo: practice},
 		{pattern: "PUT /api/query-requests/{id}", h: s.editQueryRequest, op: authz.OpQueryRequest, demo: practice},
 		{pattern: "DELETE /api/query-requests/{id}", h: s.deleteQueryRequest, op: authz.OpQueryRequest, demo: practice},
-		{pattern: "POST /api/query-requests/example", h: s.readRequestExample, op: authz.OpQueryRequest},
+		{pattern: "POST /api/query-requests/example", h: s.readRequestExample, op: authz.OpQueryRequest, demo: practice},
 		{pattern: "GET /api/authoring/readiness", h: s.authoringReadiness, params: []string{"fresh"}},
 		{pattern: "PUT /api/authoring/tools/{tool}", h: s.setTool, op: authz.OpConfigure},
 		{pattern: "GET /api/query-requests/{id}/sessions", h: s.requestSessions},

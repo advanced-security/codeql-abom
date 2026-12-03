@@ -1,0 +1,10 @@
+| .github/workflows/issue-comment.yml:12:15:12:25 | self-hosted | A self-hosted runner can be reached by an untrusted trigger. |
+| .github/workflows/pull-request-target.yml:4:14:4:24 | self-hosted | A self-hosted runner can be reached by an untrusted trigger. |
+| .github/workflows/pull-request.yml:6:14:6:24 | self-hosted | A self-hosted runner can be reached by an untrusted trigger. |
+| .github/workflows/pull-request.yml:12:9:12:19 | self-hosted | A self-hosted runner can be reached by an untrusted trigger. |
+| .github/workflows/pull-request.yml:18:15:18:25 | self-hosted | A self-hosted runner can be reached by an untrusted trigger. |
+| .github/workflows/pull-request.yml:24:23:24:33 | self-hosted | A self-hosted runner can be reached by an untrusted trigger. |
+| .github/workflows/pull-request.yml:32:14:32:24 | SELF-HOSTED | A self-hosted runner can be reached by an untrusted trigger. |
+| .github/workflows/pull-request.yml:36:14:36:26 | self-hosted | A self-hosted runner can be reached by an untrusted trigger. |
+| .github/workflows/review-comment.yml:6:14:6:24 | self-hosted | A self-hosted runner can be reached by an untrusted trigger. |
+| .github/workflows/review.yml:4:14:4:24 | self-hosted | A self-hosted runner can be reached by an untrusted trigger. |

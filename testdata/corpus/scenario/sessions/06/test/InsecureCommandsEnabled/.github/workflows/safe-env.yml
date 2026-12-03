@@ -1,0 +1,12 @@
+name: Safe environments
+on: push
+env:
+  ACTIONS_ALLOW_UNSECURE_COMMANDS: false
+  ANOTHER_VARIABLE: true
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          ACTIONS_ALLOW_UNSECURE_COMMANDS: " true "
+        run: echo ok

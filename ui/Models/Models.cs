@@ -3199,5 +3199,18 @@ public sealed record InstanceInfo
     public string AuthoringReason { get; init; } = "";
     public string Repositories { get; init; } = "";
 
+    /// <summary>Who a Demo's reader is: a fictional administrator of every fictional account.</summary>
+    public string Practitioner { get; init; } = "";
+
+    /// <summary>The fictional people a Demo's history was made by, each in the role they held.</summary>
+    public IReadOnlyList<InstancePerson> People { get; init; } = [];
+
     public bool IsDemo => Mode == "demo";
+}
+
+public sealed record InstancePerson
+{
+    public string Username { get; init; } = "";
+    public string Name { get; init; } = "";
+    public string Role { get; init; } = "";
 }

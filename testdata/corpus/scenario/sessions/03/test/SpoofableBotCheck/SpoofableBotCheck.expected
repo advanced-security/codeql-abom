@@ -1,0 +1,5 @@
+| .github/workflows/job.yml:6:9:6:48 | ${{ github.actor == 'dependabot[bot]' }} | Bot trust based on github.actor can be spoofed. |
+| .github/workflows/steps.yml:8:13:8:43 | github.actor == 'renovate[bot]' | Bot trust based on github.actor can be spoofed. |
+| .github/workflows/steps.yml:10:13:10:49 | ${{ 'release[bot]' == github.actor }} | Bot trust based on github.actor can be spoofed. |
+| .github/workflows/steps.yml:12:13:12:49 | github.actor == 'ci-bot' && success() | Bot trust based on github.actor can be spoofed. |
+| .github/workflows/steps.yml:14:13:14:48 | github['actor'] == 'dependabot[bot]' | Bot trust based on github.actor can be spoofed. |

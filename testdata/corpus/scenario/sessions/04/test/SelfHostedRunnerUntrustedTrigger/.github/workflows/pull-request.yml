@@ -1,0 +1,38 @@
+on:
+  pull_request:
+    branches: [main]
+jobs:
+  scalar:
+    runs-on: self-hosted # $ Alert
+    steps:
+      - run: echo test
+  list:
+    runs-on:
+      - linux
+      - self-hosted # $ Alert
+    steps:
+      - run: echo test
+  mapped:
+    runs-on:
+      group: build
+      labels: self-hosted # $ Alert
+    steps:
+      - run: echo test
+  mapped-list:
+    runs-on:
+      group: build
+      labels: [linux, self-hosted] # $ Alert
+    steps:
+      - run: echo test
+  hosted:
+    runs-on: [ubuntu-latest]
+    steps:
+      - run: echo test
+  case-insensitive:
+    runs-on: SELF-HOSTED # $ Alert
+    steps:
+      - run: echo test
+  quoted:
+    runs-on: 'self-hosted' # $ Alert
+    steps:
+      - run: echo test

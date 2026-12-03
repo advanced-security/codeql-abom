@@ -94,6 +94,58 @@ public class QueryRequestsTests : AbomTestContext
             < open.IndexOf("data-abom-request-steps", StringComparison.Ordinal));
     }
 
+    // Requests 1..count in the order the server lists them, each with a title of its own.
+    private static string Many(int count) =>
+        "{\"requests\":[" + string.Join(",", Enumerable.Range(1, count).Select(id =>
+            $$"""{"rowId":{{id}},"description":"request {{id}}","compliant":"a","nonCompliant":"b","queryId":"","kind":"missed","status":"open","requestedBy":"operator","createdAt":"2026-09-22T16:00:00Z","updatedAt":"2026-09-22T16:00:00Z"}""")) +
+        "],\"kinds\":[\"\",\"missed\",\"false-alarm\",\"both\"],\"statuses\":[\"open\",\"in-progress\",\"done\",\"declined\"]}";
+
+    /// <summary>
+    /// A link that names another request while the list is already shown opens that one, as the
+    /// tutorial does when it moves to the request it works.
+    /// </summary>
+    [Fact]
+    public void ARequestNamedAfterTheListIsShownOpens()
+    {
+        Answer("api/query-requests", Many(2));
+        Answer("api/queries", Catalog);
+        var cut = Render<Shared.QueryRequests>();
+        cut.WaitForAssertion(() => cut.Find("[data-abom-request-title-cell]"));
+        Assert.Empty(cut.FindAll("[data-abom-request-open]"));
+
+        cut.Render(p => p.Add(c => c.FocusRequest, 2L));
+
+        cut.WaitForAssertion(() => cut.Find("[data-abom-request-open='2']"));
+    }
+
+    /// <summary>A request named past the first page is shown on its page, not left behind the pager.</summary>
+    [Fact]
+    public void ARequestNamedPastTheFirstPageIsShownOnItsPage()
+    {
+        Answer("api/query-requests", Many(25));
+        Answer("api/queries", Catalog);
+
+        var cut = Render<Shared.QueryRequests>(p => p.Add(c => c.FocusRequest, 23L));
+
+        cut.WaitForAssertion(() => cut.Find("[data-abom-request-open='23']"));
+    }
+
+    /// <summary>A request named after the reader chose a smaller page is shown on its page at that size.</summary>
+    [Fact]
+    public async Task ARequestNamedAfterThePageSizeChangedIsShownOnItsPage()
+    {
+        Answer("api/query-requests", Many(25));
+        Answer("api/queries", Catalog);
+        var cut = Render<Shared.QueryRequests>();
+        cut.WaitForAssertion(() => cut.Find("[data-abom-request-title-cell]"));
+        var grid = cut.FindComponent<MudBlazor.MudDataGrid<Models.QueryRequest>>().Instance;
+        await cut.InvokeAsync(() => grid.SetRowsPerPageAsync(10));
+
+        cut.Render(p => p.Add(c => c.FocusRequest, 23L));
+
+        cut.WaitForAssertion(() => cut.Find("[data-abom-request-open='23']"));
+    }
+
     /// <summary>A server that said nothing about where a request stands is not read as ready.</summary>
     [Fact]
     public void ARequestWithNoOutcomeShowsNone()

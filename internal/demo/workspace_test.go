@@ -10,18 +10,27 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/advanced-security/codeql-abom/internal/authz"
+	"github.com/advanced-security/codeql-abom/internal/demo/demotest"
 	"github.com/advanced-security/codeql-abom/internal/store"
 )
 
 var corpusSources = filepath.Join("..", "..", "testdata", "corpus")
 
+// initialized is a workspace over the corpus as it stood before anybody used it.
 func initialized(t *testing.T) Workspace {
+	t.Helper()
+	return initializedFrom(t, demotest.Sources(t, corpusSources))
+}
+
+// initializedFrom is a workspace built from sources.
+func initializedFrom(t *testing.T, sources string) Workspace {
 	t.Helper()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git is not installed")
 	}
 	root := filepath.Join(t.TempDir(), "demo")
-	if err := Init(t.Context(), InitOptions{Root: root, Sources: corpusSources}); err != nil {
+	if err := Init(t.Context(), InitOptions{Root: root, Sources: sources}); err != nil {
 		t.Fatalf("Init: %v", err)
 	}
 	ws, err := Open(root)
@@ -86,10 +95,11 @@ func TestInitRefusesADirectoryItDidNotCreate(t *testing.T) {
 	if err := os.WriteFile(mine, []byte("mine"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := Init(t.Context(), InitOptions{Root: root, Sources: corpusSources}); err == nil {
+	sources := demotest.Sources(t, corpusSources)
+	if err := Init(t.Context(), InitOptions{Root: root, Sources: sources}); err == nil {
 		t.Fatal("Init wrote into a non-empty directory")
 	}
-	if err := Init(t.Context(), InitOptions{Root: root, Sources: corpusSources, Replace: true}); err == nil {
+	if err := Init(t.Context(), InitOptions{Root: root, Sources: sources, Replace: true}); err == nil {
 		t.Fatal("Init replaced a directory that holds no demo manifest")
 	}
 	if b, err := os.ReadFile(mine); err != nil || string(b) != "mine" {
@@ -102,10 +112,11 @@ func TestReplacingAWorkspaceIssuesANewDataset(t *testing.T) {
 	ws := initialized(t)
 	before := ws.Manifest.Dataset
 	_ = ws.Close()
-	if err := Init(t.Context(), InitOptions{Root: ws.Layout.Root, Sources: corpusSources}); err == nil {
+	sources := demotest.Sources(t, corpusSources)
+	if err := Init(t.Context(), InitOptions{Root: ws.Layout.Root, Sources: sources}); err == nil {
 		t.Fatal("Init over an existing workspace without Replace was accepted")
 	}
-	if err := Init(t.Context(), InitOptions{Root: ws.Layout.Root, Sources: corpusSources, Replace: true}); err != nil {
+	if err := Init(t.Context(), InitOptions{Root: ws.Layout.Root, Sources: sources, Replace: true}); err != nil {
 		t.Fatalf("Replace: %v", err)
 	}
 	again, err := Open(ws.Layout.Root)
@@ -189,6 +200,53 @@ func TestInitRecordsAFictionalPractitionerWhoAdministersTheDemoAccounts(t *testi
 	}
 }
 
+func TestTheDemoScopeIsJudgedAgainstThePractitionerWhoAdministersIt(t *testing.T) {
+	ws := initialized(t)
+	bundle, err := authz.ReadBundle(store.DefaultAuthzDir(ws.Layout.Database()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	logged, err := ws.Store.Assertions(0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	declared := 0
+	for _, e := range logged {
+		if e.PredicateType != authz.PredicateDecision {
+			continue
+		}
+		d, err := bundle.DecisionOf(e, ws.Store, &authz.Pins{})
+		if err != nil {
+			t.Fatalf("a decision does not verify against the instance's own key: %v", err)
+		}
+		if d.Operation() != authz.OpDeclareScope {
+			continue
+		}
+		declared++
+		var judged struct {
+			JudgedAs string `json:"judgedAs"`
+			Accounts []struct {
+				Owner    string `json:"owner"`
+				Judgment string `json:"judgment"`
+			} `json:"accounts"`
+		}
+		if err := json.Unmarshal(d.Evidence(), &judged); err != nil {
+			t.Fatal(err)
+		}
+		if judged.JudgedAs != Practitioner {
+			t.Errorf("the scope was judged as %q, want the practitioner", judged.JudgedAs)
+		}
+		for _, a := range judged.Accounts {
+			if strings.Contains(a.Judgment, "nothing has been verified") {
+				t.Errorf("%s was declared before anybody was verified: %s", a.Owner, a.Judgment)
+			}
+		}
+	}
+	if declared == 0 {
+		t.Fatal("nothing was declared")
+	}
+}
+
 // Locks resolved while provisioning are what let a Demo run and test queries without a registry;
 // each new workspace takes them unchanged, and a source that is not exactly two lock files is refused.
 func TestInitTakesTheProvisionedPackLocks(t *testing.T) {
@@ -206,7 +264,7 @@ func TestInitTakesTheProvisionedPackLocks(t *testing.T) {
 		}
 	}
 	root := filepath.Join(t.TempDir(), "demo")
-	if err := Init(t.Context(), InitOptions{Root: root, Sources: corpusSources, PackLocks: locks}); err != nil {
+	if err := Init(t.Context(), InitOptions{Root: root, Sources: demotest.Sources(t, corpusSources), PackLocks: locks}); err != nil {
 		t.Fatalf("Init: %v", err)
 	}
 	pack := Layout{Root: root}.Pack()
@@ -219,7 +277,7 @@ func TestInitTakesTheProvisionedPackLocks(t *testing.T) {
 	if err := os.Remove(filepath.Join(locks, "test", "codeql-pack.lock.yml")); err != nil {
 		t.Fatal(err)
 	}
-	if err := Init(t.Context(), InitOptions{Root: filepath.Join(t.TempDir(), "demo"), Sources: corpusSources,
+	if err := Init(t.Context(), InitOptions{Root: filepath.Join(t.TempDir(), "demo"), Sources: demotest.Sources(t, corpusSources),
 		PackLocks: locks}); err == nil {
 		t.Fatal("Init accepted locks for only one of the two packs")
 	}
