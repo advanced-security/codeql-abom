@@ -136,6 +136,59 @@ public class TutorialServedSubjectsTests : AbomTestContext
         });
     }
 
+    // A session stopped while it waited has an end but did no work, so it records no failing or passing test.
+    [Fact]
+    public async Task ASessionStoppedBeforeItsWorkIsNotAWorkedExample()
+    {
+        Answer("api/query-requests", """{"requests":[{"rowId":2,"title":"Stopped"},{"rowId":5,"title":"Worked"}]}""");
+        Answer("api/query-requests/2/sessions", """{"sessions":[{"rowId":3,"state":"stopped","endedAt":"2026-01-02T00:00:00Z"}]}""");
+        Answer("api/query-requests/5/sessions", """{"sessions":[{"rowId":9,"state":"finished","startedAt":"2026-01-01T00:00:00Z","endedAt":"2026-01-02T00:00:00Z"}]}""");
+        var (_, host) = await StartAt("new-rule", "tests");
+
+        host.WaitForAssertion(() => Assert.EndsWith("/codeql?tab=requests&request=5", Address));
+    }
+
+    // A lookup still in flight is not "none", and one a newer step superseded must not decide that step.
+    [Fact]
+    public async Task SteppingAwayAndBackDuringTheLookupStillOpensTheWorkedRequest()
+    {
+        var release = Withhold("api/query-requests");
+        Answer("api/query-requests", """{"requests":[{"rowId":5,"title":"Worked"}]}""");
+        Answer("api/query-requests/5/sessions", """{"sessions":[{"rowId":9,"state":"finished","endedAt":"2026-01-02T00:00:00Z"}]}""");
+        var (tutorial, host) = await StartAt("lifecycle", "requests");
+
+        await host.InvokeAsync(tutorial.Next);
+        await host.InvokeAsync(tutorial.Back);
+        await host.InvokeAsync(tutorial.Next);
+        release();
+
+        host.WaitForAssertion(() =>
+        {
+            Assert.Equal("session", tutorial.Step!.Id);
+            Assert.EndsWith("/codeql?tab=requests&request=5", Address);
+            Assert.Empty(host.FindAll("[data-abom-tutorial-preview]"));
+        });
+        // The target is handed over after the render that removed the preview, which no render follows.
+        host.Render();
+        Assert.Equal("[data-abom-request-open='5'] [data-abom-session]",
+            JSInterop.Invocations["abomTutorial.show"][^1].Arguments[0]);
+    }
+
+    // The session's tabs are its evidence; the reader opens them in place, while its other controls stay closed.
+    [Fact]
+    public async Task TheSessionStepLetsTheReaderOpenTheSessionsTabs()
+    {
+        Answer("api/query-requests", """{"requests":[{"rowId":5,"title":"Worked"}]}""");
+        Answer("api/query-requests/5/sessions", """{"sessions":[{"rowId":9,"state":"finished","endedAt":"2026-01-02T00:00:00Z"}]}""");
+        var (_, host) = await StartAt("lifecycle", "session");
+
+        host.WaitForAssertion(() => Assert.EndsWith("&request=5", Address));
+        host.Render();
+        var show = JSInterop.Invocations["abomTutorial.show"][^1].Arguments;
+        Assert.Equal("[data-abom-request-open='5'] [data-abom-session]", show[0]);
+        Assert.Equal("[data-abom-session-tab]", show[5]);
+    }
+
     [Fact]
     public async Task WithNoSessionWorkedTheLessonKeepsItsReadOnlyExample()
     {

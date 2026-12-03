@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/advanced-security/codeql-abom/internal/advisory"
+	"github.com/advanced-security/codeql-abom/internal/authz"
 	"github.com/advanced-security/codeql-abom/internal/graph"
 	"github.com/advanced-security/codeql-abom/internal/ingest"
 	"github.com/advanced-security/codeql-abom/internal/lockfile"
@@ -120,6 +121,9 @@ func timeline(o Options, recorded string) (scenario.Scenario, *scenario.Clock, t
 
 // openBuilt is the fresh database the corpus is built into, stamping by clock.
 func openBuilt(o Options, clock *scenario.Clock) (store.Backend, error) {
+	if err := refuseANamedKeyAfter(clock.Now()); err != nil {
+		return nil, err
+	}
 	if err := resetCorpusDatabase(o.Database); err != nil {
 		return nil, err
 	}
@@ -215,6 +219,31 @@ func refuseWhenPopulated(s store.Backend) error {
 	return nil
 }
 
+// A key directory the operator named is theirs to replace, so one too new for the history is refused before any reset.
+func refuseANamedKeyAfter(from time.Time) error {
+	dir := os.Getenv(authz.KeyDirEnv)
+	if dir == "" {
+		return nil
+	}
+	b, err := authz.ReadBundle(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, k := range b.Keys {
+		trusted, err := time.Parse(time.RFC3339Nano, k.NotBefore)
+		if k.NotAfter != "" || err != nil || !trusted.After(from) {
+			continue
+		}
+		return fmt.Errorf("the decision key %s in %s is trusted from %s, after this corpus's history begins at %s, "+
+			"so it can sign none of it; name an empty directory with %s, or unset it to keep the key beside the database",
+			k.KeyID, dir, k.NotBefore, from.Format(time.RFC3339Nano), authz.KeyDirEnv)
+	}
+	return nil
+}
+
 func resetCorpusDatabase(dbPath string) error {
 	if store.IsPostgresTarget(dbPath) {
 		return nil
@@ -222,6 +251,14 @@ func resetCorpusDatabase(dbPath string) error {
 	for _, suffix := range []string{"", "-wal", "-shm"} {
 		if err := os.Remove(dbPath + suffix); err != nil && !os.IsNotExist(err) {
 			return err
+		}
+	}
+	// The key beside the database signed only it, and is trusted from after the history a rebuild replays.
+	if os.Getenv(authz.KeyDirEnv) == "" {
+		if dir := store.DefaultAuthzDir(dbPath); dir != "" {
+			if err := os.RemoveAll(dir); err != nil {
+				return err
+			}
 		}
 	}
 	return os.MkdirAll(filepath.Dir(dbPath), 0o755)

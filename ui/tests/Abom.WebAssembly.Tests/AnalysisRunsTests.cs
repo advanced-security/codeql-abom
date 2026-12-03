@@ -42,6 +42,29 @@ public class AnalysisRunsTests : AbomTestContext
         Assert.Null(few.QuerySelector("[data-abom-run-queries-more]"));
     }
 
+    /// <summary>A row too short for every query still leaves each one's requested version findable: in its tip, and opened.</summary>
+    [Fact]
+    public void ATruncatedRunStillNamesEveryQueryVersionWhenOpened()
+    {
+        var queries = string.Join(",", Enumerable.Range(1, 5).Select(i => $$"""{"queryId":"acme/q{{i}}","queryVersion":"{{i}}aaaabbbbccccdddd"}"""));
+        var many = RunJson(1, "complete").Replace(
+            """[{"queryId":"acme/rule","queryVersion":"v1aabbccddee"}]""", "[" + queries + "]");
+        Answer("api/runs/1", many);
+        var cut = Render(many);
+
+        var tip = cut.Find("[data-abom-run-queries-more]").Closest("[data-abom-tip]")!.GetAttribute("data-abom-tip");
+        Assert.Contains("acme/q5 5aaaabbbbccc", tip);
+        cut.Find("[data-abom-run-detail]").Click();
+
+        cut.WaitForAssertion(() =>
+        {
+            var listed = cut.FindAll("[data-abom-run-queries-all] [data-abom-run-query-version]");
+            Assert.Equal(Enumerable.Range(1, 5).Select(i => $"{i}aaaabbbbccc"), listed.Select(v => v.TextContent.Trim()));
+            Assert.Equal("/codeql?tab=catalog&query=acme%2Fq5",
+                cut.FindAll("[data-abom-run-queries-all] [data-abom-run-query-link]")[4].GetAttribute("href"));
+        });
+    }
+
     [Fact]
     public void AListedRunSaysHowMuchItFound()
     {

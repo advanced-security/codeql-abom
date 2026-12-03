@@ -8,7 +8,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/advanced-security/codeql-abom/internal/authz"
 	"github.com/advanced-security/codeql-abom/internal/store"
 )
 
@@ -408,5 +410,68 @@ func checkAcmeCorpIsStillOwned(t *testing.T, s *store.Store) {
 	if got := count(t, s, `SELECT COUNT(*) FROM abom_enumeration_state
 		WHERE owner = 'acme-corp' AND properties_judged_at IS NOT NULL`); got != 1 {
 		t.Error("the scopes carry no judgement, so the interface would say they were never judged")
+	}
+}
+
+// A rebuild replays its history on a clock that starts days before now, so a key the previous build
+// made beside the database is trusted only from after the new history begins and could sign none of it.
+func TestARebuiltCorpusIsNotRefusedByTheKeyThePreviousBuildMade(t *testing.T) {
+	t.Setenv(authz.KeyDirEnv, "")
+	path := filepath.Join(t.TempDir(), "abom.db")
+	fixtures := filepath.Join("..", "..", "testdata", "corpus", "fixtures")
+	made := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	if err := Build(Options{Database: path, Fixtures: fixtures, Now: made}); err != nil {
+		t.Fatalf("first build: %v", err)
+	}
+	if err := Build(Options{Database: path, Fixtures: fixtures, Now: made.Add(-48 * time.Hour)}); err != nil {
+		t.Fatalf("rebuilding with a clock before the previous key: %v", err)
+	}
+	b, err := authz.ReadBundle(store.DefaultAuthzDir(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(b.Keys) != 1 {
+		t.Errorf("the rebuilt corpus's bundle trusts %d keys, want only the key that signed its own decisions", len(b.Keys))
+	}
+	s, err := store.Open(path, store.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if v, err := s.ScopeVerdict(); err != nil || v.State != store.ScopeSigned {
+		t.Errorf("the rebuilt declaration reads %+v (%v), want %s by the bundle beside it", v, err, store.ScopeSigned)
+	}
+}
+
+// A key directory the operator named is theirs, not the corpus's, so a key in it too new for the
+// replay is refused before the database is touched rather than part-way through rebuilding it.
+func TestARebuildRefusesANamedKeyTooNewForItsHistoryBeforeTouchingTheDatabase(t *testing.T) {
+	keys := filepath.Join(t.TempDir(), "keys")
+	t.Setenv(authz.KeyDirEnv, keys)
+	path := filepath.Join(t.TempDir(), "abom.db")
+	fixtures := filepath.Join("..", "..", "testdata", "corpus", "fixtures")
+	made := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	if err := Build(Options{Database: path, Fixtures: fixtures, Now: made}); err != nil {
+		t.Fatalf("first build: %v", err)
+	}
+	before, err := os.ReadFile(filepath.Join(keys, authz.BundleFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = Build(Options{Database: path, Fixtures: fixtures, Now: made.Add(-48 * time.Hour)})
+	if err == nil || !strings.Contains(err.Error(), keys) {
+		t.Fatalf("rebuild with a named key newer than its history: %v, want a refusal naming %s", err, keys)
+	}
+	after, err := os.ReadFile(filepath.Join(keys, authz.BundleFile))
+	if err != nil || !bytes.Equal(before, after) {
+		t.Errorf("the named key directory changed: %v", err)
+	}
+	s, err := store.Open(path, store.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if count(t, s, `SELECT COUNT(*) FROM abom_owned_scope`) == 0 {
+		t.Error("the refused rebuild had already emptied the database")
 	}
 }

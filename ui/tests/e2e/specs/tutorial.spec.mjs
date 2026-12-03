@@ -114,6 +114,32 @@ test('the highlighted Action is the real first link and only that link is allowe
     await expect(page.locator('[data-abom-tutorial-coach]')).toHaveCount(0);
 });
 
+test('a worked session\'s tabs open in place while its other controls stay closed', on('/', '/codeql'), async ({ page }) => {
+    await start(page, 'lifecycle');
+    await settled(page);
+    await page.locator('[data-abom-tutorial-next]').click();
+    const progress = page.locator('[data-abom-tutorial-progress]');
+    await expect(progress).toHaveAttribute('aria-valuenow', '1');
+    await settled(page);
+    const card = page.locator('[data-abom-request-open] [data-abom-session]').first();
+    test.skip(!await card.count(), 'no request with a finished session in this database');
+    const events = card.locator('[data-abom-session-tab="events"]');
+    await expect(events).not.toHaveAttribute('aria-disabled', 'true');
+    await expect(card.locator('[data-abom-session-audit]')).toHaveAttribute('aria-disabled', 'true');
+    await events.click();
+    await expect(card.locator('[data-abom-session-panel="events"]')).toBeVisible();
+    const said = card.locator('[data-abom-session-tab="said"]');
+    await expect.poll(async () => {
+        await page.keyboard.press('Tab');
+        return said.evaluate(el => el === document.activeElement);
+    }).toBe(true);
+    await page.keyboard.press('Enter');
+    await expect(card.locator('[data-abom-session-panel="said"]')).toBeVisible();
+    await expect(progress).toHaveAttribute('aria-valuenow', '1');
+    await expect(page).toHaveURL(/\/codeql\?tab=requests&request=\d+$/);
+    await page.keyboard.press('Escape');
+});
+
 test('missing data never adds hidden steps or requires another explanation choice', on('/', '/inventory'), async ({ page }) => {
     await start(page, 'action-dependents');
     await settled(page);

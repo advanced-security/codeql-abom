@@ -142,7 +142,7 @@
                         }
                         @if (context.Item.Queries.Count > shown.Count)
                         {
-                            <Tip Text="@($"Also {string.Join(", ", context.Item.Queries.Skip(shown.Count).Select(q => q.QueryId))}. Open the run to see each one.")">
+                            <Tip Text="@($"Also {string.Join(", ", context.Item.Queries.Skip(shown.Count).Select(q => $"{q.QueryId} {CommitText.Short(q.QueryVersion)}"))}. Open the run to see each one.")">
                                 <span class="abom-caption" data-abom-run-queries-more>and @(context.Item.Queries.Count - shown.Count) more</span>
                             </Tip>
                         }
@@ -192,6 +192,25 @@
             </Columns>
             <ChildRowContent>
                 <div class="abom-row-detail">
+                    @if (context.Item.Queries.Count > QueriesListed)
+                    {
+                        <div class="abom-run-queries" data-abom-run-queries-all>
+                            <MudText Typo="Typo.subtitle2">Queries in this run</MudText>
+                            <ul>
+                                @foreach (var q in context.Item.Queries)
+                                {
+                                    <li>
+                                        <Tip Text="@($"Open version {q.QueryVersion} of this query in the catalog.")">
+                                            <MudLink Href="@($"/codeql?tab=catalog&query={Uri.EscapeDataString(q.QueryId)}")"
+                                                     Typo="Typo.body2" Class="abom-path"
+                                                     data-abom-run-query-link>@q.QueryId</MudLink>
+                                        </Tip>
+                                        <code title="@q.QueryVersion" data-abom-run-query-version="@q.QueryVersion">@CommitText.Short(q.QueryVersion)</code>
+                                    </li>
+                                }
+                            </ul>
+                        </div>
+                    }
                     <AuditSessions RunId="@context.Item.RowId">
                         @foreach (var query in context.Item.Queries.Select(q => q.QueryId).Distinct())
                         {

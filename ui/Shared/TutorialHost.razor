@@ -213,6 +213,9 @@
         { } target => target,
         _ => "",
     };
+    // Read-only controls inside the target that the reader opens in place rather than being led through.
+    private string UsableSelector => Tutorial.Step?.Target == TutorialLessons.Session && _worked > 0
+        ? "[data-abom-session-tab]" : "";
     private string ActionSelector => Tutorial.Step?.Action switch
     {
         "evidence-tab" => "[data-abom-unit='findings'], [data-abom-unit='advisories']",
@@ -262,8 +265,9 @@
             var generation = ++_generation;
             _state = "loading";
             _missing = "";
-            await LookUpAsync(Tutorial.Step!.Route);
+            var (worked, run) = await LookUpAsync(Tutorial.Step!.Route, generation);
             if (Superseded(generation) || Tutorial.Step != _shownStep) return;
+            (_worked, _run) = (worked, run);
             Tutorial.Navigate(ResolveRoute(Tutorial.Step!.Route));
             _preview = new QueryRequest
             {
@@ -283,32 +287,35 @@
         {
             _refreshTarget = false;
             _self ??= DotNetObjectReference.Create(this);
-            await Js.InvokeVoidAsync("abomTutorial.show", Target, _self, _generation, ActionSelector, ActionKind);
+            await Js.InvokeVoidAsync("abomTutorial.show", Target, _self, _generation, ActionSelector, ActionKind, UsableSelector);
         }
     }
 
     // Disposal or a newer step can land during any await, so each continuation asks again.
     private bool Superseded(int generation) => _disposed || generation != _generation;
 
-    // Once per lesson; a failed read counts as none.
-    private async Task LookUpAsync(string route)
+    // Once per lesson; a failed read counts as none. Only a session that finished its work is a worked example.
+    private async Task<(long? Worked, long? Run)> LookUpAsync(string route, int generation)
     {
-        if (route == TutorialLessons.WorkedRequest && _worked is null)
+        var (worked, run) = (_worked, _run);
+        if (route == TutorialLessons.WorkedRequest && worked is null)
         {
-            _worked = 0;
+            worked = 0;
             var requests = await Api.GetQueryRequestsAsync();
             foreach (var request in (requests?.Requests ?? []).OrderBy(r => r.RowId))
             {
+                if (Superseded(generation)) break;
                 var sessions = await Api.GetAuthoringSessionsAsync(request.RowId);
-                if (sessions?.Sessions.Any(s => s.EndedAt.Length > 0) == true)
+                if (sessions?.Sessions.Any(s => s.State == "finished") == true)
                 {
-                    _worked = request.RowId;
+                    worked = request.RowId;
                     break;
                 }
             }
         }
-        if (route == TutorialLessons.NewestRun && _run is null)
-            _run = (await Api.GetAnalysisRunsAsync())?.Select(r => r.RowId).DefaultIfEmpty(0).Max() ?? 0;
+        if (route == TutorialLessons.NewestRun && run is null)
+            run = (await Api.GetAnalysisRunsAsync())?.Select(r => r.RowId).DefaultIfEmpty(0).Max() ?? 0;
+        return (worked, run);
     }
 
     private string ResolveRoute(string route)

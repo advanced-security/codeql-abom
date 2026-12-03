@@ -3,7 +3,6 @@ package store
 import (
 	"database/sql"
 	"fmt"
-	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -479,25 +478,26 @@ func (s *Store) ledgerStats() (
 	return byQuery, bySuite, byVersion, s.severalStats(byVersion)
 }
 
-// severalStats counts each query of a multi-query run against its own version.
-func (s *Store) severalStats(byVersion map[string]runStats) error {
-	rows, err := s.db.Query(`
-		SELECT q.query_id, r.rule_id, r.query_version, q.repository, q.ran_at,
+// Only a query the run named: a suite's rules, and rules a query merely reported, are never fetched.
+const severalRunRules = `
+		SELECT r.rule_id, r.query_version, q.repository, q.ran_at,
 		       COALESCE(r.pack, ''), COALESCE(r.pack_version, ''), COALESCE(r.cli_version, q.cli_version, '')
 		FROM abom_query_run_rule r JOIN abom_query_run q ON q.row_id = r.query_run_id
-		WHERE q.analysis_mode = 'regular' AND r.query_version IS NOT NULL AND r.rule_id <> q.query_id`)
+		WHERE q.analysis_mode = 'regular' AND r.query_version IS NOT NULL AND r.rule_id <> q.query_id
+		  AND instr(q.query_id, '.qls') = 0
+		  AND instr(' ' || q.query_id || ' ', ' ' || r.rule_id || ' ') > 0`
+
+// severalStats counts each query of a multi-query run against its own version.
+func (s *Store) severalStats(byVersion map[string]runStats) error {
+	rows, err := s.db.Query(severalRunRules)
 	if err != nil {
 		return fmt.Errorf("reading the queries of runs of several: %w", err)
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var ran, rule, version, repository, ranAt, pack, packVersion, cliVersion string
-		if err := rows.Scan(&ran, &rule, &version, &repository, &ranAt, &pack, &packVersion, &cliVersion); err != nil {
+		var rule, version, repository, ranAt, pack, packVersion, cliVersion string
+		if err := rows.Scan(&rule, &version, &repository, &ranAt, &pack, &packVersion, &cliVersion); err != nil {
 			return fmt.Errorf("scanning a query of a run of several: %w", err)
-		}
-		// Only a query the run named: a suite's rules, and rules a query merely reported, are not.
-		if strings.Contains(ran, ".qls") || !slices.Contains(strings.Fields(ran), rule) {
-			continue
 		}
 		key := rule + "\x00" + version
 		noteRun(byVersion, key, repository, ranAt)

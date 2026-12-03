@@ -1309,6 +1309,10 @@ code {
     contain: inline-size;
 }
 .abom-query-run + .abom-query-run { margin-top: 12px; }
+.abom-run-queries { margin-bottom: 12px; }
+.abom-run-queries ul { margin: 4px 0 0; padding: 0; list-style: none; }
+.abom-run-queries li { display: flex; align-items: baseline; gap: 0.5rem; }
+.abom-run-queries code { font-family: var(--abom-mono); font-size: var(--abom-text-xs); }
 
 /* What a version declares, pair by pair, laid out as the node panel lays out its facts. */
 .abom-query-metadata {
