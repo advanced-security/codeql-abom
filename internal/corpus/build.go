@@ -37,6 +37,9 @@ type Options struct {
 	Queries string
 	// Without names facts to leave out: advisories, findings.
 	Without map[string]bool
+	// AuthzDir is a decision key directory the operator named; empty keeps the key beside a SQLite
+	// database, which a rebuild starts over with it.
+	AuthzDir string
 	// Demo marks the database as Demo practice data before anything is written to it, so a build
 	// that stops halfway is still refused by every ordinary command.
 	Demo *store.DemoDataset
@@ -121,13 +124,13 @@ func timeline(o Options, recorded string) (scenario.Scenario, *scenario.Clock, t
 
 // openBuilt is the fresh database the corpus is built into, stamping by clock.
 func openBuilt(o Options, clock *scenario.Clock) (store.Backend, error) {
-	if err := refuseANamedKeyAfter(clock.Now()); err != nil {
+	if err := refuseANamedKeyAfter(o.AuthzDir, clock.Now()); err != nil {
 		return nil, err
 	}
-	if err := resetCorpusDatabase(o.Database); err != nil {
+	if err := resetCorpusDatabase(o.Database, o.AuthzDir == ""); err != nil {
 		return nil, err
 	}
-	s, err := openCorpusStore(o.Database, o.Demo != nil, clock.Now)
+	s, err := openCorpusStore(o.Database, o.AuthzDir, o.Demo != nil, clock.Now)
 	if err != nil {
 		return nil, err
 	}
@@ -220,8 +223,7 @@ func refuseWhenPopulated(s store.Backend) error {
 }
 
 // A key directory the operator named is theirs to replace, so one too new for the history is refused before any reset.
-func refuseANamedKeyAfter(from time.Time) error {
-	dir := os.Getenv(authz.KeyDirEnv)
+func refuseANamedKeyAfter(dir string, from time.Time) error {
 	if dir == "" {
 		return nil
 	}
@@ -244,7 +246,7 @@ func refuseANamedKeyAfter(from time.Time) error {
 	return nil
 }
 
-func resetCorpusDatabase(dbPath string) error {
+func resetCorpusDatabase(dbPath string, keyBeside bool) error {
 	if store.IsPostgresTarget(dbPath) {
 		return nil
 	}
@@ -254,8 +256,8 @@ func resetCorpusDatabase(dbPath string) error {
 		}
 	}
 	// The key beside the database signed only it, and is trusted from after the history a rebuild replays.
-	if os.Getenv(authz.KeyDirEnv) == "" {
-		if dir := store.DefaultAuthzDir(dbPath); dir != "" {
+	if keyBeside {
+		if dir := store.AuthzDirBeside(dbPath); dir != "" {
 			if err := os.RemoveAll(dir); err != nil {
 				return err
 			}
@@ -264,8 +266,8 @@ func resetCorpusDatabase(dbPath string) error {
 	return os.MkdirAll(filepath.Dir(dbPath), 0o755)
 }
 
-func openCorpusStore(dbPath string, demo bool, now func() time.Time) (store.Backend, error) {
-	s, err := store.OpenBackend(dbPath, store.Options{Demo: demo, Now: now})
+func openCorpusStore(dbPath, authzDir string, demo bool, now func() time.Time) (store.Backend, error) {
+	s, err := store.OpenBackend(dbPath, store.Options{Demo: demo, Now: now, AuthzDir: authzDir})
 	if err != nil {
 		return nil, fmt.Errorf("opening %q: %w", store.DatabaseLabel(dbPath), err)
 	}

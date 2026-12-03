@@ -26,6 +26,12 @@ func DefaultAuthzDir(path string) string {
 	if dir := os.Getenv(authz.KeyDirEnv); dir != "" {
 		return dir
 	}
+	return AuthzDirBeside(path)
+}
+
+// AuthzDirBeside is where a SQLite database keeps its decision key when no directory is named:
+// beside it. Empty for a PostgreSQL target, which has nowhere beside it.
+func AuthzDirBeside(path string) string {
 	if path == "" || IsPostgresTarget(path) || strings.HasPrefix(path, "file:") {
 		return ""
 	}

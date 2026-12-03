@@ -447,18 +447,17 @@ func TestARebuiltCorpusIsNotRefusedByTheKeyThePreviousBuildMade(t *testing.T) {
 // replay is refused before the database is touched rather than part-way through rebuilding it.
 func TestARebuildRefusesANamedKeyTooNewForItsHistoryBeforeTouchingTheDatabase(t *testing.T) {
 	keys := filepath.Join(t.TempDir(), "keys")
-	t.Setenv(authz.KeyDirEnv, keys)
 	path := filepath.Join(t.TempDir(), "abom.db")
 	fixtures := filepath.Join("..", "..", "testdata", "corpus", "fixtures")
 	made := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
-	if err := Build(Options{Database: path, Fixtures: fixtures, Now: made}); err != nil {
+	if err := Build(Options{Database: path, Fixtures: fixtures, AuthzDir: keys, Now: made}); err != nil {
 		t.Fatalf("first build: %v", err)
 	}
 	before, err := os.ReadFile(filepath.Join(keys, authz.BundleFile))
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = Build(Options{Database: path, Fixtures: fixtures, Now: made.Add(-48 * time.Hour)})
+	err = Build(Options{Database: path, Fixtures: fixtures, AuthzDir: keys, Now: made.Add(-48 * time.Hour)})
 	if err == nil || !strings.Contains(err.Error(), keys) {
 		t.Fatalf("rebuild with a named key newer than its history: %v, want a refusal naming %s", err, keys)
 	}
@@ -466,7 +465,7 @@ func TestARebuildRefusesANamedKeyTooNewForItsHistoryBeforeTouchingTheDatabase(t 
 	if err != nil || !bytes.Equal(before, after) {
 		t.Errorf("the named key directory changed: %v", err)
 	}
-	s, err := store.Open(path, store.Options{})
+	s, err := store.Open(path, store.Options{AuthzDir: keys})
 	if err != nil {
 		t.Fatal(err)
 	}
