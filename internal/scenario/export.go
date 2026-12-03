@@ -302,7 +302,7 @@ func (x *exporter) landing(from, to string) error {
 	if err != nil {
 		return err
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }()
 	for path, body := range bodies {
 		if !regular.Plain(path) {
 			return outside(path)
