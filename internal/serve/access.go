@@ -18,6 +18,8 @@ type Access interface {
 	Logout(http.ResponseWriter, *http.Request)
 	// Activity records that the person did something, which is what keeps a session from ending idle.
 	Activity(http.ResponseWriter, *http.Request)
+	// Ended says why the session a refused request presents ended; empty when it presents none.
+	Ended(*http.Request) string
 }
 
 type userKey struct{}

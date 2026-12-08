@@ -29,6 +29,18 @@ func (people) Callback(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(h
 func (people) Logout(w http.ResponseWriter, _ *http.Request)   { w.WriteHeader(http.StatusNoContent) }
 func (people) Page(w http.ResponseWriter, _ *http.Request)     { w.WriteHeader(http.StatusOK) }
 
+// Ended reads a session cookie "ended:<why>" as one that ended for that reason.
+func (p people) Ended(r *http.Request) string {
+	c, err := r.Cookie(access.SessionCookie)
+	if err != nil {
+		return ""
+	}
+	if why, ok := strings.CutPrefix(c.Value, "ended:"); ok {
+		return why
+	}
+	return "ended"
+}
+
 // Activity answers whether the request names somebody, as the real one does once it has recorded the use.
 func (p people) Activity(w http.ResponseWriter, r *http.Request) {
 	if _, ok := p.User(r); !ok {
@@ -64,7 +76,7 @@ func TestASignedInDeploymentAnswersNobodyAnonymous(t *testing.T) {
 	s.Access = signedIn
 
 	w := serveAs(s, "", localRequest(http.MethodGet, "/api/summary", nil))
-	if w.Code != http.StatusUnauthorized || !strings.Contains(w.Body.String(), "/auth/login") {
+	if w.Code != http.StatusUnauthorized || !strings.Contains(w.Body.String(), `"login":"/auth/"`) {
 		t.Errorf("an anonymous read answered %d: %s", w.Code, w.Body.String())
 	}
 	if w := serveAs(s, "", localRequest(http.MethodGet, "/auth/login", nil)); w.Code != http.StatusFound {

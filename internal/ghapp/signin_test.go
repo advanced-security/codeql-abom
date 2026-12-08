@@ -18,9 +18,10 @@ func signInApp(t *testing.T) (*fakeGitHub, *App) {
 	return f, a
 }
 
-// Signing in reads who the person is with a user token used once, then revoked: ABOM keeps no token
-// that acts as a person, and its own App reads everything else.
-func TestSigningInReadsWhoThePersonIsAndKeepsNoUserToken(t *testing.T) {
+// Signing in reads who the person is and leaves their authorization of the App in place. Revoking a
+// GitHub App's user token ends that authorization, so GitHub would ask them to authorize the App
+// again at every sign-in, and report each sign-in to the App as the person revoking it.
+func TestSigningInReadsWhoThePersonIsAndLeavesTheirAuthorizationInPlace(t *testing.T) {
 	f, a := signInApp(t)
 	f.people["ghu_signed-in"] = fakePerson{ID: 583231, Login: "octocat", Name: "The Octocat"}
 
@@ -29,11 +30,8 @@ func TestSigningInReadsWhoThePersonIsAndKeepsNoUserToken(t *testing.T) {
 	if err != nil || who != (SignInUser{ID: 583231, Login: "octocat", Name: "The Octocat"}) {
 		t.Fatalf("WhoIs = %+v, %v", who, err)
 	}
-	if !slices.Contains(f.revoked, "ghu_signed-in") {
-		t.Errorf("the user token was not revoked after use; revoked %v", f.revoked)
-	}
-	if _, err := a.WhoIs(context.Background(), "ghu_signed-in"); err == nil {
-		t.Error("a revoked user token still said who it was")
+	if len(f.revoked) != 0 {
+		t.Errorf("signing in revoked %v, which ends the person's authorization of the App", f.revoked)
 	}
 }
 

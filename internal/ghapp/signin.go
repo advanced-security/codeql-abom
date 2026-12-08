@@ -1,15 +1,12 @@
 package ghapp
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
 	"strconv"
-	"time"
 )
 
 // MembersPermissions reads which organization and team a person belongs to, for signing them in.
@@ -31,10 +28,11 @@ func (a *App) Web() string {
 	return scheme + "://" + a.Host()
 }
 
-// WhoIs reads whose a user token is, then revokes it: ABOM keeps no token that acts as a person, and
-// the App's installation reads everything else.
+// WhoIs reads whose a user token is. ABOM keeps no token that acts as a person: this one is read once
+// and dropped, and the App's installation reads everything else. It is not revoked, because revoking
+// a GitHub App's user token ends the person's authorization of the App, and GitHub would ask them to
+// authorize it again at every sign-in.
 func (a *App) WhoIs(ctx context.Context, token string) (SignInUser, error) {
-	defer a.revoke(token)
 	var who struct {
 		ID    int64  `json:"id"`
 		Login string `json:"login"`
@@ -47,23 +45,6 @@ func (a *App) WhoIs(ctx context.Context, token string) (SignInUser, error) {
 		return SignInUser{}, errors.New("GitHub did not say who signed in")
 	}
 	return SignInUser{ID: who.ID, Login: who.Login, Name: who.Name}, nil
-}
-
-// revoke ends a user token as soon as it has said whose it is. Best effort: it expires anyway, and
-// nothing ABOM holds can use it.
-func (a *App) revoke(token string) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	body, _ := json.Marshal(map[string]string{"access_token": token})
-	req, err := http.NewRequestWithContext(ctx, http.MethodDelete,
-		a.base()+"/applications/"+url.PathEscape(a.Credentials.ClientID)+"/token", bytes.NewReader(body))
-	if err != nil {
-		return
-	}
-	req.SetBasicAuth(a.Credentials.ClientID, a.Credentials.ClientSecret)
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("X-GitHub-Api-Version", apiVersion)
-	_, _, _ = Do(a.HTTP, req)
 }
 
 // Role is the account's role in org, "admin" or "member", or in org's team when team is named,

@@ -342,19 +342,24 @@ func TestASessionEndsAndCannotBeInvented(t *testing.T) {
 }
 
 // The sign-in page is where a browser without a session is told how signing in went: signed out,
-// or which kind of refusal, never the provider's words, which a crafted callback could choose. It
-// offers to sign in and never does so itself, or signing out would last only until the provider
-// answered again.
+// why a session ended, or which kind of refusal, never the provider's words, which a crafted
+// callback could choose. It offers to sign in and never does so itself, or signing out, or a session
+// ending unused, would last only until the provider answered again.
 func TestTheSignInPageSaysHowSigningInWentAndOffersToSignIn(t *testing.T) {
 	i := newIssuer(t)
 	a := newAuthenticator(t, i, Config{})
 	for query, want := range map[string]string{
 		"":                             "Sign in to use ABOM.",
 		"?signin=signed-out":           "You signed out of ABOM.",
+		"?signin=idle":                 "nobody used it for 15 minutes",
+		"?signin=expired":              "reached its 1-hour limit",
+		"?signin=role-gone":            "Nothing grants you a role in ABOM any longer",
+		"?signin=ended":                "Your ABOM session ended.",
 		"?signin=not-started":          "That sign-in was not started in this browser",
 		"?signin=mismatch":             "did not answer the one this browser started",
 		"?signin=refused":              "refused the sign-in",
 		"?signin=failed":               "can see why in its log",
+		"?signin=token-never-expires":  "Expire user authorization tokens",
 		"?signin=%3Cscript%3E":         "Sign in to use ABOM.",
 		"?signin=refused&x=%3Cmarquee": "refused the sign-in",
 	} {
@@ -370,6 +375,17 @@ func TestTheSignInPageSaysHowSigningInWentAndOffersToSignIn(t *testing.T) {
 		}
 		if !strings.Contains(body, `href="/auth/login?return=%2F"`) || strings.Contains(body, "http-equiv") {
 			t.Errorf("/auth/%s does not offer to sign in, or signs in by itself: %s", query, body)
+		}
+	}
+	for back, want := range map[string]string{
+		"%2Finventory%3Funit%3Djobs": `href="/auth/login?return=%2Finventory%3Funit%3Djobs"`,
+		"https%3A%2F%2Fevil.example": `href="/auth/login?return=%2F"`,
+		"%2F%2Fevil.example":         `href="/auth/login?return=%2F"`,
+	} {
+		w := httptest.NewRecorder()
+		a.Page(w, httptest.NewRequest(http.MethodGet, "/auth/?signin=idle&return="+back, nil))
+		if !strings.Contains(w.Body.String(), want) {
+			t.Errorf("/auth/?return=%s offers %s; want %s", back, w.Body.String(), want)
 		}
 	}
 }

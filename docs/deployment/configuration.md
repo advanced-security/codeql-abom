@@ -304,7 +304,9 @@ database, by a digest of the cookie, so a restart or a rollout signs nobody out:
 identity provider lasts an hour, since its roles are read only at sign-in, one through GitHub lasts
 eight hours, and either ends once nobody has used it for `--session-idle` (15 minutes; the chart's
 `signIn.idle`). Only what the person does counts as use, never the interface's own polling, and the
-session cookie lasts as long as the browser. TLS is the ingress's to terminate. Choose one provider:
+session cookie lasts as long as the browser. A page whose session ends goes to ABOM's sign-in page,
+which says why (unused, past its lifetime, its role gone, or signed out in another tab) and waits for
+the person: it never starts signing in by itself, since the provider can answer without asking. TLS is the ingress's to terminate. Choose one provider:
 
 - **`--auth=oidc`**, through an OpenID Connect provider: `--oidc-issuer`, `--oidc-client-id`,
   `--oidc-redirect-url` (this deployment's `/auth/callback`) and the client secret in
@@ -327,7 +329,10 @@ session cookie lasts as long as the browser. TLS is the ingress's to terminate. 
   `membership`, `organization` or `team` delivery: someone removed from a team loses what it
   granted at once, their session ending when no grant remains, and a login renamed and taken by
   somebody else never carries their role. The token GitHub issues for signing in is used once, to
-  learn who signed in, and revoked. A sign-in in progress is carried in a cookie of its own, signed
+  learn who signed in, and dropped. It is not revoked: revoking it ends the person's authorization of
+  the App, and GitHub would ask them to authorize it again at every sign-in. So it must expire, as it
+  does while *Expire user authorization tokens* is on in the App's settings, its default: a token that
+  never expires signs nobody in. A sign-in in progress is carried in a cookie of its own, signed
   by the server, so the server holds nothing for it.
 
 Every request, including reads and diagnostics, requires a loopback Host by default. A hostname

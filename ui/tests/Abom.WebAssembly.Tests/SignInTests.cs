@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text;
+using System.Text.Json;
 using Abom.WebAssembly.Services;
 using Bunit;
 using Microsoft.AspNetCore.Components;
@@ -395,21 +396,29 @@ public class SignInTests : AbomTestContext
         Assert.Empty(cut.FindAll("[data-abom-you='local']"));
     }
 
-    // An API answer that says to sign in takes the browser there, remembering where it was.
-    [Fact]
-    public async Task AnAnswerThatSaysToSignInGoesThere()
+    // An API answer that says to sign in takes the browser to ABOM's own sign-in page, the one it
+    // names, remembering where it was. Never to the provider: the interface asks by itself, and a
+    // session that ended unused or signed out would be signed straight back in with nobody there.
+    [Theory]
+    [InlineData("/auth/?signin=idle", "/auth/?signin=idle&return=%2Finventory%3Ftab%3Dcoverage")]
+    [InlineData("/auth/", "/auth/?return=%2Finventory%3Ftab%3Dcoverage")]
+    [InlineData("/auth/login", "/auth/?return=%2Finventory%3Ftab%3Dcoverage")]
+    [InlineData("https://evil.example/auth/", "/auth/?return=%2Finventory%3Ftab%3Dcoverage")]
+    [InlineData("//evil.example/auth/", "/auth/?return=%2Finventory%3Ftab%3Dcoverage")]
+    public async Task AnAnswerThatSaysToSignInGoesToABOMsSignInPage(string login, string want)
     {
         var navigation = Services.GetRequiredService<NavigationManager>();
         navigation.NavigateTo("inventory?tab=coverage");
+        var body = JsonSerializer.Serialize(new { type = "urn:abom:problem:sign-in-required", status = 401, code = "sign-in-required", detail = "sign in to use ABOM", login });
         using var client = new HttpClient(new SignInRequestHandler(navigation)
         {
-            InnerHandler = new Respond(HttpStatusCode.Unauthorized, """{"type":"urn:abom:problem:sign-in-required","status":401,"code":"sign-in-required","detail":"sign in to use ABOM","login":"/auth/login"}"""),
+            InnerHandler = new Respond(HttpStatusCode.Unauthorized, body),
         }) { BaseAddress = new Uri("http://localhost/") };
 
         using var response = await client.GetAsync("api/summary", Xunit.TestContext.Current.CancellationToken);
 
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
-        Assert.EndsWith("auth/login?return=%2Finventory%3Ftab%3Dcoverage", navigation.Uri);
+        Assert.Equal("http://localhost" + want, navigation.Uri);
     }
 
     // A refusal that is not about signing in is the page's to explain, not a reason to leave it.

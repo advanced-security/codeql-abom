@@ -16,6 +16,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -189,6 +190,8 @@ type Authenticator struct {
 	sessions map[string]held
 	// ended counts sessions forgotten here, so a session read back while one ended is read again.
 	ended uint64
+	// why is why each session ended here, by its digest, for as long as its cookie can be presented.
+	why map[string]endedSession
 	// asks numbers each read of a role as it is asked.
 	asks uint64
 }
@@ -207,7 +210,7 @@ func authenticate(p provider, redirectURL string, ttl, refresh, idle time.Durati
 	}
 	return &Authenticator{provider: p, redirect: redirectURL, secure: redirect.Scheme == "https", ttl: ttl,
 		refresh: refresh, idle: idle, every: min(touchEvery, idle/4), keep: keep, log: log, now: time.Now, mac: mac,
-		sessions: map[string]held{}}, nil
+		sessions: map[string]held{}, why: map[string]endedSession{}}, nil
 }
 
 // roles refuses a role map naming no ABOM role, rather than read it as granting nothing.
@@ -359,6 +362,10 @@ func (a *Authenticator) Callback(w http.ResponseWriter, r *http.Request) {
 		a.refuse(w, r, "no-role", err.Error())
 		return
 	}
+	if errors.Is(err, errNeverExpires) {
+		a.refuse(w, r, "token-never-expires", err.Error())
+		return
+	}
 	if err != nil {
 		a.refuse(w, r, "failed", err.Error())
 		return
@@ -406,10 +413,40 @@ func (a *Authenticator) Page(w http.ResponseWriter, r *http.Request) {
 		said = "The sign-in could not be completed; whoever runs ABOM can see why in its log."
 	case "no-role":
 		said = cmp.Or(a.noGrant, "Nothing grants you a role in ABOM, so you were not signed in.")
+	case "idle":
+		said = "Your ABOM session ended because nobody used it for " + spoken(a.idle) + "."
+	case "expired":
+		said = "Your ABOM session ended because it reached its " + hyphenated(a.ttl) + " limit."
+	case "role-gone":
+		said = "Nothing grants you a role in ABOM any longer, so your session ended."
+	case "ended":
+		said = "Your ABOM session ended."
+	case "token-never-expires":
+		said = "ABOM refused the sign-in: its GitHub App issues sign-in tokens that never expire. Whoever " +
+			"runs ABOM turns on Expire user authorization tokens in the App's settings."
 	}
+	back := url.QueryEscape(localPath(r.URL.Query().Get("return")))
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
-	fmt.Fprintf(w, signInPage, html.EscapeString(said), html.EscapeString(a.provider.name()))
+	fmt.Fprintf(w, signInPage, html.EscapeString(said), html.EscapeString(back), html.EscapeString(a.provider.name()))
+}
+
+// spoken is a duration as a person says it: "15 minutes", "1 hour", "2 hours".
+func spoken(d time.Duration) string {
+	n, unit := int(d/time.Minute), "minute"
+	if d >= time.Hour && d%time.Hour == 0 {
+		n, unit = int(d/time.Hour), "hour"
+	}
+	if n == 1 {
+		return "1 " + unit
+	}
+	return strconv.Itoa(n) + " " + unit + "s"
+}
+
+// hyphenated is a duration before a noun: "8-hour", "90-minute".
+func hyphenated(d time.Duration) string {
+	n, unit, _ := strings.Cut(spoken(d), " ")
+	return n + "-" + strings.TrimSuffix(unit, "s")
 }
 
 // signInPage stands alone: the interface's own styles need a session, like everything it serves.
@@ -434,7 +471,7 @@ a:focus-visible { outline: 2px solid #1f6feb; outline-offset: 2px; }
 <main>
 <h1>ABOM</h1>
 <p data-abom-signin>%s</p>
-<a href="/auth/login?return=%%2F">Sign in with %s</a>
+<a href="/auth/login?return=%s">Sign in with %s</a>
 </main>
 </body>
 </html>
@@ -487,8 +524,12 @@ func (a *Authenticator) User(r *http.Request) (User, bool) {
 			return User{}, false
 		}
 	}
-	if now.After(s.user.Expires) || now.Sub(s.usedAt) > a.idle {
-		a.forget(id)
+	if now.After(s.user.Expires) {
+		a.end(id, "expired")
+		return User{}, false
+	}
+	if now.Sub(s.usedAt) > a.idle {
+		a.end(id, "idle")
 		return User{}, false
 	}
 	if changes(r) && now.Sub(s.usedAt) > a.every {
@@ -566,7 +607,7 @@ func (a *Authenticator) reread(r *http.Request, id string, s held) (User, bool) 
 		if a.log != nil {
 			fmt.Fprintf(a.log, "access: nothing grants %s a role any longer, so their session ended\n", s.user.Called())
 		}
-		a.forget(id)
+		a.end(id, "role-gone")
 		return User{}, false
 	}
 	return s.user, true
@@ -757,6 +798,57 @@ func (a *Authenticator) forget(id string) {
 	delete(a.sessions, id)
 	a.ended++
 	a.mu.Unlock()
+}
+
+// endedSession is why a session ended, and when.
+type endedSession struct {
+	why string
+	at  time.Time
+}
+
+// maxEnded bounds how many ended sessions are remembered at once; the oldest beyond it are let go.
+const maxEnded = 4096
+
+// end ends a session and remembers why, so the next request presenting it can be told.
+func (a *Authenticator) end(id, why string) {
+	a.forget(id)
+	now := a.now()
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.why[sessionDigest(id)] = endedSession{why: why, at: now}
+	if len(a.why) <= maxEnded {
+		return
+	}
+	for digest, e := range a.why {
+		if now.Sub(e.at) > a.ttl {
+			delete(a.why, digest)
+		}
+	}
+	for len(a.why) > maxEnded {
+		oldest := ""
+		for digest, e := range a.why {
+			if oldest == "" || e.at.Before(a.why[oldest].at) {
+				oldest = digest
+			}
+		}
+		delete(a.why, oldest)
+	}
+}
+
+// Ended says why the session a request presents, which User refused, is no longer live: "idle",
+// "expired" or "role-gone", or "ended" where it ended on another server or before this one started.
+// It is empty for a request that presents no session at all.
+func (a *Authenticator) Ended(r *http.Request) string {
+	cookie, err := r.Cookie(SessionCookie)
+	if err != nil || cookie.Value == "" {
+		return ""
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if e, ok := a.why[sessionDigest(cookie.Value)]; ok {
+		return e.why
+	}
+	return "ended"
 }
 
 // sessionDigest is how a session is named where it is kept: never by the cookie itself.

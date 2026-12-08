@@ -23,7 +23,7 @@ type GitHubUser struct {
 
 // GitHub is the home App, whose installation on the home org reads people's memberships.
 type GitHub interface {
-	// WhoIs reads whose a user token is, and revokes it.
+	// WhoIs reads whose a user token is.
 	WhoIs(ctx context.Context, token string) (GitHubUser, error)
 	// Role is the account's role in org, "admin" for an owner, or in org's team when team is named;
 	// empty when it is not an active member.
@@ -160,6 +160,11 @@ func teamsExist(ctx context.Context, app GitHub, grants []membershipGrant) error
 	return nil
 }
 
+// errNeverExpires is a sign-in token GitHub issued with no expiry, which ABOM will not let go of
+// unrevoked.
+var errNeverExpires = errors.New("GitHub issued a sign-in token that never expires; turn on " +
+	"Expire user authorization tokens in the home App's settings")
+
 // noGrant is a sign-in by someone none of the grants names, who is therefore not signed in.
 type noGrant struct {
 	who     string
@@ -179,6 +184,11 @@ func (g *gitHubProvider) identify(ctx context.Context, code string, l login) (Us
 	token, err := g.oauth.Exchange(ctx, code, oauth2.VerifierOption(l.Verifier))
 	if err != nil {
 		return User{}, fmt.Errorf("the code could not be exchanged: %w", err)
+	}
+	// The token is dropped unrevoked, since revoking it ends the person's authorization of the App,
+	// so it is only let go of while GitHub expires it.
+	if token.Expiry.IsZero() {
+		return User{}, errNeverExpires
 	}
 	who, err := g.app.WhoIs(ctx, token.AccessToken)
 	if err != nil {

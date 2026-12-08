@@ -354,7 +354,13 @@ func (s *Server) signedIn(w http.ResponseWriter, r *http.Request, pattern string
 			http.Redirect(w, r, "/auth/login?return="+url.QueryEscape(r.URL.RequestURI()), http.StatusFound)
 			return r, false
 		}
-		writeProblem(w, problemSignInRequired, "sign in to use ABOM", withLogin("/auth/login"))
+		// ABOM's own page, never GitHub's: the interface asks by itself, and a session that ended
+		// unused or signed out would otherwise be signed straight back in with nobody there.
+		page := "/auth/"
+		if why := s.Access.Ended(r); why != "" {
+			page += "?signin=" + url.QueryEscape(why)
+		}
+		writeProblem(w, problemSignInRequired, "sign in to use ABOM", withLogin(page))
 		return r, false
 	}
 	// Who you are, and the interface, which holds no data, are answered without a role, so the

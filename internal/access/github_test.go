@@ -307,6 +307,77 @@ func TestSomeoneNoGrantNamesIsNotSignedIn(t *testing.T) {
 	}
 }
 
+// A session that has ended says why to the request that carries it, so the interface can send the
+// person to a page that says so and waits for them, rather than to GitHub, which would sign them
+// straight back in: idle, past its lifetime, its role gone, or just ended when this server cannot
+// tell. A browser that holds no session is told nothing.
+func TestARequestWhoseSessionEndedIsToldWhy(t *testing.T) {
+	g := &gitHub{person: octocat, roles: map[string]string{"acme/abom-viewers|octocat": "member"}}
+	a, site, now := newGitHubSignInWith(t, GitHubConfig{App: g,
+		RoleMap: map[string]string{"acme/abom-viewers": authz.RoleViewer}})
+	start := *now
+
+	idle := signedIn(t, a, site)
+	*now = start.Add(defaultIdle + time.Minute)
+	if _, ok := a.User(as(idle, http.MethodGet)); ok {
+		t.Fatal("a session unused past the idle limit was honored")
+	}
+	if why := a.Ended(as(idle, http.MethodGet)); why != "idle" {
+		t.Errorf("a session that ended unused says %q", why)
+	}
+
+	*now = start
+	old := signedIn(t, a, site)
+	for step := time.Duration(0); step <= githubSessionTTL; step += defaultIdle / 2 {
+		*now = start.Add(step)
+		_ = activity(a, old)
+	}
+	*now = start.Add(githubSessionTTL + time.Minute)
+	if _, ok := a.User(as(old, http.MethodGet)); ok {
+		t.Fatal("a session past its lifetime was honored")
+	}
+	if why := a.Ended(as(old, http.MethodGet)); why != "expired" {
+		t.Errorf("a session past its lifetime says %q", why)
+	}
+
+	*now = start
+	gone := signedIn(t, a, site)
+	delete(g.roles, "acme/abom-viewers|octocat")
+	*now = start.Add(6 * time.Minute)
+	if _, ok := a.User(as(gone, http.MethodPost)); ok {
+		t.Fatal("a session whose role is gone was honored")
+	}
+	if why := a.Ended(as(gone, http.MethodGet)); why != "role-gone" {
+		t.Errorf("a session whose role is gone says %q", why)
+	}
+
+	if why := a.Ended(as(&http.Cookie{Name: SessionCookie, Value: "from-another-server"}, http.MethodGet)); why != "ended" {
+		t.Errorf("a session this server cannot place says %q", why)
+	}
+	if why := a.Ended(as(nil, http.MethodGet)); why != "" {
+		t.Errorf("a browser with no session is told %q", why)
+	}
+}
+
+// A GitHub App can issue user tokens that never expire. ABOM drops the one it signs a person in
+// with, unrevoked, so it is only safe while GitHub expires it: one that never would signs nobody in,
+// and the page and the log say which setting to turn back on.
+func TestATokenThatNeverExpiresSignsNobodyIn(t *testing.T) {
+	g := &gitHub{person: octocat, roles: map[string]string{"acme/abom-viewers|octocat": "member"}}
+	var log strings.Builder
+	a, s, _ := newGitHubSignInWith(t, GitHubConfig{App: g, Log: &log,
+		RoleMap: map[string]string{"acme/abom-viewers": authz.RoleViewer}})
+	s.NoExpiry = true
+
+	w, cookies := signIn(t, a, s, "/")
+	if session(cookies) != nil || w.Header().Get("Location") != "/auth/?signin=token-never-expires" {
+		t.Fatalf("a token that never expires signed someone in: %d %s", w.Code, w.Header().Get("Location"))
+	}
+	if !strings.Contains(log.String(), "Expire user authorization tokens") {
+		t.Errorf("the log does not name the setting: %s", log.String())
+	}
+}
+
 // gitHubSignInKept signs people in to acme with their sessions kept, so a test can restart the server.
 func gitHubSignInKept(t *testing.T, g *gitHub, s *site, sessions SessionStore, now *time.Time) *Authenticator {
 	t.Helper()
