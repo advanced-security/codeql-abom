@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/advanced-security/codeql-abom/internal/access"
 	"github.com/advanced-security/codeql-abom/internal/authz"
@@ -28,6 +29,14 @@ func (people) Login(w http.ResponseWriter, _ *http.Request)    { w.WriteHeader(h
 func (people) Callback(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }
 func (people) Logout(w http.ResponseWriter, _ *http.Request)   { w.WriteHeader(http.StatusNoContent) }
 func (people) Page(w http.ResponseWriter, _ *http.Request)     { w.WriteHeader(http.StatusOK) }
+
+// Idle gives every live session 42 seconds of a 15-minute limit.
+func (p people) Idle(r *http.Request) (left, limit time.Duration) {
+	if _, ok := p.User(r); !ok {
+		return 0, 0
+	}
+	return 42 * time.Second, 15 * time.Minute
+}
 
 // Ended reads a session cookie "ended:<why>" as one that ended for that reason.
 func (p people) Ended(r *http.Request) string {
@@ -393,5 +402,31 @@ func TestOnlyAnAdministratorChoosesWhichToolBinaryRuns(t *testing.T) {
 	}
 	if w := serveAs(s, "admin", put()); w.Code == http.StatusForbidden {
 		t.Errorf("an administrator choosing the copilot binary was refused: %s", w.Body.String())
+	}
+}
+
+// Who you are says how long the session has before it ends unused, and the whole of the limit, so the
+// interface can ask whether you are still there first. At this machine without sign-in there is no
+// session to end, and nothing is said.
+func TestWhoYouAreSaysHowLongTheSessionHasLeft(t *testing.T) {
+	s, _, _ := controlServer(t, "")
+	var local struct {
+		Idle *json.RawMessage `json:"idle"`
+	}
+	if err := json.Unmarshal(serveAs(s, "", localRequest(http.MethodGet, "/api/me", nil)).Body.Bytes(), &local); err != nil || local.Idle != nil {
+		t.Errorf("without sign-in, who you are says a session ends: %v %s", err, *local.Idle)
+	}
+
+	s.Access = signedIn
+	var me struct {
+		Idle *struct {
+			LeftSeconds  int `json:"leftSeconds"`
+			LimitSeconds int `json:"limitSeconds"`
+		} `json:"idle"`
+	}
+	w := serveAs(s, "viewer", localRequest(http.MethodGet, "/api/me", nil))
+	if err := json.Unmarshal(w.Body.Bytes(), &me); err != nil || me.Idle == nil ||
+		me.Idle.LeftSeconds != 42 || me.Idle.LimitSeconds != 900 {
+		t.Errorf("who you are says %s; want 42 of 900 seconds left", w.Body.String())
 	}
 }

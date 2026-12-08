@@ -398,6 +398,10 @@ public sealed class AbomApi(HttpClient http, TutorialService? tutorial = null)
 
     public Task<Me?> ReadMeAsync(CancellationToken ct = default) => ReadAsync<Me>("api/me", ct);
 
+    /// <summary>Says the person did something, which keeps their session from ending unused.</summary>
+    public Task<ApiResult<object>> KeepSessionAsync(CancellationToken ct = default) =>
+        SendAsync<object>(HttpMethod.Post, "auth/activity", null, ct);
+
     /// <summary>Ends this browser's session; the identity provider's own session is its to end.</summary>
     public Task<ApiResult<object>> SignOutAsync(CancellationToken ct = default) =>
         SendAsync<object>(HttpMethod.Post, "auth/logout", null, ct);

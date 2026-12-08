@@ -114,7 +114,8 @@ func NewGitHub(ctx context.Context, cfg GitHubConfig) (*Authenticator, error) {
 		return nil, err
 	}
 	a.changed = cfg.RolesChanged
-	a.noGrant = "No team in " + cfg.HomeOrg + " grants you a role in ABOM, so you were not signed in."
+	a.noGrant = "No team in " + cfg.HomeOrg + " grants you a role, so you were not signed in. Ask an owner of " +
+		cfg.HomeOrg + " to add you to a team that grants one."
 	return a, nil
 }
 

@@ -398,10 +398,10 @@ func (a *Authenticator) refuse(w http.ResponseWriter, r *http.Request, kind, rea
 // Page says where signing in stands for a browser with no session, and offers to sign in. It never
 // signs in by itself, or signing out would last only until the provider answered again.
 func (a *Authenticator) Page(w http.ResponseWriter, r *http.Request) {
-	said := "Sign in to use ABOM."
+	said := "Sign in to continue."
 	switch r.URL.Query().Get("signin") {
 	case "signed-out":
-		said = "You signed out of ABOM. You may still be signed in to " + a.provider.name() +
+		said = "You signed out. You may still be signed in to " + a.provider.name() +
 			", which can sign you in again without asking."
 	case "not-started":
 		said = "That sign-in was not started in this browser, so it was not used."
@@ -412,18 +412,18 @@ func (a *Authenticator) Page(w http.ResponseWriter, r *http.Request) {
 	case "failed":
 		said = "The sign-in could not be completed; whoever runs ABOM can see why in its log."
 	case "no-role":
-		said = cmp.Or(a.noGrant, "Nothing grants you a role in ABOM, so you were not signed in.")
+		said = cmp.Or(a.noGrant, "Nothing grants you a role, so you were not signed in.")
 	case "idle":
-		said = "Your ABOM session ended because nobody used it for " + spoken(a.idle) + "."
+		said = "Your session ended because nobody used it for " + spoken(a.idle) + "."
 	case "expired":
-		said = "Your ABOM session ended because it reached its " + hyphenated(a.ttl) + " limit."
+		said = "Your session ended because it reached its " + hyphenated(a.ttl) + " limit."
 	case "role-gone":
-		said = "Nothing grants you a role in ABOM any longer, so your session ended."
+		said = "Nothing grants you a role any longer, so your session ended."
 	case "ended":
-		said = "Your ABOM session ended."
+		said = "Your session ended."
 	case "token-never-expires":
-		said = "ABOM refused the sign-in: its GitHub App issues sign-in tokens that never expire. Whoever " +
-			"runs ABOM turns on Expire user authorization tokens in the App's settings."
+		said = "The sign-in was refused: this deployment's GitHub App issues sign-in tokens that never expire. " +
+			"Whoever runs it turns on Expire user authorization tokens in the App's settings."
 	}
 	back := url.QueryEscape(localPath(r.URL.Query().Get("return")))
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -449,18 +449,26 @@ func hyphenated(d time.Duration) string {
 	return n + "-" + strings.TrimSuffix(unit, "s")
 }
 
-// signInPage stands alone: the interface's own styles need a session, like everything it serves.
+// signInPage stands alone: the interface's own styles need a session, like everything it serves. It
+// opens with the interface's heading, GitHub's mark then the product's name, so it reads as the same
+// product. The mark is the one the bar draws (ui/Layout/Brand.razor), unaltered, in the scheme's
+// black or white, with a quarter of its size clear around it, as GitHub's logo guidelines ask.
 const signInPage = `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Sign in to ABOM</title>
+<title>Sign in to Actions Bill of Materials</title>
 <style>
 :root { color-scheme: light dark; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
 body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: Canvas; color: CanvasText; }
-main { max-width: 30rem; padding: 2rem; text-align: center; }
-h1 { font-size: 1.25rem; font-weight: 600; margin: 0 0 0.75rem; }
+main { max-width: 32rem; padding: 2rem; text-align: center; }
+h1 { --mark: 2.5rem; display: flex; align-items: center; justify-content: center; gap: calc(var(--mark) / 4 * 1.5);
+     margin: 0 0 1.25rem; font-size: 1.5rem; font-weight: 600; }
+h1 svg { display: block; flex-shrink: 0; width: var(--mark); height: var(--mark); margin: calc(var(--mark) / 4);
+         margin-right: 0; fill: CanvasText; }
+h1 span { display: flex; align-items: baseline; gap: 0.75rem; }
+h1 small { font-size: 0.875rem; font-weight: 400; opacity: 0.72; }
 p { margin: 0 0 1.5rem; line-height: 1.5; }
 a { display: inline-block; padding: 0.5rem 1.25rem; border-radius: 6px; background: #1f6feb; color: #fff;
     font-weight: 600; text-decoration: none; }
@@ -469,7 +477,7 @@ a:focus-visible { outline: 2px solid #1f6feb; outline-offset: 2px; }
 </head>
 <body>
 <main>
-<h1>ABOM</h1>
+<h1><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M10.226 17.284c-2.965-.36-5.054-2.493-5.054-5.256 0-1.123.404-2.336 1.078-3.144-.292-.741-.247-2.314.09-2.965.898-.112 2.111.36 2.83 1.01.853-.269 1.752-.404 2.853-.404 1.1 0 1.999.135 2.807.382.696-.629 1.932-1.1 2.83-.988.315.606.36 2.179.067 2.942.72.854 1.101 2 1.101 3.167 0 2.763-2.089 4.852-5.098 5.234.763.494 1.28 1.572 1.28 2.807v2.336c0 .674.561 1.056 1.235.786 4.066-1.55 7.255-5.615 7.255-10.646C23.5 6.188 18.334 1 11.978 1 5.62 1 .5 6.188.5 12.545c0 4.986 3.167 9.12 7.435 10.669.606.225 1.19-.18 1.19-.786V20.63a2.9 2.9 0 0 1-1.078.224c-1.483 0-2.359-.808-2.987-2.313-.247-.607-.517-.966-1.034-1.033-.27-.023-.359-.135-.359-.27 0-.27.45-.471.898-.471.652 0 1.213.404 1.797 1.235.45.651.921.943 1.483.943.561 0 .92-.202 1.437-.719.382-.381.674-.718.944-.943"></path></svg><span><span>ABOM</span><small>Actions Bill of Materials</small></span></h1>
 <p data-abom-signin>%s</p>
 <a href="/auth/login?return=%s">Sign in with %s</a>
 </main>
@@ -849,6 +857,21 @@ func (a *Authenticator) Ended(r *http.Request) string {
 		return e.why
 	}
 	return "ended"
+}
+
+// Idle is how long the request's session has before it ends unused, and the whole of that limit,
+// counted from when the person last did something; both are zero with no live session.
+func (a *Authenticator) Idle(r *http.Request) (left, limit time.Duration) {
+	cookie, err := r.Cookie(SessionCookie)
+	if err != nil {
+		return 0, 0
+	}
+	s, ok := a.held(cookie.Value)
+	now := a.now()
+	if !ok || now.After(s.user.Expires) || now.Sub(s.usedAt) > a.idle {
+		return 0, 0
+	}
+	return a.idle - now.Sub(s.usedAt), a.idle
 }
 
 // sessionDigest is how a session is named where it is kept: never by the cookie itself.

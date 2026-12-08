@@ -62,11 +62,11 @@ test('signing out lands on a page that says so, and stays there', async ({ page 
     await page.locator('[data-abom-sign-out]').click();
 
     await expect(page).toHaveURL(/\/auth\/\?signin=signed-out$/);
-    await expect(page.locator('[data-abom-signin]')).toContainText('You signed out of ABOM');
+    await expect(page.locator('[data-abom-signin]')).toContainText('You signed out.');
     // Loaded again, the page still says so rather than signing straight back in.
     await page.reload();
     await expect(page).toHaveURL(/\/auth\/\?signin=signed-out$/);
-    await expect(page.locator('[data-abom-signin]')).toContainText('You signed out of ABOM');
+    await expect(page.locator('[data-abom-signin]')).toContainText('You signed out.');
     expect((await page.request.get('/api/me')).status()).toBe(401);
 });
 
@@ -85,7 +85,7 @@ test('a page whose session ended elsewhere lands on ABOM\'s sign-in page, and st
 
     await expect(page).toHaveURL(/\/auth\/\?return=%2Finventory/);
     expect(new URL(page.url()).origin).not.toBe(issuer);
-    await expect(page.locator('[data-abom-signin]')).toContainText('Sign in to use ABOM');
+    await expect(page.locator('[data-abom-signin]')).toContainText('Sign in to continue');
     await expect(page.getByRole('link', { name: /Sign in with/ })).toHaveAttribute('href', /return=%2Finventory/);
     expect((await page.request.get('/api/me')).status()).toBe(401);
 });

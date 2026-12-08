@@ -304,7 +304,9 @@ database, by a digest of the cookie, so a restart or a rollout signs nobody out:
 identity provider lasts an hour, since its roles are read only at sign-in, one through GitHub lasts
 eight hours, and either ends once nobody has used it for `--session-idle` (15 minutes; the chart's
 `signIn.idle`). Only what the person does counts as use, never the interface's own polling, and the
-session cookie lasts as long as the browser. A page whose session ends goes to ABOM's sign-in page,
+session cookie lasts as long as the browser. A minute before a session would end unused, the page asks
+whether anybody is still there, counting down; staying, or use in another tab, puts the question away.
+A page whose session ends goes to ABOM's sign-in page,
 which says why (unused, past its lifetime, its role gone, or signed out in another tab) and waits for
 the person: it never starts signing in by itself, since the provider can answer without asking. TLS is the ingress's to terminate. Choose one provider:
 

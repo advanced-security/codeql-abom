@@ -302,7 +302,7 @@ func TestSomeoneNoGrantNamesIsNotSignedIn(t *testing.T) {
 	}
 	page := httptest.NewRecorder()
 	a.Page(page, httptest.NewRequest(http.MethodGet, "/auth/?signin=no-role", nil))
-	if !strings.Contains(page.Body.String(), "No team in acme grants you a role in ABOM") {
+	if !strings.Contains(page.Body.String(), "No team in acme grants you a role, so you were not signed in. Ask an owner of acme") {
 		t.Errorf("the sign-in page says %q", page.Body.String())
 	}
 }
@@ -356,6 +356,36 @@ func TestARequestWhoseSessionEndedIsToldWhy(t *testing.T) {
 	}
 	if why := a.Ended(as(nil, http.MethodGet)); why != "" {
 		t.Errorf("a browser with no session is told %q", why)
+	}
+}
+
+// The interface warns before a session ends unused, so it is told how long the session has left and
+// the whole of the limit, counted from when the person last did something; reading never moves it.
+// A session that has ended, or none, has nothing left and no limit.
+func TestASessionSaysHowLongItHasBeforeItEndsUnused(t *testing.T) {
+	g := &gitHub{person: octocat, roles: map[string]string{"acme/abom-viewers|octocat": "member"}}
+	a, site, now := newGitHubSignInWith(t, GitHubConfig{App: g,
+		RoleMap: map[string]string{"acme/abom-viewers": authz.RoleViewer}})
+	start := *now
+	c := signedIn(t, a, site)
+
+	*now = start.Add(5 * time.Minute)
+	if left, limit := a.Idle(as(c, http.MethodGet)); left != 10*time.Minute || limit != defaultIdle {
+		t.Errorf("five minutes after signing in, the session has %s of %s left", left, limit)
+	}
+	if w := activity(a, c); w.Code != http.StatusNoContent {
+		t.Fatalf("saying the person did something answered %d", w.Code)
+	}
+	*now = start.Add(6 * time.Minute)
+	if left, _ := a.Idle(as(c, http.MethodGet)); left != 14*time.Minute {
+		t.Errorf("a minute after the person did something, the session has %s left", left)
+	}
+	*now = start.Add(6*time.Minute + defaultIdle + time.Second)
+	if left, limit := a.Idle(as(c, http.MethodGet)); left != 0 || limit != 0 {
+		t.Errorf("a session past the idle limit has %s of %s left", left, limit)
+	}
+	if left, limit := a.Idle(as(nil, http.MethodGet)); left != 0 || limit != 0 {
+		t.Errorf("no session has %s of %s left", left, limit)
 	}
 }
 

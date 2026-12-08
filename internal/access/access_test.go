@@ -7,6 +7,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -349,18 +352,18 @@ func TestTheSignInPageSaysHowSigningInWentAndOffersToSignIn(t *testing.T) {
 	i := newIssuer(t)
 	a := newAuthenticator(t, i, Config{})
 	for query, want := range map[string]string{
-		"":                             "Sign in to use ABOM.",
-		"?signin=signed-out":           "You signed out of ABOM.",
+		"":                             "Sign in to continue.",
+		"?signin=signed-out":           "You signed out. You may still be signed in to",
 		"?signin=idle":                 "nobody used it for 15 minutes",
 		"?signin=expired":              "reached its 1-hour limit",
-		"?signin=role-gone":            "Nothing grants you a role in ABOM any longer",
-		"?signin=ended":                "Your ABOM session ended.",
+		"?signin=role-gone":            "Nothing grants you a role any longer",
+		"?signin=ended":                "Your session ended.",
 		"?signin=not-started":          "That sign-in was not started in this browser",
 		"?signin=mismatch":             "did not answer the one this browser started",
 		"?signin=refused":              "refused the sign-in",
 		"?signin=failed":               "can see why in its log",
 		"?signin=token-never-expires":  "Expire user authorization tokens",
-		"?signin=%3Cscript%3E":         "Sign in to use ABOM.",
+		"?signin=%3Cscript%3E":         "Sign in to continue.",
 		"?signin=refused&x=%3Cmarquee": "refused the sign-in",
 	} {
 		w := httptest.NewRecorder()
@@ -387,6 +390,42 @@ func TestTheSignInPageSaysHowSigningInWentAndOffersToSignIn(t *testing.T) {
 		if !strings.Contains(w.Body.String(), want) {
 			t.Errorf("/auth/?return=%s offers %s; want %s", back, w.Body.String(), want)
 		}
+	}
+}
+
+// The sign-in page is the same product as the interface, so it opens with the interface's own
+// heading: GitHub's mark, unaltered and the same one the bar draws, then ABOM and its full name. The
+// sentence below it does not name ABOM again.
+func TestTheSignInPageOpensWithTheInterfacesOwnHeading(t *testing.T) {
+	i := newIssuer(t)
+	a := newAuthenticator(t, i, Config{})
+	w := httptest.NewRecorder()
+	a.Page(w, httptest.NewRequest(http.MethodGet, "/auth/?signin=idle", nil))
+	body := w.Body.String()
+
+	brand, err := os.ReadFile(filepath.Join("..", "..", "ui", "Layout", "Brand.razor"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mark := regexp.MustCompile(`<path d="([^"]+)"`).FindStringSubmatch(string(brand))
+	if mark == nil {
+		t.Fatal("Brand.razor draws no mark")
+	}
+	heading := regexp.MustCompile(`(?s)<h1[^>]*>(.*?)</h1>`).FindStringSubmatch(body)
+	if heading == nil {
+		t.Fatalf("the page has no heading: %s", body)
+	}
+	for _, want := range []string{`d="` + mark[1] + `"`, ">ABOM<", ">Actions Bill of Materials<"} {
+		if !strings.Contains(heading[1], want) {
+			t.Errorf("the heading does not hold %.60s: %s", want, heading[1])
+		}
+	}
+	said := regexp.MustCompile(`(?s)<p data-abom-signin>(.*?)</p>`).FindStringSubmatch(body)
+	if said == nil || strings.Contains(said[1], "ABOM") {
+		t.Errorf("the sentence names ABOM again: %v", said)
+	}
+	if !strings.Contains(body, "<title>Sign in to Actions Bill of Materials</title>") {
+		t.Errorf("the page's title does not name the product in full: %s", body)
 	}
 }
 
