@@ -15,7 +15,7 @@ public class QueryComponentsTests : AbomTestContext
 {
     private const string Bundle = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
-    private static string Manifest(string newestTest, bool exportable = false) => $$"""
+    private static string Manifest(string newestTest, bool exportable = false, string exports = "[]") => $$"""
         {"query":"acme/a","version":"v2v2v2v2v2v2v2v2","pack":"abom/custom-queries","packVersion":"2.27.0",
          "dependencies":[{"name":"codeql/actions-all","version":"0.7.0"}],"outside":["actions"],
          "development":true,"deployed":false,"bundleSha256":"{{Bundle}}",
@@ -26,12 +26,12 @@ public class QueryComponentsTests : AbomTestContext
            {"role":"qlref","path":"test/A/A.qlref","sha256":"dd","size":20,"bundled":true},
            {"role":"actual","path":"test/A/A.actual","sha256":"ee","size":10,"bundled":false}],
          "missing":[{"role":"help","path":"src/A.md","why":"no help beside the query"}],
-         "newestTest":{{newestTest}},"exportable":{{(exportable ? "true" : "false")}}}
+         "newestTest":{{newestTest}},"exportable":{{(exportable ? "true" : "false")}},"exports":{{exports}}}
         """;
 
-    private IRenderedComponent<QueryComponents> Panel(string newestTest = "null", bool exportable = false)
+    private IRenderedComponent<QueryComponents> Panel(string newestTest = "null", bool exportable = false, string exports = "[]")
     {
-        Answer("api/queries/components?", Manifest(newestTest, exportable));
+        Answer("api/queries/components?", Manifest(newestTest, exportable, exports));
         Answer("api/queries/component?", """{"path":"src/A.ql","body":"/** @id acme/a */\nimport actions","truncated":false}""");
         var panel = Render<QueryComponents>(p => p.Add(c => c.QueryId, "acme/a"));
         panel.WaitForAssertion(() => Assert.NotEmpty(panel.FindAll("[data-abom-component]")));
@@ -40,6 +40,38 @@ public class QueryComponentsTests : AbomTestContext
 
     private static void Choose(IRenderedComponent<QueryComponents> panel, string hook) =>
         panel.Find($"{hook} .abom-component-row").Click();
+
+    // Each export's pull request says what became of it: not read from GitHub yet, or whether it merged,
+    // how its tests went and the release that carries it, each linking to where GitHub shows it.
+    [Fact]
+    public void EachExportSaysWhatBecameOfItsPullRequest()
+    {
+        var panel = Panel(exports: """
+            [{"version":"v2v2v2v2v2v2v2v2","bundle":"b2","repository":"acme/queries","number":9,
+              "url":"https://github.com/acme/queries/pull/9","openedAt":"2026-12-03T09:00:00Z","state":"","tests":"",
+              "testsUrl":"","release":"","releaseUrl":"","checkedAt":null},
+             {"version":"v1v1v1v1v1v1v1v1","bundle":"b1","repository":"acme/queries","number":7,
+              "url":"https://github.com/acme/queries/pull/7","openedAt":"2026-12-01T09:00:00Z","state":"merged",
+              "tests":"success","testsUrl":"https://github.com/acme/queries/actions/runs/3","release":"v0.2.0",
+              "releaseUrl":"https://github.com/acme/queries/releases/tag/v0.2.0","checkedAt":"2026-12-02T13:00:00Z"},
+             {"version":"v0v0v0v0v0v0v0v0","bundle":"b0","repository":"acme/queries","number":5,
+              "url":"https://github.com/acme/queries/pull/5","openedAt":"2026-11-30T09:00:00Z","state":"merged",
+              "tests":"failure","testsUrl":"https://github.com/acme/queries/actions/runs/1","release":"",
+              "releaseUrl":"","checkedAt":"2026-12-02T13:00:00Z"}]
+            """);
+
+        var rows = panel.FindAll("[data-abom-component-export-status]");
+        Assert.Equal(3, rows.Count);
+        Assert.Contains("#9", rows[0].TextContent);
+        Assert.Contains("not read from GitHub yet", rows[0].TextContent);
+        Assert.Contains("merged", rows[1].TextContent);
+        Assert.Contains("tests passed", rows[1].TextContent);
+        Assert.Equal("https://github.com/acme/queries/releases/tag/v0.2.0",
+            rows[1].QuerySelector("[data-abom-export-release]")!.GetAttribute("href"));
+        Assert.Contains("tests failed", rows[2].TextContent);
+        Assert.Contains("in no release yet", rows[2].TextContent);
+        Assert.Equal("https://github.com/acme/queries/pull/7", rows[1].QuerySelector("[data-abom-export-pull]")!.GetAttribute("href"));
+    }
 
     [Fact]
     public void EveryComponentIsListedOnceUnderItsDirectoryAndWhatIsMissingIsNamedThere()

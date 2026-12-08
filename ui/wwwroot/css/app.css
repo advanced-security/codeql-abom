@@ -1386,6 +1386,9 @@ code {
 }
 .abom-components-tree, .abom-components-view { min-width: 0; overflow: auto; padding: 4px 8px; }
 .abom-component-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
+/* One line per export's pull request: its number, version, and what became of it, wrapping on a narrow screen. */
+.abom-component-exports { display: flex; flex-direction: column; gap: 2px; }
+.abom-component-export { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
 .abom-component-name { min-width: 0; overflow-wrap: anywhere; }
 .abom-component-role { flex-shrink: 0; }
 .abom-components-viewhead { display: flex; align-items: center; gap: 8px; padding: 4px 0; }

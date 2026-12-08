@@ -407,7 +407,7 @@ func TestEveryMintedPermissionSetIsWithinTheManifestAndUsesAllOfIt(t *testing.T)
 func TestEveryHomeTokenIsWithinItsManifestAndUsesAllOfIt(t *testing.T) {
 	minted := map[string]string{}
 	for name, set := range map[string]PermissionSet{"sign-in": MembersPermissions, "export": ExportPermissions,
-		"Copilot": CopilotPermissions} {
+		"Copilot": CopilotPermissions, "status": StatusPermissions} {
 		if missing := set.missingFrom(HomePermissions); len(missing) > 0 {
 			t.Errorf("the %s token asks for %v, which the home App does not request", name, missing)
 		}

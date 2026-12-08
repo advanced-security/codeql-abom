@@ -262,15 +262,17 @@ func webhookSecret(path string) ([]byte, error) {
 // of an App with its own; the sweep is untouched.
 func receiveEvents(
 	ctx context.Context, srv *serve.Server, s store.Backend, loop *supervisor.Supervisor,
-	reader *catalog.Client, secret []byte, apps map[string][]byte, installations func(), codeScanningWait time.Duration,
-	stdout io.Writer,
+	reader *catalog.Client, secret []byte, apps map[string][]byte, installations func(), exports func(string),
+	codeScanningWait time.Duration, stdout io.Writer,
 ) {
 	if len(secret) == 0 && len(apps) == 0 {
 		return
 	}
 	wake := make(chan struct{}, 1)
 	srv.Events = &serve.EventReceiver{Secret: secret, Apps: apps, Arrived: nudge(wake)}
-	go newProcessor(s, loop, reader, installations, codeScanningWait, stdout).Run(ctx, wake, eventRetryEvery)
+	processor := newProcessor(s, loop, reader, installations, codeScanningWait, stdout)
+	processor.Exports = exports
+	go processor.Run(ctx, wake, eventRetryEvery)
 	fmt.Fprintln(stdout, "serve: receiving signed GitHub webhook deliveries at POST /api/events/github")
 }
 
@@ -442,8 +444,9 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) (res
 		srv.ReadPool = pool
 	}
 	resync := make(chan struct{}, 1)
+	exportsChanged := st.home.follow(ctx, s, stderr)
 	receiveEvents(ctx, srv, s, loop, githubReader(ctx, cfg.apiURL, s, st.tokens, processPools, eventReads),
-		st.webhookSecret, st.home.secrets(), nudge(resync), cfg.discovery.codeScanningWait, stdout)
+		st.webhookSecret, st.home.secrets(), nudge(resync), exportsChanged, cfg.discovery.codeScanningWait, stdout)
 	relayed := []*ghapp.App{app}
 	if st.home != nil {
 		relayed = append(relayed, st.home.app)

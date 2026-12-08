@@ -192,6 +192,7 @@ var createTables = []struct {
 	{"the queue's closure", queueClosureDDL},
 	{"who wrote the queue's closure", queueClosureWriterDDL},
 	{"the signed-in session table", sessionDDL},
+	{"the query export table", exportDDL},
 	{"the demo dataset marker", demoDatasetDDL},
 	{"the simulated world marker", simulatedWorldDDL},
 }

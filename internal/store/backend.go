@@ -31,6 +31,7 @@ type Backend interface {
 	TraversalStore
 	CoordinationStore
 	SessionStore
+	ExportStore
 }
 
 // OpenBackend opens the supported SQLite backend without exposing its connection.

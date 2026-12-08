@@ -7,6 +7,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/advanced-security/codeql-abom/internal/authoring"
 	"github.com/advanced-security/codeql-abom/internal/publish"
@@ -27,6 +28,37 @@ type queryComponents struct {
 	Exportable    bool   `json:"exportable"`
 	ExportTarget  string `json:"exportTarget"`
 	ExportBlocked string `json:"exportBlocked"`
+	// Exports are the pull requests the query's exports opened, newest first, with what became of each.
+	Exports []exportStatus `json:"exports"`
+}
+
+// exportStatus is one export's pull request as last read. State is open, merged or closed, which is
+// closed unmerged; Tests is its tests' conclusion, or pending; Release is the first release holding its
+// merge. Each is empty, and CheckedAt null, until GitHub has been asked.
+type exportStatus struct {
+	Version    string     `json:"version"`
+	Bundle     string     `json:"bundle"`
+	Repository string     `json:"repository"`
+	Number     int        `json:"number"`
+	URL        string     `json:"url"`
+	OpenedAt   time.Time  `json:"openedAt"`
+	State      string     `json:"state"`
+	Tests      string     `json:"tests"`
+	TestsURL   string     `json:"testsUrl"`
+	Release    string     `json:"release"`
+	ReleaseURL string     `json:"releaseUrl"`
+	CheckedAt  *time.Time `json:"checkedAt"`
+}
+
+func exportStatusOf(e store.QueryExport) exportStatus {
+	out := exportStatus{Version: e.Version, Bundle: e.Bundle, Repository: e.Repository, Number: e.Number, URL: e.URL,
+		OpenedAt: e.OpenedAt, State: e.State, Tests: e.TestConclusion, TestsURL: e.TestURL, Release: e.ReleaseTag,
+		ReleaseURL: e.ReleaseURL}
+	if !e.CheckedAt.IsZero() {
+		checked := e.CheckedAt
+		out.CheckedAt = &checked
+	}
+	return out
 }
 
 // componentsOf reads one query's components, answering for the request when it cannot.
@@ -75,9 +107,17 @@ func (s *Server) queryComponentsList(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, nil, err)
 		return
 	}
-	out := queryComponents{Manifest: m, Exportable: s.Publisher != nil}
+	exports, err := s.Store.QueryExports(m.Query)
+	if err != nil {
+		writeJSON(w, nil, err)
+		return
+	}
+	out := queryComponents{Manifest: m, Exportable: s.Publisher != nil, Exports: make([]exportStatus, 0, len(exports))}
 	if len(tests) > 0 {
 		out.NewestTest = &tests[len(tests)-1]
+	}
+	for _, e := range exports {
+		out.Exports = append(out.Exports, exportStatusOf(e))
 	}
 	if s.Publisher != nil {
 		target, err := s.Publisher.Target(r.Context())

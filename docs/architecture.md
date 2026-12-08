@@ -1334,7 +1334,12 @@ anything else, stops serve rather than leave ABOM holding a write it must not; a
 cannot be read is asked again at each export. An export re-reads every component, refuses one whose digest changed since it was
 listed, signs the decision to send it, and commits the components with a record of that decision
 to a branch of their own. That repository's workflows test and publish; ABOM merges, tags and
-publishes nothing. `infra/qlaas-repo-template/` is a starting point for it.
+publishes nothing. `infra/qlaas-repo-template/` is a starting point for it. ABOM keeps each pull
+request an export opened and follows what became of it through the home App: whether it merged, the
+newest `Test queries` run on its head, and the first release whose tag holds its merge commit. It
+reads them again when a `pull_request`, `workflow_run` or `release` delivery names the home
+repository, and every 15 minutes for one that was lost; the query's components show each, and say
+when one has not been read from GitHub yet.
 
 ### Derived and external
 

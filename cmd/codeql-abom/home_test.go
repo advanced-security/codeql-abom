@@ -12,8 +12,11 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/advanced-security/codeql-abom/internal/ghapp"
+	"github.com/advanced-security/codeql-abom/internal/publish"
+	"github.com/advanced-security/codeql-abom/internal/store"
 )
 
 func savedHome(t *testing.T, webhookSecret string) string {
@@ -70,5 +73,82 @@ func TestServeRefusesAMisinstalledHomeAppAndKeepsAnUnreadableOne(t *testing.T) {
 	if _, err := homeFor(context.Background(), savedHome(t, ""), down.URL, &strings.Builder{}); err == nil ||
 		!strings.Contains(err.Error(), "webhook secret") {
 		t.Errorf("a home App with no webhook secret = %v; want serve refused, since it is told of membership changes", err)
+	}
+}
+
+// settledHome is the home App on has-ghas/abom-queries, whose export #7 GitHub says merged, passed its
+// tests and went out in v0.2.0.
+func settledHome(t *testing.T) *homeApp {
+	t.Helper()
+	app := homeInstalled(t)
+	reply := func(w http.ResponseWriter, v any) { _ = json.NewEncoder(w).Encode(v) }
+	merged := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC).Format(time.RFC3339)
+	app.Handle("GET /repos/has-ghas/abom-queries/pulls/7", func(w http.ResponseWriter, _ *http.Request) {
+		reply(w, map[string]any{"state": "closed", "merged": true, "merge_commit_sha": "merge-sha", "merged_at": merged,
+			"head": map[string]any{"sha": "head-sha"}})
+	})
+	app.Handle("GET /repos/has-ghas/abom-queries/actions/runs", func(w http.ResponseWriter, _ *http.Request) {
+		reply(w, map[string]any{"workflow_runs": []map[string]any{{"name": "Test queries", "status": "completed",
+			"conclusion": "success", "html_url": "https://github.com/has-ghas/abom-queries/actions/runs/3", "created_at": merged}}})
+	})
+	app.Handle("GET /repos/has-ghas/abom-queries/releases", func(w http.ResponseWriter, _ *http.Request) {
+		reply(w, []map[string]any{{"tag_name": "v0.2.0", "html_url": "https://github.com/has-ghas/abom-queries/releases/tag/v0.2.0",
+			"published_at": time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC).Format(time.RFC3339)}})
+	})
+	app.Handle("GET /repos/has-ghas/abom-queries/compare/{basehead}", func(w http.ResponseWriter, _ *http.Request) {
+		reply(w, map[string]any{"status": "ahead"})
+	})
+	return &homeApp{app: app.App(), target: publish.Target{Owner: "has-ghas", Repo: "abom-queries"}}
+}
+
+// What became of each unsettled export of the home repository is read through the home App and kept;
+// an export of another repository is not the home App's to read. A delivery wakes the reading only
+// for the home repository.
+func TestTheHomeAppReadsWhatBecameOfEachExport(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "abom.db")
+	s, err := store.Open(path, store.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	if err := s.Migrate(); err != nil {
+		t.Fatal(err)
+	}
+	opened := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	for _, e := range []store.QueryExport{
+		{Query: "abom/actions/unpinned", Version: "v1", Bundle: "sha-1", Repository: "has-ghas/abom-queries", Number: 7,
+			URL: "https://github.com/has-ghas/abom-queries/pull/7", Branch: "abom/export/unpinned-v1", Decision: "d-1", OpenedAt: opened},
+		{Query: "abom/actions/unpinned", Version: "v0", Bundle: "sha-0", Repository: "has-ghas/old-queries", Number: 3,
+			URL: "https://github.com/has-ghas/old-queries/pull/3", Branch: "abom/export/unpinned-v0", Decision: "d-0", OpenedAt: opened},
+	} {
+		if err := s.RecordExport(e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h := settledHome(t)
+	var log strings.Builder
+	h.settle(context.Background(), s, &log)
+
+	exports, err := s.QueryExports("abom/actions/unpinned")
+	if err != nil || len(exports) != 2 {
+		t.Fatalf("exports = %+v, %v", exports, err)
+	}
+	byNumber := map[int]store.QueryExport{}
+	for _, e := range exports {
+		byNumber[e.Number] = e
+	}
+	if e := byNumber[7]; e.State != "merged" || e.TestConclusion != "success" || e.ReleaseTag != "v0.2.0" || e.CheckedAt.IsZero() {
+		t.Errorf("#7 reads %+v; want merged, its tests passed, in v0.2.0", e.ExportStatus)
+	}
+	if e := byNumber[3]; !e.CheckedAt.IsZero() || log.Len() != 0 {
+		t.Errorf("an export of another repository was read: %+v, log %q", e.ExportStatus, log.String())
+	}
+
+	woken := 0
+	changed := h.changed(func() { woken++ })
+	changed("has-ghas/other")
+	changed("has-ghas/abom-queries")
+	if woken != 1 {
+		t.Errorf("deliveries woke the reading %d times; want once, for the home repository", woken)
 	}
 }

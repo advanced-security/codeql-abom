@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/advanced-security/codeql-abom/internal/authoring"
 	"github.com/advanced-security/codeql-abom/internal/authz"
@@ -30,12 +31,12 @@ func (p *pullRequests) Target(context.Context) (publish.Target, error) {
 	return publish.Target{Owner: "acme", Repo: "queries"}, p.refuse
 }
 
-func (p *pullRequests) Open(_ context.Context, _ publish.Target, e publish.Export) (string, bool, error) {
+func (p *pullRequests) Open(_ context.Context, _ publish.Target, e publish.Export) (publish.Opened, error) {
 	p.opened = append(p.opened, e)
 	for _, f := range e.Files {
 		p.written = append(p.written, f.Path)
 	}
-	return "https://github.com/acme/queries/pull/7", p.reused, nil
+	return publish.Opened{URL: "https://github.com/acme/queries/pull/7", Number: 7, Branch: e.Branch, Reused: p.reused}, nil
 }
 
 // reviewed is the bundle digest the components show now, which is what you review before exporting.
@@ -328,5 +329,48 @@ func TestAnExportSaysWhenItsTestRecordCouldNotBeRead(t *testing.T) {
 	body := pr.opened[0].Body
 	if !strings.Contains(body, "could not be read") || strings.Contains(body, "not run at this version") {
 		t.Errorf("the pull request reports an unread test record as:\n%s", body)
+	}
+}
+
+// An export keeps its pull request, so the components say what became of it: nothing known until
+// GitHub has been asked, then whether it merged, how its tests went and the release that carries it.
+func TestTheComponentsSayWhatBecameOfEachExport(t *testing.T) {
+	s, st, _ := controlServer(t, "")
+	s.QueryDir = queryWorkspace(t, []string{"A"})
+	s.Publisher = &pullRequests{}
+	w := httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, exportRequest("acme/a", reviewed(t, s, "acme/a")))
+	if w.Code != http.StatusOK {
+		t.Fatalf("export answered %d: %s", w.Code, w.Body.String())
+	}
+	exports := func() []map[string]any {
+		t.Helper()
+		w := httptest.NewRecorder()
+		s.Handler().ServeHTTP(w, localRequest(http.MethodGet, "/api/queries/components?query=acme/a", nil))
+		var got struct {
+			Exports []map[string]any `json:"exports"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+			t.Fatalf("components = %d %s", w.Code, w.Body.String())
+		}
+		return got.Exports
+	}
+	got := exports()
+	if len(got) != 1 || got[0]["number"] != float64(7) || got[0]["url"] != "https://github.com/acme/queries/pull/7" ||
+		got[0]["repository"] != "acme/queries" || got[0]["state"] != "" || got[0]["checkedAt"] != nil {
+		t.Fatalf("exports = %+v; want #7 with nothing known of it yet", got)
+	}
+
+	merged := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	if err := st.SettleExport("acme/queries", 7, store.ExportStatus{State: "merged", Head: "head-sha", MergeSHA: "merge-sha",
+		MergedAt: merged, TestConclusion: "success", TestURL: "https://github.com/acme/queries/actions/runs/3",
+		ReleaseTag: "v0.2.0", ReleaseURL: "https://github.com/acme/queries/releases/tag/v0.2.0",
+		ReleasedAt: merged.Add(24 * time.Hour), CheckedAt: merged.Add(25 * time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	got = exports()
+	if len(got) != 1 || got[0]["state"] != "merged" || got[0]["tests"] != "success" || got[0]["release"] != "v0.2.0" ||
+		got[0]["releaseUrl"] != "https://github.com/acme/queries/releases/tag/v0.2.0" || got[0]["checkedAt"] == nil {
+		t.Errorf("exports = %+v; want #7 merged, its tests passed, in v0.2.0", got)
 	}
 }

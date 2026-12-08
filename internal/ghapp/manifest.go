@@ -180,12 +180,20 @@ var homeGrants = []Grant{
 			{"publish.commit", "POST /repos/{owner}/{repo}/git/trees", "/git/trees"},
 			{"publish.commit", "POST /repos/{owner}/{repo}/git/commits", "/git/commits"},
 			{"publish.commit", "POST /repos/{owner}/{repo}/git/refs", "/git/refs"},
+			{"publish.releaseHolding", "GET /repos/{owner}/{repo}/releases", "/releases"},
+			{"publish.releaseHolding", "GET /repos/{owner}/{repo}/compare/{basehead}", "/compare/"},
 		}},
 	{Permission: "pull_requests", Access: "write",
 		Doc: docPermissions + "#repository-permissions-for-pull-requests",
 		Uses: []Use{
 			{"publish.Publisher.Open", "POST /repos/{owner}/{repo}/pulls", "/pulls"},
 			{"publish.Publisher.Open", "GET /repos/{owner}/{repo}/pulls", "/pulls?"},
+			{"publish.Publisher.Status", "GET /repos/{owner}/{repo}/pulls/{pull_number}", "/pulls/"},
+		}},
+	{Permission: "actions", Access: "read",
+		Doc: docPermissions + "#repository-permissions-for-actions",
+		Uses: []Use{
+			{"publish.Publisher.Status", "GET /repos/{owner}/{repo}/actions/runs", "/actions/runs"},
 		}},
 	{Permission: "metadata", Access: "read",
 		Doc:  docPermissions + `#repository-permissions-for-metadata (GitHub grants it to every App)`,
@@ -206,11 +214,16 @@ var homeGrants = []Grant{
 }
 
 // HomeEvents say when the home organization's memberships change, so a person a change left without a
-// grant is signed out at their next request rather than when their role is next read.
+// grant is signed out at their next request rather than when their role is next read; and when an
+// export's pull request, its tests or a release of the home repository change, so its status is read
+// again at once rather than at the next reconcile.
 var HomeEvents = []Subscription{
 	{Event: "membership", Permission: "members", Handler: "events.Processor.signInChanged"},
 	{Event: "organization", Permission: "members", Handler: "events.Processor.signInChanged"},
 	{Event: "team", Permission: "members", Handler: "events.Processor.signInChanged"},
+	{Event: "pull_request", Permission: "pull_requests", Handler: "events.Processor.exportChanged"},
+	{Event: "workflow_run", Permission: "actions", Handler: "events.Processor.workflowRun"},
+	{Event: "release", Permission: "contents", Handler: "events.Processor.exportChanged"},
 }
 
 // HomePermissions is everything the home App holds: its grants, as a set.
@@ -218,6 +231,10 @@ var HomePermissions = permissionSetOf(homeGrants)
 
 // ExportPermissions is what an export's token carries: the home repository, and nothing of its organization.
 var ExportPermissions = PermissionSet{"contents": "write", "pull_requests": "write", "metadata": "read"}
+
+// StatusPermissions read what became of an export: its pull request, the runs of its tests, and the
+// releases whose tags hold it.
+var StatusPermissions = PermissionSet{"pull_requests": "read", "actions": "read", "contents": "read", "metadata": "read"}
 
 // readerPermissions is everything the reader App requests, as a set.
 var readerPermissions = permissionSetOf(Permissions)

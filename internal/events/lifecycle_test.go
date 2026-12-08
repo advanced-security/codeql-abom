@@ -524,3 +524,35 @@ func TestAMembershipChangeMarksSignInRolesStale(t *testing.T) {
 		t.Errorf("roles stale since %v (%v, %v); want no earlier than the deliveries were handled", since, ok, err)
 	}
 }
+
+// A change to an export's pull request, a release of the home repository, or a finished workflow run
+// has the export status of that repository read again at once; which repository is the home one is the
+// hook's to say. A delivery nobody asked to hear of is ignored.
+func TestAnExportsPullRequestARunOrAReleaseHasItsStatusReadAgain(t *testing.T) {
+	f := newFixture(t)
+	p := f.processor()
+	var asked []string
+	p.Exports = func(repository string) { asked = append(asked, repository) }
+	f.deliver("p-1", "pull_request", encode(map[string]any{"action": "closed", "number": 7,
+		"repository": map[string]any{"full_name": "acme/queries"}}))
+	f.deliver("r-1", "release", encode(map[string]any{"action": "published",
+		"repository": map[string]any{"full_name": "acme/queries"}, "release": map[string]any{"tag_name": "v0.2.0"}}))
+	f.deliver("w-1", "workflow_run", encode(map[string]any{"action": "completed",
+		"repository": map[string]any{"full_name": "acme/queries"},
+		"workflow_run": map[string]any{"id": 3, "run_attempt": 1, "name": "Test queries", "path": ".github/workflows/test.yml",
+			"head_sha": "head-sha", "conclusion": "success"}}))
+	drainWith(t, p)
+
+	for _, id := range []string{"p-1", "r-1"} {
+		f.settled(id, store.EventDone, ReasonExportChanged)
+	}
+	if want := []string{"acme/queries", "acme/queries", "acme/queries"}; !slices.Equal(asked, want) {
+		t.Errorf("export status asked for %v; want %v", asked, want)
+	}
+
+	p.Exports = nil
+	f.deliver("p-2", "pull_request", encode(map[string]any{"action": "opened", "number": 8,
+		"repository": map[string]any{"full_name": "acme/queries"}}))
+	drainWith(t, p)
+	f.settled("p-2", store.EventIgnored, ReasonExportChanged)
+}
