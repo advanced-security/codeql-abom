@@ -278,6 +278,10 @@ func TestTheReaderAppReadsNobodysMembership(t *testing.T) {
 	if access, ok := readerPermissions["members"]; ok {
 		t.Errorf("the reader requests members: %s; only the home App reads memberships", access)
 	}
+	if access, ok := readerPermissions["organization_copilot_requests"]; ok {
+		t.Errorf("the reader requests organization_copilot_requests: %s; Copilot is billed to the home org "+
+			"through the home App alone", access)
+	}
 	for _, s := range Events {
 		if s.Permission == "members" {
 			t.Errorf("the reader subscribes to %s, a membership event", s.Event)
@@ -373,8 +377,7 @@ func TestEveryMintedPermissionSetIsWithinTheManifestAndUsesAllOfIt(t *testing.T)
 	for _, g := range Permissions {
 		manifest[g.Permission] = g.Access
 	}
-	sets := map[string]PermissionSet{"crawl": CrawlPermissions, "copilot": CopilotPermissions,
-		"worker": workerPermissions}
+	sets := map[string]PermissionSet{"crawl": CrawlPermissions, "worker": workerPermissions}
 	minted := map[string]string{}
 	for name, set := range sets {
 		if missing := set.missingFrom(manifest); len(missing) > 0 {
@@ -403,7 +406,8 @@ func TestEveryMintedPermissionSetIsWithinTheManifestAndUsesAllOfIt(t *testing.T)
 // what it requested, and between them they use all of it.
 func TestEveryHomeTokenIsWithinItsManifestAndUsesAllOfIt(t *testing.T) {
 	minted := map[string]string{}
-	for name, set := range map[string]PermissionSet{"sign-in": MembersPermissions, "export": ExportPermissions} {
+	for name, set := range map[string]PermissionSet{"sign-in": MembersPermissions, "export": ExportPermissions,
+		"Copilot": CopilotPermissions} {
 		if missing := set.missingFrom(HomePermissions); len(missing) > 0 {
 			t.Errorf("the %s token asks for %v, which the home App does not request", name, missing)
 		}

@@ -91,7 +91,7 @@ var declarer = func(dbPath string) (func(context.Context) (ghauth.Identity, erro
 	if err != nil {
 		return nil, nil, err
 	}
-	creds := newCredentials(app, "")
+	creds := newCredentials(app)
 	return creds.verify(), creds.roleReader(), nil
 }
 

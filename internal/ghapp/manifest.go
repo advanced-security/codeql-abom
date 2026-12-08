@@ -59,8 +59,8 @@ const (
 	docEvents      = "https://docs.github.com/en/webhooks/webhook-events-and-payloads"
 )
 
-// Permissions is everything the App requests: reads, and Copilot requests for authoring, each call
-// minted only the subset it needs. It writes nothing to a repository.
+// Permissions is everything the App requests, all reads, each call minted only the subset it needs. It
+// writes nothing to a repository.
 var Permissions = []Grant{
 	{Permission: "metadata", Access: "read",
 		Doc: docPermissions + `#repository-permissions-for-metadata (GitHub grants it to every App)`,
@@ -130,12 +130,6 @@ var Permissions = []Grant{
 			{"catalog.Client.ActionsPermissions", "GET /repos/{owner}/{repo}/actions/permissions",
 				"/actions/permissions"},
 		}},
-	// Copilot requests from an installation token are billed to the installing organization.
-	{Permission: "organization_copilot_requests", Access: "read",
-		Doc: "https://docs.github.com/en/copilot/how-tos/copilot-sdk/auth/server-to-server-tokens",
-		Uses: []Use{
-			{"harness.Copilot.Run", "Copilot requests from an authoring session", "Copilot token"},
-		}},
 }
 
 // Events omits installation, installation_repositories and ping, which every App gets unasked.
@@ -163,8 +157,7 @@ var Events = []Subscription{
 func NewManifest(name, homepage, webhookURL, redirectURL string) Manifest {
 	m := Manifest{
 		Name: name, URL: homepage, RedirectURL: redirectURL,
-		Description: "Reads repositories for codeql-abom, the Actions Bill of Materials, and makes " +
-			"Copilot requests for query authoring. Requests no write access.",
+		Description:        "Reads repositories for codeql-abom, the Actions Bill of Materials. Requests no write access.",
 		HookAttributes:     HookAttributes{URL: webhookURL, Active: true},
 		DefaultPermissions: map[string]string{},
 		DefaultEvents:      []string{},
@@ -177,8 +170,8 @@ func NewManifest(name, homepage, webhookURL, redirectURL string) Manifest {
 }
 
 // homeGrants is everything the home App, a second App so the reader writes nothing, requests: to write
-// pull requests of query exports in its one repository, and to read its organization's teams to sign
-// people in.
+// pull requests of query exports in its one repository, to read its organization's teams to sign people
+// in, and to make Copilot requests for query authoring, billed to that organization.
 var homeGrants = []Grant{
 	{Permission: "contents", Access: "write",
 		Doc: docPermissions + "#repository-permissions-for-contents",
@@ -203,6 +196,12 @@ var homeGrants = []Grant{
 			{"ghapp.App.Role", "GET /orgs/{org}/memberships/{username}", "/memberships/"},
 			{"ghapp.App.Role", "GET /orgs/{org}/teams/{team_slug}/memberships/{username}", "/teams/"},
 			{"ghapp.App.TeamExists", "GET /orgs/{org}/teams/{team_slug}", "/teams/"},
+		}},
+	// Copilot requests from an installation token are billed to the installing organization, the home org.
+	{Permission: "organization_copilot_requests", Access: "read",
+		Doc: "https://docs.github.com/en/copilot/how-tos/copilot-sdk/auth/server-to-server-tokens",
+		Uses: []Use{
+			{"harness.Copilot.Run", "Copilot requests from an authoring session", "Copilot token"},
 		}},
 }
 
@@ -237,8 +236,9 @@ func newHomeManifest(name, homepage, webhookURL, redirectURL, signInURL string) 
 	m := Manifest{
 		Name: name, URL: homepage, RedirectURL: redirectURL,
 		Description: "Opens pull requests of codeql-abom query exports in the one repository it is installed " +
-			"on, and reads its organization's teams to sign people in to ABOM. Install it on that repository " +
-			"only; it is refused anywhere else.",
+			"on, reads its organization's teams to sign people in to ABOM, and makes Copilot requests for " +
+			"query authoring, billed to that organization. Install it on that repository only; it is refused " +
+			"anywhere else.",
 		HookAttributes:     HookAttributes{URL: webhookURL, Active: true},
 		DefaultPermissions: map[string]string{},
 		DefaultEvents:      []string{},

@@ -71,7 +71,8 @@ key and webhook secret as 0600 files beside the database, never in it. The App i
 installable only on the account that owns it; letting other accounts install it is decided in
 GitHub's settings for the App, not by ABOM. The App asks once for everything it uses: to read
 metadata, contents, code-scanning results, administration, actions, and the organization's custom
-properties and administration, and to make Copilot requests for authoring. It asks for no write: a
+properties and administration. Copilot requests for authoring are the home App's, billed to the home
+org. It asks for no write: a
 dependency snapshot and default setup belong to the repository, which a lockfile and its own
 settings govern. Administration and actions are read because
 GitHub delivers protection, ruleset, security-and-analysis and workflow-run events only to an App
@@ -80,7 +81,7 @@ to the call or the event handler that needs it.
 
 **Each call carries a token minted for it.** A crawl's token holds the reads its installation
 granted and nothing else; a Copilot session's holds Copilot requests alone, minted fresh for the
-session for the organization it is billed to, and handed to the CLI as its client token rather than
+session by the home App for the home org, which it is billed to, and handed to the CLI as its client token rather than
 through its environment. The CLI's token provider refuses an installation token for naming no
 account, and a client token is not refreshed, so a session ends a few minutes before its token's
 hour does. A permission an installation has not approved refuses its call, naming the
@@ -429,7 +430,7 @@ files and from ABOM's own records.
 
 **In a cluster a session is a Job of the `authoring` pool, and the coordinator still decides what
 is kept.** The worker runs the same session code against a snapshot of what the session reads, and
-the Copilot CLI runs beside it as a native sidecar holding only a Copilot token the App minted for
+the Copilot CLI runs beside it as a native sidecar holding only a Copilot token the home App minted for
 that session, revoked once the worker is done. Sessions beyond `--authoring-concurrency` wait their
 turn, and each is checked again against the decision that asked for it as it begins.
 

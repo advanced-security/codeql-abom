@@ -407,6 +407,7 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) (res
 	if st.home, err = homeFor(ctx, cfg.homeDir, cfg.apiURL, stderr); err != nil {
 		return err
 	}
+	st.credentials.copilot(&cfg.authoring, st.home)
 	st.toolchain = newToolchain(s, &cfg, stderr)
 	openCustomQueries(cfg.discovery.customQLDir, cfg.discovery.codeqlPath, stdout, stderr)
 
@@ -508,14 +509,13 @@ func (st *started) readAs(ctx context.Context, cfg *serveConfig, s store.Backend
 		return nil, fmt.Errorf("serve: %w", err)
 	}
 	st.tokens = readerTokens(app)
-	st.credentials = newCredentials(app, cfg.authoring.org)
+	st.credentials = newCredentials(app)
 	if err := st.credentials.refuseWrites(*cfg); err != nil {
 		return nil, err
 	}
 	if err := seedDeclaration(ctx, s, cfg.declareFile, st.credentials.roleReader(), stderr); err != nil {
 		return nil, err
 	}
-	st.credentials.copilot(&cfg.authoring)
 	if st.webhookSecret, err = eventSecret(app, cfg.appDir, cfg.webhookSecret); err != nil {
 		return nil, err
 	}

@@ -39,7 +39,8 @@ run of that query version.
    ```
 
    The App asks for contents and pull requests write and metadata read on this repository, and
-   members read on the organization, with `membership`, `organization` and `team` events.
+   members read and Copilot requests on the organization, with `membership`, `organization` and `team`
+   events. Agent sessions' Copilot requests are billed to this organization.
    `app status --home` names this repository. It refuses an App installed on all repositories, on
    more than one, or holding any other permission. Serve refuses to start with such an App, rather
    than hold a write it must not.

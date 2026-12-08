@@ -278,7 +278,8 @@ placeholders are `<ACCOUNT_ID>`, `<REGION>`, `<CLUSTER>`, `<ECR_REPO>`, `<RDS_EN
      The chart refuses a grant that names no team, or teams of more than one organization.
 10. **GitHub Apps.** The reading App's directory in the Secret `githubApp.secretName` names. The
     home App, installed on the home repository alone, in `homeApp.secretName`: query exports open
-    pull requests there, and GitHub sign-in goes through it. An installation that has not approved
+    pull requests there, GitHub sign-in goes through it, and it mints agent sessions' Copilot tokens,
+    billed to the home org. An installation that has not approved
     what the reading App asks for is named by `codeql-abom app installations`.
 11. **Install.** Copy the EKS profile, fill in every `<...>`, and
     `helm upgrade --install abom infra/k8s/helm/codeql-abom -n abom -f <your copy>`. Installing

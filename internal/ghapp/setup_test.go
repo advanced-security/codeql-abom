@@ -340,9 +340,9 @@ func TestACallbackWithAStateThisProcessDidNotIssueIsRefused(t *testing.T) {
 }
 
 // The home App is a second App whose manifest asks for one repository's contents and pull requests,
-// and for its organization's memberships with the events that say when they change: what it writes,
-// and who may sign in.
-func TestTheHomeAppsManifestAsksForItsWritesAndItsOrganizationsMemberships(t *testing.T) {
+// for its organization's memberships with the events that say when they change, and for Copilot
+// requests billed to that organization: what it writes, who may sign in, and who pays for authoring.
+func TestTheHomeAppsManifestAsksForItsWritesItsOrganizationsMembershipsAndCopilot(t *testing.T) {
 	s := newSetup(filepath.Join(t.TempDir(), "github-app-home"), "", nil)
 	s.Home = true
 	s.SignInURL = "https://abom.example.com/auth/callback"
@@ -358,7 +358,8 @@ func TestTheHomeAppsManifestAsksForItsWritesAndItsOrganizationsMemberships(t *te
 	if err := json.Unmarshal([]byte(got.Manifest), &m); err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]string{"contents": "write", "pull_requests": "write", "metadata": "read", "members": "read"}
+	want := map[string]string{"contents": "write", "pull_requests": "write", "metadata": "read", "members": "read",
+		"organization_copilot_requests": "read"}
 	if !maps.Equal(m.DefaultPermissions, want) || !m.HookAttributes.Active || m.HookAttributes.URL != s.WebhookURL {
 		t.Errorf("manifest = %+v; want exactly %v, delivered to %s", m, want, s.WebhookURL)
 	}

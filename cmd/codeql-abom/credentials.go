@@ -124,16 +124,10 @@ type githubCredentials struct {
 	app *ghapp.App
 	// operator reads the person's token; only the path without an App calls it.
 	operator func(context.Context) string
-	// copilotOrg is the organization an App's Copilot requests are billed to.
-	copilotOrg string
 }
 
-// newCredentials bills Copilot to the App's own organization unless another is named.
-func newCredentials(app *ghapp.App, copilotOrg string) githubCredentials {
-	if app != nil && copilotOrg == "" && app.Credentials.OwnerKind != ghauth.KindUser {
-		copilotOrg = app.Credentials.Owner
-	}
-	return githubCredentials{app: app, operator: githubToken, copilotOrg: copilotOrg}
+func newCredentials(app *ghapp.App) githubCredentials {
+	return githubCredentials{app: app, operator: githubToken}
 }
 
 // operatorToken is the person's token, for the path without an App.
@@ -178,28 +172,39 @@ func (c githubCredentials) patcher(ctx context.Context, apiURL string, allowed f
 	return &setup.Patcher{BaseURL: apiURL, Token: c.operatorToken(ctx), Allowed: allowed}
 }
 
-// copilot has sessions mint an installation token billed to the organization, where an App is
-// configured and nothing else named a credential; otherwise they keep gh's.
-func (c githubCredentials) copilot(o *authoringOptions) {
-	if c.app == nil || o.token != nil {
+// copilot has sessions mint a Copilot token from the home App's installation, billed to the home org,
+// where any App is configured and nothing else named a credential; with no App they keep gh's. A server
+// with the reading App alone refuses each session rather than read a person's token.
+func (c githubCredentials) copilot(o *authoringOptions, home *homeApp) {
+	if o.token != nil || (c.app == nil && home == nil) {
 		return
 	}
-	org := cmp.Or(o.org, c.copilotOrg)
-	app := c.app
-	o.credential = toolchain.Credential{Kind: toolchain.CredentialInstallation, Name: "Copilot credential",
-		Source: "GitHub App installation token for " + org,
-		Remedy: "an owner of " + org + " approves Copilot requests for the App, and the organization's " +
-			"policy allows Copilot requests from GitHub App installations"}
-	if org == "" {
-		o.credential.Source = "GitHub App installation token"
-		o.credential.Remedy = "name the organization Copilot requests are billed to with --authoring-org"
-	}
-	o.mint = func(ctx context.Context, refresh bool) (string, time.Time, error) {
-		if org == "" {
-			return "", time.Time{}, errors.New("the App is owned by a user, so no organization is billed for " +
-				"Copilot requests; name one it is installed on with --authoring-org")
+	o.credential = toolchain.Credential{Kind: toolchain.CredentialInstallation, Name: "Copilot credential"}
+	if home == nil {
+		o.credential.Source = "the home App, which is not configured"
+		o.credential.Remedy = "create the home App with codeql-abom app create --home, and install it on the home " +
+			"repository: Copilot requests are billed to the home org through it"
+		o.mint = func(context.Context, bool) (string, time.Time, error) {
+			return "", time.Time{}, errors.New("no home App is configured, and Copilot requests are billed to the home " +
+				"org through it; create it with codeql-abom app create --home")
 		}
-		return app.TokenWith(ctx, org, ghapp.CopilotPermissions, refresh)
+		return
+	}
+	org := cmp.Or(home.target.Owner, "the home org")
+	o.credential.Source = "home App installation token for " + org
+	o.credential.Remedy = "an owner of " + org + " approves Copilot requests for the home App, and the " +
+		"organization's policy allows Copilot requests from GitHub App installations"
+	app, owner := home.app, home.target.Owner
+	o.mint = func(ctx context.Context, refresh bool) (string, time.Time, error) {
+		billed := owner
+		if billed == "" {
+			target, err := home.publisher().Target(ctx)
+			if err != nil {
+				return "", time.Time{}, fmt.Errorf("the home org could not be read from the home App's installation: %w", err)
+			}
+			billed = target.Owner
+		}
+		return app.TokenWith(ctx, billed, ghapp.CopilotPermissions, refresh)
 	}
 	o.revoke = app.Revoke
 }

@@ -79,7 +79,8 @@ func (p *Publisher) Target(ctx context.Context) (Target, error) {
 	}
 	if wrong := ghapp.HomePermissions.Diff(inst.Permissions); len(wrong) > 0 {
 		return Target{}, &Misinstalled{fmt.Sprintf("the home App's permissions differ: %s; it holds contents and "+
-			"pull requests write, metadata read and members read, and nothing else", strings.Join(wrong, "; "))}
+			"pull requests write, metadata read, members read and Copilot requests read, and nothing else",
+			strings.Join(wrong, "; "))}
 	}
 	return Target{Owner: inst.Owner, Repo: inst.Repositories[0]}, nil
 }

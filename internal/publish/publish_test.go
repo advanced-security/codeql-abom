@@ -125,7 +125,8 @@ func installation(perms map[string]string, selection string, repos ...string) gh
 	return ghapptest.Installation{ID: 42, Login: "acme", Selection: selection, Repos: repos, Granted: perms}
 }
 
-var exact = map[string]string{"contents": "write", "pull_requests": "write", "metadata": "read", "members": "read"}
+var exact = map[string]string{"contents": "write", "pull_requests": "write", "metadata": "read", "members": "read",
+	"organization_copilot_requests": "read"}
 
 // exportToken is what an export writes with: the home repository, and nothing of its organization.
 var exportToken = map[string]string{"contents": "write", "pull_requests": "write", "metadata": "read"}

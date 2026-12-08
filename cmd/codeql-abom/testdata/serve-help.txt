@@ -20,7 +20,6 @@ authoring-credits=
 authoring-egress-service-account="abom-egress-proxy"
 authoring-limit=45m0s
 authoring-model="claude-opus-5"
-authoring-org=
 authoring-worker-cpu-limit=
 authoring-worker-cpu="1"
 authoring-worker-egress-proxy=

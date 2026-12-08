@@ -85,6 +85,23 @@ func TestAnInstallationNamesThePermissionsItHasNotApproved(t *testing.T) {
 	}
 }
 
+// An installation holding what the reader does not ask for names it, at the access it holds, so the App's
+// owners can take it away: memberships and Copilot requests are the home App's.
+func TestAnInstallationNamesWhatItHoldsThatTheReaderDoesNotAskFor(t *testing.T) {
+	granted := map[string]string{}
+	for _, g := range Permissions {
+		granted[g.Permission] = g.Access
+	}
+	if got := Unrequested(granted); len(got) != 0 {
+		t.Errorf("an installation holding exactly what the reader asks for holds %v beyond it", got)
+	}
+	granted["members"], granted["organization_copilot_requests"], granted["contents"] = "read", "read", "write"
+	want := []string{"contents: write", "members: read", "organization_copilot_requests: read"}
+	if got := Unrequested(granted); !slices.Equal(got, want) {
+		t.Errorf("Unrequested = %v; want %v", got, want)
+	}
+}
+
 // A grant naming a team the organization does not have grants nobody, so it is refused before anyone
 // signs in rather than read as a team with no members.
 func TestATeamIsReadAsPresentOrAbsentWithAMembersToken(t *testing.T) {
