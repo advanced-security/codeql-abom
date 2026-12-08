@@ -173,6 +173,31 @@ func deliveryAddress(relay, public string) (webhook, homepage string, err error)
 		"or --public-url for an address GitHub can reach")
 }
 
+// receiverPath is where an ABOM receives GitHub's deliveries; an App delivering anywhere else delivers
+// to a relay channel.
+const receiverPath = "/api/events/github"
+
+// relayChannel reports whether an App's delivery address is a relay channel rather than an ABOM.
+func relayChannel(webhook string) bool {
+	u, err := url.Parse(webhook)
+	return err == nil && u.Host != "" && !strings.HasSuffix(u.Path, receiverPath)
+}
+
+// deliveredTo says where an App's deliveries go. A relay channel is named by its host alone: its
+// address reads every delivery. An ABOM's receiver is named in full, since anyone may know it.
+func deliveredTo(webhook string) string {
+	u, err := url.Parse(webhook)
+	switch {
+	case webhook == "":
+		return "nowhere recorded"
+	case err != nil || u.Host == "":
+		return "an address that is not a URL"
+	case relayChannel(webhook):
+		return "a relay channel on " + u.Host
+	}
+	return webhook
+}
+
 func absoluteURL(flagName, raw string) error {
 	u, err := url.Parse(raw)
 	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
@@ -190,7 +215,7 @@ func printCreated(w io.Writer, c ghapp.Credentials, dir, relay string) {
 		strings.TrimSuffix(c.HTMLURL, "/"))
 	fmt.Fprintln(w, "  2. Serve as the App: serve finds it beside --db, uses its webhook secret, and records its installations.")
 	if relay != "" {
-		fmt.Fprintln(w, "     Relay deliveries to it with: ABOM_EVENTS_RELAY="+relay+" codeql-abom serve --db <abom.db>")
+		fmt.Fprintln(w, "     It reads the relay channel the App delivers to by itself; there is nothing to set.")
 	}
 }
 
@@ -198,16 +223,25 @@ func printHomeCreated(w io.Writer, c ghapp.Credentials, dir, signIn string) {
 	fmt.Fprintf(w, "\nCreated %s (App %d) under %s, saved in %s:\n", c.Slug, c.AppID, c.Owner, dir)
 	fmt.Fprintf(w, "  private key     %s (0600, %s)\n", ghapp.KeyFile(dir), ghapp.Fingerprint(&c.Key.PublicKey))
 	fmt.Fprintf(w, "  webhook secret  %s (0600)\n", ghapp.WebhookSecretFile(dir))
-	fmt.Fprintln(w, "Next:")
-	fmt.Fprintf(w, "  1. Install it on the home repository, where queries are built and released, and no other: %s/installations/new\n",
-		strings.TrimSuffix(c.HTMLURL, "/"))
-	fmt.Fprintln(w, "  2. For --auth=github, generate a client secret in its settings on GitHub, and give it to serve "+
-		"in --github-client-secret-file or $"+githubSecretEnv+".")
-	if signIn == "" {
-		fmt.Fprintln(w, "     Add this ABOM's /auth/callback as its callback URL there too: it had no address to register.")
+	kept, _ := ghapp.ClientSecret(dir)
+	if kept != "" {
+		fmt.Fprintf(w, "  client secret   %s (0600), which --auth=github signs people in with\n", ghapp.ClientSecretFile(dir))
 	}
-	fmt.Fprintln(w, "  3. Serve with it: serve finds it beside --db, or name it with --home-app-dir.")
-	fmt.Fprintln(w, "     Check the installation first with: codeql-abom app status --home --db <abom.db>")
+	steps := []string{fmt.Sprintf("Install it on the home repository, where queries are built and released, and no other: %s/installations/new",
+		strings.TrimSuffix(c.HTMLURL, "/"))}
+	if kept == "" {
+		steps = append(steps, "For --auth=github, generate a client secret in its settings on GitHub, and give it to serve "+
+			"in --github-client-secret-file or $"+githubSecretEnv+".")
+	}
+	if signIn == "" {
+		steps = append(steps, "Add this ABOM's /auth/callback as a callback URL in its settings on GitHub: it had no address to register.")
+	}
+	steps = append(steps, "Serve with it: serve finds it beside --db, or name it with --home-app-dir.\n"+
+		"     Check the installation first with: codeql-abom app status --home --db <abom.db>")
+	fmt.Fprintln(w, "Next:")
+	for i, step := range steps {
+		fmt.Fprintf(w, "  %d. %s\n", i+1, step)
+	}
 }
 
 func runAppStatus(ctx context.Context, args []string, stdout, stderr io.Writer) error {
@@ -228,7 +262,7 @@ func runAppStatus(ctx context.Context, args []string, stdout, stderr io.Writer) 
 	}
 	fmt.Fprintf(stdout, "App             %s (%d), owned by %s\n", creds.Slug, creds.AppID, creds.Owner)
 	fmt.Fprintf(stdout, "Settings        %s\n", creds.HTMLURL)
-	fmt.Fprintf(stdout, "Deliveries to   %s\n", creds.WebhookURL)
+	fmt.Fprintf(stdout, "Deliveries to   %s\n", deliveredTo(creds.WebhookURL))
 	fmt.Fprintf(stdout, "Private key     %s %s\n", ghapp.KeyFile(dir), ghapp.Fingerprint(&creds.Key.PublicKey))
 	if _, err := ghapp.WebhookSecret(dir); err != nil {
 		fmt.Fprintf(stdout, "Webhook secret  unusable: %v\n", err)

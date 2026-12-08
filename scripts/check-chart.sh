@@ -445,8 +445,12 @@ refuse "the EKS overlay with its placeholders left in" "does not match pattern '
 refuse "a value the chart has no use for" "additional properties 'image' not allowed" --set workers.qlaasTest.image=agent:1
 refuse "an ingress without sign-in" "set signIn.mode to oidc or github" "${web[@]}" --set ingress.enabled=true --set ingress.host=abom.example
 refuse "GitHub sign-in that grants nobody a role" "signIn.roleMap is required for github" "${github[@]}" --set signIn.roleMap=
-refuse "GitHub sign-in without the App's client secret" "signIn.clientSecretName is required for github" "${github[@]}" \
-	--set signIn.clientSecretName=
+# The home App keeps the client secret it was created with in its own Secret, which the pod mounts as its
+# directory; a Secret of its own is for one generated later, and named, it wins.
+render github-kept "${github[@]}" --set signIn.clientSecretName=
+! grep -qF ABOM_GITHUB_CLIENT_SECRET "$out" || note "GitHub sign-in names a client secret Secret nobody gave it"
+grep -qF -- --home-app-dir=/run/abom/github-app-home "$out" ||
+	note "GitHub sign-in without a client secret Secret does not read the home App's directory"
 refuse "GitHub sign-in without the home App" "homeApp.secretName is required for github" "${github[@]}" \
 	--set homeApp.secretName=
 refuse "GitHub sign-in granting every member of an organization" "acme=viewer names no team" "${github[@]}" \

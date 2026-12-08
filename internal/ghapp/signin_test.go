@@ -98,3 +98,14 @@ func TestATeamIsReadAsPresentOrAbsentWithAMembersToken(t *testing.T) {
 		}
 	}
 }
+
+// Where GitHub delivers the App's events is its webhook configuration, read as the App: the address it
+// was created with may since have been changed in its settings.
+func TestAnAppSaysWhereGitHubDeliversItsEvents(t *testing.T) {
+	f, a := signInApp(t)
+	f.hookURL = "https://smee.io/qZMqBW9relayChannel"
+
+	if got, err := a.DeliveryURL(context.Background()); err != nil || got != f.hookURL {
+		t.Errorf("DeliveryURL = %q, %v; want %q", got, err, f.hookURL)
+	}
+}

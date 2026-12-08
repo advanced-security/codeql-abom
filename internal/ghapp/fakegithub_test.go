@@ -106,7 +106,9 @@ type fakeGitHub struct {
 	mintStatus  map[int64]int
 	reposStatus map[int64]int
 	// echo makes every failure repeat the request's Authorization header, as a careless server might.
-	echo       bool
+	echo bool
+	// hookURL is where GitHub delivers the App's events, as its webhook configuration says.
+	hookURL    string
 	conversion map[string]any
 
 	// Sign-in: codes GitHub handed back for a challenge, the people user tokens belong to, the
@@ -221,6 +223,9 @@ func (f *fakeGitHub) serve(w http.ResponseWriter, r *http.Request) {
 	mux.HandleFunc("POST /app-manifests/{code}/conversions", f.convert)
 	mux.HandleFunc("GET /app", f.asApp(func(w http.ResponseWriter, _ *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"id": f.appID, "slug": "abom-test"})
+	}))
+	mux.HandleFunc("GET /app/hook/config", f.asApp(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"url": f.hookURL, "content_type": "json", "insecure_ssl": "0"})
 	}))
 	mux.HandleFunc("GET /app/installations", f.asApp(f.listInstallations))
 	mux.HandleFunc("POST /app/installations/{id}/access_tokens", f.asApp(f.mint))

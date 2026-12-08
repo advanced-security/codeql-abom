@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -42,7 +43,8 @@ func TestAppCreateOffersNoWayToLetOtherAccountsInstall(t *testing.T) {
 	}
 }
 
-// Status names the App, the key's fingerprint and its files, and none of the secrets in them.
+// Status names the App, the key's fingerprint and its files, and none of the secrets in them: nor a
+// relay channel's address, which reads every delivery, only the host it is on.
 func TestAppStatusNamesTheKeyByFingerprintAndPrintsNoSecret(t *testing.T) {
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
@@ -58,7 +60,7 @@ func TestAppStatusNamesTheKeyByFingerprintAndPrintsNoSecret(t *testing.T) {
 		WebhookSecret: &secret, HTMLURL: "https://github.com/apps/abom-has-ghas"}
 	c.Owner.Login, c.Owner.Type = "has-ghas", "Organization"
 	dir := filepath.Join(t.TempDir(), "github-app")
-	if _, err := ghapp.Save(dir, c, "https://smee.io/abc", github.URL); err != nil {
+	if _, err := ghapp.Save(dir, c, "https://smee.io/qZMqBW9relayChannel", github.URL); err != nil {
 		t.Fatal(err)
 	}
 
@@ -79,6 +81,9 @@ func TestAppStatusNamesTheKeyByFingerprintAndPrintsNoSecret(t *testing.T) {
 	}
 	if strings.Contains(out, secret) {
 		t.Errorf("status prints the webhook secret:\n%s", out)
+	}
+	if strings.Contains(out, "relayChannel") || !strings.Contains(out, "a relay channel on smee.io") {
+		t.Errorf("status prints the relay channel, or not where it is:\n%s", out)
 	}
 }
 
@@ -107,5 +112,62 @@ func TestAppCreateHomeNeedsADeliveryAddressAndSitsBesideTheReader(t *testing.T) 
 		"--public-url", "https://abom.example"}, &stdout, &stderr)
 	if err == nil || !strings.Contains(err.Error(), "already configured in "+homeDir) {
 		t.Errorf("create --home = %v; want it to reach the home App's own directory", err)
+	}
+}
+
+// hookServer answers GitHub's webhook configuration with url, or fails where url is empty.
+func hookServer(t *testing.T, url string) string {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if url == "" || r.URL.Path != "/app/hook/config" {
+			http.Error(w, `{"message":"Server Error"}`, http.StatusInternalServerError)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]string{"url": url})
+	}))
+	t.Cleanup(srv.Close)
+	return srv.URL
+}
+
+// serve reads every relay channel its Apps deliver to, as GitHub says now or, where GitHub cannot be
+// read, as each was created to, and any --events-relay names, each once. An App whose events go
+// somewhere else is named, so a delivery that cannot arrive is said rather than lost in silence; a
+// channel is named by its host alone, since its address reads every delivery.
+func TestServeReadsEveryChannelItsAppsDeliverTo(t *testing.T) {
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := func(id int64, slug, created, hook string) *ghapp.App {
+		return &ghapp.App{Credentials: ghapp.Credentials{AppID: id, Slug: slug, Key: key, WebhookURL: created},
+			API: hookServer(t, hook)}
+	}
+	apps := []*ghapp.App{
+		app(1, "abom-reader", "https://smee.io/oldReaderChannel", "https://smee.io/readerChannel"),
+		app(2, "abom-home", "https://smee.io/homeChannel", ""),
+		app(3, "abom-public", "https://abom.example/api/events/github", ""),
+		app(4, "abom-unsaid", "", ""),
+	}
+	var log strings.Builder
+
+	got := relayChannels(context.Background(), "https://smee.io/namedChannel, https://smee.io/readerChannel", apps, &log)
+
+	want := []string{"https://smee.io/readerChannel", "https://smee.io/homeChannel", "https://smee.io/namedChannel"}
+	if !slices.Equal(got, want) {
+		t.Errorf("channels = %v, want %v", got, want)
+	}
+	said := log.String()
+	for _, want := range []string{
+		"abom-reader delivers through a relay channel on smee.io",
+		"abom-home delivers through a relay channel on smee.io, as it was created to",
+		"abom-public delivers to https://abom.example/api/events/github",
+		"abom-unsaid delivers nowhere recorded",
+	} {
+		if !strings.Contains(said, want) {
+			t.Errorf("the log does not say %q:\n%s", want, said)
+		}
+	}
+	if strings.Contains(said, "Channel") {
+		t.Errorf("the log names a channel's address:\n%s", said)
 	}
 }

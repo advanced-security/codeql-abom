@@ -272,8 +272,9 @@ placeholders are `<ACCOUNT_ID>`, `<REGION>`, `<CLUSTER>`, `<ECR_REPO>`, `<RDS_EN
      configuration lists; its client secret in the `abom-oidc` Secret under `client-secret`;
      `signIn.mode: oidc`.
    - GitHub: `signIn.mode: github` through the home App, with `https://<HOST>/auth/callback`
-     added as a callback URL in its settings, a client secret generated there in the Secret
-     `signIn.clientSecretName` names, and `signIn.roleMap` naming the home org's teams and owners.
+     added as a callback URL in its settings, and `signIn.roleMap` naming the home org's teams and
+     owners. The client secret `app create --home` kept, `client-secret`, travels in the home App's
+     own Secret; name a Secret in `signIn.clientSecretName` only for one generated later.
      The chart refuses a grant that names no team, or teams of more than one organization.
 10. **GitHub Apps.** The reading App's directory in the Secret `githubApp.secretName` names. The
     home App, installed on the home repository alone, in `homeApp.secretName`: query exports open

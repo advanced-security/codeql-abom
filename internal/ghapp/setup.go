@@ -162,6 +162,14 @@ func (s *Setup) callback(w http.ResponseWriter, r *http.Request) {
 			http.StatusInternalServerError)
 		return
 	}
+	// The home App signs people in, and GitHub shows its client secret only now.
+	if s.Home && conversion.ClientSecret != "" {
+		if err := SaveClientSecret(s.Dir, conversion.ClientSecret); err != nil {
+			http.Error(w, "GitHub created App "+fmt.Sprint(conversion.ID)+" but keeping its client secret failed: "+
+				err.Error()+". Generate a client secret in its settings for signing in.", http.StatusInternalServerError)
+			return
+		}
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_ = createdPage.Execute(w, map[string]any{
 		"Slug": creds.Slug, "AppID": creds.AppID, "Dir": s.Dir, "Mismatch": granted(conversion, s.wanted()),

@@ -20,6 +20,8 @@ type homeApp struct {
 	target publish.Target
 	// secret verifies the App's own deliveries.
 	secret []byte
+	// dir holds the App's files, among them the client secret it was created with, where one is kept.
+	dir string
 }
 
 // homeFor is the home App, nil where none is configured. One installed beyond a single repository,
@@ -38,7 +40,7 @@ func homeFor(ctx context.Context, dir, apiURL string, log io.Writer) (*homeApp, 
 		return nil, fmt.Errorf("serve: the home App in %s is told of membership changes, so it needs its webhook secret: %w",
 			dir, err)
 	}
-	h := &homeApp{app: &ghapp.App{Credentials: creds, API: apiURL}, secret: secret}
+	h := &homeApp{app: &ghapp.App{Credentials: creds, API: apiURL}, secret: secret, dir: dir}
 	h.target, err = h.publisher().Target(ctx)
 	var misinstalled *publish.Misinstalled
 	switch {

@@ -430,3 +430,29 @@ func TestWhoYouAreSaysHowLongTheSessionHasLeft(t *testing.T) {
 		t.Errorf("who you are says %s; want 42 of 900 seconds left", w.Body.String())
 	}
 }
+
+// refusingCallback refuses every callback, as a sign-in GitHub answered badly would be.
+type refusingCallback struct{ people }
+
+func (refusingCallback) Callback(w http.ResponseWriter, _ *http.Request) {
+	w.WriteHeader(http.StatusBadRequest)
+}
+
+// A sign-in's code and state travel in its address. The log keeps the path of anything under /auth/,
+// never its query: the code is a credential until it is exchanged, and a log is read by more people
+// than a sign-in is.
+func TestTheLogNeverKeepsASignInsCode(t *testing.T) {
+	s, _, _ := controlServer(t, "")
+	s.Access = refusingCallback{signedIn}
+	var log strings.Builder
+	s.Log = &log
+
+	serveAs(s, "", localRequest(http.MethodGet, "/auth/callback?code=c0de-s3cret&state=st4te-s3cret", nil))
+
+	if !strings.Contains(log.String(), "/auth/callback") {
+		t.Fatalf("the refused callback was not logged: %q", log.String())
+	}
+	if strings.Contains(log.String(), "s3cret") {
+		t.Errorf("the log keeps the sign-in's code or state: %q", log.String())
+	}
+}

@@ -156,7 +156,6 @@ spec:
             {{- end }}
             {{- else if eq .Values.signIn.mode "github" }}
             {{- $_ := required "homeApp.secretName is required for github: people sign in through the home App, by the home org's teams" .Values.homeApp.secretName }}
-            {{- $_ := required "signIn.clientSecretName is required for github: a Secret holding the home App's client secret" .Values.signIn.clientSecretName }}
             {{- $roleMap := required "signIn.roleMap is required for github: which of the home org's teams hold which role" .Values.signIn.roleMap }}
             {{- /* serve checks the one organization is the home App's; the chart cannot read it. */}}
             {{- $orgs := dict }}

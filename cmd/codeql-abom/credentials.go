@@ -9,8 +9,10 @@ import (
 	"io"
 	"net"
 	"os"
+	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/advanced-security/codeql-abom/internal/catalog"
 	"github.com/advanced-security/codeql-abom/internal/ghapp"
@@ -263,13 +265,11 @@ func relayTarget(addr string) string {
 	return "http://" + net.JoinHostPort(host, port) + "/api/events/github"
 }
 
-// startRelay relays the channel's deliveries to this server's receiver, which verifies each signature.
-func startRelay(ctx context.Context, cfg serveConfig, verified bool, log io.Writer) error {
-	if cfg.eventsRelay == "" {
+// startRelays relays every channel this server reads to its receiver, which verifies each signature.
+func startRelays(ctx context.Context, cfg serveConfig, apps []*ghapp.App, verified bool, log io.Writer) error {
+	channels := relayChannels(ctx, cfg.eventsRelay, apps, log)
+	if len(channels) == 0 {
 		return nil
-	}
-	if err := absoluteURL("--events-relay", cfg.eventsRelay); err != nil {
-		return fmt.Errorf("serve: %w", err)
 	}
 	if !verified {
 		return errors.New("serve: a relay needs a webhook secret to verify what it relays: " +
@@ -277,6 +277,44 @@ func startRelay(ctx context.Context, cfg serveConfig, verified bool, log io.Writ
 	}
 	fmt.Fprintln(log, "serve: relaying webhook deliveries; deliveries sent while this server is down are lost, "+
 		"and the recheck sweep is what notices those changes")
-	go func() { _ = (&ghapp.Relay{Source: cfg.eventsRelay, Target: relayTarget(cfg.addr), Log: log}).Run(ctx) }()
+	for _, channel := range channels {
+		go func() { _ = (&ghapp.Relay{Source: channel, Target: relayTarget(cfg.addr), Log: log}).Run(ctx) }()
+	}
 	return nil
+}
+
+// relayChannels are the channels this server reads deliveries from, each once: those its Apps deliver
+// to, as GitHub says now or, where it cannot be read, as each was created to, then those named. Where
+// each App's events go is said, a channel by its host alone, since its address reads every delivery.
+func relayChannels(ctx context.Context, named string, apps []*ghapp.App, log io.Writer) []string {
+	var channels []string
+	add := func(channel string) {
+		if !slices.Contains(channels, channel) {
+			channels = append(channels, channel)
+		}
+	}
+	for _, app := range apps {
+		if app == nil {
+			continue
+		}
+		slug, as := app.Credentials.Slug, ""
+		address, err := app.DeliveryURL(ctx)
+		if err != nil {
+			address, as = app.Credentials.WebhookURL, ", as it was created to"
+		}
+		switch {
+		case relayChannel(address):
+			fmt.Fprintf(log, "serve: %s delivers through %s%s, which this server reads\n", slug, deliveredTo(address), as)
+			add(address)
+		case address == "":
+			fmt.Fprintf(log, "serve: %s delivers nowhere recorded%s, so its events do not arrive\n", slug, as)
+		default:
+			fmt.Fprintf(log, "serve: %s delivers to %s%s, which reaches this server only if that is its address\n",
+				slug, deliveredTo(address), as)
+		}
+	}
+	for _, channel := range strings.FieldsFunc(named, func(r rune) bool { return r == ',' || unicode.IsSpace(r) }) {
+		add(channel)
+	}
+	return channels
 }

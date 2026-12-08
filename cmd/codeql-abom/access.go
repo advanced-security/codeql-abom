@@ -111,9 +111,16 @@ func (c accessFlags) githubConfig(home *homeApp) (access.GitHubConfig, error) {
 	if err != nil {
 		return access.GitHubConfig{}, err
 	}
+	// Named elsewhere wins; otherwise the one app create --home kept when GitHub created the App.
+	if secret == "" && home.dir != "" {
+		if secret, err = ghapp.ClientSecret(home.dir); err != nil {
+			return access.GitHubConfig{}, fmt.Errorf("--auth=github: %w", err)
+		}
+	}
 	if secret == "" {
-		return access.GitHubConfig{}, fmt.Errorf("--auth=github needs the home App's client secret, generated in its "+
-			"settings on GitHub, in --github-client-secret-file or $%s", githubSecretEnv)
+		return access.GitHubConfig{}, fmt.Errorf("--auth=github needs the home App's client secret: in %s, where "+
+			"app create --home keeps it, or one generated in its settings on GitHub, in --github-client-secret-file or $%s",
+			ghapp.ClientSecretFile(home.dir), githubSecretEnv)
 	}
 	roles, err := roleMapOf("--github-role-map", c.githubRoleMap)
 	if err != nil {

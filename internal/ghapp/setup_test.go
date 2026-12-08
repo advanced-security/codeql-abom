@@ -218,6 +218,53 @@ func TestTheConversionStoresTheKeyOwnerOnlyAndTheSecretWhereTheReceiverReadsIt(t
 	}
 }
 
+// The home App signs people in, which needs its client secret, and GitHub hands one over only at
+// creation: it is kept beside the key, readable by this account alone, and nowhere else. Without it
+// the operator generated a second secret by hand and had to delete the first.
+func TestTheHomeAppKeepsTheClientSecretItSignsPeopleInWith(t *testing.T) {
+	var calls atomic.Int32
+	gh := fakeConversion(t, &calls)
+	root := t.TempDir()
+	dir := filepath.Join(root, "github-app-home")
+	setup := newSetup(dir, gh.URL, gh.Client())
+	setup.Home, setup.SignInURL = true, "https://abom.example/auth/callback"
+	h := setup.Handler()
+
+	if rec := browse(h, "/callback?code="+manifestCode+"&state="+issueState(t, h)); rec.Code != http.StatusOK {
+		t.Fatalf("callback = %d: %s", rec.Code, rec.Body.String())
+	}
+	if secret, err := ghapp.ClientSecret(dir); err != nil || secret != clientSecret {
+		t.Fatalf("ClientSecret = %q, %v; want the one GitHub created the App with", secret, err)
+	}
+	if info, err := os.Stat(ghapp.ClientSecretFile(dir)); err != nil || info.Mode().Perm() != 0o600 {
+		t.Errorf("the client secret's file: %v, %v; want mode 600", info, err)
+	}
+	var holding []string
+	_ = filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+		if data, _ := os.ReadFile(path); err == nil && !d.IsDir() && bytes.Contains(data, []byte(clientSecret)) {
+			holding = append(holding, path)
+		}
+		return nil
+	})
+	if len(holding) != 1 || holding[0] != ghapp.ClientSecretFile(dir) {
+		t.Errorf("the client secret is in %v, want only %s", holding, ghapp.ClientSecretFile(dir))
+	}
+}
+
+// A client secret readable by others is refused, as a key is; none kept is no secret, not an error.
+func TestAClientSecretOthersCanReadIsRefused(t *testing.T) {
+	dir := t.TempDir()
+	if secret, err := ghapp.ClientSecret(dir); err != nil || secret != "" {
+		t.Errorf("no client secret kept = %q, %v", secret, err)
+	}
+	if err := os.WriteFile(ghapp.ClientSecretFile(dir), []byte(clientSecret+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ghapp.ClientSecret(dir); err == nil {
+		t.Error("a client secret anybody can read was used")
+	}
+}
+
 // theKeyIsOnlyInTheKeyFile fails if the key body is anywhere under root but the key file, or the client secret anywhere at all.
 func theKeyIsOnlyInTheKeyFile(t *testing.T, root, dir, keyBody string) {
 	t.Helper()

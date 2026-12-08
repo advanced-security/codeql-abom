@@ -321,8 +321,9 @@ the person: it never starts signing in by itself, since the provider can answer 
   - Dex with its GitHub connector: teams in `groups` as `org:team`.
 - **`--auth=github`**, through the home App, by the teams of the home org, the organization of
   the home repository it is installed on: `--github-redirect-url`, added as a callback URL under
-  *Identifying and authorizing users* in the App's settings; a client secret generated there, in
-  `ABOM_GITHUB_CLIENT_SECRET` or `--github-client-secret-file`; and `--github-role-map`, whose keys
+  *Identifying and authorizing users* in the App's settings; its client secret, which
+  `app create --home` keeps in `client-secret` beside the App's key, or one generated there later,
+  in `ABOM_GITHUB_CLIENT_SECRET` or `--github-client-secret-file`, which win; and `--github-role-map`, whose keys
   are `<home org>/<team>` for a team's members and `<home org>:owners` for its owners, as
   break-glass. Serve refuses a key naming another organization, every member, or a team the home
   org does not have, and someone no key grants a role is not signed in. Memberships are read with

@@ -443,7 +443,11 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) (res
 	resync := make(chan struct{}, 1)
 	receiveEvents(ctx, srv, s, loop, githubReader(ctx, cfg.apiURL, s, st.tokens, processPools, eventReads),
 		st.webhookSecret, st.home.secrets(), nudge(resync), cfg.discovery.codeScanningWait, stdout)
-	if err := startRelay(ctx, cfg, len(st.webhookSecret) > 0 || st.home != nil, stdout); err != nil {
+	relayed := []*ghapp.App{app}
+	if st.home != nil {
+		relayed = append(relayed, st.home.app)
+	}
+	if err := startRelays(ctx, cfg, relayed, len(st.webhookSecret) > 0 || st.home != nil, stdout); err != nil {
 		return err
 	}
 	if app != nil {
@@ -590,7 +594,8 @@ func parseServeArgs(args []string, stderr io.Writer) (serveConfig, error) {
 	authzDir := fs.String("authz-dir", "",
 		"directory holding the key decisions are signed with and the bundle that verifies them (default: authz beside --db)")
 	eventsRelay := envFlag(fs, "events-relay", eventsRelayEnv,
-		"relay channel to read deliveries from, such as https://smee.io/<channel> (default: $"+eventsRelayEnv+")")
+		"further relay channels to read deliveries from, comma separated, such as https://smee.io/<channel>; "+
+			"those its Apps deliver to are read anyway (default: $"+eventsRelayEnv+")")
 	world := envFlag(fs, "simulated-world", store.WorldEnv,
 		"simulated world this server reads, from the simulated GitHub at --api-url and through the App it issued "+
 			"(default: $"+store.WorldEnv+", which an empty value does not unset: every command in the process reads it)")

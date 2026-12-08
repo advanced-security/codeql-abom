@@ -59,8 +59,9 @@ func TestGitHubSignInNeedsTheHomeAppItsSecretAndItsOrg(t *testing.T) {
 	if _, err := c.githubConfig(&homeApp{app: app}); err == nil || !strings.Contains(err.Error(), "home org") {
 		t.Errorf("GitHub sign-in with no home org read = %v; want it refused for want of the home org", err)
 	}
-	home := &homeApp{app: app, target: publish.Target{Owner: "acme", Repo: "abom-queries"}}
-	if _, err := c.githubConfig(home); err == nil || !strings.Contains(err.Error(), githubSecretEnv) {
+	home := &homeApp{app: app, target: publish.Target{Owner: "acme", Repo: "abom-queries"}, dir: t.TempDir()}
+	if _, err := c.githubConfig(home); err == nil || !strings.Contains(err.Error(), githubSecretEnv) ||
+		!strings.Contains(err.Error(), ghapp.ClientSecretFile(home.dir)) {
 		t.Errorf("GitHub sign-in without a client secret = %v; want it to say where the secret goes", err)
 	}
 
@@ -74,5 +75,25 @@ func TestGitHubSignInNeedsTheHomeAppItsSecretAndItsOrg(t *testing.T) {
 		cfg.Idle != 20*time.Minute ||
 		cfg.RoleMap["acme/abom-operators"] != authz.RoleOperator || cfg.RoleMap["acme:owners"] != authz.RoleAdmin {
 		t.Errorf("config = %+v; secret %q", cfg, app.Credentials.ClientSecret)
+	}
+}
+
+// The client secret app create --home kept is what signs people in when nothing names another, and
+// one named in the environment or a file wins over it.
+func TestGitHubSignInUsesTheClientSecretTheHomeAppKept(t *testing.T) {
+	c := accessFlags{mode: "github", githubRedirect: "https://abom.example/auth/callback",
+		githubRoleMap: "acme/abom-operators=operator", githubRefresh: 5 * time.Minute}
+	app := &ghapp.App{Credentials: ghapp.Credentials{AppID: 1, ClientID: "Iv23li"}}
+	home := &homeApp{app: app, target: publish.Target{Owner: "acme", Repo: "abom-queries"}, dir: t.TempDir()}
+	if err := os.WriteFile(ghapp.ClientSecretFile(home.dir), []byte("from-creation\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if cfg, err := c.githubConfig(home); err != nil || cfg.ClientSecret != "from-creation" {
+		t.Errorf("GitHub sign-in with the kept client secret = %q, %v", cfg.ClientSecret, err)
+	}
+	t.Setenv(githubSecretEnv, "from-env")
+	if cfg, err := c.githubConfig(home); err != nil || cfg.ClientSecret != "from-env" {
+		t.Errorf("GitHub sign-in with a client secret named as well = %q, %v; want the named one", cfg.ClientSecret, err)
 	}
 }

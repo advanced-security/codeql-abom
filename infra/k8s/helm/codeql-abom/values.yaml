@@ -76,7 +76,8 @@ signIn:
   roleRefresh: ""
   # How long a session lasts once the person stops using it, such as 15m; empty is 15 minutes.
   idle: ""
-  # A Secret holding the provider's, or the home App's, client secret under the key client-secret.
+  # A Secret holding the client secret under the key client-secret. Required for oidc. For github, the home
+  # App's own Secret holds the one app create --home kept; name a Secret here only for one generated later.
   clientSecretName: ""
 
 spiffe:

@@ -321,6 +321,22 @@ func (a *App) Verify(ctx context.Context) error {
 	return nil
 }
 
+// DeliveryURL is where GitHub delivers the App's events, as its webhook configuration says now: the
+// address it was created with may since have been changed in its settings.
+func (a *App) DeliveryURL(ctx context.Context) (string, error) {
+	jwt, err := signJWT(a.Credentials.Key, a.issuer(), a.now())
+	if err != nil {
+		return "", err
+	}
+	var hook struct {
+		URL string `json:"url"`
+	}
+	if err := a.call(ctx, http.MethodGet, "/app/hook/config", jwt, &hook); err != nil {
+		return "", fmt.Errorf("reading where GitHub delivers the App's events: %w", err)
+	}
+	return hook.URL, nil
+}
+
 // ReadInstallations lists the installations and their repositories; a failure is unread, never empty.
 func (a *App) ReadInstallations(ctx context.Context) store.InstallationSync {
 	a.mu.Lock()
