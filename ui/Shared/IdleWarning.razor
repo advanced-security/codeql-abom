@@ -3,17 +3,20 @@
 @implements IDisposable
 @inject AbomApi Api
 @inject NavigationManager Navigation
+@inject IJSRuntime JS
 
 @* A session ends once nobody uses it. A minute before that, this asks whether anybody is still there,
    so the person is not left to find out from the sign-in page. Rendered only while open: a MudDialog
    that is merely invisible still renders its focus trap. What it says comes from the server, read
-   again every few seconds while it is open, so use in another tab puts it away too; reading does
-   not count as use. When the time runs out it reads once more, and the server's refusal takes the
-   page to the sign-in page, which says why. *@
+   again every few seconds while it is open, so an answer in another tab puts it away too; reading
+   does not count as use. Only its buttons answer it: while it asks, the page counts no other input
+   as use, Escape does nothing, and focus starts on the dialog rather than a button, so a stray key
+   or a shortcut to the system answers nothing. When the time runs out it reads once more, and the
+   server's refusal takes the page to the sign-in page, which says why. *@
 @if (_endsAt is { } endsAt)
 {
-    <MudDialog @ref="_dialog" Visible="true" VisibleChanged="@(async open => { if (!open) await Stay(); })"
-               Options="@(new DialogOptions { CloseOnEscapeKey = true, BackdropClick = false, MaxWidth = MaxWidth.ExtraSmall, FullWidth = true })">
+    <MudDialog @ref="_dialog" Visible="true" DefaultFocus="DefaultFocus.Element"
+               Options="@(new DialogOptions { CloseOnEscapeKey = false, BackdropClick = false, MaxWidth = MaxWidth.ExtraSmall, FullWidth = true })">
         <TitleContent>
             <MudText Typo="Typo.h6">Are you still there?</MudText>
         </TitleContent>
@@ -22,6 +25,12 @@
                 Nobody has used ABOM here for a while, so this session ends in @Clock(endsAt - DateTimeOffset.UtcNow).
                 Signing in again brings you back to this page.
             </MudText>
+            @if (_signOutFailed)
+            {
+                <MudAlert Severity="Severity.Error" Dense="true" Class="mt-2" data-abom-idle-sign-out-failed>
+                    You are still signed in: ABOM could not end the session. Try again.
+                </MudAlert>
+            }
         </DialogContent>
         <DialogActions>
             <MudButton OnClick="SignOut" title="End this session now." data-abom-idle-sign-out>Sign out</MudButton>
@@ -44,6 +53,7 @@
     private CancellationTokenSource _nap = new();
     private DateTimeOffset? _endsAt;
     private MudDialog? _dialog;
+    private bool _signOutFailed;
 
     protected override void OnInitialized() => _ = WatchAsync(_stop.Token);
 
@@ -70,15 +80,19 @@
                 continue;
             }
             await Showing(DateTimeOffset.UtcNow + left);
-            // The clock moves every second; the server is asked again every Recheck, and at the end.
-            for (var waited = TimeSpan.Zero; waited < Recheck && DateTimeOffset.UtcNow < _endsAt; waited += Tick)
+            // The clock moves every second; the server is asked again every Recheck, and at the end,
+            // but never sooner than a second: it counts in whole seconds, and says none of one left.
+            var waited = TimeSpan.Zero;
+            do
             {
                 if (!await Nap(Tick, stop))
                 {
                     break;
                 }
+                waited += Tick;
                 await InvokeAsync(StateHasChanged);
             }
+            while (waited < Recheck && DateTimeOffset.UtcNow < _endsAt);
         }
     }
 
@@ -114,6 +128,9 @@
         {
             return;
         }
+        // Said before the question changes either way, so no input slips in while it opens, and input
+        // counts again before it closes.
+        await JS.InvokeVoidAsync("abomActivity.asking", endsAt is not null);
         // Taken off the page alone, an open MudDialog stays open in the provider: it is closed first.
         if (endsAt is null && _dialog is { } open)
         {
@@ -131,7 +148,8 @@
 
     private async Task SignOut()
     {
-        if ((await Api.SignOutAsync()).Problem is null)
+        _signOutFailed = (await Api.SignOutAsync()).Problem is not null;
+        if (!_signOutFailed)
         {
             Navigation.NavigateTo("auth/?signin=signed-out", forceLoad: true);
         }
@@ -145,6 +163,11 @@
 
     public void Dispose()
     {
+        // Taken away while it asks, it must not leave the page ignoring what the person does.
+        if (_endsAt is not null)
+        {
+            _ = JS.InvokeVoidAsync("abomActivity.asking", false).AsTask();
+        }
         _stop.Cancel();
         _stop.Dispose();
         _nap.Dispose();

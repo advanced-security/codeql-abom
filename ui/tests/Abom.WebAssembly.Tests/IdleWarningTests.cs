@@ -93,6 +93,62 @@ public sealed class IdleWarningTests : AbomTestContext
         dialogs.WaitForAssertion(() => Assert.Empty(dialogs.FindAll("[data-abom-idle-left]")));
     }
 
+    // While it asks, the page counts nothing but the answer as use; once it stops, everything does again.
+    [Fact]
+    public void WhileItAsksThePageCountsOnlyTheAnswerAsUse()
+    {
+        var dialogs = Show(SignedIn(30));
+        dialogs.WaitForElement("[data-abom-idle-stay]");
+        dialogs.WaitForAssertion(() => Assert.Contains(JSInterop.Invocations["abomActivity.asking"],
+            i => i.Arguments.SequenceEqual(new object?[] { true })));
+
+        Answer("api/me", SignedIn(900));
+
+        dialogs.WaitForAssertion(() => Assert.Equal(false, JSInterop.Invocations["abomActivity.asking"][^1].Arguments[0]));
+    }
+
+    // The server counts what is left in whole seconds, so under one it says none while the session
+    // lives on. That is waited out, not asked about as fast as the page can ask.
+    [Fact]
+    public void WithNoWholeSecondLeftItWaitsRatherThanAskingAgainAtOnce()
+    {
+        var dialogs = Show(SignedIn(0));
+        dialogs.WaitForElement("[data-abom-idle-left]");
+
+        Thread.Sleep(500);
+
+        Assert.InRange(Sent.Count(r => r.Url.EndsWith("api/me", StringComparison.Ordinal)), 1, 2);
+    }
+
+    // Taken off the page while it asks, it leaves the page counting input as use again: otherwise
+    // nothing anybody did would keep the session, and it would end under them.
+    [Fact]
+    public async Task TakenAwayWhileItAsksThePageCountsInputAgain()
+    {
+        Answer("api/me", SignedIn(30));
+        var dialogs = Render<MudDialogProvider>();
+        Render<Shared.IdleWarning>(p => p.Add(w => w.Recheck, TimeSpan.FromMilliseconds(100)));
+        dialogs.WaitForAssertion(() => Assert.Equal(true, JSInterop.Invocations["abomActivity.asking"][^1].Arguments[0]));
+
+        await DisposeComponentsAsync();
+
+        Assert.Equal(false, JSInterop.Invocations["abomActivity.asking"][^1].Arguments[0]);
+    }
+
+    // A sign-out that failed says so, rather than leaving the question open as if nothing was pressed.
+    [Fact]
+    public void ASignOutThatFailedSaysSo()
+    {
+        var dialogs = Show(SignedIn(20));
+        dialogs.WaitForElement("[data-abom-idle-sign-out]");
+        RefuseWrite("auth/logout", System.Net.HttpStatusCode.InternalServerError, "the store is unavailable");
+
+        dialogs.Find("[data-abom-idle-sign-out]").Click();
+
+        dialogs.WaitForAssertion(() => Assert.Contains("could not end the session",
+            dialogs.Find("[data-abom-idle-sign-out-failed]").TextContent));
+    }
+
     [Fact]
     public void SigningOutFromTheQuestionEndsTheSession()
     {

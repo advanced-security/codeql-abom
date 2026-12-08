@@ -102,6 +102,11 @@ test('what the person does keeps the session, and a page left alone reports noth
     await page.waitForTimeout(3_000);
     expect(reported, 'a page left alone reported use').toEqual([]);
 
+    // A modifier on its own, as a shortcut to the system begins, is not the person using ABOM.
+    for (const key of ['Shift', 'Meta', 'Control', 'Alt']) await page.keyboard.press(key);
+    await page.waitForTimeout(500);
+    expect(reported, 'a modifier pressed alone was reported as use').toEqual([]);
+
     const answered = page.waitForResponse((r) => new URL(r.url()).pathname === '/auth/activity');
     await page.locator('[data-abom-account-avatar]').click();
     expect((await answered).status()).toBe(204);

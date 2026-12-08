@@ -46,3 +46,37 @@ test('nothing is reported until the page is told somebody is signed in', () => {
     listeners[1].fn();
     assert.deepEqual(posts, ['POST auth/activity']);
 });
+
+// A shortcut to the browser or the system is not use of ABOM: a modifier pressed on its own, as a
+// screenshot or an app switch begins, nor a chord with Command or Control. Typing is, including a
+// character AltGr makes, which a browser reports with Control held.
+test('a modifier alone, or a shortcut to the browser or the system, is not use', () => {
+    const { activity, listeners, posts } = load();
+    activity.start();
+    const key = listeners.find((l) => l.type === 'keydown').fn;
+    const press = (key, held = {}) => ({ key, getModifierState: (m) => m === 'AltGraph' && !!held.altGraph, ...held });
+
+    for (const alone of ['Meta', 'Shift', 'Control', 'Alt', 'AltGraph', 'CapsLock', 'Fn', 'OS', 'Hyper', 'Super']) {
+        key(press(alone));
+    }
+    key(press('4', { metaKey: true, shiftKey: true }));
+    key(press('Tab', { ctrlKey: true }));
+    assert.deepEqual(posts, [], 'a shortcut was reported as use');
+
+    key(press('@', { ctrlKey: true, altKey: true, altGraph: true }));
+    assert.deepEqual(posts, ['POST auth/activity'], 'a character typed with AltGr was not use');
+});
+
+// While the page asks whether anybody is still there, the question is answered by its buttons
+// alone: a stray press, scroll or key would otherwise answer it for somebody who is not there.
+test('while the page asks whether anybody is there, nothing else is use', () => {
+    const { activity, listeners, posts } = load();
+    activity.start();
+    activity.asking(true);
+    for (const l of listeners) l.fn({ key: 'a', getModifierState: () => false });
+    assert.deepEqual(posts, [], 'input while asking was reported as use');
+
+    activity.asking(false);
+    listeners.find((l) => l.type === 'pointerdown').fn({});
+    assert.deepEqual(posts, ['POST auth/activity']);
+});
