@@ -104,6 +104,7 @@ func TestWithoutASecretEveryDeliveryIsRefused(t *testing.T) {
 		"no receiver": nil,
 		"no secret":   {Secret: nil},
 		"empty":       {Secret: []byte{}},
+		"empty App":   {Apps: map[string][]byte{"": {}}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			srv, s := newServer(t)
@@ -117,6 +118,56 @@ func TestWithoutASecretEveryDeliveryIsRefused(t *testing.T) {
 				t.Errorf("%d deliveries recorded with no secret configured", n)
 			}
 		})
+	}
+}
+
+// Each App delivering here is verified with its own secret, chosen by the App the delivery names:
+// the home App's deliveries with the home App's, and everything else with the reading App's. No
+// secret verifies another App's deliveries.
+func TestEachAppsDeliveriesAreVerifiedWithItsOwnSecret(t *testing.T) {
+	srv, s, _ := receiving(t)
+	home := []byte("the home App's secret")
+	srv.Events.Apps = map[string][]byte{"424242": home}
+	body := []byte(pushBody)
+	from := func(app string, secret []byte, id string) int {
+		req := localRequest(http.MethodPost, "/api/events/github", bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Hub-Signature-256", signedWith(secret, body))
+		req.Header.Set("X-GitHub-Delivery", id)
+		req.Header.Set("X-GitHub-Event", "push")
+		if app != "" {
+			req.Header.Set("X-GitHub-Hook-Installation-Target-ID", app)
+		}
+		rec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rec, req)
+		return rec.Code
+	}
+	for _, c := range []struct {
+		app    string
+		secret []byte
+		want   int
+	}{
+		{"424242", home, http.StatusAccepted},
+		{"", webhookSecret, http.StatusAccepted},
+		{"7", webhookSecret, http.StatusAccepted},
+		{"424242", webhookSecret, http.StatusUnauthorized},
+		{"", home, http.StatusUnauthorized},
+		{"7", home, http.StatusUnauthorized},
+	} {
+		if got := from(c.app, c.secret, "d-"+c.app+"-"+string(c.secret)); got != c.want {
+			t.Errorf("a delivery naming App %q signed with %q answered %d; want %d", c.app, c.secret, got, c.want)
+		}
+	}
+	if n := received(t, s); n != 3 {
+		t.Errorf("%d deliveries recorded; want the 3 signed by the App they name", n)
+	}
+
+	srv.Events.Secret = nil
+	if got := from("424242", home, "d-home-alone"); got != http.StatusAccepted {
+		t.Errorf("with the home App's secret alone, its delivery answered %d", got)
+	}
+	if got := from("", webhookSecret, "d-reader-alone"); got != http.StatusUnauthorized {
+		t.Errorf("with the home App's secret alone, another delivery answered %d", got)
 	}
 }
 

@@ -26,15 +26,18 @@ type accessFlags struct {
 
 	githubRedirect, githubRoleMap, githubSecretFile string
 	githubRefresh                                   time.Duration
+	// idle is how long a session nobody uses lasts, in either mode.
+	idle time.Duration
 }
 
 func addAccessFlags(fs *flag.FlagSet) *accessFlags {
 	c := &accessFlags{}
-	fs.StringVar(&c.mode, "auth", "none", "who may use ABOM: none, only you at this machine; oidc, people signed in through an identity provider such as Entra ID; or github, people signed in with GitHub through the reading App")
-	fs.StringVar(&c.githubRedirect, "github-redirect-url", "", "this deployment's /auth/callback, registered as a redirect URI of the reading App")
-	fs.StringVar(&c.githubRoleMap, "github-role-map", "", "memberships as ABOM roles: org/team, org or org:owners, such as acme/abom-operators=operator,acme=viewer")
-	fs.StringVar(&c.githubSecretFile, "github-client-secret-file", "", "file holding the reading App's client secret (default: $"+githubSecretEnv+")")
-	fs.DurationVar(&c.githubRefresh, "github-role-refresh", 5*time.Minute, "how old a role read from GitHub may be before a change reads it again")
+	fs.StringVar(&c.mode, "auth", "none", "who may use ABOM: none, only you at this machine; oidc, people signed in through an identity provider such as Entra ID; or github, people the home org's teams grant a role, signed in with GitHub through the home App")
+	fs.StringVar(&c.githubRedirect, "github-redirect-url", "", "this deployment's /auth/callback, registered as a callback URL of the home App")
+	fs.StringVar(&c.githubRoleMap, "github-role-map", "", "the home org's teams as ABOM roles, and its owners: org/team or org:owners, such as acme/abom-operators=operator,acme:owners=admin")
+	fs.StringVar(&c.githubSecretFile, "github-client-secret-file", "", "file holding the home App's client secret (default: $"+githubSecretEnv+")")
+	fs.DurationVar(&c.githubRefresh, "github-role-refresh", 5*time.Minute, "how old a role read from GitHub may be before a request reads it again")
+	fs.DurationVar(&c.idle, "session-idle", 15*time.Minute, "how long a session lasts once the person stops using it; the interface's own polling is not use")
 	fs.StringVar(&c.issuer, "oidc-issuer", "", "the provider's issuer, such as https://login.microsoftonline.com/<tenant>/v2.0")
 	fs.StringVar(&c.clientID, "oidc-client-id", "", "this deployment's client ID with the provider")
 	fs.StringVar(&c.secretFile, "oidc-client-secret-file", "", "file holding the client secret (default: $"+oidcSecretEnv+")")
@@ -61,7 +64,7 @@ func (c accessFlags) config() (access.Config, error) {
 		return access.Config{}, err
 	}
 	return access.Config{Issuer: c.issuer, ClientID: c.clientID, ClientSecret: secret, RedirectURL: c.redirect,
-		RolesClaim: c.rolesClaim, RoleMap: roles}, nil
+		RolesClaim: c.rolesClaim, RoleMap: roles, Idle: c.idle}, nil
 }
 
 // secretOf reads a secret from the file a flag names, or else from the environment, never from a
@@ -93,29 +96,37 @@ func roleMapOf(flag, text string) (map[string]string, error) {
 	return out, nil
 }
 
-// githubConfig signs people in through the reading App, which is given its client secret here.
-func (c accessFlags) githubConfig(app *ghapp.App) (access.GitHubConfig, error) {
-	if app == nil {
-		return access.GitHubConfig{}, errors.New("--auth=github signs people in through the reading App; create it with codeql-abom app create")
+// githubConfig signs people in through the home App, which is given its client secret here, by the
+// teams of the home org its installation is on.
+func (c accessFlags) githubConfig(home *homeApp) (access.GitHubConfig, error) {
+	if home == nil {
+		return access.GitHubConfig{}, errors.New("--auth=github signs people in through the home App; create it with " +
+			"codeql-abom app create --home, and install it on the home repository")
+	}
+	if home.target.Owner == "" {
+		return access.GitHubConfig{}, errors.New("--auth=github needs the home org, which the home App's installation " +
+			"names, and it could not be read")
 	}
 	secret, err := secretOf("--github-client-secret-file", c.githubSecretFile, githubSecretEnv)
 	if err != nil {
 		return access.GitHubConfig{}, err
 	}
 	if secret == "" {
-		return access.GitHubConfig{}, fmt.Errorf("--auth=github needs the reading App's client secret, generated in its "+
+		return access.GitHubConfig{}, fmt.Errorf("--auth=github needs the home App's client secret, generated in its "+
 			"settings on GitHub, in --github-client-secret-file or $%s", githubSecretEnv)
 	}
 	roles, err := roleMapOf("--github-role-map", c.githubRoleMap)
 	if err != nil {
 		return access.GitHubConfig{}, err
 	}
+	app := home.app
 	app.Credentials.ClientSecret = secret
-	return access.GitHubConfig{App: githubSignIn{app}, Web: app.Web(), ClientID: app.Credentials.ClientID,
-		ClientSecret: secret, RedirectURL: c.githubRedirect, RoleMap: roles, Refresh: c.githubRefresh}, nil
+	return access.GitHubConfig{App: githubSignIn{app}, HomeOrg: home.target.Owner, Web: app.Web(),
+		ClientID: app.Credentials.ClientID, ClientSecret: secret, RedirectURL: c.githubRedirect, RoleMap: roles,
+		Refresh: c.githubRefresh, Idle: c.idle}, nil
 }
 
-// githubSignIn is the reading App as sign-in asks for it.
+// githubSignIn is the home App as sign-in asks for it.
 type githubSignIn struct{ *ghapp.App }
 
 func (g githubSignIn) WhoIs(ctx context.Context, token string) (access.GitHubUser, error) {
@@ -126,20 +137,20 @@ func (g githubSignIn) WhoIs(ctx context.Context, token string) (access.GitHubUse
 // wireAccess turns sign-in on: every API request then needs a session, kept in the store so a restart
 // signs nobody out, and the deployment answers on its registered host. It says who vouches for the
 // people signing in.
-func wireAccess(ctx context.Context, c accessFlags, app *ghapp.App, srv *serve.Server) (string, error) {
+func wireAccess(ctx context.Context, c accessFlags, home *homeApp, srv *serve.Server) (string, error) {
 	var a *access.Authenticator
 	var through string
 	switch c.mode {
 	case "github":
-		cfg, err := c.githubConfig(app)
+		cfg, err := c.githubConfig(home)
 		if err != nil {
 			return "", err
 		}
-		cfg.Log, cfg.Sessions = srv.Log, srv.Store
-		if a, err = access.NewGitHub(cfg); err != nil {
+		cfg.Log, cfg.Sessions, cfg.RolesChanged = srv.Log, srv.Store, srv.Store
+		if a, err = access.NewGitHub(ctx, cfg); err != nil {
 			return "", fmt.Errorf("--auth=github: %w", err)
 		}
-		through = "GitHub at " + cfg.Web
+		through = "GitHub at " + cfg.Web + ", by the teams of " + cfg.HomeOrg
 	default:
 		cfg, err := c.config()
 		if err != nil || c.mode != "oidc" {

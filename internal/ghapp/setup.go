@@ -32,8 +32,10 @@ type Setup struct {
 	Now         func() time.Time
 	// Created receives the saved credentials once GitHub's code has been exchanged.
 	Created chan Credentials
-	// Publisher creates the publisher App rather than the reader.
-	Publisher bool
+	// Home creates the home App, which exports queries and signs people in, rather than the reader.
+	Home bool
+	// SignInURL is where the home App returns a person who signs in; empty registers none yet.
+	SignInURL string
 
 	mu     sync.Mutex
 	states map[string]time.Time
@@ -94,13 +96,13 @@ func (s *Setup) manifest(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	events, permissions := []string{}, requestedFrom(Permissions, Events)
-	if s.Publisher {
-		permissions = requestedFrom(publisherGrants, nil)
-	} else {
-		for _, e := range Events {
-			events = append(events, e.Event)
-		}
+	grants, subscriptions := Permissions, Events
+	if s.Home {
+		grants, subscriptions = homeGrants, HomeEvents
+	}
+	events, permissions := []string{}, requestedFrom(grants, subscriptions)
+	for _, e := range subscriptions {
+		events = append(events, e.Event)
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{
@@ -173,8 +175,8 @@ func (s *Setup) callback(w http.ResponseWriter, r *http.Request) {
 
 // wanted is the manifest this setup asks GitHub for.
 func (s *Setup) wanted() Manifest {
-	if s.Publisher {
-		return newPublisherManifest(s.Name, s.Homepage, s.RedirectURL)
+	if s.Home {
+		return newHomeManifest(s.Name, s.Homepage, s.WebhookURL, s.RedirectURL, s.SignInURL)
 	}
 	return NewManifest(s.Name, s.Homepage, s.WebhookURL, s.RedirectURL)
 }

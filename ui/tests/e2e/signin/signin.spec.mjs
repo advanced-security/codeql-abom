@@ -69,3 +69,21 @@ test('signing out lands on a page that says so, and stays there', async ({ page 
     await expect(page.locator('[data-abom-signin]')).toContainText('You signed out of ABOM');
     expect((await page.request.get('/api/me')).status()).toBe(401);
 });
+
+// A session ends once its person stops using it, and only what they do keeps it, never the page's own
+// polling: a page left alone reports nothing, and a press is reported.
+test('what the person does keeps the session, and a page left alone reports nothing', async ({ page }) => {
+    await signIn(page, 'vera');
+    const reported = [];
+    page.on('request', (r) => {
+        if (new URL(r.url()).pathname === '/auth/activity') reported.push(r.method());
+    });
+
+    await page.waitForTimeout(3_000);
+    expect(reported, 'a page left alone reported use').toEqual([]);
+
+    const answered = page.waitForResponse((r) => new URL(r.url()).pathname === '/auth/activity');
+    await page.locator('[data-abom-account-avatar]').click();
+    expect((await answered).status()).toBe(204);
+    expect(reported).toEqual(['POST']);
+});

@@ -18,6 +18,8 @@ type Manifest struct {
 	RedirectURL        string            `json:"redirect_url"`
 	DefaultPermissions map[string]string `json:"default_permissions"`
 	DefaultEvents      []string          `json:"default_events"`
+	// CallbackURLs are where GitHub returns a person who signs in through the App.
+	CallbackURLs []string `json:"callback_urls,omitempty"`
 	// Always false: letting other accounts install the App is decided in GitHub's settings for it.
 	Public bool `json:"public"`
 }
@@ -128,13 +130,6 @@ var Permissions = []Grant{
 			{"catalog.Client.ActionsPermissions", "GET /repos/{owner}/{repo}/actions/permissions",
 				"/actions/permissions"},
 		}},
-	// Signing people in with GitHub reads which organization and team each belongs to.
-	{Permission: "members", Access: "read",
-		Doc: docPermissions + "#organization-permissions-for-members",
-		Uses: []Use{
-			{"ghapp.App.Role", "GET /orgs/{org}/memberships/{username}", "/memberships/"},
-			{"ghapp.App.Role", "GET /orgs/{org}/teams/{team_slug}/memberships/{username}", "/teams/"},
-		}},
 	// Copilot requests from an installation token are billed to the installing organization.
 	{Permission: "organization_copilot_requests", Access: "read",
 		Doc: "https://docs.github.com/en/copilot/how-tos/copilot-sdk/auth/server-to-server-tokens",
@@ -181,9 +176,10 @@ func NewManifest(name, homepage, webhookURL, redirectURL string) Manifest {
 	return m
 }
 
-// publisherGrants is everything the publisher, a second App so the reader writes nothing, requests to
-// write one repository's contents and pull requests.
-var publisherGrants = []Grant{
+// homeGrants is everything the home App, a second App so the reader writes nothing, requests: to write
+// pull requests of query exports in its one repository, and to read its organization's teams to sign
+// people in.
+var homeGrants = []Grant{
 	{Permission: "contents", Access: "write",
 		Doc: docPermissions + "#repository-permissions-for-contents",
 		Uses: []Use{
@@ -201,10 +197,28 @@ var publisherGrants = []Grant{
 	{Permission: "metadata", Access: "read",
 		Doc:  docPermissions + `#repository-permissions-for-metadata (GitHub grants it to every App)`,
 		Uses: []Use{{"publish.Publisher.Open", "GET /repos/{owner}/{repo}", "/repos/"}}},
+	{Permission: "members", Access: "read",
+		Doc: docPermissions + "#organization-permissions-for-members",
+		Uses: []Use{
+			{"ghapp.App.Role", "GET /orgs/{org}/memberships/{username}", "/memberships/"},
+			{"ghapp.App.Role", "GET /orgs/{org}/teams/{team_slug}/memberships/{username}", "/teams/"},
+			{"ghapp.App.TeamExists", "GET /orgs/{org}/teams/{team_slug}", "/teams/"},
+		}},
 }
 
-// PublisherPermissions is what each of the publisher's tokens carries: its grants, as a set.
-var PublisherPermissions = permissionSetOf(publisherGrants)
+// HomeEvents say when the home organization's memberships change, so a person a change left without a
+// grant is signed out at their next request rather than when their role is next read.
+var HomeEvents = []Subscription{
+	{Event: "membership", Permission: "members", Handler: "events.Processor.signInChanged"},
+	{Event: "organization", Permission: "members", Handler: "events.Processor.signInChanged"},
+	{Event: "team", Permission: "members", Handler: "events.Processor.signInChanged"},
+}
+
+// HomePermissions is everything the home App holds: its grants, as a set.
+var HomePermissions = permissionSetOf(homeGrants)
+
+// ExportPermissions is what an export's token carries: the home repository, and nothing of its organization.
+var ExportPermissions = PermissionSet{"contents": "write", "pull_requests": "write", "metadata": "read"}
 
 // readerPermissions is everything the reader App requests, as a set.
 var readerPermissions = permissionSetOf(Permissions)
@@ -217,18 +231,25 @@ func permissionSetOf(grants []Grant) PermissionSet {
 	return out
 }
 
-// newPublisherManifest is the manifest for the publisher: PublisherPermissions, no events, and no
-// deliveries, because it reads nothing and is told nothing.
-func newPublisherManifest(name, homepage, redirectURL string) Manifest {
+// newHomeManifest is the manifest for the home App: HomePermissions, HomeEvents delivered to webhookURL,
+// and signInURL as where people return after signing in, when it is known.
+func newHomeManifest(name, homepage, webhookURL, redirectURL, signInURL string) Manifest {
 	m := Manifest{
 		Name: name, URL: homepage, RedirectURL: redirectURL,
-		Description: "Opens pull requests of codeql-abom query exports in the one repository it is " +
-			"installed on. Install it on that repository only; it is refused anywhere else.",
-		HookAttributes:     HookAttributes{URL: homepage, Active: false},
+		Description: "Opens pull requests of codeql-abom query exports in the one repository it is installed " +
+			"on, and reads its organization's teams to sign people in to ABOM. Install it on that repository " +
+			"only; it is refused anywhere else.",
+		HookAttributes:     HookAttributes{URL: webhookURL, Active: true},
 		DefaultPermissions: map[string]string{},
 		DefaultEvents:      []string{},
 	}
-	maps.Copy(m.DefaultPermissions, PublisherPermissions)
+	maps.Copy(m.DefaultPermissions, HomePermissions)
+	for _, s := range HomeEvents {
+		m.DefaultEvents = append(m.DefaultEvents, s.Event)
+	}
+	if signInURL != "" {
+		m.CallbackURLs = []string{signInURL}
+	}
 	return m
 }
 

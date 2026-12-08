@@ -225,8 +225,6 @@ var unmodeled = map[string]string{
 	"GET /repos/{owner}/{repo}/contents/{path}":                     "a world sets no CodeQL config file, the one file ABOM reads through it",
 	"GET /repos/{owner}/{repo}/code-scanning/codeql/databases/{language}": "a world holds no database GitHub built, " +
 		"so ABOM's own workers analyze every repository",
-	"GET /orgs/{org}/memberships/{username}":                   "signing in is not simulated",
-	"GET /orgs/{org}/teams/{team_slug}/memberships/{username}": "signing in is not simulated",
 }
 
 // Every REST read ABOM's App declares is answered, or named above as one a world does not model.

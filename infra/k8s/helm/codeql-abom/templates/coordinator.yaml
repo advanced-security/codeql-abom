@@ -155,13 +155,31 @@ spec:
             - --oidc-role-map={{ . }}
             {{- end }}
             {{- else if eq .Values.signIn.mode "github" }}
-            {{- $_ := required "githubApp.secretName is required for github: people sign in through the reading App" .Values.githubApp.secretName }}
-            {{- $_ := required "signIn.clientSecretName is required for github: a Secret holding the reading App's client secret" .Values.signIn.clientSecretName }}
+            {{- $_ := required "homeApp.secretName is required for github: people sign in through the home App, by the home org's teams" .Values.homeApp.secretName }}
+            {{- $_ := required "signIn.clientSecretName is required for github: a Secret holding the home App's client secret" .Values.signIn.clientSecretName }}
+            {{- $roleMap := required "signIn.roleMap is required for github: which of the home org's teams hold which role" .Values.signIn.roleMap }}
+            {{- /* serve checks the one organization is the home App's; the chart cannot read it. */}}
+            {{- $orgs := dict }}
+            {{- range $entry := splitList "," $roleMap }}
+            {{- $key := trim (first (splitList "=" $entry)) }}
+            {{- if not (or (contains "/" $key) (hasSuffix ":owners" $key)) }}
+            {{- fail (printf "signIn.roleMap: %s names no team; grant by the home org's teams, org/team, or its owners, org:owners" (trim $entry)) }}
+            {{- end }}
+            {{- $_ := set $orgs (lower (regexReplaceAll "[/:].*$" $key "")) true }}
+            {{- end }}
+            {{- if gt (len $orgs) 1 }}
+            {{- fail (printf "signIn.roleMap names more than one organization (%s); only the home org's teams grant a role" (keys $orgs | sortAlpha | join ", ")) }}
+            {{- end }}
             - --auth=github
             - --github-redirect-url={{ required "signIn.redirectUrl is required for github" .Values.signIn.redirectUrl }}
-            - {{ printf "--github-role-map=%s" (required "signIn.roleMap is required for github: which memberships hold which role" .Values.signIn.roleMap) | quote }}
+            - {{ printf "--github-role-map=%s" $roleMap | quote }}
             {{- with .Values.signIn.roleRefresh }}
             - --github-role-refresh={{ . }}
+            {{- end }}
+            {{- end }}
+            {{- if include "abom.signedIn" . }}
+            {{- with .Values.signIn.idle }}
+            - --session-idle={{ . }}
             {{- end }}
             {{- end }}
             {{- with include "abom.tracingEndpoint" . }}

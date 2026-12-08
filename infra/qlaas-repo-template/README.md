@@ -29,19 +29,22 @@ run of that query version.
 3. Write the CodeQL version `codeql-abom version` names, with a leading `v`, to `.codeql-version`,
    and keep it there as ABOM upgrades. Each pull request names the version its tests last passed
    under.
-4. Create the publisher App beside ABOM's database, and install it on this repository only:
+4. Create the home App beside ABOM's database, and install it on this repository only. This
+   repository is then the home repository, and its organization the home org, whose teams alone
+   grant sign-in:
 
    ```bash
-   codeql-abom app create --publisher --owner <org> --db <abom.db>
-   codeql-abom app status --publisher --db <abom.db>
+   codeql-abom app create --home --owner <org> --public-url https://<abom-host> --db <abom.db>
+   codeql-abom app status --home --db <abom.db>
    ```
 
-   The App asks for contents and pull requests write and metadata read, with no events.
-   `app status --publisher` names the repository exports go to. It refuses an App installed on
-   all repositories, on more than one, or holding any other permission. Serve refuses to start
-   with such an App, rather than hold a write it must not.
-5. Restart `codeql-abom serve`. It finds the App in `github-app-publisher` beside `--db`, or in
-   `--publisher-app-dir`.
+   The App asks for contents and pull requests write and metadata read on this repository, and
+   members read on the organization, with `membership`, `organization` and `team` events.
+   `app status --home` names this repository. It refuses an App installed on all repositories, on
+   more than one, or holding any other permission. Serve refuses to start with such an App, rather
+   than hold a write it must not.
+5. Restart `codeql-abom serve`. It finds the App in `github-app-home` beside `--db`, or in
+   `--home-app-dir`.
 
 ## Export, review, publish
 

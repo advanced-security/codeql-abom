@@ -23,7 +23,8 @@ import (
 const projectURL = "https://github.com/advanced-security/codeql-abom"
 
 // runApp creates, checks and rotates the read-only GitHub App, and records its installations. With
-// --publisher it acts on the second App instead, the one that opens pull requests of query exports.
+// --home it acts on the home App instead, installed on the home repository: it opens pull requests of
+// query exports there, and signs people in by the home org's teams.
 func runApp(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	actions := map[string]func(context.Context, []string, io.Writer, io.Writer) error{
 		"create": runAppCreate, "status": runAppStatus, "installations": runAppInstallations,
@@ -42,39 +43,40 @@ func runApp(ctx context.Context, args []string, stdout, stderr io.Writer) error 
 }
 
 // appDir resolves the App directory: named outright or by the environment, as in a pod, or beside the
-// database it serves, and whether the App is the publisher. The environment names the reading App, so
-// the publisher takes a directory only when --dir names it.
+// database it serves, and whether the App is the home App. The environment names the reading App, so
+// the home App takes a directory only when --dir names it.
 func appDir(fs *flag.FlagSet) (func() (string, error), *bool) {
 	dir := fs.String("dir", os.Getenv(appDirEnv), "directory holding the App's identity and key "+
-		"(default: $"+appDirEnv+", else github-app beside --db; github-app-publisher beside --db with --publisher)")
+		"(default: $"+appDirEnv+", else github-app beside --db; github-app-home beside --db with --home)")
 	db := databaseFlag(fs)
-	publisher := fs.Bool("publisher", false, "act on the publisher App, which opens pull requests of query exports")
+	home := fs.Bool("home", false, "act on the home App, which opens pull requests of query exports in the home "+
+		"repository and signs people in by the home org's teams")
 	return func() (string, error) {
 		named := false
 		fs.Visit(func(f *flag.Flag) { named = named || f.Name == "dir" })
 		switch {
-		case *dir != "" && (named || !*publisher):
+		case *dir != "" && (named || !*home):
 			return *dir, nil
 		case store.IsPostgresTarget(*db):
 			return "", errors.New("a PostgreSQL database has no local App directory; name one with --dir")
-		case *db != "" && *publisher:
-			return ghapp.DefaultPublisherDir(*db), nil
+		case *db != "" && *home:
+			return ghapp.DefaultHomeDir(*db), nil
 		case *db != "":
 			return ghapp.DefaultDir(*db), nil
 		}
 		return "", errors.New("name the App directory with --dir, or the database it sits beside with --db")
-	}, publisher
+	}, home
 }
 
 func runAppCreate(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("app create", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	resolve, publisher := appDir(fs)
+	resolve, home := appDir(fs)
 	owner := fs.String("owner", "", "account to create the App under (required)")
 	user := fs.Bool("user", false, "create it under your personal account rather than an organization")
 	relay := fs.String("events-relay", "", "relay channel GitHub delivers to, such as https://smee.io/<channel>")
 	public := fs.String("public-url", "", "address GitHub reaches this ABOM at; deliveries go to its /api/events/github")
-	name := fs.String("name", "", "the App's name on GitHub (default: abom-<owner>, or abom-publisher-<owner>)")
+	name := fs.String("name", "", "the App's name on GitHub (default: abom-<owner>, or abom-home-<owner>)")
 	webURL := fs.String("web-url", "https://github.com", "GitHub web address")
 	apiURL := fs.String("api-url", defaultAPIURL(), "GitHub API base URL")
 	addr := fs.String("addr", "127.0.0.1:0", "loopback address to serve the setup page on")
@@ -85,14 +87,14 @@ func runAppCreate(ctx context.Context, args []string, stdout, stderr io.Writer) 
 	if err != nil {
 		return fmt.Errorf("app create: %w", err)
 	}
-	var webhook, homepage string
-	if *publisher {
-		homepage, err = publisherHomepage(*relay, *public)
-	} else {
-		webhook, homepage, err = deliveryAddress(*relay, *public)
-	}
+	webhook, homepage, err := deliveryAddress(*relay, *public)
 	if err != nil {
 		return fmt.Errorf("app create: %w", err)
+	}
+	// Registered only where this ABOM has an address of its own; GitHub returns nobody to a relay.
+	var signIn string
+	if *home && *public != "" {
+		signIn = homepage + "/auth/callback"
 	}
 	if *owner == "" {
 		return errors.New("app create: name the account to create the App under with --owner")
@@ -108,8 +110,8 @@ func runAppCreate(ctx context.Context, args []string, stdout, stderr io.Writer) 
 		kind = "user"
 	}
 	appName := *name
-	if appName == "" && *publisher {
-		appName = "abom-publisher-" + *owner
+	if appName == "" && *home {
+		appName = "abom-home-" + *owner
 	} else if appName == "" {
 		appName = "abom-" + *owner
 	}
@@ -121,7 +123,7 @@ func runAppCreate(ctx context.Context, args []string, stdout, stderr io.Writer) 
 	base := "http://" + ln.Addr().String()
 	setup := &ghapp.Setup{
 		Owner: *owner, OwnerKind: kind, Name: appName, Homepage: homepage, WebhookURL: webhook,
-		WebURL: *webURL, APIURL: *apiURL, Dir: dir, Publisher: *publisher,
+		WebURL: *webURL, APIURL: *apiURL, Dir: dir, Home: *home, SignInURL: signIn,
 		RedirectURL: base + "/callback", Created: make(chan ghapp.Credentials, 1),
 	}
 	srv := &http.Server{Handler: setup.Handler(), ReadHeaderTimeout: 10 * time.Second}
@@ -136,8 +138,8 @@ func runAppCreate(ctx context.Context, args []string, stdout, stderr io.Writer) 
 	fmt.Fprintln(stdout, "Nothing is created until you click Create GitHub App on GitHub's page. Waiting up to an hour.")
 	select {
 	case creds := <-setup.Created:
-		if *publisher {
-			printPublisherCreated(stdout, creds, dir)
+		if *home {
+			printHomeCreated(stdout, creds, dir, signIn)
 		} else {
 			printCreated(stdout, creds, dir, *relay)
 		}
@@ -171,20 +173,6 @@ func deliveryAddress(relay, public string) (webhook, homepage string, err error)
 		"or --public-url for an address GitHub can reach")
 }
 
-// publisherHomepage is where the publisher's page points: it is told nothing, so it has no delivery address.
-func publisherHomepage(relay, public string) (string, error) {
-	if relay != "" {
-		return "", errors.New("the publisher is told nothing, so it takes no --events-relay")
-	}
-	if public == "" {
-		return projectURL, nil
-	}
-	if err := absoluteURL("--public-url", public); err != nil {
-		return "", err
-	}
-	return strings.TrimSuffix(public, "/"), nil
-}
-
 func absoluteURL(flagName, raw string) error {
 	u, err := url.Parse(raw)
 	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
@@ -206,20 +194,26 @@ func printCreated(w io.Writer, c ghapp.Credentials, dir, relay string) {
 	}
 }
 
-func printPublisherCreated(w io.Writer, c ghapp.Credentials, dir string) {
+func printHomeCreated(w io.Writer, c ghapp.Credentials, dir, signIn string) {
 	fmt.Fprintf(w, "\nCreated %s (App %d) under %s, saved in %s:\n", c.Slug, c.AppID, c.Owner, dir)
 	fmt.Fprintf(w, "  private key     %s (0600, %s)\n", ghapp.KeyFile(dir), ghapp.Fingerprint(&c.Key.PublicKey))
+	fmt.Fprintf(w, "  webhook secret  %s (0600)\n", ghapp.WebhookSecretFile(dir))
 	fmt.Fprintln(w, "Next:")
-	fmt.Fprintf(w, "  1. Install it on the one repository exports go to, and no other: %s/installations/new\n",
+	fmt.Fprintf(w, "  1. Install it on the home repository, where queries are built and released, and no other: %s/installations/new\n",
 		strings.TrimSuffix(c.HTMLURL, "/"))
-	fmt.Fprintln(w, "  2. Serve with it: serve finds it beside --db, or name it with --publisher-app-dir.")
-	fmt.Fprintln(w, "     Check the installation first with: codeql-abom app status --publisher --db <abom.db>")
+	fmt.Fprintln(w, "  2. For --auth=github, generate a client secret in its settings on GitHub, and give it to serve "+
+		"in --github-client-secret-file or $"+githubSecretEnv+".")
+	if signIn == "" {
+		fmt.Fprintln(w, "     Add this ABOM's /auth/callback as its callback URL there too: it had no address to register.")
+	}
+	fmt.Fprintln(w, "  3. Serve with it: serve finds it beside --db, or name it with --home-app-dir.")
+	fmt.Fprintln(w, "     Check the installation first with: codeql-abom app status --home --db <abom.db>")
 }
 
 func runAppStatus(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("app status", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	resolve, publisher := appDir(fs)
+	resolve, home := appDir(fs)
 	apiURL := fs.String("api-url", defaultAPIURL(), "GitHub API base URL")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -234,16 +228,12 @@ func runAppStatus(ctx context.Context, args []string, stdout, stderr io.Writer) 
 	}
 	fmt.Fprintf(stdout, "App             %s (%d), owned by %s\n", creds.Slug, creds.AppID, creds.Owner)
 	fmt.Fprintf(stdout, "Settings        %s\n", creds.HTMLURL)
-	if !*publisher {
-		fmt.Fprintf(stdout, "Deliveries to   %s\n", creds.WebhookURL)
-	}
+	fmt.Fprintf(stdout, "Deliveries to   %s\n", creds.WebhookURL)
 	fmt.Fprintf(stdout, "Private key     %s %s\n", ghapp.KeyFile(dir), ghapp.Fingerprint(&creds.Key.PublicKey))
-	if !*publisher {
-		if _, err := ghapp.WebhookSecret(dir); err != nil {
-			fmt.Fprintf(stdout, "Webhook secret  unusable: %v\n", err)
-		} else {
-			fmt.Fprintf(stdout, "Webhook secret  %s\n", ghapp.WebhookSecretFile(dir))
-		}
+	if _, err := ghapp.WebhookSecret(dir); err != nil {
+		fmt.Fprintf(stdout, "Webhook secret  unusable: %v\n", err)
+	} else {
+		fmt.Fprintf(stdout, "Webhook secret  %s\n", ghapp.WebhookSecretFile(dir))
 	}
 	app := &ghapp.App{Credentials: creds, API: *apiURL}
 	if err := app.Verify(ctx); err != nil {
@@ -251,13 +241,13 @@ func runAppStatus(ctx context.Context, args []string, stdout, stderr io.Writer) 
 		return fmt.Errorf("app status: %w", err)
 	}
 	fmt.Fprintln(stdout, "GitHub          accepts this key")
-	if *publisher {
+	if *home {
 		target, err := (&publish.Publisher{App: app}).Target(ctx)
 		if err != nil {
-			fmt.Fprintf(stdout, "Exports to      refused: %v\n", err)
+			fmt.Fprintf(stdout, "Home repository refused: %v\n", err)
 			return fmt.Errorf("app status: %w", err)
 		}
-		fmt.Fprintf(stdout, "Exports to      %s\n", target)
+		fmt.Fprintf(stdout, "Home repository %s; its teams grant sign-in, and query exports open there\n", target)
 	}
 	return nil
 }

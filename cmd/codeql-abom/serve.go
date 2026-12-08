@@ -258,17 +258,18 @@ func webhookSecret(path string) ([]byte, error) {
 	return bytes.TrimRight(secret, "\r\n"), nil
 }
 
-// receiveEvents turns on the receiver and its processor when a secret is set; the sweep is untouched.
+// receiveEvents turns on the receiver and its processor when a secret is set, the reading App's or one
+// of an App with its own; the sweep is untouched.
 func receiveEvents(
 	ctx context.Context, srv *serve.Server, s store.Backend, loop *supervisor.Supervisor,
-	reader *catalog.Client, secret []byte, installations func(), codeScanningWait time.Duration,
+	reader *catalog.Client, secret []byte, apps map[string][]byte, installations func(), codeScanningWait time.Duration,
 	stdout io.Writer,
 ) {
-	if len(secret) == 0 {
+	if len(secret) == 0 && len(apps) == 0 {
 		return
 	}
 	wake := make(chan struct{}, 1)
-	srv.Events = &serve.EventReceiver{Secret: secret, Arrived: nudge(wake)}
+	srv.Events = &serve.EventReceiver{Secret: secret, Apps: apps, Arrived: nudge(wake)}
 	go newProcessor(s, loop, reader, installations, codeScanningWait, stdout).Run(ctx, wake, eventRetryEvery)
 	fmt.Fprintln(stdout, "serve: receiving signed GitHub webhook deliveries at POST /api/events/github")
 }
@@ -332,7 +333,7 @@ type serveConfig struct {
 	// webhookSecret is what a file or the environment holds; an App's own replaces it.
 	webhookSecret []byte
 	appDir        string
-	publisherDir  string
+	homeDir       string
 	authzDir      string
 	executor      executorConfig
 	access        accessFlags
@@ -361,6 +362,8 @@ type started struct {
 	toolchain *toolchain.Toolchain
 	// webhookSecret verifies deliveries: the App's, or the one the flags named.
 	webhookSecret []byte
+	// home is the home App, nil where none is configured.
+	home *homeApp
 }
 
 // runServe answers interface queries over HTTP until the context is canceled.
@@ -401,6 +404,9 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) (res
 	if err != nil {
 		return err
 	}
+	if st.home, err = homeFor(ctx, cfg.homeDir, cfg.apiURL, stderr); err != nil {
+		return err
+	}
 	st.toolchain = newToolchain(s, &cfg, stderr)
 	openCustomQueries(cfg.discovery.customQLDir, cfg.discovery.codeqlPath, stdout, stderr)
 
@@ -436,8 +442,8 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) (res
 	}
 	resync := make(chan struct{}, 1)
 	receiveEvents(ctx, srv, s, loop, githubReader(ctx, cfg.apiURL, s, st.tokens, processPools, eventReads),
-		st.webhookSecret, nudge(resync), cfg.discovery.codeScanningWait, stdout)
-	if err := startRelay(ctx, cfg, st.webhookSecret, stdout); err != nil {
+		st.webhookSecret, st.home.secrets(), nudge(resync), cfg.discovery.codeScanningWait, stdout)
+	if err := startRelay(ctx, cfg, len(st.webhookSecret) > 0 || st.home != nil, stdout); err != nil {
 		return err
 	}
 	if app != nil {
@@ -571,9 +577,9 @@ func parseServeArgs(args []string, stderr io.Writer) (serveConfig, error) {
 			"(default: $"+webhookSecretEnv+"; neither refuses every delivery; an App's own is used when one is configured)")
 	appDir := fs.String("app-dir", "",
 		"directory holding the GitHub App ABOM reads as (default: github-app beside --db; none there reads as you)")
-	publisherDir := fs.String("publisher-app-dir", "",
-		"directory holding the GitHub App query exports open pull requests with "+
-			"(default: github-app-publisher beside --db; none there offers no export)")
+	homeDir := fs.String("home-app-dir", "",
+		"directory holding the home App, which query exports open pull requests with and GitHub sign-in goes through "+
+			"(default: github-app-home beside --db; none there offers neither)")
 	executor := addExecutorFlags(fs)
 	signIn := addAccessFlags(fs)
 	allowHosts := fs.String("allow-host", "",
@@ -649,7 +655,7 @@ func parseServeArgs(args []string, stderr io.Writer) (serveConfig, error) {
 		webhookSecret:  secret,
 		appDir:         cmp.Or(*appDir, readerAppDir(*dbPath)),
 		world:          store.NamedWorld(*world),
-		publisherDir:   cmp.Or(*publisherDir, ghapp.DefaultPublisherDir(*dbPath)),
+		homeDir:        cmp.Or(*homeDir, ghapp.DefaultHomeDir(*dbPath)),
 		authzDir:       cmp.Or(*authzDir, store.DefaultAuthzDir(*dbPath)),
 		executor:       *executor,
 		access:         *signIn,
@@ -819,18 +825,14 @@ func newConfiguredServer(
 	srv.Graphviz, srv.Discovery, srv.Log = st.graphviz, loop, stderr
 	srv.WorkDir, srv.Pools = loop.Options.WorkDir, processPools
 	srv.RecheckFloor = cmp.Or(loop.RecheckTTL, supervisor.DefaultRecheckTTL)
-	through, err := wireAccess(ctx, cfg.access, st.credentials.app, srv)
+	through, err := wireAccess(ctx, cfg.access, st.home, srv)
 	if err != nil {
 		return nil, fmt.Errorf("serve: %w", err)
 	}
 	if srv.Access != nil {
 		fmt.Fprintf(stderr, "serve: people sign in through %s; every API request needs a session\n", through)
 	}
-	publisher, err := publisherFor(ctx, cfg.publisherDir, cfg.apiURL, stderr)
-	if err != nil {
-		return nil, err
-	}
-	srv.Publisher = publisher
+	srv.Publisher = st.home.exports()
 	runs := newRunExecutor(s, loop.Expander, loop.Options.WorkDir, stderr)
 	if jobs.runs != nil {
 		runs.Remote = jobs.runs

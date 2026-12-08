@@ -2938,13 +2938,13 @@ public sealed record QueryComponentsShown
     /// <summary>The newest test run of any version, under any CodeQL; null when nothing has tested it.</summary>
     public ComponentTestRun? NewestTest { get; init; }
 
-    /// <summary>Whether a publisher App is configured; whether GitHub agrees is asked on export.</summary>
+    /// <summary>Whether the home App is configured; whether GitHub agrees is asked on export.</summary>
     public bool Exportable { get; init; }
 
     /// <summary>The one repository an export would open its pull request in; empty when not known.</summary>
     public string ExportTarget { get; init; } = string.Empty;
 
-    /// <summary>Why an export cannot be opened now, as the publisher's installation says; empty when it can.</summary>
+    /// <summary>Why an export cannot be opened now, as the home App's installation says; empty when it can.</summary>
     public string ExportBlocked { get; init; } = string.Empty;
 }
 

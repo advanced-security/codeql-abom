@@ -264,14 +264,14 @@ func relayTarget(addr string) string {
 }
 
 // startRelay relays the channel's deliveries to this server's receiver, which verifies each signature.
-func startRelay(ctx context.Context, cfg serveConfig, secret []byte, log io.Writer) error {
+func startRelay(ctx context.Context, cfg serveConfig, verified bool, log io.Writer) error {
 	if cfg.eventsRelay == "" {
 		return nil
 	}
 	if err := absoluteURL("--events-relay", cfg.eventsRelay); err != nil {
 		return fmt.Errorf("serve: %w", err)
 	}
-	if len(secret) == 0 {
+	if !verified {
 		return errors.New("serve: a relay needs a webhook secret to verify what it relays: " +
 			"configure an App, --webhook-secret-file or $" + webhookSecretEnv)
 	}

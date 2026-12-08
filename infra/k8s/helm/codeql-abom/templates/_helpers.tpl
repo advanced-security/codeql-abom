@@ -93,7 +93,7 @@ s3.{{ .region }}.{{ include "abom.awsDomain" .region }}
    into, and serve's flag naming that directory. */ -}}
 {{- define "abom.apps" -}}
 - {key: githubApp, dir: github-app, flag: app-dir}
-- {key: publisherApp, dir: github-app-publisher, flag: publisher-app-dir}
+- {key: homeApp, dir: github-app-home, flag: home-app-dir}
 {{- end -}}
 {{- /* Non-empty when people sign in, by either provider, so every request needs a session. */ -}}
 {{- define "abom.signedIn" -}}{{ if ne .Values.signIn.mode "none" }}true{{ end }}{{- end -}}

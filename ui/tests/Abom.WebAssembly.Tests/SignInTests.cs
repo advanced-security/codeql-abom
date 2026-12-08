@@ -73,6 +73,29 @@ public class SignInTests : AbomTestContext
         Assert.Empty(cut.FindAll("[data-abom-signed-in]"));
     }
 
+    // A session ends once its person stops using it, and the page's own polling is not use: the page
+    // reports what the person does, which it starts only once somebody is signed in.
+    [Fact]
+    public void WhatThePersonDoesIsReportedOnceSomebodyIsSignedIn()
+    {
+        SignedInAs("viewer");
+
+        var bar = Render<Shared.SignedIn>();
+
+        bar.WaitForAssertion(() => Assert.Single(JSInterop.Invocations["abomActivity.start"]));
+    }
+
+    [Fact]
+    public void WithoutSignInNothingIsReported()
+    {
+        Answer("api/me", """{"mode":"local","user":null,"may":[]}""");
+
+        var cut = Render<Shared.SignedIn>();
+
+        cut.WaitForAssertion(() => Assert.Contains(Sent, r => r.Url.EndsWith("api/me")));
+        Assert.Empty(JSInterop.Invocations["abomActivity.start"]);
+    }
+
     [Fact]
     public void SigningOutEndsTheSessionAndLeaves()
     {

@@ -118,7 +118,7 @@ type Config struct {
 	AllowRemoteControl bool
 	// AllowedHosts are names admitted beside loopback, exactly as listed.
 	AllowedHosts []string
-	// Publisher opens export pull requests; nil where no publisher App is configured.
+	// Publisher opens export pull requests; nil where no home App is configured.
 	Publisher Publisher
 	// Access signs people in; nil leaves whoever is at this machine the only principal.
 	Access Access

@@ -269,7 +269,7 @@
     "githubApp": {
       "$ref": "#/$defs/secret"
     },
-    "publisherApp": {
+    "homeApp": {
       "$ref": "#/$defs/secret"
     },
     "customQueries": {
@@ -309,6 +309,10 @@
           "pattern": "^$|^[^=,]+=(viewer|analyst|operator|admin)(,\\s*[^=,]+=(viewer|analyst|operator|admin))*$"
         },
         "roleRefresh": {
+          "type": "string",
+          "pattern": "^$|^[0-9]+(s|m|h)$"
+        },
+        "idle": {
           "type": "string",
           "pattern": "^$|^[0-9]+(s|m|h)$"
         },

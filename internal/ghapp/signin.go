@@ -103,3 +103,20 @@ func (a *App) Role(ctx context.Context, org, team string, account int64) (string
 	}
 	return membership.Role, nil
 }
+
+// TeamExists reports whether org has the team, read with a members-only token: a grant naming a team
+// the organization does not have grants nobody, which is worth refusing before anyone signs in.
+func (a *App) TeamExists(ctx context.Context, org, team string) (bool, error) {
+	token, _, err := a.TokenWith(ctx, org, MembersPermissions, false)
+	if err != nil {
+		return false, err
+	}
+	err = a.call(ctx, http.MethodGet, "/orgs/"+url.PathEscape(org)+"/teams/"+url.PathEscape(team), token, nil)
+	switch {
+	case errors.Is(err, ErrNotFound):
+		return false, nil
+	case err != nil:
+		return false, fmt.Errorf("reading team %s/%s: %w", org, team, err)
+	}
+	return true, nil
+}

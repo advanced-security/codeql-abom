@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -291,13 +292,18 @@ func TestACallbackWithAStateThisProcessDidNotIssueIsRefused(t *testing.T) {
 	}
 }
 
-// The publisher is a second App whose manifest asks for one repository's contents and pull requests
-// and nothing else, with no events and no deliveries: it reads nothing and is told nothing.
-func TestThePublishersManifestAsksForItsWritesAndNothingElse(t *testing.T) {
-	s := newSetup(filepath.Join(t.TempDir(), "github-app-publisher"), "", nil)
-	s.Publisher = true
+// The home App is a second App whose manifest asks for one repository's contents and pull requests,
+// and for its organization's memberships with the events that say when they change: what it writes,
+// and who may sign in.
+func TestTheHomeAppsManifestAsksForItsWritesAndItsOrganizationsMemberships(t *testing.T) {
+	s := newSetup(filepath.Join(t.TempDir(), "github-app-home"), "", nil)
+	s.Home = true
+	s.SignInURL = "https://abom.example.com/auth/callback"
 	rec := guarded(s.Handler(), http.MethodPost, "/manifest", nil)
-	var got manifestAnswer
+	var got struct {
+		manifestAnswer
+		Events []string `json:"events"`
+	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); rec.Code != http.StatusOK || err != nil {
 		t.Fatalf("POST /manifest = %d %s", rec.Code, rec.Body.String())
 	}
@@ -305,8 +311,15 @@ func TestThePublishersManifestAsksForItsWritesAndNothingElse(t *testing.T) {
 	if err := json.Unmarshal([]byte(got.Manifest), &m); err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]string{"contents": "write", "pull_requests": "write", "metadata": "read"}
-	if !maps.Equal(m.DefaultPermissions, want) || len(m.DefaultEvents) != 0 || m.HookAttributes.Active {
-		t.Errorf("manifest = %+v; want exactly %v, no events and no deliveries", m, want)
+	want := map[string]string{"contents": "write", "pull_requests": "write", "metadata": "read", "members": "read"}
+	if !maps.Equal(m.DefaultPermissions, want) || !m.HookAttributes.Active || m.HookAttributes.URL != s.WebhookURL {
+		t.Errorf("manifest = %+v; want exactly %v, delivered to %s", m, want, s.WebhookURL)
+	}
+	events := []string{"membership", "organization", "team"}
+	if !slices.Equal(slices.Sorted(slices.Values(m.DefaultEvents)), events) || !slices.Equal(slices.Sorted(slices.Values(got.Events)), events) {
+		t.Errorf("events: manifest %v, page %v; want %v", m.DefaultEvents, got.Events, events)
+	}
+	if !slices.Equal(m.CallbackURLs, []string{s.SignInURL}) {
+		t.Errorf("callback URLs = %v; want this deployment's sign-in callback", m.CallbackURLs)
 	}
 }

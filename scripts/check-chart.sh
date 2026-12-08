@@ -422,10 +422,11 @@ monitored kind-monitoring
 ! doc DaemonSet monitoring-node-exporter | has . || note "on kind a node exporter reports the whole VM as each node"
 github=(--set signIn.mode=github --set signIn.clientSecretName=abom-github-signin
 	--set signIn.redirectUrl=https://abom.example/auth/callback --set 'signIn.roleMap=acme/abom-operators=operator\,acme:owners=admin'
-	--set githubApp.secretName=abom-github-app)
+	--set githubApp.secretName=abom-github-app --set homeApp.secretName=abom-home-app)
 render github "${github[@]}" --set ingress.enabled=true --set ingress.host=abom.example \
-	--set 'networkPolicy.webFrom[0].ipBlock.cidr=10.0.0.0/16'
+	--set 'networkPolicy.webFrom[0].ipBlock.cidr=10.0.0.0/16' --set signIn.idle=20m
 for want in --auth=github --github-role-map=acme/abom-operators=operator,acme:owners=admin ABOM_GITHUB_CLIENT_SECRET \
+	--home-app-dir=/run/abom/github-app-home --session-idle=20m \
 	--addr=0.0.0.0:8080; do
 	grep -qF -- "$want" "$out" || note "the github profile does not render $want"
 done
@@ -437,7 +438,7 @@ done
 	note "a pod of the github profile is given the namespace's Services in its environment"
 render oidc "${oidc[@]}" --set ingress.enabled=true --set ingress.host=abom.example \
 	--set 'networkPolicy.webFrom[0].ipBlock.cidr=10.0.0.0/16' \
-	--set publisherApp.secretName=abom-publisher --set decisions.kmsKey=arn:aws:kms:us-east-1:111111111111:key/k
+	--set homeApp.secretName=abom-home-app --set decisions.kmsKey=arn:aws:kms:us-east-1:111111111111:key/k
 
 web=(--set 'networkPolicy.webFrom[0].ipBlock.cidr=10.0.0.0/16')
 refuse "the EKS overlay with its placeholders left in" "does not match pattern '^[^<>]*\$'" -f "$eks"
@@ -446,8 +447,13 @@ refuse "an ingress without sign-in" "set signIn.mode to oidc or github" "${web[@
 refuse "GitHub sign-in that grants nobody a role" "signIn.roleMap is required for github" "${github[@]}" --set signIn.roleMap=
 refuse "GitHub sign-in without the App's client secret" "signIn.clientSecretName is required for github" "${github[@]}" \
 	--set signIn.clientSecretName=
-refuse "GitHub sign-in without the reading App" "githubApp.secretName is required for github" "${github[@]}" \
-	--set githubApp.secretName=
+refuse "GitHub sign-in without the home App" "homeApp.secretName is required for github" "${github[@]}" \
+	--set homeApp.secretName=
+refuse "GitHub sign-in granting every member of an organization" "acme=viewer names no team" "${github[@]}" \
+	--set 'signIn.roleMap=acme=viewer'
+refuse "GitHub sign-in granting by two organizations' teams" "names more than one organization" "${github[@]}" \
+	--set 'signIn.roleMap=acme/abom-viewers=viewer\,other/abom-admins=admin'
+refuse "an idle limit that is no duration" "/signIn/idle" "${github[@]}" --set signIn.idle=soon
 refuse "an ingress on another host than sign-in returns to" "is not the host of signIn.redirectUrl" "${oidc[@]}" \
 	"${web[@]}" --set ingress.enabled=true --set ingress.host=other.example
 refuse "an ingress the network policy admits nothing to" "needs networkPolicy.webFrom" "${oidc[@]}" \

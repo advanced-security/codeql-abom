@@ -232,7 +232,8 @@ func (s *Server) table() []route {
 			route{pattern: "GET /auth/{$}", h: s.Access.Page, access: signIn},
 			route{pattern: "GET /auth/login", h: s.Access.Login, access: signIn},
 			route{pattern: "GET /auth/callback", h: s.Access.Callback, access: signIn},
-			route{pattern: "POST /auth/logout", h: s.Access.Logout, access: signIn})
+			route{pattern: "POST /auth/logout", h: s.Access.Logout, access: signIn},
+			route{pattern: "POST /auth/activity", h: s.Access.Activity, access: signIn})
 	}
 	return routes
 }

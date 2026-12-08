@@ -244,7 +244,7 @@ public sealed class AbomApi(HttpClient http, TutorialService? tutorial = null)
         SendAsync<StepFile>(HttpMethod.Get,
             $"api/queries/component?query={Uri.EscapeDataString(queryId)}&path={Uri.EscapeDataString(path)}", null, ct);
 
-    /// <summary>Opens a pull request of a query in the publisher App's one repository.</summary>
+    /// <summary>Opens a pull request of a query in the home repository, the home App's one repository.</summary>
     public Task<ApiResult<QueryExport>> ExportQueryAsync(string queryId, string bundleSha256, CancellationToken ct = default) =>
         SendAsync<QueryExport>(HttpMethod.Post,
             $"api/queries/export?query={Uri.EscapeDataString(queryId)}&bundle={Uri.EscapeDataString(bundleSha256)}", null, ct);

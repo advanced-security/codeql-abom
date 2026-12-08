@@ -29,6 +29,15 @@ func (people) Callback(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(h
 func (people) Logout(w http.ResponseWriter, _ *http.Request)   { w.WriteHeader(http.StatusNoContent) }
 func (people) Page(w http.ResponseWriter, _ *http.Request)     { w.WriteHeader(http.StatusOK) }
 
+// Activity answers whether the request names somebody, as the real one does once it has recorded the use.
+func (p people) Activity(w http.ResponseWriter, r *http.Request) {
+	if _, ok := p.User(r); !ok {
+		w.WriteHeader(http.StatusUnauthorized)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 var signedIn = people{
 	"viewer":   {ID: "https://idp.example#s1", Username: "vera@example.com", Role: authz.RoleViewer},
 	"operator": {ID: "https://idp.example#s2", Username: "otto@example.com", Role: authz.RoleOperator},
@@ -244,6 +253,19 @@ func TestASignedInDeploymentGuardsEveryRouteButSigningIn(t *testing.T) {
 	}
 	if w := serveAs(s, "viewer", localRequest(http.MethodGet, "/metrics", nil)); w.Code != http.StatusOK {
 		t.Errorf("a viewer's GET /metrics answered %d: %s", w.Code, w.Body.String())
+	}
+}
+
+// The interface reports what the person does to /auth/activity, which keeps their session. Sign-in
+// answers it, as it does signing out, whatever role the person holds.
+func TestUseIsReportedToSignInWhateverTheRole(t *testing.T) {
+	s, _, _ := controlServer(t, "")
+	s.Access = signedIn
+	for who, want := range map[string]int{"viewer": http.StatusNoContent, "nobody": http.StatusNoContent,
+		"": http.StatusUnauthorized} {
+		if w := serveAs(s, who, localRequest(http.MethodPost, "/auth/activity", nil)); w.Code != want {
+			t.Errorf("%q reporting use answered %d: %s; want %d", who, w.Code, w.Body.String(), want)
+		}
 	}
 }
 

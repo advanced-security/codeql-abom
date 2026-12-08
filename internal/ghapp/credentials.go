@@ -73,8 +73,8 @@ type Rotation struct {
 // DefaultDir is the App directory beside the database it serves.
 func DefaultDir(dbPath string) string { return besideDatabase(dbPath, "github-app") }
 
-// DefaultPublisherDir is where the publisher App's identity lives: beside the reader's, apart from it.
-func DefaultPublisherDir(dbPath string) string { return besideDatabase(dbPath, "github-app-publisher") }
+// DefaultHomeDir is where the home App's identity lives: beside the reader's, apart from it.
+func DefaultHomeDir(dbPath string) string { return besideDatabase(dbPath, "github-app-home") }
 
 // besideDatabase is the directory leaf beside a SQLite database; a PostgreSQL one has no beside.
 func besideDatabase(dbPath, leaf string) string {

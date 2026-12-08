@@ -82,13 +82,13 @@ func TestAppStatusNamesTheKeyByFingerprintAndPrintsNoSecret(t *testing.T) {
 	}
 }
 
-// The publisher is told nothing, so it needs no delivery address, and it lives beside the
-// reader rather than in its place.
-func TestAppCreatePublisherNeedsNoDeliveryAddressAndSitsBesideTheReader(t *testing.T) {
+// The home App is told of membership changes, so it needs a delivery address, and it lives beside
+// the reader rather than in its place.
+func TestAppCreateHomeNeedsADeliveryAddressAndSitsBesideTheReader(t *testing.T) {
 	db := filepath.Join(t.TempDir(), "abom.db")
-	publisherDir := filepath.Join(filepath.Dir(db), "github-app-publisher")
+	homeDir := filepath.Join(filepath.Dir(db), "github-app-home")
 	readerDir := filepath.Join(filepath.Dir(db), "github-app")
-	for _, dir := range []string{publisherDir, readerDir} {
+	for _, dir := range []string{homeDir, readerDir} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -96,12 +96,16 @@ func TestAppCreatePublisherNeedsNoDeliveryAddressAndSitsBesideTheReader(t *testi
 			t.Fatal(err)
 		}
 	}
-	// The environment names the reading App, as in a pod; the publisher never takes its place.
+	// The environment names the reading App, as in a pod; the home App never takes its place.
 	t.Setenv(appDirEnv, readerDir)
 	var stdout, stderr strings.Builder
-	err := run(context.Background(), []string{"app", "create", "--publisher", "--owner", "acme", "--db", db},
-		&stdout, &stderr)
-	if err == nil || !strings.Contains(err.Error(), "already configured in "+publisherDir) {
-		t.Errorf("create --publisher = %v; want it to reach the publisher's own directory without a delivery address", err)
+	err := run(context.Background(), []string{"app", "create", "--home", "--owner", "acme", "--db", db}, &stdout, &stderr)
+	if err == nil || !strings.Contains(err.Error(), "where GitHub delivers events") {
+		t.Errorf("create --home with no delivery address = %v; want it to ask for one", err)
+	}
+	err = run(context.Background(), []string{"app", "create", "--home", "--owner", "acme", "--db", db,
+		"--public-url", "https://abom.example"}, &stdout, &stderr)
+	if err == nil || !strings.Contains(err.Error(), "already configured in "+homeDir) {
+		t.Errorf("create --home = %v; want it to reach the home App's own directory", err)
 	}
 }

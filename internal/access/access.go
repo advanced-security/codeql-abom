@@ -49,11 +49,12 @@ const (
 
 const loginTTL = 10 * time.Minute
 
-// A session nobody has used for idleTTL ends whatever its lifetime. When it was last used is
-// written at most every touchEvery, so following a session does not rewrite it on every request.
+// A session nobody has used for the idle limit ends whatever its lifetime. When it was last used is
+// written, and what another server recorded read back, at most every touchEvery, so following a
+// session does not rewrite it on every request.
 const (
-	idleTTL    = 2 * time.Hour
-	touchEvery = 5 * time.Minute
+	defaultIdle = 15 * time.Minute
+	touchEvery  = time.Minute
 )
 
 // SessionStore keeps sessions where a restart or a rollout does not reach: an opaque record by the
@@ -81,6 +82,8 @@ type Config struct {
 	RolesClaim string
 	// RoleMap reads claim values as ABOM roles; nil is defaultRoleMap.
 	RoleMap map[string]string
+	// Idle is how long a session nobody uses lasts; zero is 15 minutes.
+	Idle time.Duration
 	// Sessions keeps who is signed in across restarts; nil holds them in memory alone.
 	Sessions SessionStore
 	// Log is where a refused sign-in's own reason goes; the browser is told only which kind it was.
@@ -144,11 +147,14 @@ type provider interface {
 
 type held struct {
 	user User
-	// roleAt is when the role was last read, and usedAt when the session was last used.
-	roleAt, usedAt time.Time
+	// roleAt is when the role was last read, usedAt when the session was last used, and checkedAt when
+	// this server last read back what another recorded.
+	roleAt, usedAt, checkedAt time.Time
 	// asked orders reads of the role by when they were asked, and changes counts what changed here:
 	// neither is kept, so a server reading the session back starts both again.
 	asked, changes uint64
+	// reading counts the reads of the role under way here.
+	reading int
 }
 
 // keptSession is a held session as the store keeps it.
@@ -165,8 +171,14 @@ type Authenticator struct {
 	redirect string
 	secure   bool
 	ttl      time.Duration
-	// refresh is how old a role may be before a request that changes something reads it again.
+	// refresh is how old a role may be before a request reads it again.
 	refresh time.Duration
+	// idle is how long a session nobody uses lasts, and every how often use is written and read back.
+	idle, every time.Duration
+	// changed reports membership changes, after which every role read earlier is read again.
+	changed RolesChanged
+	// noGrant says why someone nothing grants a role was not signed in.
+	noGrant string
 	log     io.Writer
 	now     func() time.Time
 	keep    SessionStore
@@ -181,7 +193,7 @@ type Authenticator struct {
 	asks uint64
 }
 
-func authenticate(p provider, redirectURL string, ttl, refresh time.Duration, keep SessionStore, log io.Writer) (*Authenticator, error) {
+func authenticate(p provider, redirectURL string, ttl, refresh, idle time.Duration, keep SessionStore, log io.Writer) (*Authenticator, error) {
 	redirect, err := url.Parse(redirectURL)
 	if err != nil || redirect.Host == "" {
 		return nil, fmt.Errorf("access: %q is not an absolute redirect URL", redirectURL)
@@ -190,8 +202,12 @@ func authenticate(p provider, redirectURL string, ttl, refresh time.Duration, ke
 	if _, err := rand.Read(mac); err != nil {
 		return nil, err
 	}
+	if idle <= 0 {
+		idle = defaultIdle
+	}
 	return &Authenticator{provider: p, redirect: redirectURL, secure: redirect.Scheme == "https", ttl: ttl,
-		refresh: refresh, keep: keep, log: log, now: time.Now, mac: mac, sessions: map[string]held{}}, nil
+		refresh: refresh, idle: idle, every: min(touchEvery, idle/4), keep: keep, log: log, now: time.Now, mac: mac,
+		sessions: map[string]held{}}, nil
 }
 
 // roles refuses a role map naming no ABOM role, rather than read it as granting nothing.
@@ -238,7 +254,7 @@ func New(ctx context.Context, cfg Config) (*Authenticator, error) {
 	if p.roleMap == nil {
 		p.roleMap = defaultRoleMap
 	}
-	return authenticate(p, cfg.RedirectURL, oidcSessionTTL, 0, cfg.Sessions, cfg.Log)
+	return authenticate(p, cfg.RedirectURL, oidcSessionTTL, 0, cfg.Idle, cfg.Sessions, cfg.Log)
 }
 
 // Host is the name this deployment answers on, from its redirect URL.
@@ -339,15 +355,21 @@ func (a *Authenticator) Callback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u, err := a.provider.identify(r.Context(), r.URL.Query().Get("code"), l)
+	if errors.As(err, new(noGrant)) {
+		a.refuse(w, r, "no-role", err.Error())
+		return
+	}
 	if err != nil {
 		a.refuse(w, r, "failed", err.Error())
 		return
 	}
-	u.Expires, u.Provider = a.now().Add(a.ttl), a.provider.name()
+	now := a.now()
+	u.Expires, u.Provider = now.Add(a.ttl), a.provider.name()
 	id := random()
-	a.begin(id, held{user: u, roleAt: a.now(), usedAt: a.now()})
-	http.SetCookie(w, &http.Cookie{Name: SessionCookie, Value: id, Path: "/", MaxAge: int(a.ttl.Seconds()),
-		HttpOnly: true, Secure: a.secure, SameSite: http.SameSiteStrictMode})
+	a.begin(id, held{user: u, roleAt: now, usedAt: now, checkedAt: now})
+	// No Max-Age: the browser forgets the session when it closes.
+	http.SetCookie(w, &http.Cookie{Name: SessionCookie, Value: id, Path: "/", HttpOnly: true, Secure: a.secure,
+		SameSite: http.SameSiteStrictMode})
 	// A page that navigates on, rather than a redirect, so the Strict cookie goes with the next
 	// request: a redirect would still count as the provider's cross-site navigation.
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -382,6 +404,8 @@ func (a *Authenticator) Page(w http.ResponseWriter, r *http.Request) {
 		said = a.provider.name() + " refused the sign-in."
 	case "failed":
 		said = "The sign-in could not be completed; whoever runs ABOM can see why in its log."
+	case "no-role":
+		said = cmp.Or(a.noGrant, "Nothing grants you a role in ABOM, so you were not signed in.")
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
@@ -442,56 +466,175 @@ func (o *oidcProvider) user(t *oidc.IDToken) (User, error) {
 	return u, nil
 }
 
-// User is who holds the request's session, if anyone. A request that changes something, from a
-// person whose role was read longer ago than the refresh window, reads it again first; one that
-// cannot be read is no role for that request.
+// User is who holds the request's session, if anyone. A session ends when it expires, once nobody
+// has used it for the idle limit, and once a provider that reads roles again finds none granted. A
+// role older than the refresh window, or than a membership change GitHub reported, is read again
+// first; one that cannot be read is no role for that request. Only a request that changes something
+// is use: reading, which the interface does by itself, is not.
 func (a *Authenticator) User(r *http.Request) (User, bool) {
 	cookie, err := r.Cookie(SessionCookie)
 	if err != nil {
 		return User{}, false
 	}
-	s, ok := a.held(cookie.Value)
+	id := cookie.Value
+	s, ok := a.held(id)
 	if !ok {
 		return User{}, false
 	}
-	if now := a.now(); now.After(s.user.Expires) || now.Sub(s.usedAt) > idleTTL {
-		a.forget(cookie.Value)
-		return User{}, false
-	} else if now.Sub(s.usedAt) > touchEvery {
-		// Only when it was used: a request that read the session before its role changed holds the old one.
-		if s, ok = a.change(cookie.Value, func(h *held) { h.usedAt = later(h.usedAt, now) }); !ok {
+	now := a.now()
+	if now.Sub(s.checkedAt) > a.every || now.Sub(s.usedAt) > a.idle {
+		if s, ok = a.reload(id, now); !ok {
 			return User{}, false
 		}
 	}
-	if a.refresh <= 0 || !changes(r) || a.now().Sub(s.roleAt) <= a.refresh {
-		return s.user, ok
+	if now.After(s.user.Expires) || now.Sub(s.usedAt) > a.idle {
+		a.forget(id)
+		return User{}, false
 	}
+	if changes(r) && now.Sub(s.usedAt) > a.every {
+		// Only when it was used: a request that read the session before its role changed holds the old one.
+		if s, ok = a.change(id, func(h *held) { h.usedAt = later(h.usedAt, now) }); !ok {
+			return User{}, false
+		}
+	}
+	if !a.stale(s, now) {
+		return s.user, true
+	}
+	return a.reread(r, id, s)
+}
+
+// stale reports whether a session's role is to be read again before this request.
+func (a *Authenticator) stale(s held, now time.Time) bool {
+	if a.refresh <= 0 {
+		return false
+	}
+	if now.Sub(s.roleAt) > a.refresh {
+		return true
+	}
+	if a.changed == nil {
+		return false
+	}
+	since, ok, err := a.changed.SessionRolesStaleSince()
+	return err != nil || (ok && since.After(s.roleAt))
+}
+
+// reread reads the session's role again. A read goes on with the role held while another request
+// reads it; a change always reads it for itself.
+func (a *Authenticator) reread(r *http.Request, id string, s held) (User, bool) {
 	a.mu.Lock()
+	h, still := a.sessions[id]
+	if !still {
+		a.mu.Unlock()
+		return User{}, false
+	}
+	if h.reading > 0 && !changes(r) {
+		a.mu.Unlock()
+		return h.user, true
+	}
+	h.reading++
+	a.sessions[id] = h
 	a.asks++
 	asked, at := a.asks, a.now()
 	a.mu.Unlock()
+	defer a.read(id)
+
 	role, rereads, err := a.provider.reread(r.Context(), s.user)
 	switch {
 	case !rereads:
 		return s.user, true
 	case err != nil:
 		if a.log != nil {
-			fmt.Fprintf(a.log, "access: %s's role could not be read again, so this change runs with none: %v\n",
+			fmt.Fprintf(a.log, "access: %s's role could not be read again, so this request runs with none: %v\n",
 				s.user.Called(), err)
 		}
 		u := s.user
 		u.Role = ""
 		return u, true
 	}
-	// A read asked before the one already applied is older than it, however late it answered.
-	if s, ok = a.change(cookie.Value, func(h *held) {
-		if asked > h.asked {
+	// A read asked before the one already applied, here or on another server, is older than it, however
+	// late it answered.
+	gone := false
+	if s, still = a.change(id, func(h *held) {
+		if asked > h.asked && !at.Before(h.roleAt) {
 			h.user.Role, h.roleAt, h.asked = role, at, asked
 		}
-	}); !ok {
+		gone = h.user.Role == ""
+	}); !still {
+		return User{}, false
+	}
+	if gone {
+		if a.log != nil {
+			fmt.Fprintf(a.log, "access: nothing grants %s a role any longer, so their session ended\n", s.user.Called())
+		}
+		a.forget(id)
 		return User{}, false
 	}
 	return s.user, true
+}
+
+// read is a read of a session's role finished.
+func (a *Authenticator) read(id string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if h, ok := a.sessions[id]; ok && h.reading > 0 {
+		h.reading--
+		a.sessions[id] = h
+	}
+}
+
+// reload brings a session held here up to date with where it is kept: use and a newer role another
+// server recorded, or its end there. Where it cannot be read, the session goes on as held.
+func (a *Authenticator) reload(id string, now time.Time) (held, bool) {
+	var k keptSession
+	found, err := true, error(nil)
+	if a.keep != nil {
+		var record []byte
+		if record, found, err = a.keep.Session(sessionDigest(id), now); err == nil && found {
+			err = json.Unmarshal(record, &k)
+		}
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	s, ok := a.sessions[id]
+	switch {
+	case !ok:
+		return held{}, false
+	case err != nil:
+		if a.log != nil {
+			fmt.Fprintf(a.log, "access: %s's kept session could not be read back: %v\n", s.user.Called(), err)
+		}
+		return s, true
+	case !found:
+		delete(a.sessions, id)
+		a.ended++
+		return held{}, false
+	}
+	if a.keep != nil {
+		merged := false
+		if k.UsedAt.After(s.usedAt) {
+			s.usedAt, merged = k.UsedAt, true
+		}
+		if k.RoleAt.After(s.roleAt) {
+			s.user.Role, s.roleAt, merged = k.User.Role, k.RoleAt, true
+		}
+		if merged {
+			s.changes++
+		}
+	}
+	s.checkedAt = now
+	a.sessions[id] = s
+	return s, true
+}
+
+// Activity records that the person did something in the interface, which is what keeps a session
+// from ending for being idle.
+func (a *Authenticator) Activity(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if _, ok := a.User(r); !ok {
+		w.WriteHeader(http.StatusUnauthorized)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func later(a, b time.Time) time.Time {
@@ -519,7 +662,7 @@ func (a *Authenticator) held(id string) (held, bool) {
 		if !found || err != nil || json.Unmarshal(record, &k) != nil {
 			return held{}, false
 		}
-		s = held{user: k.User, roleAt: k.RoleAt, usedAt: k.UsedAt}
+		s = held{user: k.User, roleAt: k.RoleAt, usedAt: k.UsedAt, checkedAt: a.now()}
 		a.mu.Lock()
 		// A session ended while this one was read may be this one, read before it was deleted.
 		if a.ended != ended {
@@ -619,7 +762,7 @@ func (a *Authenticator) forget(id string) {
 // sessionDigest is how a session is named where it is kept: never by the cookie itself.
 func sessionDigest(id string) string { return audit.Digest([]byte(id)) }
 
-// changes reports whether a request may change something, which is when a stale role is read again.
+// changes reports whether a request may change something, which is use of the session.
 func changes(r *http.Request) bool {
 	switch r.Method {
 	case http.MethodGet, http.MethodHead, http.MethodOptions:

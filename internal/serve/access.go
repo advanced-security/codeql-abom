@@ -16,6 +16,8 @@ type Access interface {
 	Login(http.ResponseWriter, *http.Request)
 	Callback(http.ResponseWriter, *http.Request)
 	Logout(http.ResponseWriter, *http.Request)
+	// Activity records that the person did something, which is what keeps a session from ending idle.
+	Activity(http.ResponseWriter, *http.Request)
 }
 
 type userKey struct{}

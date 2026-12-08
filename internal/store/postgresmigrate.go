@@ -202,7 +202,8 @@ func (s *Store) trackPostgresWrites() error {
 	// coordination and sign-in change nothing a read is cached on.
 	rows, err := s.db.raw.Query(`SELECT tablename FROM pg_tables WHERE schemaname = current_schema()
 		AND (tablename = 'repository' OR starts_with(tablename, 'abom_')) AND tablename <> ALL($1)`,
-		pq.Array([]string{"abom_store_revision", "abom_coordination_lease", "abom_ingest_receipt", "abom_session"}))
+		pq.Array([]string{"abom_store_revision", "abom_coordination_lease", "abom_ingest_receipt", "abom_session",
+			"abom_session_roles_stale"}))
 	if err != nil {
 		return err
 	}

@@ -1,5 +1,5 @@
-// Package publish opens pull requests in the one repository ABOM's publisher App may write to, and
-// refuses anything broader before a byte is written.
+// Package publish opens pull requests in the one repository ABOM's home App may write to, and refuses
+// anything broader before a byte is written.
 package publish
 
 import (
@@ -14,8 +14,8 @@ import (
 	"github.com/advanced-security/codeql-abom/internal/ghapp"
 )
 
-// Misinstalled is a publisher GitHub reports installed somewhere other than exactly one repository
-// with exactly ghapp.PublisherPermissions; failing to read the installations at all is not one.
+// Misinstalled is a home App GitHub reports installed somewhere other than exactly one repository
+// with exactly ghapp.HomePermissions; failing to read the installations at all is not one.
 type Misinstalled struct{ Reason string }
 
 func (e *Misinstalled) Error() string { return e.Reason }
@@ -39,18 +39,18 @@ type Export struct {
 	Files               []File
 }
 
-// Publisher acts as the publisher App.
+// Publisher acts as the home App.
 type Publisher struct {
 	App *ghapp.App
 }
 
-// Target reads where the publisher is installed and refuses unless it is exactly one repository with
-// exactly ghapp.PublisherPermissions. Read each time, so a widened installation is refused at the
-// next export.
+// Target reads where the home App is installed and refuses unless it is exactly one repository with
+// exactly ghapp.HomePermissions. Read each time, so a widened installation is refused at the next
+// export.
 func (p *Publisher) Target(ctx context.Context) (Target, error) {
 	sync := p.App.ReadInstallations(ctx)
 	if sync.Unread != "" {
-		return Target{}, fmt.Errorf("the publisher App's installations cannot be read: %s", sync.Unread)
+		return Target{}, fmt.Errorf("the home App's installations cannot be read: %s", sync.Unread)
 	}
 	active := sync.Installations[:0]
 	for _, inst := range sync.Installations {
@@ -60,26 +60,26 @@ func (p *Publisher) Target(ctx context.Context) (Target, error) {
 	}
 	switch len(active) {
 	case 0:
-		return Target{}, &Misinstalled{"the publisher App is not installed; install it on the one repository exports go to"}
+		return Target{}, &Misinstalled{"the home App is not installed; install it on the one repository queries are built in"}
 	case 1:
 	default:
-		return Target{}, &Misinstalled{fmt.Sprintf("the publisher App is installed on %d accounts; it may write to one repository only",
+		return Target{}, &Misinstalled{fmt.Sprintf("the home App is installed on %d accounts; it belongs to one organization",
 			len(active))}
 	}
 	inst := active[0]
 	switch {
 	case inst.RepositorySelection != "selected":
-		return Target{}, &Misinstalled{fmt.Sprintf("the publisher App is installed on every repository of %s; "+
-			"choose only the repository exports go to", inst.Owner)}
+		return Target{}, &Misinstalled{fmt.Sprintf("the home App is installed on every repository of %s; "+
+			"choose only the repository queries are built in", inst.Owner)}
 	case inst.RepositoriesUnread != "":
-		return Target{}, fmt.Errorf("the publisher App's repositories cannot be read: %s", inst.RepositoriesUnread)
+		return Target{}, fmt.Errorf("the home App's repositories cannot be read: %s", inst.RepositoriesUnread)
 	case len(inst.Repositories) != 1:
-		return Target{}, &Misinstalled{fmt.Sprintf("the publisher App is installed on %d repositories of %s; it may write to one only",
+		return Target{}, &Misinstalled{fmt.Sprintf("the home App is installed on %d repositories of %s; it may write to one only",
 			len(inst.Repositories), inst.Owner)}
 	}
-	if wrong := ghapp.PublisherPermissions.Diff(inst.Permissions); len(wrong) > 0 {
-		return Target{}, &Misinstalled{fmt.Sprintf("the publisher App's permissions differ: %s; it may hold contents and "+
-			"pull requests write and metadata read, and nothing else", strings.Join(wrong, "; "))}
+	if wrong := ghapp.HomePermissions.Diff(inst.Permissions); len(wrong) > 0 {
+		return Target{}, &Misinstalled{fmt.Sprintf("the home App's permissions differ: %s; it holds contents and "+
+			"pull requests write, metadata read and members read, and nothing else", strings.Join(wrong, "; "))}
 	}
 	return Target{Owner: inst.Owner, Repo: inst.Repositories[0]}, nil
 }
@@ -92,9 +92,9 @@ func (p *Publisher) Open(ctx context.Context, t Target, e Export) (url string, r
 			return "", false, fmt.Errorf("%s is not text, and an export writes text only", f.Path)
 		}
 	}
-	token, err := p.App.RepositoryTokenWith(ctx, t.Owner, t.Repo, ghapp.PublisherPermissions)
+	token, err := p.App.RepositoryTokenWith(ctx, t.Owner, t.Repo, ghapp.ExportPermissions)
 	if err != nil {
-		return "", false, fmt.Errorf("minting the publisher's token: %w", err)
+		return "", false, fmt.Errorf("minting the export's token: %w", err)
 	}
 	c := func(method, path string, body, into any) error {
 		return p.App.Do(ctx, method, path, token, body, into)

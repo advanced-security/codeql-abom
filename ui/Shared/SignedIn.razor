@@ -4,6 +4,7 @@
 @inject AbomApi Api
 @inject RoleService Roles
 @inject NavigationManager Navigation
+@inject IJSRuntime JS
 
 @* Shown only when people sign in; at this machine without sign-in there is nobody to be. The bar
    names the account and its role without opening anything; the menu says what the role lets you
@@ -54,6 +55,11 @@
     {
         Roles.Changed += Reread;
         _me = await Roles.MeAsync();
+        // A session ends once nobody uses it, and only what the person does is use: polling is not.
+        if (_me is { Mode: "signed-in" })
+        {
+            await JS.InvokeVoidAsync("abomActivity.start");
+        }
     }
 
     // A read that fails keeps who you were last read as: the page says it could not read you again.

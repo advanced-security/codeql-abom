@@ -2,6 +2,7 @@ package ghapp
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"testing"
 )
@@ -10,7 +11,8 @@ func signInApp(t *testing.T) (*fakeGitHub, *App) {
 	t.Helper()
 	key, _ := testKeys(t)
 	c := newClock()
-	f := newFakeGitHub(t, key, c.Now, fakeInstallation{ID: 1, Login: "acme", Type: "Organization", Selection: "all"})
+	f := newFakeGitHub(t, key, c.Now, fakeInstallation{ID: 1, Login: "acme", Type: "Organization", Selection: "selected",
+		Repos: []string{"queries"}, Granted: maps.Clone(HomePermissions)})
 	a := f.app(c.Now)
 	a.Credentials.ClientSecret = testClientSecret
 	return f, a
@@ -69,8 +71,8 @@ func TestRolesAreReadWithAMembersOnlyInstallationToken(t *testing.T) {
 	}
 }
 
-// An installation that has not approved everything the App asks for names what it lacks, so its
-// owners know what to approve before people can sign in.
+// An installation that has not approved everything the reader asks for names what it lacks, so its
+// owners know what to approve before ABOM can read what it needs.
 func TestAnInstallationNamesThePermissionsItHasNotApproved(t *testing.T) {
 	granted := map[string]string{}
 	for _, g := range Permissions {
@@ -79,8 +81,22 @@ func TestAnInstallationNamesThePermissionsItHasNotApproved(t *testing.T) {
 	if got := Unapproved(granted); len(got) != 0 {
 		t.Errorf("an installation that approved everything lacks %v", got)
 	}
-	delete(granted, "members")
-	if got := Unapproved(granted); !slices.Equal(got, []string{"members: read"}) {
-		t.Errorf("Unapproved = %v; want members: read", got)
+	delete(granted, "security_events")
+	if got := Unapproved(granted); !slices.Equal(got, []string{"security_events: read"}) {
+		t.Errorf("Unapproved = %v; want security_events: read", got)
+	}
+}
+
+// A grant naming a team the organization does not have grants nobody, so it is refused before anyone
+// signs in rather than read as a team with no members.
+func TestATeamIsReadAsPresentOrAbsentWithAMembersToken(t *testing.T) {
+	f, a := signInApp(t)
+	f.members["acme/abom-operators"] = map[string]string{}
+
+	for team, want := range map[string]bool{"abom-operators": true, "abom-operator": false} {
+		got, err := a.TeamExists(context.Background(), "acme", team)
+		if err != nil || got != want {
+			t.Errorf("TeamExists(acme, %s) = %v, %v; want %v", team, got, err, want)
+		}
 	}
 }

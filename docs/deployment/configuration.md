@@ -96,8 +96,8 @@ export ABOM_DB="$(cat /secure/abom-primary-dsn)"
 
 A PostgreSQL deployment starts from its own crawl; ABOM does not import a SQLite database into it.
 The coordinator initializes its schema and needs schema-owner permissions. A network database has
-no adjacent directory, so name a configured GitHub App with `--app-dir`, and a publisher App with
-`--publisher-app-dir`, rather than expecting either to be discovered beside the URL. Use verified TLS for non-loopback database connections. Application
+no adjacent directory, so name a configured GitHub App with `--app-dir`, and the home App with
+`--home-app-dir`, rather than expecting either to be discovered beside the URL. Use verified TLS for non-loopback database connections. Application
 errors redact connection passwords and URL parameters.
 
 One coordinator holds the database-backed discovery lease. It renews the lease while running and
@@ -271,7 +271,7 @@ choice explicit. Do not add `--expand` to installation commands merely to prove 
 | Jobs' egress in a cluster | Each pool's Jobs reach out through their own listener of the egress proxy: `--worker-egress-proxy`, `--test-worker-egress-proxy`, `--run-worker-egress-proxy` and `--authoring-worker-egress-proxy`, each a URL; a pool given none reaches out directly, as its NetworkPolicy allows. `--worker-no-proxy` names the hosts every Job reaches directly instead, such as an object store in the cluster. A session's pod has no DNS, so `serve` resolves each host named there as it launches one, into the pod's hosts file; a suffix resolves nothing there. The chart sets them all from `egressProxy`. |
 | Jobs' object store in a cluster | Each pool's attestors use their own credentials: `--worker-s3-secret`, `--test-worker-s3-secret`, `--run-worker-s3-secret` and `--authoring-worker-s3-secret` name a Secret (the chart's `objectStore.workerSecrets`). Leave them empty on EKS, where each pool's ServiceAccount role reaches only its own prefix. |
 | Your pack's dependencies in a cluster | Jobs install no pack: they resolve what your pack locks from the image's package cache, which holds the libraries ABOM's own packs lock, `codeql/actions-all` at ABOM's pin among them, so a pack ABOM scaffolds runs. A Test of a pack that locks anything else, starting a run of a query in it, or starting an agent session or draft on it, is refused with `pack-dependency-unheld` before any Job starts, naming each such pack at its locked version. To use another, build it into the image. `--worker-package-cache` names the cache checked: by default the server's own, `$HOME/.codeql/packages`, which is the image's; empty checks nothing. |
-| Query export | A second GitHub App, created with `codeql-abom app create --publisher` and installed on the one repository exports go to; `serve` finds it in `github-app-publisher` beside `--db`, or in `--publisher-app-dir` (the chart's `publisherApp.secretName`). `app status --publisher` names that repository or why it is refused. Off without one. See [`infra/qlaas-repo-template/`](../../infra/qlaas-repo-template/README.md) for the repository's workflows. |
+| Query export | The home App, created with `codeql-abom app create --home` and installed on the home repository alone; `serve` finds it in `github-app-home` beside `--db`, or in `--home-app-dir` (the chart's `homeApp.secretName`). `app status --home` names that repository or why it is refused. Off without one. See [`infra/qlaas-repo-template/`](../../infra/qlaas-repo-template/README.md) for the repository's workflows. |
 | Explicit workflow-lock verification | The `gh actions-lock` extension; use the supported tool version and contracts described by the [lock-tooling plan](../../plans/tools/actions-lock.md). It is distinct from ABOM reading lockfiles during analysis. |
 | Diagnostics | `--diagnostics` serves `/debug/pprof/`, which reads the heap; keep it on this machine. It cannot be combined with `--auth`. |
 | Metrics, traces and probes | `/metrics` serves Prometheus metrics, guarded as any read is. `--probe-addr` opens a second listener that serves only `/healthz` and `/metrics`, with no host check or sign-in, for a cluster's kubelet and scraper. `--trace-endpoint` sends the trace of every discovery cycle and of each slow change to an OTLP/HTTP collector: https, or http on loopback or a cluster Service. `--trace-slow` (30 minutes) is how long a change may wait before its trace is always kept, and `--trace-ratio` (0.01) the share of the rest that is. |
@@ -302,8 +302,9 @@ vouched for you, what granted your role, what it lets you do and when the sessio
 your role does not allow is offered disabled, naming the role it needs. Sessions are kept in the
 database, by a digest of the cookie, so a restart or a rollout signs nobody out: one through an
 identity provider lasts an hour, since its roles are read only at sign-in, one through GitHub lasts
-eight hours, and either ends after two hours unused. TLS is the ingress's to terminate. Choose one
-provider:
+eight hours, and either ends once nobody has used it for `--session-idle` (15 minutes; the chart's
+`signIn.idle`). Only what the person does counts as use, never the interface's own polling, and the
+session cookie lasts as long as the browser. TLS is the ingress's to terminate. Choose one provider:
 
 - **`--auth=oidc`**, through an OpenID Connect provider: `--oidc-issuer`, `--oidc-client-id`,
   `--oidc-redirect-url` (this deployment's `/auth/callback`) and the client secret in
@@ -314,14 +315,17 @@ provider:
   - Okta or Keycloak: groups, with `--oidc-roles-claim=groups` and a map such as
     `abom-operators=operator`.
   - Dex with its GitHub connector: teams in `groups` as `org:team`.
-- **`--auth=github`**, through the reading App: `--github-redirect-url`, added as a redirect URI
-  under *Identifying and authorizing users* in the App's settings; a client secret generated there, in `ABOM_GITHUB_CLIENT_SECRET` or
-  `--github-client-secret-file`; and `--github-role-map`, whose keys are `org/team` for a team's
-  members, `org` for every member and `org:owners` for owners alone. Memberships are read with the
-  App's `members: read` permission, which each organization's owners approve;
-  `codeql-abom app installations` names an installation that has not. A change made with a role
-  read more than `--github-role-refresh` ago (5 minutes) reads it again first, by account ID, so
-  someone removed from a team loses what it granted within that time and a login renamed and taken by
+- **`--auth=github`**, through the home App, by the teams of the home org, the organization of
+  the home repository it is installed on: `--github-redirect-url`, added as a callback URL under
+  *Identifying and authorizing users* in the App's settings; a client secret generated there, in
+  `ABOM_GITHUB_CLIENT_SECRET` or `--github-client-secret-file`; and `--github-role-map`, whose keys
+  are `<home org>/<team>` for a team's members and `<home org>:owners` for its owners, as
+  break-glass. Serve refuses a key naming another organization, every member, or a team the home
+  org does not have, and someone no key grants a role is not signed in. Memberships are read with
+  the home App's `members: read` permission. A role read more than `--github-role-refresh` ago
+  (5 minutes) is read again by the next request, by account ID, and so is every role read before a
+  `membership`, `organization` or `team` delivery: someone removed from a team loses what it
+  granted at once, their session ending when no grant remains, and a login renamed and taken by
   somebody else never carries their role. The token GitHub issues for signing in is used once, to
   learn who signed in, and revoked. A sign-in in progress is carried in a cookie of its own, signed
   by the server, so the server holds nothing for it.

@@ -287,6 +287,18 @@ func (f *fakeGitHub) serve(w http.ResponseWriter, r *http.Request) {
 	mux.HandleFunc("GET /orgs/{org}/teams/{team}/memberships/{login}", f.asInstallation(func(w http.ResponseWriter, r *http.Request) {
 		f.membership(w, r, r.PathValue("org")+"/"+r.PathValue("team"), map[string]string{"maintainer": "maintainer", "member": "member"})
 	}))
+	mux.HandleFunc("GET /orgs/{org}/teams/{team}", f.asInstallation(func(w http.ResponseWriter, r *http.Request) {
+		bearer, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if f.carries[bearer]["members"] == "" {
+			f.fail(w, r, http.StatusForbidden, "Resource not accessible by integration")
+			return
+		}
+		if _, ok := f.members[r.PathValue("org")+"/"+r.PathValue("team")]; !ok {
+			f.fail(w, r, http.StatusNotFound, "Not Found")
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"slug": r.PathValue("team")})
+	}))
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { f.fail(w, r, http.StatusNotFound, "Not Found") })
 	mux.ServeHTTP(w, r)
 }

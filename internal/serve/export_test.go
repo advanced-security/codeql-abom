@@ -18,7 +18,7 @@ import (
 	"github.com/advanced-security/codeql-abom/internal/store"
 )
 
-// pullRequests stands in for the publisher App, recording what it was asked to write.
+// pullRequests stands in for the home App, recording what it was asked to write.
 type pullRequests struct {
 	refuse  error
 	reused  bool
@@ -158,19 +158,19 @@ func checkExportedFiles(t *testing.T, written []string) {
 	}
 }
 
-// A publisher that is not exactly one repository with exactly its permissions refuses the export
+// A home App that is not exactly one repository with exactly its permissions refuses the export
 // before anything is written, with its reason; one GitHub cannot be asked about is GitHub's failure,
-// not a misinstall; and with no publisher there is nothing to export to.
-func TestAnExportIsRefusedWhenThePublisherIsNotExactlyOneRepository(t *testing.T) {
+// not a misinstall; and with no home App there is nothing to export to.
+func TestAnExportIsRefusedWhenTheHomeAppIsNotExactlyOneRepository(t *testing.T) {
 	s, _, _ := controlServer(t, "")
 	s.QueryDir = queryWorkspace(t, []string{"A"})
-	pr := &pullRequests{refuse: &publish.Misinstalled{Reason: "the publisher App is installed on 2 repositories of acme; it may write to one only"}}
+	pr := &pullRequests{refuse: &publish.Misinstalled{Reason: "the home App is installed on 2 repositories of acme; it may write to one only"}}
 	s.Publisher = pr
 
 	w := httptest.NewRecorder()
 	s.Handler().ServeHTTP(w, exportRequest("acme/a", reviewed(t, s, "acme/a")))
 	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "2 repositories") || len(pr.opened) != 0 {
-		t.Errorf("a misinstalled publisher answered %d: %s, opened %d", w.Code, w.Body.String(), len(pr.opened))
+		t.Errorf("a misinstalled home App answered %d: %s, opened %d", w.Code, w.Body.String(), len(pr.opened))
 	}
 
 	// Not being able to ask GitHub is not a misinstall: it is GitHub's answer, and says so.
@@ -178,15 +178,15 @@ func TestAnExportIsRefusedWhenThePublisherIsNotExactlyOneRepository(t *testing.T
 	w = httptest.NewRecorder()
 	s.Handler().ServeHTTP(w, exportRequest("acme/a", reviewed(t, s, "acme/a")))
 	if p := problemOf(t, w); p.Code != problemUpstream || !strings.Contains(p.Upstream, "i/o timeout") || len(pr.opened) != 0 {
-		t.Errorf("an unreadable publisher answered %+v, opened %d", p, len(pr.opened))
+		t.Errorf("an unreadable home App answered %+v, opened %d", p, len(pr.opened))
 	}
 
-	// Export is off without a publisher App, which is a server set up as intended, not a broken one.
+	// Export is off without the home App, which is a server set up as intended, not a broken one.
 	s.Publisher = nil
 	w = httptest.NewRecorder()
 	s.Handler().ServeHTTP(w, exportRequest("acme/a", reviewed(t, s, "acme/a")))
-	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "app create --publisher") {
-		t.Errorf("no publisher answered %d: %s", w.Code, w.Body.String())
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "app create --home") {
+		t.Errorf("no home App answered %d: %s", w.Code, w.Body.String())
 	}
 }
 
@@ -223,17 +223,17 @@ func (c *changing) Target(ctx context.Context) (publish.Target, error) {
 }
 
 // The components say whether this server can export them, so a reader is offered the action only
-// where a publisher is configured; whether GitHub agrees is asked when it is taken.
+// where the home App is configured; whether GitHub agrees is asked when it is taken.
 func TestTheComponentsSayWhetherTheyCanBeExported(t *testing.T) {
 	s, _, _ := controlServer(t, "")
 	s.QueryDir = queryWorkspace(t, []string{"A"})
-	misinstalled := &publish.Misinstalled{Reason: "the publisher App is installed on 2 repositories of acme; it may write to one only"}
+	misinstalled := &publish.Misinstalled{Reason: "the home App is installed on 2 repositories of acme; it may write to one only"}
 	for name, c := range map[string]struct {
 		publisher          Publisher
 		exportable         bool
 		target, blockedHas string
 	}{
-		"no publisher":       {nil, false, "", ""},
+		"no home App":        {nil, false, "", ""},
 		"one repository":     {&pullRequests{}, true, "acme/queries", ""},
 		"installed too wide": {&pullRequests{refuse: misinstalled}, true, "", "2 repositories"},
 		// GitHub not answering now is said when the export is pressed, not assumed here.
