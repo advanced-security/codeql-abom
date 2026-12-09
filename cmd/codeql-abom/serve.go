@@ -595,7 +595,7 @@ func parseServeArgs(args []string, stderr io.Writer) (serveConfig, error) {
 		"directory holding the key decisions are signed with and the bundle that verifies them (default: authz beside --db)")
 	eventsRelay := envFlag(fs, "events-relay", eventsRelayEnv,
 		"further relay channels to read deliveries from, comma separated, such as https://smee.io/<channel>; "+
-			"those its Apps deliver to are read anyway (default: $"+eventsRelayEnv+")")
+			"a smee.io channel its Apps deliver to is read anyway (default: $"+eventsRelayEnv+")")
 	world := envFlag(fs, "simulated-world", store.WorldEnv,
 		"simulated world this server reads, from the simulated GitHub at --api-url and through the App it issued "+
 			"(default: $"+store.WorldEnv+", which an empty value does not unset: every command in the process reads it)")

@@ -141,7 +141,7 @@ func runAppCreate(ctx context.Context, args []string, stdout, stderr io.Writer) 
 		if *home {
 			printHomeCreated(stdout, creds, dir, signIn)
 		} else {
-			printCreated(stdout, creds, dir, *relay)
+			printCreated(stdout, creds, dir)
 		}
 		return nil
 	case <-ctx.Done():
@@ -183,6 +183,19 @@ func relayChannel(webhook string) bool {
 	return err == nil && u.Host != "" && !strings.HasSuffix(u.Path, receiverPath)
 }
 
+// relayAdvice says how serve comes to read the relay channel an App delivers to, naming no address;
+// nothing where the App delivers to an ABOM.
+func relayAdvice(webhook string) string {
+	if !relayChannel(webhook) {
+		return ""
+	}
+	if _, followed := smeeChannel(webhook); followed {
+		return "serve reads the smee.io channel it delivers to by itself; there is nothing to set."
+	}
+	return "serve reads only a smee.io channel by itself, and this App delivers through " + deliveredTo(webhook) +
+		": name it in --events-relay or $" + eventsRelayEnv + ", or its events do not arrive."
+}
+
 // deliveredTo says where an App's deliveries go. A relay channel is named by its host alone: its
 // address reads every delivery. An ABOM's receiver is named in full, since anyone may know it.
 func deliveredTo(webhook string) string {
@@ -206,7 +219,7 @@ func absoluteURL(flagName, raw string) error {
 	return nil
 }
 
-func printCreated(w io.Writer, c ghapp.Credentials, dir, relay string) {
+func printCreated(w io.Writer, c ghapp.Credentials, dir string) {
 	fmt.Fprintf(w, "\nCreated %s (App %d) under %s, saved in %s:\n", c.Slug, c.AppID, c.Owner, dir)
 	fmt.Fprintf(w, "  private key     %s (0600, %s)\n", ghapp.KeyFile(dir), ghapp.Fingerprint(&c.Key.PublicKey))
 	fmt.Fprintf(w, "  webhook secret  %s (0600)\n", ghapp.WebhookSecretFile(dir))
@@ -214,8 +227,8 @@ func printCreated(w io.Writer, c ghapp.Credentials, dir, relay string) {
 	fmt.Fprintf(w, "  1. Install it, choosing only the repositories ABOM should read: %s/installations/new\n",
 		strings.TrimSuffix(c.HTMLURL, "/"))
 	fmt.Fprintln(w, "  2. Serve as the App: serve finds it beside --db, uses its webhook secret, and records its installations.")
-	if relay != "" {
-		fmt.Fprintln(w, "     It reads the relay channel the App delivers to by itself; there is nothing to set.")
+	if advice := relayAdvice(c.WebhookURL); advice != "" {
+		fmt.Fprintln(w, "     "+advice)
 	}
 }
 
@@ -236,8 +249,12 @@ func printHomeCreated(w io.Writer, c ghapp.Credentials, dir, signIn string) {
 	if signIn == "" {
 		steps = append(steps, "Add this ABOM's /auth/callback as a callback URL in its settings on GitHub: it had no address to register.")
 	}
-	steps = append(steps, "Serve with it: serve finds it beside --db, or name it with --home-app-dir.\n"+
-		"     Check the installation first with: codeql-abom app status --home --db <abom.db>")
+	serveStep := "Serve with it: serve finds it beside --db, or name it with --home-app-dir.\n" +
+		"     Check the installation first with: codeql-abom app status --home --db <abom.db>"
+	if advice := relayAdvice(c.WebhookURL); advice != "" {
+		serveStep += "\n     " + advice
+	}
+	steps = append(steps, serveStep)
 	fmt.Fprintln(w, "Next:")
 	for i, step := range steps {
 		fmt.Fprintf(w, "  %d. %s\n", i+1, step)

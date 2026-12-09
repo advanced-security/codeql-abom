@@ -188,3 +188,29 @@ func TestARelayChannelThatIsNoAddressIsRefused(t *testing.T) {
 		}
 	}
 }
+
+// What app create says to do next must not leave an App's events unread. serve reads a smee.io
+// channel an App delivers to by itself; any other it reads only where --events-relay names it, so
+// that is said, for either App, and the channel's address is never printed.
+func TestAppCreateSaysHowItsRelayIsRead(t *testing.T) {
+	dir := t.TempDir()
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := ghapp.Credentials{AppID: 7, Slug: "abom-x", Owner: "acme", HTMLURL: "https://github.com/apps/abom-x", Key: key}
+	for _, relay := range []struct{ address, want string }{
+		{"https://smee.io/selfReadChannel", "reads the smee.io channel it delivers to by itself"},
+		{"https://relay.example/otherChannel", "name it in --events-relay or $" + eventsRelayEnv},
+	} {
+		c.WebhookURL = relay.address
+		var reader, home strings.Builder
+		printCreated(&reader, c, dir)
+		printHomeCreated(&home, c, dir, "")
+		for name, said := range map[string]string{"reader": reader.String(), "home": home.String()} {
+			if !strings.Contains(said, relay.want) || strings.Contains(said, "Channel") {
+				t.Errorf("the %s App created delivering to %s says:\n%s\nwant %q, and no channel address", name, relay.address, said, relay.want)
+			}
+		}
+	}
+}
