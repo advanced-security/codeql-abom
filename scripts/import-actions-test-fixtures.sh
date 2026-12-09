@@ -98,7 +98,7 @@ for row in "${mapping[@]}"; do
   # Drop CodeQL test build output so trap files do not become source.
   find "$dst" -name '*.testproj' -type d -prune -exec rm -rf {} + 2>/dev/null || true
   if [ "$repo" = "web-frontend" ]; then
-    replacement="$root/scripts/corpus-replacements/$owner/$repo"
+    replacement="$root/testdata/corpus-replacements/$owner/$repo"
     if [ ! -d "$replacement" ]; then
       echo "import: missing original-content overlay at $replacement"
       exit 1

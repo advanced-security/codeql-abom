@@ -6,7 +6,7 @@ CodeQL's Actions query tests
 testdata/corpus/globex-industries holds .github trees from the Actions query tests in
 https://github.com/github/codeql (actions/ql/test/query-tests), which
 scripts/import-actions-test-fixtures.sh copies there. In the web-frontend tree, five files are
-original synthetic content maintained in scripts/corpus-replacements/globex-industries/web-frontend
+original synthetic content maintained in testdata/corpus-replacements/globex-industries/web-frontend
 and licensed under the MIT License in that tree. They replace upstream files that carried a
 different license:
 
