@@ -244,7 +244,7 @@ public sealed class AbomApi(HttpClient http, TutorialService? tutorial = null)
         SendAsync<StepFile>(HttpMethod.Get,
             $"api/queries/component?query={Uri.EscapeDataString(queryId)}&path={Uri.EscapeDataString(path)}", null, ct);
 
-    /// <summary>Opens a pull request of a query in the publisher App's one repository.</summary>
+    /// <summary>Opens a pull request of a query in the home repository, the home App's one repository.</summary>
     public Task<ApiResult<QueryExport>> ExportQueryAsync(string queryId, string bundleSha256, CancellationToken ct = default) =>
         SendAsync<QueryExport>(HttpMethod.Post,
             $"api/queries/export?query={Uri.EscapeDataString(queryId)}&bundle={Uri.EscapeDataString(bundleSha256)}", null, ct);
@@ -397,6 +397,10 @@ public sealed class AbomApi(HttpClient http, TutorialService? tutorial = null)
         GetPageAsync<NodeVersionsPage>($"api/node/{key}/-/versions", predicate, 0, 0, null, false, ct);
 
     public Task<Me?> ReadMeAsync(CancellationToken ct = default) => ReadAsync<Me>("api/me", ct);
+
+    /// <summary>Says the person did something, which keeps their session from ending unused.</summary>
+    public Task<ApiResult<object>> KeepSessionAsync(CancellationToken ct = default) =>
+        SendAsync<object>(HttpMethod.Post, "auth/activity", null, ct);
 
     /// <summary>Ends this browser's session; the identity provider's own session is its to end.</summary>
     public Task<ApiResult<object>> SignOutAsync(CancellationToken ct = default) =>

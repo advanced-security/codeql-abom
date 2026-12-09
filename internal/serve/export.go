@@ -28,13 +28,13 @@ type exportAnswer struct {
 	Reused bool `json:"reused"`
 }
 
-// exportQuery opens a pull request of one query version in the publisher's repository: every file
+// exportQuery opens a pull request of one query version in the home repository: every file
 // that makes it run and be tested, exactly the bundle you reviewed, and a record of the decision to
 // send it. ABOM opens it; you merge it there, and that repository's own workflow tests and publishes.
 func (s *Server) exportQuery(w http.ResponseWriter, r *http.Request) {
 	if s.Publisher == nil {
-		writeProblem(w, problemNoPublisher,
-			"no publisher App is configured; create one with `codeql-abom app create --publisher`")
+		writeProblem(w, problemNoHomeApp, "no home App is configured; create one with `codeql-abom app create --home`, "+
+			"and install it on the home repository")
 		return
 	}
 	reviewed := r.URL.Query().Get("bundle")
@@ -55,10 +55,10 @@ func (s *Server) exportQuery(w http.ResponseWriter, r *http.Request) {
 	var misinstalled *publish.Misinstalled
 	switch {
 	case errors.As(err, &misinstalled):
-		writeProblem(w, problemPublisherMisinstall, err.Error())
+		writeProblem(w, problemHomeAppMisinstall, err.Error())
 		return
 	case err != nil:
-		writeProblem(w, problemUpstream, "the publisher App's installation could not be read", withUpstream(err.Error()))
+		writeProblem(w, problemUpstream, "the home App's installation could not be read", withUpstream(err.Error()))
 		return
 	}
 	// The tests as they are before the files are read back: reading those back refuses any that

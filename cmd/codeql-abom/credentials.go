@@ -8,9 +8,13 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/url"
 	"os"
+	"regexp"
+	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/advanced-security/codeql-abom/internal/catalog"
 	"github.com/advanced-security/codeql-abom/internal/ghapp"
@@ -263,20 +267,89 @@ func relayTarget(addr string) string {
 	return "http://" + net.JoinHostPort(host, port) + "/api/events/github"
 }
 
-// startRelay relays the channel's deliveries to this server's receiver, which verifies each signature.
-func startRelay(ctx context.Context, cfg serveConfig, secret []byte, log io.Writer) error {
-	if cfg.eventsRelay == "" {
-		return nil
-	}
-	if err := absoluteURL("--events-relay", cfg.eventsRelay); err != nil {
+// startRelays relays every channel this server reads to its receiver, which verifies each signature.
+func startRelays(ctx context.Context, cfg serveConfig, apps []*ghapp.App, verified bool, log io.Writer) error {
+	channels, err := relayChannels(ctx, cfg.eventsRelay, apps, log)
+	if err != nil {
 		return fmt.Errorf("serve: %w", err)
 	}
-	if len(secret) == 0 {
+	if len(channels) == 0 {
+		return nil
+	}
+	if !verified {
 		return errors.New("serve: a relay needs a webhook secret to verify what it relays: " +
 			"configure an App, --webhook-secret-file or $" + webhookSecretEnv)
 	}
 	fmt.Fprintln(log, "serve: relaying webhook deliveries; deliveries sent while this server is down are lost, "+
 		"and the recheck sweep is what notices those changes")
-	go func() { _ = (&ghapp.Relay{Source: cfg.eventsRelay, Target: relayTarget(cfg.addr), Log: log}).Run(ctx) }()
+	for _, channel := range channels {
+		go func() { _ = (&ghapp.Relay{Source: channel, Target: relayTarget(cfg.addr), Log: log}).Run(ctx) }()
+	}
 	return nil
+}
+
+// relayChannels are the channels this server reads deliveries from, each once: those its Apps deliver
+// to, as GitHub says now or, where it cannot be read, as each was created to, then those named. Where
+// each App's events go is said, a channel by its host alone, since its address reads every delivery.
+// Only a smee.io channel is followed from an App's settings, rebuilt on that host: what GitHub says
+// never chooses where this server connects. Another is read only where --events-relay names it.
+func relayChannels(ctx context.Context, named string, apps []*ghapp.App, log io.Writer) ([]string, error) {
+	var channels []string
+	add := func(channel string) {
+		if !slices.Contains(channels, channel) {
+			channels = append(channels, channel)
+		}
+	}
+	for _, app := range apps {
+		if app == nil {
+			continue
+		}
+		slug, as := app.Credentials.Slug, ""
+		address, err := app.DeliveryURL(ctx)
+		if err != nil {
+			address, as = app.Credentials.WebhookURL, ", as it was created to"
+		}
+		channel, followed := smeeChannel(address)
+		switch {
+		case followed:
+			fmt.Fprintf(log, "serve: %s delivers through %s%s, which this server reads\n", slug, deliveredTo(address), as)
+			add(channel)
+		case relayChannel(address):
+			fmt.Fprintf(log, "serve: %s delivers through %s%s, which this server does not read by itself; "+
+				"name it in --events-relay to read it\n", slug, deliveredTo(address), as)
+		case address == "":
+			fmt.Fprintf(log, "serve: %s delivers nowhere recorded%s, so its events do not arrive\n", slug, as)
+		default:
+			fmt.Fprintf(log, "serve: %s delivers to %s%s, which reaches this server only if that is its address\n",
+				slug, deliveredTo(address), as)
+		}
+	}
+	for _, channel := range strings.FieldsFunc(named, func(r rune) bool { return r == ',' || unicode.IsSpace(r) }) {
+		if err := absoluteURL("--events-relay", channel); err != nil {
+			return nil, err
+		}
+		add(channel)
+	}
+	return channels, nil
+}
+
+// smeeRelay is the one relay serve follows an App's settings to by itself.
+const smeeRelay = "https://smee.io/"
+
+// smeeID is a smee.io channel's name.
+var smeeID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+
+// smeeChannel is the smee.io channel an App delivers to, rebuilt on smee.io from its name alone;
+// false for any other address, however it is spelled.
+func smeeChannel(address string) (string, bool) {
+	u, err := url.Parse(address)
+	if err != nil || u.Scheme != "https" || u.Host != "smee.io" || u.RawQuery != "" || u.Fragment != "" ||
+		u.User != nil {
+		return "", false
+	}
+	id := strings.TrimPrefix(u.Path, "/")
+	if !smeeID.MatchString(id) {
+		return "", false
+	}
+	return smeeRelay + id, true
 }

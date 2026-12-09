@@ -27,8 +27,8 @@ const (
 	problemComponentChanged     problemCode = "component-changed"
 	problemBundleRequired       problemCode = "bundle-required"
 	problemBundleChanged        problemCode = "bundle-changed"
-	problemNoPublisher          problemCode = "publisher-missing"
-	problemPublisherMisinstall  problemCode = "publisher-misinstalled"
+	problemNoHomeApp            problemCode = "home-app-missing"
+	problemHomeAppMisinstall    problemCode = "home-app-misinstalled"
 	problemUpstream             problemCode = "upstream-failed"
 	problemScopeUndecided       problemCode = "scope-undecided"
 	problemDeclarationRefused   problemCode = "declaration-refused"
@@ -77,8 +77,8 @@ var problems = map[problemCode]problemSpec{
 	problemComponentChanged:     {status: http.StatusConflict, title: "A file changed since it was read"},
 	problemBundleRequired:       {status: http.StatusBadRequest, title: "Name the bundle you reviewed"},
 	problemBundleChanged:        {status: http.StatusConflict, title: "Not the bundle you reviewed"},
-	problemNoPublisher:          {status: http.StatusBadRequest, title: "No publisher App"},
-	problemPublisherMisinstall:  {status: http.StatusConflict, title: "The publisher App is installed wrongly"},
+	problemNoHomeApp:            {status: http.StatusBadRequest, title: "No home App"},
+	problemHomeAppMisinstall:    {status: http.StatusConflict, title: "The home App is installed wrongly"},
 	problemUpstream:             {status: http.StatusBadGateway, title: "GitHub refused the request"},
 	problemScopeUndecided:       {status: http.StatusConflict, title: "The declared scope is not confirmed"},
 	problemDeclarationRefused:   {status: http.StatusBadRequest, title: "Not a declaration ABOM accepts"},

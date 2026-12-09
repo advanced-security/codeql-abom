@@ -808,8 +808,17 @@ Without sign-in the record names the GitHub identity the server verified itself,
 records who acted is refused while it has none. A session
 is kept in `abom_session` by the digest of its cookie, never the cookie, so a restart signs nobody
 out: it lasts an hour through an identity provider, whose roles are read once at sign-in, and eight
-through GitHub, which reads memberships again before a change, and ends after two hours unused.
+through GitHub. Either ends 15 minutes after its person stops using it (`--session-idle`), and only
+what they do counts: the interface's own polling does not. Its cookie lasts as long as the browser.
 Without sign-in the interface listens on loopback alone.
+
+**Only the home org grants a role.** GitHub sign-in goes through the home App, installed on the home
+repository, and only the teams of that repository's organization, or its owners, grant a role. A
+grant naming another organization, every member, or a team the organization does not have stops
+serve. Someone no grant names is not signed in. A role is read again by account ID on the first
+request after `--github-role-refresh`, and on the first after a `membership`, `organization` or
+`team` delivery; a session whose person no grant names any longer ends, and a role GitHub cannot be
+asked about is no role for that request.
 
 **Analysis is admitted before it is granted.** The source policy decides whether a repository may
 be read: public, or declared owned with evidence that code scanning is licensed there; eligibility
@@ -1317,11 +1326,11 @@ ownership and time, so its digest stands for the files. It is source: `codeql pa
 a plan whose bytes differ on every run, and builds your query directory only without its nested
 test pack, so CodeQL checks the bundle rather than producing it.
 
-**An export is a pull request you merge, opened by a second App that writes nowhere else.**
-The publisher App holds contents and pull requests write and metadata read, and must be installed
-on exactly one repository. One installed more broadly, or holding anything else, stops serve rather
-than leave ABOM holding a write it must not; an installation that cannot be read is asked again at
-each export. An export re-reads every component, refuses one whose digest changed since it was
+**An export is a pull request you merge, opened by the home App, which writes nowhere else.**
+The home App holds contents and pull requests write, metadata read and members read, and must be
+installed on exactly one repository, the home repository. One installed more broadly, or holding
+anything else, stops serve rather than leave ABOM holding a write it must not; an installation that
+cannot be read is asked again at each export. An export re-reads every component, refuses one whose digest changed since it was
 listed, signs the decision to send it, and commits the components with a record of that decision
 to a branch of their own. That repository's workflows test and publish; ABOM merges, tags and
 publishes nothing. `infra/qlaas-repo-template/` is a starting point for it.

@@ -53,25 +53,32 @@ githubApp:
 customQueries:
   dir: /var/lib/abom/custom-queries
 
-# A Secret holding the publisher App's directory, which opens query exports' pull requests; empty offers no export.
-publisherApp:
+# A Secret holding the home App's directory. The home App is installed on the home repository, where queries
+# are built and released: query exports open pull requests there, and GitHub sign-in goes through it. Empty
+# offers neither.
+homeApp:
   secretName: ""
 
-# none: loopback only, reached by a port-forward; oidc: an identity provider's roles or groups; github:
-# organization and team memberships, through the reading App.
+# none: loopback only, reached by a port-forward; oidc: an identity provider's roles or groups; github: the
+# home org's teams, and its owners, through the home App.
 signIn:
   mode: none
   # oidc only: the provider and this deployment's client with it.
   issuer: ""
   clientId: ""
   rolesClaim: ""
-  # This deployment's /auth/callback, as the provider or the reading App has it registered.
+  # This deployment's /auth/callback, as the provider or the home App has it registered.
   redirectUrl: ""
-  # Claims or memberships as ABOM roles, such as acme/abom-operators=operator,acme=viewer; required for github.
+  # Claims or memberships as ABOM roles. For github, required, and only the home org's teams and owners, such
+  # as acme/abom-operators=operator,acme:owners=admin.
   roleMap: ""
-  # github only: how old a role may be before a change reads it again, such as 5m.
+  # github only: how old a role may be before a request reads it again, such as 5m; never zero.
   roleRefresh: ""
-  # A Secret holding the provider's, or the reading App's, client secret under the key client-secret.
+  # How long a session lasts once the person stops using it, such as 15m; empty is 15 minutes, and
+  # less than 3m is refused.
+  idle: ""
+  # A Secret holding the client secret under the key client-secret. Required for oidc. For github, the home
+  # App's own Secret holds the one app create --home kept; name a Secret here only for one generated later.
   clientSecretName: ""
 
 spiffe:

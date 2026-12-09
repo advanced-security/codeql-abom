@@ -172,7 +172,7 @@ func TestServeRelaysToItsOwnReceiver(t *testing.T) {
 	if cfg.eventsRelay != "https://smee.io/named" {
 		t.Errorf("a named relay = %q, want the flag over the environment", cfg.eventsRelay)
 	}
-	if err := startRelay(context.Background(), cfg, nil, io.Discard); err == nil {
+	if err := startRelays(context.Background(), cfg, nil, false, io.Discard); err == nil {
 		t.Error("a relay with no webhook secret to verify its deliveries was started")
 	}
 }

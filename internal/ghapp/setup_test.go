@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -217,6 +218,53 @@ func TestTheConversionStoresTheKeyOwnerOnlyAndTheSecretWhereTheReceiverReadsIt(t
 	}
 }
 
+// The home App signs people in, which needs its client secret, and GitHub hands one over only at
+// creation: it is kept beside the key, readable by this account alone, and nowhere else. Without it
+// the operator generated a second secret by hand and had to delete the first.
+func TestTheHomeAppKeepsTheClientSecretItSignsPeopleInWith(t *testing.T) {
+	var calls atomic.Int32
+	gh := fakeConversion(t, &calls)
+	root := t.TempDir()
+	dir := filepath.Join(root, "github-app-home")
+	setup := newSetup(dir, gh.URL, gh.Client())
+	setup.Home, setup.SignInURL = true, "https://abom.example/auth/callback"
+	h := setup.Handler()
+
+	if rec := browse(h, "/callback?code="+manifestCode+"&state="+issueState(t, h)); rec.Code != http.StatusOK {
+		t.Fatalf("callback = %d: %s", rec.Code, rec.Body.String())
+	}
+	if secret, err := ghapp.ClientSecret(dir); err != nil || secret != clientSecret {
+		t.Fatalf("ClientSecret = %q, %v; want the one GitHub created the App with", secret, err)
+	}
+	if info, err := os.Stat(ghapp.ClientSecretFile(dir)); err != nil || info.Mode().Perm() != 0o600 {
+		t.Errorf("the client secret's file: %v, %v; want mode 600", info, err)
+	}
+	var holding []string
+	_ = filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+		if data, _ := os.ReadFile(path); err == nil && !d.IsDir() && bytes.Contains(data, []byte(clientSecret)) {
+			holding = append(holding, path)
+		}
+		return nil
+	})
+	if len(holding) != 1 || holding[0] != ghapp.ClientSecretFile(dir) {
+		t.Errorf("the client secret is in %v, want only %s", holding, ghapp.ClientSecretFile(dir))
+	}
+}
+
+// A client secret readable by others is refused, as a key is; none kept is no secret, not an error.
+func TestAClientSecretOthersCanReadIsRefused(t *testing.T) {
+	dir := t.TempDir()
+	if secret, err := ghapp.ClientSecret(dir); err != nil || secret != "" {
+		t.Errorf("no client secret kept = %q, %v", secret, err)
+	}
+	if err := os.WriteFile(ghapp.ClientSecretFile(dir), []byte(clientSecret+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ghapp.ClientSecret(dir); err == nil {
+		t.Error("a client secret anybody can read was used")
+	}
+}
+
 // theKeyIsOnlyInTheKeyFile fails if the key body is anywhere under root but the key file, or the client secret anywhere at all.
 func theKeyIsOnlyInTheKeyFile(t *testing.T, root, dir, keyBody string) {
 	t.Helper()
@@ -291,13 +339,18 @@ func TestACallbackWithAStateThisProcessDidNotIssueIsRefused(t *testing.T) {
 	}
 }
 
-// The publisher is a second App whose manifest asks for one repository's contents and pull requests
-// and nothing else, with no events and no deliveries: it reads nothing and is told nothing.
-func TestThePublishersManifestAsksForItsWritesAndNothingElse(t *testing.T) {
-	s := newSetup(filepath.Join(t.TempDir(), "github-app-publisher"), "", nil)
-	s.Publisher = true
+// The home App is a second App whose manifest asks for one repository's contents and pull requests,
+// and for its organization's memberships with the events that say when they change: what it writes,
+// and who may sign in.
+func TestTheHomeAppsManifestAsksForItsWritesAndItsOrganizationsMemberships(t *testing.T) {
+	s := newSetup(filepath.Join(t.TempDir(), "github-app-home"), "", nil)
+	s.Home = true
+	s.SignInURL = "https://abom.example.com/auth/callback"
 	rec := guarded(s.Handler(), http.MethodPost, "/manifest", nil)
-	var got manifestAnswer
+	var got struct {
+		manifestAnswer
+		Events []string `json:"events"`
+	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); rec.Code != http.StatusOK || err != nil {
 		t.Fatalf("POST /manifest = %d %s", rec.Code, rec.Body.String())
 	}
@@ -305,8 +358,15 @@ func TestThePublishersManifestAsksForItsWritesAndNothingElse(t *testing.T) {
 	if err := json.Unmarshal([]byte(got.Manifest), &m); err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]string{"contents": "write", "pull_requests": "write", "metadata": "read"}
-	if !maps.Equal(m.DefaultPermissions, want) || len(m.DefaultEvents) != 0 || m.HookAttributes.Active {
-		t.Errorf("manifest = %+v; want exactly %v, no events and no deliveries", m, want)
+	want := map[string]string{"contents": "write", "pull_requests": "write", "metadata": "read", "members": "read"}
+	if !maps.Equal(m.DefaultPermissions, want) || !m.HookAttributes.Active || m.HookAttributes.URL != s.WebhookURL {
+		t.Errorf("manifest = %+v; want exactly %v, delivered to %s", m, want, s.WebhookURL)
+	}
+	events := []string{"membership", "organization", "team"}
+	if !slices.Equal(slices.Sorted(slices.Values(m.DefaultEvents)), events) || !slices.Equal(slices.Sorted(slices.Values(got.Events)), events) {
+		t.Errorf("events: manifest %v, page %v; want %v", m.DefaultEvents, got.Events, events)
+	}
+	if !slices.Equal(m.CallbackURLs, []string{s.SignInURL}) {
+		t.Errorf("callback URLs = %v; want this deployment's sign-in callback", m.CallbackURLs)
 	}
 }

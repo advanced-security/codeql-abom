@@ -271,13 +271,15 @@ placeholders are `<ACCOUNT_ID>`, `<REGION>`, `<CLUSTER>`, `<ECR_REPO>`, `<RDS_EN
    - Entra ID: a web application with redirect URI `https://<HOST>/auth/callback` and the app roles
      configuration lists; its client secret in the `abom-oidc` Secret under `client-secret`;
      `signIn.mode: oidc`.
-   - GitHub: `signIn.mode: github` through the reading App, with `https://<HOST>/auth/callback`
-     added as a redirect URI in its settings, a client secret generated there in the Secret
-     `signIn.clientSecretName` names, and `signIn.roleMap`.
-10. **GitHub Apps.** The reading App's directory in the Secret `githubApp.secretName` names. A
-    publisher for query exports, installed on its one repository, in `publisherApp.secretName`.
-    An installation that has not approved what the App asks for, such as `members: read` for
-    GitHub sign-in, is named by `codeql-abom app installations`.
+   - GitHub: `signIn.mode: github` through the home App, with `https://<HOST>/auth/callback`
+     added as a callback URL in its settings, and `signIn.roleMap` naming the home org's teams and
+     owners. The client secret `app create --home` kept, `client-secret`, travels in the home App's
+     own Secret; name a Secret in `signIn.clientSecretName` only for one generated later.
+     The chart refuses a grant that names no team, or teams of more than one organization.
+10. **GitHub Apps.** The reading App's directory in the Secret `githubApp.secretName` names. The
+    home App, installed on the home repository alone, in `homeApp.secretName`: query exports open
+    pull requests there, and GitHub sign-in goes through it. An installation that has not approved
+    what the reading App asks for is named by `codeql-abom app installations`.
 11. **Install.** Copy the EKS profile, fill in every `<...>`, and
     `helm upgrade --install abom infra/k8s/helm/codeql-abom -n abom -f <your copy>`. Installing
     creates two cluster-wide PriorityClasses, three with monitoring, which needs the right to, or

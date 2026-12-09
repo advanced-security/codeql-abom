@@ -125,7 +125,7 @@ func (a *App) Revoke(ctx context.Context, token string) error {
 	return nil
 }
 
-// RepositoryTokenWith is TokenWith reaching only repo of owner's installation, as the publisher's
+// RepositoryTokenWith is TokenWith reaching only repo of owner's installation, as the home App's
 // write to its one repository is.
 func (a *App) RepositoryTokenWith(ctx context.Context, owner, repo string, perms PermissionSet) (string, error) {
 	token, _, err := a.tokenWith(ctx, owner, repo, perms, false)

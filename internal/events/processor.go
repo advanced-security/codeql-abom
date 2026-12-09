@@ -54,6 +54,7 @@ const (
 	ReasonRunRecorded          = "workflow run recorded"
 	ReasonNotCompleted         = "run not completed"
 	ReasonAppDeleted           = "App deleted"
+	ReasonSignInChanged        = "who may sign in changed"
 	ReasonPing                 = "ping"
 	ReasonUnhandled            = "event not handled"
 	ReasonAnalysisRunning      = "analysis running"
@@ -220,7 +221,9 @@ var handlers = map[string]handler{
 	"custom_property_values": (*Processor).propertyValues, "custom_property": (*Processor).propertyDefinition,
 	"installation_target": (*Processor).accountRenamed, "security_advisory": (*Processor).advisory,
 	"security_and_analysis": (*Processor).securityAndAnalysis, "workflow_run": (*Processor).workflowRun,
-	"meta": (*Processor).appDeleted,
+	"meta":       (*Processor).appDeleted,
+	"membership": (*Processor).signInChanged, "organization": (*Processor).signInChanged,
+	"team": (*Processor).signInChanged,
 	"ping": func(*Processor, context.Context, store.EventDelivery) (outcome, error) {
 		return settle(store.EventIgnored, ReasonPing, "ping: the hook reaches this receiver"), nil
 	},
@@ -743,6 +746,16 @@ func (p *Processor) appDeleted(_ context.Context, d store.EventDelivery) (outcom
 	p.rereadInstallations()
 	return settle(store.EventDone, ReasonAppDeleted,
 		"the App and its webhook %d were deleted; no event follows, and its tokens stop working", e.HookID), nil
+}
+
+// signInChanged marks every role read before now stale: a membership, organization or team change in
+// the home organization can take a person's grant away, and their next request reads it again.
+func (p *Processor) signInChanged(_ context.Context, d store.EventDelivery) (outcome, error) {
+	if err := p.Store.MarkSessionRolesStale(time.Now()); err != nil {
+		return outcome{}, err
+	}
+	return settle(store.EventDone, ReasonSignInChanged,
+		"%s: each signed-in person's grant is read again before their next request", d.Event), nil
 }
 
 func (p *Processor) push(ctx context.Context, d store.EventDelivery) (outcome, error) {

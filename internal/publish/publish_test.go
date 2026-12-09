@@ -125,7 +125,10 @@ func installation(perms map[string]string, selection string, repos ...string) gh
 	return ghapptest.Installation{ID: 42, Login: "acme", Selection: selection, Repos: repos, Granted: perms}
 }
 
-var exact = map[string]string{"contents": "write", "pull_requests": "write", "metadata": "read"}
+var exact = map[string]string{"contents": "write", "pull_requests": "write", "metadata": "read", "members": "read"}
+
+// exportToken is what an export writes with: the home repository, and nothing of its organization.
+var exportToken = map[string]string{"contents": "write", "pull_requests": "write", "metadata": "read"}
 
 // publisher acts as the App g serves.
 func publisher(t *testing.T, g *github) (*Publisher, *ghapptest.App) {
@@ -146,9 +149,9 @@ func publishing(t *testing.T, g *github) (*Publisher, Target, *ghapptest.App) {
 	return p, target, app
 }
 
-// The publisher writes to exactly one repository with exactly the permissions it needs: anything
+// The home App writes to exactly one repository with exactly the permissions it needs: anything
 // broader is refused before anything is written, naming what to change.
-func TestThePublisherIsRefusedUnlessItHoldsExactlyOneRepositoryAndItsPermissions(t *testing.T) {
+func TestTheHomeAppIsRefusedUnlessItHoldsExactlyOneRepositoryAndItsPermissions(t *testing.T) {
 	for name, c := range map[string]struct {
 		installations []ghapptest.Installation
 		why           string
@@ -159,11 +162,13 @@ func TestThePublisherIsRefusedUnlessItHoldsExactlyOneRepositoryAndItsPermissions
 		"every repository": {[]ghapptest.Installation{installation(exact, "all")}, "every repository"},
 		"two repositories": {[]ghapptest.Installation{installation(exact, "selected", "queries", "service")}, "2 repositories"},
 		"a broader grant": {[]ghapptest.Installation{installation(map[string]string{"contents": "write", "pull_requests": "write",
-			"metadata": "read", "administration": "write"}, "selected", "queries")}, "administration"},
-		"a missing grant": {[]ghapptest.Installation{installation(map[string]string{"contents": "write", "metadata": "read"},
-			"selected", "queries")}, "pull_requests"},
+			"metadata": "read", "members": "read", "administration": "write"}, "selected", "queries")}, "administration"},
+		"a missing grant": {[]ghapptest.Installation{installation(map[string]string{"contents": "write", "metadata": "read",
+			"members": "read"}, "selected", "queries")}, "pull_requests"},
+		"no membership read": {[]ghapptest.Installation{installation(map[string]string{"contents": "write", "pull_requests": "write",
+			"metadata": "read"}, "selected", "queries")}, "members"},
 		"a read where write": {[]ghapptest.Installation{installation(map[string]string{"contents": "read", "pull_requests": "write",
-			"metadata": "read"}, "selected", "queries")}, "contents"},
+			"metadata": "read", "members": "read"}, "selected", "queries")}, "contents"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			p, _ := publisher(t, &github{installations: c.installations})
@@ -176,7 +181,7 @@ func TestThePublisherIsRefusedUnlessItHoldsExactlyOneRepositoryAndItsPermissions
 	}
 }
 
-// A listing that could not be read says nothing about how the publisher is installed, so it is
+// A listing that could not be read says nothing about how the home App is installed, so it is
 // not a misinstall: serve keeps running and the next export asks again.
 func TestAnUnreadableListingIsNotAMisinstall(t *testing.T) {
 	p, _ := publisher(t, &github{})
@@ -193,7 +198,7 @@ func TestAnUnreadableListingIsNotAMisinstall(t *testing.T) {
 }
 
 // An export is one commit on a branch of its own, holding every file, and a pull request you
-// merges; the token it writes with carries the publisher's permissions and no more.
+// merges; the token it writes with carries the home repository's permissions and nothing of its organization.
 func TestAnExportIsOneCommitOnItsOwnBranchAndAPullRequest(t *testing.T) {
 	g := &github{}
 	p, target, app := publishing(t, g)
@@ -218,9 +223,9 @@ func TestAnExportIsOneCommitOnItsOwnBranchAndAPullRequest(t *testing.T) {
 		t.Errorf("pulls = %+v, want %+v", g.pulls, want)
 	}
 	mints := app.Mints()
-	if token := mints[len(mints)-1]; !maps.Equal(token.Permissions, exact) || !slices.Equal(token.Repositories, []string{"queries"}) {
+	if token := mints[len(mints)-1]; !maps.Equal(token.Permissions, exportToken) || !slices.Equal(token.Repositories, []string{"queries"}) {
 		t.Errorf("the writing token carried %v to %v; want exactly %v to the target repository alone",
-			token.Permissions, token.Repositories, exact)
+			token.Permissions, token.Repositories, exportToken)
 	}
 }
 

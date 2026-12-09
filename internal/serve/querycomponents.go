@@ -21,7 +21,7 @@ type queryComponents struct {
 	// NewestTest is the newest test run of any version of the query, under any CodeQL; null when
 	// nothing has tested it. Its version says whether it describes the one on disk.
 	NewestTest *store.QueryTest `json:"newestTest"`
-	// Exportable is whether a publisher App is configured. ExportTarget is the one repository an
+	// Exportable is whether the home App is configured. ExportTarget is the one repository an
 	// export would go to, named before anyone presses, and ExportBlocked why the installation refuses
 	// one now; neither is said when GitHub could not be asked, which the export itself then says.
 	Exportable    bool   `json:"exportable"`

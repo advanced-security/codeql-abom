@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/advanced-security/codeql-abom/internal/catalog"
 	"github.com/advanced-security/codeql-abom/internal/expand"
@@ -499,5 +500,27 @@ func TestASecurityAndAnalysisChangeHasAdmissionReadItAgain(t *testing.T) {
 				t.Errorf("admission forgot %v, want acme/service", forgot)
 			}
 		})
+	}
+}
+
+// A change to who belongs to the home organization or its teams marks every role read before it
+// stale, so each signed-in person's grant is read again before their next request is served.
+func TestAMembershipChangeMarksSignInRolesStale(t *testing.T) {
+	f := newFixture(t)
+	p := f.processor()
+	before := time.Now()
+	f.deliver("o-1", "organization", encode(map[string]any{"action": "member_removed",
+		"organization": map[string]any{"login": "acme"}, "membership": map[string]any{"user": map[string]any{"login": "hubot", "id": 2}}}))
+	f.deliver("m-1", "membership", encode(map[string]any{"action": "removed", "scope": "team",
+		"team": map[string]any{"slug": "abom-operators"}, "member": map[string]any{"login": "hubot", "id": 2}}))
+	f.deliver("t-1", "team", encode(map[string]any{"action": "deleted", "team": map[string]any{"slug": "abom-operators"}}))
+	drainWith(t, p)
+
+	for _, id := range []string{"o-1", "m-1", "t-1"} {
+		f.settled(id, store.EventDone, ReasonSignInChanged)
+	}
+	since, ok, err := f.store.SessionRolesStaleSince()
+	if err != nil || !ok || since.Before(before) {
+		t.Errorf("roles stale since %v (%v, %v); want no earlier than the deliveries were handled", since, ok, err)
 	}
 }

@@ -7,6 +7,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -342,20 +345,25 @@ func TestASessionEndsAndCannotBeInvented(t *testing.T) {
 }
 
 // The sign-in page is where a browser without a session is told how signing in went: signed out,
-// or which kind of refusal, never the provider's words, which a crafted callback could choose. It
-// offers to sign in and never does so itself, or signing out would last only until the provider
-// answered again.
+// why a session ended, or which kind of refusal, never the provider's words, which a crafted
+// callback could choose. It offers to sign in and never does so itself, or signing out, or a session
+// ending unused, would last only until the provider answered again.
 func TestTheSignInPageSaysHowSigningInWentAndOffersToSignIn(t *testing.T) {
 	i := newIssuer(t)
 	a := newAuthenticator(t, i, Config{})
 	for query, want := range map[string]string{
-		"":                             "Sign in to use ABOM.",
-		"?signin=signed-out":           "You signed out of ABOM.",
+		"":                             "Sign in to continue.",
+		"?signin=signed-out":           "You signed out. You may still be signed in to",
+		"?signin=idle":                 "nobody used it for 15 minutes",
+		"?signin=expired":              "reached its 1-hour limit",
+		"?signin=role-gone":            "Nothing grants you a role any longer",
+		"?signin=ended":                "Your session ended.",
 		"?signin=not-started":          "That sign-in was not started in this browser",
 		"?signin=mismatch":             "did not answer the one this browser started",
 		"?signin=refused":              "refused the sign-in",
 		"?signin=failed":               "can see why in its log",
-		"?signin=%3Cscript%3E":         "Sign in to use ABOM.",
+		"?signin=token-never-expires":  "Expire user authorization tokens",
+		"?signin=%3Cscript%3E":         "Sign in to continue.",
 		"?signin=refused&x=%3Cmarquee": "refused the sign-in",
 	} {
 		w := httptest.NewRecorder()
@@ -372,6 +380,53 @@ func TestTheSignInPageSaysHowSigningInWentAndOffersToSignIn(t *testing.T) {
 			t.Errorf("/auth/%s does not offer to sign in, or signs in by itself: %s", query, body)
 		}
 	}
+	for back, want := range map[string]string{
+		"%2Finventory%3Funit%3Djobs": `href="/auth/login?return=%2Finventory%3Funit%3Djobs"`,
+		"https%3A%2F%2Fevil.example": `href="/auth/login?return=%2F"`,
+		"%2F%2Fevil.example":         `href="/auth/login?return=%2F"`,
+	} {
+		w := httptest.NewRecorder()
+		a.Page(w, httptest.NewRequest(http.MethodGet, "/auth/?signin=idle&return="+back, nil))
+		if !strings.Contains(w.Body.String(), want) {
+			t.Errorf("/auth/?return=%s offers %s; want %s", back, w.Body.String(), want)
+		}
+	}
+}
+
+// The sign-in page is the same product as the interface, so it opens with the interface's own
+// heading: GitHub's mark, unaltered and the same one the bar draws, then ABOM and its full name. The
+// sentence below it does not name ABOM again.
+func TestTheSignInPageOpensWithTheInterfacesOwnHeading(t *testing.T) {
+	i := newIssuer(t)
+	a := newAuthenticator(t, i, Config{})
+	w := httptest.NewRecorder()
+	a.Page(w, httptest.NewRequest(http.MethodGet, "/auth/?signin=idle", nil))
+	body := w.Body.String()
+
+	brand, err := os.ReadFile(filepath.Join("..", "..", "ui", "Layout", "Brand.razor"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mark := regexp.MustCompile(`<path d="([^"]+)"`).FindStringSubmatch(string(brand))
+	if mark == nil {
+		t.Fatal("Brand.razor draws no mark")
+	}
+	heading := regexp.MustCompile(`(?s)<h1[^>]*>(.*?)</h1>`).FindStringSubmatch(body)
+	if heading == nil {
+		t.Fatalf("the page has no heading: %s", body)
+	}
+	for _, want := range []string{`d="` + mark[1] + `"`, ">ABOM<", ">Actions Bill of Materials<"} {
+		if !strings.Contains(heading[1], want) {
+			t.Errorf("the heading does not hold %.60s: %s", want, heading[1])
+		}
+	}
+	said := regexp.MustCompile(`(?s)<p data-abom-signin>(.*?)</p>`).FindStringSubmatch(body)
+	if said == nil || strings.Contains(said[1], "ABOM") {
+		t.Errorf("the sentence names ABOM again: %v", said)
+	}
+	if !strings.Contains(body, "<title>Sign in to Actions Bill of Materials</title>") {
+		t.Errorf("the page's title does not name the product in full: %s", body)
+	}
 }
 
 // An identity provider's roles are read once, from the ID token at sign-in, so a session through one
@@ -381,26 +436,58 @@ func TestASessionThroughAnIdentityProviderLastsAnHour(t *testing.T) {
 	i := newIssuer(t)
 	i.People["user-1"] = ada(map[string]any{"roles": []string{"ABOM.Operator"}})
 	a := newAuthenticator(t, i, Config{})
+	at := time.Now()
+	a.now = func() time.Time { return at }
 	c := signedIn(t, a, i)
-
-	a.now = func() time.Time { return time.Now().Add(59 * time.Minute) }
-	if _, ok := a.User(as(c, http.MethodGet)); !ok {
-		t.Fatal("a session ended before its hour")
+	start := at
+	for at.Sub(start) < 50*time.Minute {
+		at = at.Add(10 * time.Minute)
+		activity(a, c)
 	}
-	a.now = func() time.Time { return time.Now().Add(61 * time.Minute) }
+
+	at = start.Add(59 * time.Minute)
+	if _, ok := a.User(as(c, http.MethodGet)); !ok {
+		t.Fatal("a session in use ended before its hour")
+	}
+	at = start.Add(61 * time.Minute)
 	if _, ok := a.User(as(c, http.MethodGet)); ok {
 		t.Error("a session through an identity provider outlived its hour")
 	}
 
-	g := &gitHub{person: octocat, roles: map[string]string{"acme|octocat": "member"}}
-	gh, site, now := newGitHubSignIn(t, g, map[string]string{"acme": authz.RoleViewer})
+	g := &gitHub{person: octocat, roles: map[string]string{"acme/abom-viewers|octocat": "member"}}
+	gh, site, now := newGitHubSignIn(t, g, map[string]string{"acme/abom-viewers": authz.RoleViewer})
 	gc := signedIn(t, gh, site)
-	start := *now
-	for range 7 {
-		*now = now.Add(time.Hour)
-		if _, ok := gh.User(as(gc, http.MethodGet)); !ok {
+	start = *now
+	for now.Sub(start) < 8*time.Hour-10*time.Minute {
+		*now = now.Add(10 * time.Minute)
+		if w := activity(gh, gc); w.Code != http.StatusNoContent {
 			t.Fatalf("a GitHub session in use ended %s in, before the working day did", now.Sub(start))
 		}
+	}
+	*now = start.Add(8*time.Hour + time.Minute)
+	if _, ok := gh.User(as(gc, http.MethodGet)); ok {
+		t.Error("a GitHub session in use outlived the working day")
+	}
+}
+
+// activity is the interface saying that the person holding c did something.
+func activity(a *Authenticator, c *http.Cookie) *httptest.ResponseRecorder {
+	r := httptest.NewRequest(http.MethodPost, "/auth/activity", nil)
+	if c != nil {
+		r.AddCookie(c)
+	}
+	w := httptest.NewRecorder()
+	a.Activity(w, r)
+	return w
+}
+
+// The session cookie lasts only as long as the browser does, so closing it ends the session there.
+func TestTheSessionCookieEndsWithTheBrowser(t *testing.T) {
+	i := newIssuer(t)
+	i.People["user-1"] = ada(map[string]any{"roles": []string{"ABOM.Viewer"}})
+	c := signedIn(t, newAuthenticator(t, i, Config{}), i)
+	if c.MaxAge != 0 || c.RawExpires != "" {
+		t.Errorf("the session cookie outlives the browser: Max-Age %d, Expires %q", c.MaxAge, c.RawExpires)
 	}
 }
 
@@ -493,7 +580,7 @@ func TestASignOutDuringARefreshOfTheSessionStaysSignedOut(t *testing.T) {
 	var release func()
 	sessions.rewriting, reached, release = pause()
 	done := make(chan struct{})
-	go func() { defer close(done); a.User(as(c, http.MethodGet)) }()
+	go func() { defer close(done); a.User(as(c, http.MethodPost)) }()
 	<-reached
 	a.Logout(httptest.NewRecorder(), as(c, http.MethodPost))
 	release()
@@ -583,32 +670,78 @@ func TestASessionOutlivesTheServerThatSignedItIn(t *testing.T) {
 	}
 }
 
-// A session nobody has used for two hours ends, whatever its lifetime; one in use carries on.
-func TestASessionUnusedForTwoHoursEnds(t *testing.T) {
-	g := &gitHub{person: octocat, roles: map[string]string{"acme|octocat": "member"}}
-	a, site, now := newGitHubSignIn(t, g, map[string]string{"acme": authz.RoleViewer})
-	c := signedIn(t, a, site)
+// A session nobody has used for the idle limit ends, whatever its lifetime. Reads, which the
+// interface's own polling makes, are not use; what the person does, which the interface reports to
+// /auth/activity, is. The limit is 15 minutes unless configured.
+func TestASessionEndsOnceNobodyHasUsedItForTheIdleLimit(t *testing.T) {
+	for _, c := range []struct{ idle, limit time.Duration }{{0, 15 * time.Minute}, {2 * time.Hour, 2 * time.Hour}} {
+		g := &gitHub{person: octocat, roles: map[string]string{"acme/abom-viewers|octocat": "member"}}
+		a, site, now := newGitHubSignInWith(t, GitHubConfig{App: g, Idle: c.idle,
+			RoleMap: map[string]string{"acme/abom-viewers": authz.RoleViewer}})
+		polled, used := signedIn(t, a, site), signedIn(t, a, site)
+		start := *now
 
-	*now = now.Add(110 * time.Minute)
-	if _, ok := a.User(as(c, http.MethodGet)); !ok {
-		t.Fatal("a session in use ended")
+		*now = start.Add(c.limit - time.Minute)
+		if _, ok := a.User(as(polled, http.MethodGet)); !ok {
+			t.Fatalf("idle %s: a session ended before the limit", c.limit)
+		}
+		if w := activity(a, used); w.Code != http.StatusNoContent {
+			t.Fatalf("idle %s: saying the person did something answered %d", c.limit, w.Code)
+		}
+		*now = start.Add(c.limit + time.Minute)
+		if _, ok := a.User(as(polled, http.MethodGet)); ok {
+			t.Errorf("idle %s: a session only read from outlived the limit", c.limit)
+		}
+		if _, ok := a.User(as(used, http.MethodGet)); !ok {
+			t.Fatalf("idle %s: a session used %s ago ended", c.limit, 2*time.Minute)
+		}
+		*now = start.Add(2*c.limit - time.Minute)
+		if _, ok := a.User(as(used, http.MethodGet)); !ok {
+			t.Errorf("idle %s: a session used within the limit ended", c.limit)
+		}
+		*now = start.Add(2*c.limit + time.Minute)
+		if _, ok := a.User(as(used, http.MethodGet)); ok {
+			t.Errorf("idle %s: a session unused for longer than the limit was honored", c.limit)
+		}
 	}
-	*now = now.Add(110 * time.Minute)
-	if _, ok := a.User(as(c, http.MethodGet)); !ok {
-		t.Fatal("a session used within the last two hours ended")
+	a, _, _ := newGitHubSignIn(t, &gitHub{}, map[string]string{"acme/abom-viewers": authz.RoleViewer})
+	if w := activity(a, nil); w.Code != http.StatusUnauthorized {
+		t.Errorf("saying a person did something, with no session, answered %d", w.Code)
 	}
-	*now = now.Add(121 * time.Minute)
-	if _, ok := a.User(as(c, http.MethodGet)); ok {
-		t.Error("a session unused for more than two hours was honored")
+}
+
+// Use one server records keeps the session on another that has served only reads, rather than that
+// server ending it as unused.
+func TestUseOneServerRecordsKeepsTheSessionOnAnother(t *testing.T) {
+	i := newIssuer(t)
+	i.People["user-1"] = ada(map[string]any{"roles": []string{"ABOM.Operator"}})
+	sessions := newKept()
+	first := newAuthenticator(t, i, Config{Sessions: sessions})
+	at := time.Now()
+	first.now = func() time.Time { return at }
+	c := signedIn(t, first, i)
+	second := newAuthenticator(t, i, Config{Sessions: sessions})
+	second.now = func() time.Time { return at }
+	start := at
+	for range 4 {
+		if _, ok := second.User(as(c, http.MethodGet)); !ok {
+			t.Fatalf("the second server ended a session in use on the first, %s in", at.Sub(start))
+		}
+		at = at.Add(10 * time.Minute)
+		if w := activity(first, c); w.Code != http.StatusNoContent {
+			t.Fatalf("a session in use ended %s in", at.Sub(start))
+		}
 	}
 }
 
 // Sign-in that names no ABOM role, no organization, no redirect or no client secret is refused before
 // anyone signs in, and before an identity provider is asked anything.
 func TestARoleMapThatCannotBeReadIsRefused(t *testing.T) {
-	for _, bad := range []map[string]string{{"acme": "superuser"}, {"/team": authz.RoleViewer}, {"acme:members": authz.RoleViewer}} {
-		if _, err := NewGitHub(GitHubConfig{App: &gitHub{}, Web: "https://github.com", ClientID: "Iv23li",
-			ClientSecret: "s3cret", RedirectURL: "https://abom.example/auth/callback", RoleMap: bad}); err == nil {
+	ctx := context.Background()
+	for _, bad := range []map[string]string{{"acme/abom-viewers": "superuser"}, {"/team": authz.RoleViewer},
+		{"acme:members": authz.RoleViewer}, {"acme/abom/viewers": authz.RoleViewer}} {
+		if _, err := NewGitHub(ctx, GitHubConfig{App: &gitHub{}, Web: "https://github.com", HomeOrg: "acme",
+			ClientID: "Iv23li", ClientSecret: "s3cret", RedirectURL: redirectURL, RoleMap: bad, Refresh: 5 * time.Minute}); err == nil {
 			t.Errorf("NewGitHub accepted the role map %v", bad)
 		}
 	}
@@ -617,13 +750,13 @@ func TestARoleMapThatCannotBeReadIsRefused(t *testing.T) {
 		!strings.Contains(err.Error(), "superuser") {
 		t.Errorf("New accepted an app role mapped to no ABOM role: %v", err)
 	}
-	if _, err := NewGitHub(GitHubConfig{App: &gitHub{}, Web: "https://github.com", ClientID: "Iv23li",
-		RedirectURL: "https://abom.example/auth/callback", RoleMap: map[string]string{"acme": authz.RoleViewer}}); err == nil ||
+	if _, err := NewGitHub(ctx, GitHubConfig{App: &gitHub{}, Web: "https://github.com", HomeOrg: "acme", ClientID: "Iv23li",
+		RedirectURL: redirectURL, RoleMap: map[string]string{"acme/abom-viewers": authz.RoleViewer}, Refresh: 5 * time.Minute}); err == nil ||
 		!strings.Contains(err.Error(), "client secret") {
 		t.Errorf("NewGitHub without the App's client secret = %v; want it to say what is missing", err)
 	}
-	if _, err := NewGitHub(GitHubConfig{App: &gitHub{}, Web: "https://github.com", ClientID: "Iv23li",
-		ClientSecret: "s3cret", RedirectURL: "https://abom.example/auth/callback"}); err == nil {
+	if _, err := NewGitHub(ctx, GitHubConfig{App: &gitHub{}, Web: "https://github.com", HomeOrg: "acme", ClientID: "Iv23li",
+		ClientSecret: "s3cret", RedirectURL: redirectURL, Refresh: 5 * time.Minute}); err == nil {
 		t.Error("NewGitHub accepted no role map, which grants nobody anything")
 	}
 	if _, err := New(context.Background(), Config{Issuer: "https://issuer.invalid", ClientID: "abom"}); err == nil {

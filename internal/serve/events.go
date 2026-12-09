@@ -14,9 +14,35 @@ import (
 
 // EventReceiver holds the secret deliveries are signed with and a way to wake the processor.
 type EventReceiver struct {
+	// Secret verifies deliveries from any App not named in Apps.
 	Secret []byte
+	// Apps are the secrets of the Apps that have their own, by the App ID a delivery's
+	// X-GitHub-Hook-Installation-Target-ID names.
+	Apps map[string][]byte
 	// Arrived is called once a new delivery has committed. Nil leaves the processor to its period.
 	Arrived func()
+}
+
+// configured reports whether any delivery could verify.
+func (e *EventReceiver) configured() bool {
+	if e == nil {
+		return false
+	}
+	for _, secret := range e.Apps {
+		if len(secret) > 0 {
+			return true
+		}
+	}
+	return len(e.Secret) > 0
+}
+
+// secret is what verifies a delivery: the secret of the App it names, where that App has its own.
+// Naming an App chooses which secret must verify it, never whether one must.
+func (e *EventReceiver) secret(r *http.Request) []byte {
+	if secret, ok := e.Apps[r.Header.Get("X-GitHub-Hook-Installation-Target-ID")]; ok {
+		return secret
+	}
+	return e.Secret
 }
 
 // What a receiver can say about whether it is receiving.
@@ -52,7 +78,7 @@ type deliveryReceipt struct {
 
 // receiveGitHubEvent records verified deliveries unparsed; the signature replaces the control guard.
 func (s *Server) receiveGitHubEvent(w http.ResponseWriter, r *http.Request) {
-	if s.Events == nil || len(s.Events.Secret) == 0 {
+	if !s.Events.configured() {
 		writeError(w, http.StatusServiceUnavailable,
 			"no webhook secret is configured, so every delivery is refused")
 		return
@@ -66,7 +92,7 @@ func (s *Server) receiveGitHubEvent(w http.ResponseWriter, r *http.Request) {
 		writeError(w, status, "reading the delivery: "+err.Error())
 		return
 	}
-	if err := events.Verify(s.Events.Secret, body, r.Header.Get("X-Hub-Signature-256")); err != nil {
+	if err := events.Verify(s.Events.secret(r), body, r.Header.Get("X-Hub-Signature-256")); err != nil {
 		writeError(w, http.StatusUnauthorized, err.Error())
 		return
 	}
@@ -106,7 +132,7 @@ func (s *Server) gitHubEventStatus(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, nil, err)
 		return
 	}
-	configured := s.Events != nil && len(s.Events.Secret) > 0
+	configured := s.Events.configured()
 	out := EventReceiverStatus{
 		Configured: configured, Since: log.Since, Last: log.Last, Outcomes: log.Outcomes, Failures: log.Failures,
 	}

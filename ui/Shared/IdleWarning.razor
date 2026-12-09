@@ -1,0 +1,192 @@
+@using Abom.WebAssembly.Models
+@using Abom.WebAssembly.Services
+@implements IDisposable
+@inject AbomApi Api
+@inject RoleService Roles
+@inject NavigationManager Navigation
+@inject IJSRuntime JS
+
+@* A session ends once nobody uses it. A minute before that, this asks whether anybody is still there,
+   so the person is not left to find out from the sign-in page. Rendered only while open: a MudDialog
+   that is merely invisible still renders its focus trap. What it says comes from the server, read
+   again every few seconds while it is open, so an answer in another tab puts it away too; reading
+   does not count as use. Only its buttons answer it: while it asks, the page counts no other input
+   as use, Escape does nothing, and focus starts on the dialog rather than a button, so a stray key
+   or a shortcut to the system answers nothing. When the time runs out it reads once more, and the
+   server's refusal takes the page to the sign-in page, which says why. *@
+@if (_endsAt is { } endsAt)
+{
+    <MudDialog @ref="_dialog" Visible="true" DefaultFocus="DefaultFocus.Element"
+               Options="@(new DialogOptions { CloseOnEscapeKey = false, BackdropClick = false, MaxWidth = MaxWidth.ExtraSmall, FullWidth = true })">
+        <TitleContent>
+            <MudText Typo="Typo.h6">Are you still there?</MudText>
+        </TitleContent>
+        <DialogContent>
+            <MudText Typo="Typo.body2" data-abom-idle-left>
+                Nobody has used ABOM here for a while, so this session ends in @Clock(endsAt - DateTimeOffset.UtcNow).
+                Signing in again brings you back to this page.
+            </MudText>
+            @if (_stayFailed)
+            {
+                <MudAlert Severity="Severity.Error" Dense="true" Class="mt-2" data-abom-idle-stay-failed>
+                    ABOM could not keep your session, so it may still end. Press Stay signed in again.
+                </MudAlert>
+            }
+            @if (_signOutFailed)
+            {
+                <MudAlert Severity="Severity.Error" Dense="true" Class="mt-2" data-abom-idle-sign-out-failed>
+                    You are still signed in: ABOM could not end the session. Try again.
+                </MudAlert>
+            }
+        </DialogContent>
+        <DialogActions>
+            <MudButton OnClick="SignOut" title="End this session now." data-abom-idle-sign-out>Sign out</MudButton>
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="Stay"
+                       title="Keep this session; it counts as using ABOM." data-abom-idle-stay>Stay signed in</MudButton>
+        </DialogActions>
+    </MudDialog>
+}
+
+@code {
+    /// <summary>How often the session is read again while the question is open.</summary>
+    [Parameter] public TimeSpan Recheck { get; set; } = TimeSpan.FromSeconds(5);
+
+    // Asked this long before the session would end, or at half the limit where that is shorter.
+    private static readonly TimeSpan Ahead = TimeSpan.FromMinutes(1);
+    // How long a session that could not be read is left before reading it again.
+    private static readonly TimeSpan Unread = TimeSpan.FromSeconds(30);
+
+    private readonly CancellationTokenSource _stop = new();
+    private CancellationTokenSource _nap = new();
+    private DateTimeOffset? _endsAt;
+    private MudDialog? _dialog;
+    private bool _signOutFailed;
+    private bool _stayFailed;
+
+    protected override void OnInitialized() => _ = WatchAsync(_stop.Token);
+
+    private async Task WatchAsync(CancellationToken stop)
+    {
+        while (!stop.IsCancellationRequested)
+        {
+            // Through the shared role state: a read re-checks the role, and whatever shows it is told.
+            var me = await Roles.RefreshAsync();
+            if (me is { Mode: not "signed-in" })
+            {
+                return;
+            }
+            if (me?.Idle is not { LimitSeconds: > 0 } idle)
+            {
+                await Nap(_endsAt is null ? Unread : Recheck, stop);
+                continue;
+            }
+            var left = TimeSpan.FromSeconds(idle.LeftSeconds);
+            var ahead = TimeSpan.FromTicks(Math.Min(Ahead.Ticks, TimeSpan.FromSeconds(idle.LimitSeconds).Ticks / 2));
+            if (left > ahead)
+            {
+                await Showing(null);
+                await Nap(left - ahead, stop);
+                continue;
+            }
+            await Showing(DateTimeOffset.UtcNow + left);
+            // The clock moves every second; the server is asked again every Recheck, and at the end,
+            // but never sooner than a second: it counts in whole seconds, and says none of one left.
+            var waited = TimeSpan.Zero;
+            do
+            {
+                if (!await Nap(Tick, stop))
+                {
+                    break;
+                }
+                waited += Tick;
+                await InvokeAsync(StateHasChanged);
+            }
+            while (waited < Recheck && DateTimeOffset.UtcNow < _endsAt);
+        }
+    }
+
+    private static readonly TimeSpan Tick = TimeSpan.FromSeconds(1);
+
+    // Waits, and answers false where Wake cut the wait short.
+    private async Task<bool> Nap(TimeSpan wait, CancellationToken stop)
+    {
+        var nap = _nap;
+        using var both = CancellationTokenSource.CreateLinkedTokenSource(stop, nap.Token);
+        try
+        {
+            await Task.Delay(wait > TimeSpan.Zero ? wait : TimeSpan.Zero, both.Token);
+            return true;
+        }
+        catch (OperationCanceledException) when (!stop.IsCancellationRequested)
+        {
+            return false;
+        }
+    }
+
+    private void Wake()
+    {
+        var nap = _nap;
+        _nap = new CancellationTokenSource();
+        nap.Cancel();
+        nap.Dispose();
+    }
+
+    private async Task Showing(DateTimeOffset? endsAt)
+    {
+        if (_endsAt == endsAt)
+        {
+            return;
+        }
+        // Said before the question changes either way, so no input slips in while it opens, and input
+        // counts again before it closes.
+        await JS.InvokeVoidAsync("abomActivity.asking", endsAt is not null);
+        // Taken off the page alone, an open MudDialog stays open in the provider: it is closed first.
+        if (endsAt is null && _dialog is { } open)
+        {
+            await InvokeAsync(() => open.CloseAsync());
+        }
+        _endsAt = endsAt;
+        if (endsAt is null)
+        {
+            _stayFailed = _signOutFailed = false;
+        }
+        await InvokeAsync(StateHasChanged);
+    }
+
+    // A stay that failed says so and leaves the question open, since the session may still end.
+    private async Task Stay()
+    {
+        _stayFailed = (await Api.KeepSessionAsync()).Problem is not null;
+        if (!_stayFailed)
+        {
+            Wake();
+        }
+    }
+
+    private async Task SignOut()
+    {
+        _signOutFailed = (await Api.SignOutAsync()).Problem is not null;
+        if (!_signOutFailed)
+        {
+            Navigation.NavigateTo("auth/?signin=signed-out", forceLoad: true);
+        }
+    }
+
+    private static string Clock(TimeSpan left)
+    {
+        var seconds = Math.Max(0, (int)Math.Ceiling(left.TotalSeconds));
+        return $"{seconds / 60}:{seconds % 60:00}";
+    }
+
+    public void Dispose()
+    {
+        // Taken away while it asks, it must not leave the page ignoring what the person does.
+        if (_endsAt is not null)
+        {
+            _ = JS.InvokeVoidAsync("abomActivity.asking", false).AsTask();
+        }
+        _stop.Cancel();
+        _stop.Dispose();
+        _nap.Dispose();
+    }
+}

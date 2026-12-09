@@ -49,14 +49,23 @@ func TestEveryRefusalIsAProblemWithACode(t *testing.T) {
 	}
 }
 
-// Without a session, the refusal says where to sign in.
-func TestASignInRefusalSaysWhereToSignIn(t *testing.T) {
+// Without a session, the refusal names ABOM's sign-in page, saying why the session ended where one
+// did, and never GitHub's: the interface asks by itself, and a session that ended unused or signed
+// out would otherwise be signed straight back in, with nobody there.
+func TestASignInRefusalNamesThePageThatSaysWhy(t *testing.T) {
 	srv, _, _ := controlServer(t, "")
 	srv.Access = signedIn
-	rec := httptest.NewRecorder()
-	srv.Handler().ServeHTTP(rec, localRequest(http.MethodGet, "/api/frontier", nil))
-	if p := problemOf(t, rec); p.Code != "sign-in-required" || p.Login != "/auth/login" {
-		t.Errorf("problem = %+v, want sign-in-required naming /auth/login", p)
+	for session, want := range map[string]string{
+		"":            "/auth/",
+		"ended:idle":  "/auth/?signin=idle",
+		"ended:ended": "/auth/?signin=ended",
+		"ended:<b>":   "/auth/?signin=%3Cb%3E",
+	} {
+		rec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rec, as(session, localRequest(http.MethodGet, "/api/frontier", nil)))
+		if p := problemOf(t, rec); p.Code != "sign-in-required" || p.Login != want {
+			t.Errorf("session %q: problem = %+v, want sign-in-required naming %s", session, p, want)
+		}
 	}
 }
 

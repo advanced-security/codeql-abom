@@ -79,3 +79,22 @@ func TestARefreshNeverKeepsASessionThatEnded(t *testing.T) {
 		t.Error("a refresh brought a deleted session back")
 	}
 }
+
+// A change to who may sign in marks every role read before it stale. The mark only moves forward: a
+// delivery handled late must not make a role read after a later change look fresh.
+func TestSessionRolesAreStaleSinceTheLatestMembershipChange(t *testing.T) {
+	s := newTestStore(t)
+	if _, ok, err := s.SessionRolesStaleSince(); err != nil || ok {
+		t.Fatalf("a store nothing changed reports roles stale (%v, %v)", ok, err)
+	}
+	later := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+	for _, at := range []time.Time{later, later.Add(-time.Minute)} {
+		if err := s.MarkSessionRolesStale(at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	since, ok, err := s.SessionRolesStaleSince()
+	if err != nil || !ok || !since.Equal(later) {
+		t.Errorf("roles stale since %v (%v, %v); want %v, the latest change", since, ok, err, later)
+	}
+}

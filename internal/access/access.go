@@ -16,6 +16,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -49,11 +50,15 @@ const (
 
 const loginTTL = 10 * time.Minute
 
-// A session nobody has used for idleTTL ends whatever its lifetime. When it was last used is
-// written at most every touchEvery, so following a session does not rewrite it on every request.
+// A session nobody has used for the idle limit ends whatever its lifetime. When it was last used is
+// written, and what another server recorded read back, at most every touchEvery, so following a
+// session does not rewrite it on every request.
 const (
-	idleTTL    = 2 * time.Hour
-	touchEvery = 5 * time.Minute
+	defaultIdle = 15 * time.Minute
+	// minIdle is the shortest idle limit use can be seen within: the page reports it at most every half
+	// minute, and the server records it at most every quarter of the limit, up to a minute.
+	minIdle    = 3 * time.Minute
+	touchEvery = time.Minute
 )
 
 // SessionStore keeps sessions where a restart or a rollout does not reach: an opaque record by the
@@ -81,6 +86,8 @@ type Config struct {
 	RolesClaim string
 	// RoleMap reads claim values as ABOM roles; nil is defaultRoleMap.
 	RoleMap map[string]string
+	// Idle is how long a session nobody uses lasts; zero is 15 minutes.
+	Idle time.Duration
 	// Sessions keeps who is signed in across restarts; nil holds them in memory alone.
 	Sessions SessionStore
 	// Log is where a refused sign-in's own reason goes; the browser is told only which kind it was.
@@ -144,11 +151,18 @@ type provider interface {
 
 type held struct {
 	user User
-	// roleAt is when the role was last read, and usedAt when the session was last used.
-	roleAt, usedAt time.Time
+	// roleAt is when the role was last read, usedAt when the session was last used, and checkedAt when
+	// this server last read back what another recorded.
+	roleAt, usedAt, checkedAt time.Time
 	// asked orders reads of the role by when they were asked, and changes counts what changed here:
 	// neither is kept, so a server reading the session back starts both again.
 	asked, changes uint64
+}
+
+// roleRead is the reads of one session's role under way here, and closed once none is.
+type roleRead struct {
+	n    int
+	done chan struct{}
 }
 
 // keptSession is a held session as the store keeps it.
@@ -165,8 +179,14 @@ type Authenticator struct {
 	redirect string
 	secure   bool
 	ttl      time.Duration
-	// refresh is how old a role may be before a request that changes something reads it again.
+	// refresh is how old a role may be before a request reads it again.
 	refresh time.Duration
+	// idle is how long a session nobody uses lasts, and every how often use is written and read back.
+	idle, every time.Duration
+	// changed reports membership changes, after which every role read earlier is read again.
+	changed RolesChanged
+	// noGrant says why someone nothing grants a role was not signed in.
+	noGrant string
 	log     io.Writer
 	now     func() time.Time
 	keep    SessionStore
@@ -177,11 +197,15 @@ type Authenticator struct {
 	sessions map[string]held
 	// ended counts sessions forgotten here, so a session read back while one ended is read again.
 	ended uint64
+	// why is why each session ended here, by its digest, for as long as its cookie can be presented.
+	why map[string]endedSession
 	// asks numbers each read of a role as it is asked.
 	asks uint64
+	// reads are the reads of a role under way here, by session.
+	reads map[string]*roleRead
 }
 
-func authenticate(p provider, redirectURL string, ttl, refresh time.Duration, keep SessionStore, log io.Writer) (*Authenticator, error) {
+func authenticate(p provider, redirectURL string, ttl, refresh, idle time.Duration, keep SessionStore, log io.Writer) (*Authenticator, error) {
 	redirect, err := url.Parse(redirectURL)
 	if err != nil || redirect.Host == "" {
 		return nil, fmt.Errorf("access: %q is not an absolute redirect URL", redirectURL)
@@ -190,8 +214,16 @@ func authenticate(p provider, redirectURL string, ttl, refresh time.Duration, ke
 	if _, err := rand.Read(mac); err != nil {
 		return nil, err
 	}
+	if idle <= 0 {
+		idle = defaultIdle
+	}
+	if idle < minIdle {
+		return nil, fmt.Errorf("access: an idle limit of %s is shorter than %s: the page reports use at most every "+
+			"half minute, so somebody using ABOM could be signed out as idle", idle, minIdle)
+	}
 	return &Authenticator{provider: p, redirect: redirectURL, secure: redirect.Scheme == "https", ttl: ttl,
-		refresh: refresh, keep: keep, log: log, now: time.Now, mac: mac, sessions: map[string]held{}}, nil
+		refresh: refresh, idle: idle, every: min(touchEvery, idle/4), keep: keep, log: log, now: time.Now, mac: mac,
+		sessions: map[string]held{}, why: map[string]endedSession{}, reads: map[string]*roleRead{}}, nil
 }
 
 // roles refuses a role map naming no ABOM role, rather than read it as granting nothing.
@@ -238,7 +270,7 @@ func New(ctx context.Context, cfg Config) (*Authenticator, error) {
 	if p.roleMap == nil {
 		p.roleMap = defaultRoleMap
 	}
-	return authenticate(p, cfg.RedirectURL, oidcSessionTTL, 0, cfg.Sessions, cfg.Log)
+	return authenticate(p, cfg.RedirectURL, oidcSessionTTL, 0, cfg.Idle, cfg.Sessions, cfg.Log)
 }
 
 // Host is the name this deployment answers on, from its redirect URL.
@@ -339,15 +371,25 @@ func (a *Authenticator) Callback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u, err := a.provider.identify(r.Context(), r.URL.Query().Get("code"), l)
+	if errors.As(err, new(noGrant)) {
+		a.refuse(w, r, "no-role", err.Error())
+		return
+	}
+	if errors.Is(err, errNeverExpires) {
+		a.refuse(w, r, "token-never-expires", err.Error())
+		return
+	}
 	if err != nil {
 		a.refuse(w, r, "failed", err.Error())
 		return
 	}
-	u.Expires, u.Provider = a.now().Add(a.ttl), a.provider.name()
+	now := a.now()
+	u.Expires, u.Provider = now.Add(a.ttl), a.provider.name()
 	id := random()
-	a.begin(id, held{user: u, roleAt: a.now(), usedAt: a.now()})
-	http.SetCookie(w, &http.Cookie{Name: SessionCookie, Value: id, Path: "/", MaxAge: int(a.ttl.Seconds()),
-		HttpOnly: true, Secure: a.secure, SameSite: http.SameSiteStrictMode})
+	a.begin(id, held{user: u, roleAt: now, usedAt: now, checkedAt: now})
+	// No Max-Age: the browser forgets the session when it closes.
+	http.SetCookie(w, &http.Cookie{Name: SessionCookie, Value: id, Path: "/", HttpOnly: true, Secure: a.secure,
+		SameSite: http.SameSiteStrictMode})
 	// A page that navigates on, rather than a redirect, so the Strict cookie goes with the next
 	// request: a redirect would still count as the provider's cross-site navigation.
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -369,10 +411,10 @@ func (a *Authenticator) refuse(w http.ResponseWriter, r *http.Request, kind, rea
 // Page says where signing in stands for a browser with no session, and offers to sign in. It never
 // signs in by itself, or signing out would last only until the provider answered again.
 func (a *Authenticator) Page(w http.ResponseWriter, r *http.Request) {
-	said := "Sign in to use ABOM."
+	said := "Sign in to continue."
 	switch r.URL.Query().Get("signin") {
 	case "signed-out":
-		said = "You signed out of ABOM. You may still be signed in to " + a.provider.name() +
+		said = "You signed out. You may still be signed in to " + a.provider.name() +
 			", which can sign you in again without asking."
 	case "not-started":
 		said = "That sign-in was not started in this browser, so it was not used."
@@ -382,24 +424,64 @@ func (a *Authenticator) Page(w http.ResponseWriter, r *http.Request) {
 		said = a.provider.name() + " refused the sign-in."
 	case "failed":
 		said = "The sign-in could not be completed; whoever runs ABOM can see why in its log."
+	case "no-role":
+		said = cmp.Or(a.noGrant, "Nothing grants you a role, so you were not signed in.")
+	case "idle":
+		said = "Your session ended because nobody used it for " + spoken(a.idle) + "."
+	case "expired":
+		said = "Your session ended because it reached its " + hyphenated(a.ttl) + " limit."
+	case "role-gone":
+		said = "Nothing grants you a role any longer, so your session ended."
+	case "ended":
+		said = "Your session ended."
+	case "token-never-expires":
+		said = "The sign-in was refused: this deployment's GitHub App issues sign-in tokens that never expire. " +
+			"Whoever runs it turns on Expire user authorization tokens in the App's settings."
 	}
+	back := url.QueryEscape(localPath(r.URL.Query().Get("return")))
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
-	fmt.Fprintf(w, signInPage, html.EscapeString(said), html.EscapeString(a.provider.name()))
+	fmt.Fprintf(w, signInPage, html.EscapeString(said), html.EscapeString(back), html.EscapeString(a.provider.name()))
 }
 
-// signInPage stands alone: the interface's own styles need a session, like everything it serves.
+// spoken is a duration as a person says it: "15 minutes", "1 hour", "2 hours".
+func spoken(d time.Duration) string {
+	n, unit := int(d/time.Minute), "minute"
+	if d >= time.Hour && d%time.Hour == 0 {
+		n, unit = int(d/time.Hour), "hour"
+	}
+	if n == 1 {
+		return "1 " + unit
+	}
+	return strconv.Itoa(n) + " " + unit + "s"
+}
+
+// hyphenated is a duration before a noun: "8-hour", "90-minute".
+func hyphenated(d time.Duration) string {
+	n, unit, _ := strings.Cut(spoken(d), " ")
+	return n + "-" + strings.TrimSuffix(unit, "s")
+}
+
+// signInPage stands alone: the interface's own styles need a session, like everything it serves. It
+// opens with the interface's heading, GitHub's mark then the product's name, so it reads as the same
+// product. The mark is the one the bar draws (ui/Layout/Brand.razor), unaltered, in the scheme's
+// black or white, with a quarter of its size clear around it, as GitHub's logo guidelines ask.
 const signInPage = `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Sign in to ABOM</title>
+<title>Sign in to Actions Bill of Materials</title>
 <style>
 :root { color-scheme: light dark; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
 body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: Canvas; color: CanvasText; }
-main { max-width: 30rem; padding: 2rem; text-align: center; }
-h1 { font-size: 1.25rem; font-weight: 600; margin: 0 0 0.75rem; }
+main { max-width: 32rem; padding: 2rem; text-align: center; }
+h1 { --mark: 2.5rem; display: flex; align-items: center; justify-content: center; gap: calc(var(--mark) / 4 * 1.5);
+     margin: 0 0 1.25rem; font-size: 1.5rem; font-weight: 600; }
+h1 svg { display: block; flex-shrink: 0; width: var(--mark); height: var(--mark); margin: calc(var(--mark) / 4);
+         margin-right: 0; fill: CanvasText; }
+h1 span { display: flex; align-items: baseline; gap: 0.75rem; }
+h1 small { font-size: 0.875rem; font-weight: 400; opacity: 0.72; }
 p { margin: 0 0 1.5rem; line-height: 1.5; }
 a { display: inline-block; padding: 0.5rem 1.25rem; border-radius: 6px; background: #1f6feb; color: #fff;
     font-weight: 600; text-decoration: none; }
@@ -408,9 +490,9 @@ a:focus-visible { outline: 2px solid #1f6feb; outline-offset: 2px; }
 </head>
 <body>
 <main>
-<h1>ABOM</h1>
+<h1><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M10.226 17.284c-2.965-.36-5.054-2.493-5.054-5.256 0-1.123.404-2.336 1.078-3.144-.292-.741-.247-2.314.09-2.965.898-.112 2.111.36 2.83 1.01.853-.269 1.752-.404 2.853-.404 1.1 0 1.999.135 2.807.382.696-.629 1.932-1.1 2.83-.988.315.606.36 2.179.067 2.942.72.854 1.101 2 1.101 3.167 0 2.763-2.089 4.852-5.098 5.234.763.494 1.28 1.572 1.28 2.807v2.336c0 .674.561 1.056 1.235.786 4.066-1.55 7.255-5.615 7.255-10.646C23.5 6.188 18.334 1 11.978 1 5.62 1 .5 6.188.5 12.545c0 4.986 3.167 9.12 7.435 10.669.606.225 1.19-.18 1.19-.786V20.63a2.9 2.9 0 0 1-1.078.224c-1.483 0-2.359-.808-2.987-2.313-.247-.607-.517-.966-1.034-1.033-.27-.023-.359-.135-.359-.27 0-.27.45-.471.898-.471.652 0 1.213.404 1.797 1.235.45.651.921.943 1.483.943.561 0 .92-.202 1.437-.719.382-.381.674-.718.944-.943"></path></svg><span><span>ABOM</span><small>Actions Bill of Materials</small></span></h1>
 <p data-abom-signin>%s</p>
-<a href="/auth/login?return=%%2F">Sign in with %s</a>
+<a href="/auth/login?return=%s">Sign in with %s</a>
 </main>
 </body>
 </html>
@@ -442,56 +524,189 @@ func (o *oidcProvider) user(t *oidc.IDToken) (User, error) {
 	return u, nil
 }
 
-// User is who holds the request's session, if anyone. A request that changes something, from a
-// person whose role was read longer ago than the refresh window, reads it again first; one that
-// cannot be read is no role for that request.
+// User is who holds the request's session, if anyone. A session ends when it expires, once nobody
+// has used it for the idle limit, and once a provider that reads roles again finds none granted. A
+// role older than the refresh window, or than a membership change GitHub reported, is read again
+// first; one that cannot be read is no role for that request. Only a request that changes something
+// is use: reading, which the interface does by itself, is not.
 func (a *Authenticator) User(r *http.Request) (User, bool) {
 	cookie, err := r.Cookie(SessionCookie)
 	if err != nil {
 		return User{}, false
 	}
-	s, ok := a.held(cookie.Value)
+	id := cookie.Value
+	s, ok := a.held(id)
 	if !ok {
 		return User{}, false
 	}
-	if now := a.now(); now.After(s.user.Expires) || now.Sub(s.usedAt) > idleTTL {
-		a.forget(cookie.Value)
-		return User{}, false
-	} else if now.Sub(s.usedAt) > touchEvery {
-		// Only when it was used: a request that read the session before its role changed holds the old one.
-		if s, ok = a.change(cookie.Value, func(h *held) { h.usedAt = later(h.usedAt, now) }); !ok {
+	now := a.now()
+	if now.Sub(s.checkedAt) > a.every || now.Sub(s.usedAt) > a.idle {
+		if s, ok = a.reload(id, now); !ok {
 			return User{}, false
 		}
 	}
-	if a.refresh <= 0 || !changes(r) || a.now().Sub(s.roleAt) <= a.refresh {
-		return s.user, ok
+	if now.After(s.user.Expires) {
+		a.end(id, "expired")
+		return User{}, false
 	}
+	if now.Sub(s.usedAt) > a.idle {
+		a.end(id, "idle")
+		return User{}, false
+	}
+	if changes(r) && now.Sub(s.usedAt) > a.every {
+		// Only when it was used: a request that read the session before its role changed holds the old one.
+		if s, ok = a.change(id, func(h *held) { h.usedAt = later(h.usedAt, now) }); !ok {
+			return User{}, false
+		}
+	}
+	if !a.stale(s, now) {
+		return s.user, true
+	}
+	return a.reread(r, id, s)
+}
+
+// stale reports whether a session's role is to be read again before this request: once the refresh
+// window has passed, and whatever the window, once GitHub reported a membership change after it was read.
+func (a *Authenticator) stale(s held, now time.Time) bool {
+	if a.refresh > 0 && now.Sub(s.roleAt) > a.refresh {
+		return true
+	}
+	if a.changed == nil {
+		return false
+	}
+	since, ok, err := a.changed.SessionRolesStaleSince()
+	return err != nil || (ok && since.After(s.roleAt))
+}
+
+// reread reads the session's role again. A change always reads it for itself. A read that comes while
+// another request reads it waits for what that read finds, never answering with the role from before,
+// which a membership GitHub ended would otherwise go on granting for as long as GitHub took.
+func (a *Authenticator) reread(r *http.Request, id string, s held) (User, bool) {
 	a.mu.Lock()
+	if _, still := a.sessions[id]; !still {
+		a.mu.Unlock()
+		return User{}, false
+	}
+	if under, reading := a.reads[id]; reading && !changes(r) {
+		a.mu.Unlock()
+		select {
+		case <-under.done:
+		case <-r.Context().Done():
+			return User{}, false
+		}
+		// Decided afresh: the role that read found, or, where it found none to keep, a read of its own.
+		return a.User(r)
+	}
+	under := a.reads[id]
+	if under == nil {
+		under = &roleRead{done: make(chan struct{})}
+		a.reads[id] = under
+	}
+	under.n++
 	a.asks++
 	asked, at := a.asks, a.now()
 	a.mu.Unlock()
+	defer a.read(id)
+
 	role, rereads, err := a.provider.reread(r.Context(), s.user)
 	switch {
 	case !rereads:
 		return s.user, true
 	case err != nil:
 		if a.log != nil {
-			fmt.Fprintf(a.log, "access: %s's role could not be read again, so this change runs with none: %v\n",
+			fmt.Fprintf(a.log, "access: %s's role could not be read again, so this request runs with none: %v\n",
 				s.user.Called(), err)
 		}
 		u := s.user
 		u.Role = ""
 		return u, true
 	}
-	// A read asked before the one already applied is older than it, however late it answered.
-	if s, ok = a.change(cookie.Value, func(h *held) {
-		if asked > h.asked {
+	// A read asked before the one already applied, here or on another server, is older than it, however
+	// late it answered.
+	gone, still := false, false
+	if s, still = a.change(id, func(h *held) {
+		if asked > h.asked && !at.Before(h.roleAt) {
 			h.user.Role, h.roleAt, h.asked = role, at, asked
 		}
-	}); !ok {
+		gone = h.user.Role == ""
+	}); !still {
+		return User{}, false
+	}
+	if gone {
+		if a.log != nil {
+			fmt.Fprintf(a.log, "access: nothing grants %s a role any longer, so their session ended\n", s.user.Called())
+		}
+		a.end(id, "role-gone")
 		return User{}, false
 	}
 	return s.user, true
+}
+
+// read is a read of a session's role finished; the last one under way lets those waiting on it go.
+func (a *Authenticator) read(id string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if under, ok := a.reads[id]; ok {
+		if under.n--; under.n == 0 {
+			close(under.done)
+			delete(a.reads, id)
+		}
+	}
+}
+
+// reload brings a session held here up to date with where it is kept: use and a newer role another
+// server recorded, or its end there. Where it cannot be read, the session goes on as held.
+func (a *Authenticator) reload(id string, now time.Time) (held, bool) {
+	var k keptSession
+	found, err := true, error(nil)
+	if a.keep != nil {
+		var record []byte
+		if record, found, err = a.keep.Session(sessionDigest(id), now); err == nil && found {
+			err = json.Unmarshal(record, &k)
+		}
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	s, ok := a.sessions[id]
+	switch {
+	case !ok:
+		return held{}, false
+	case err != nil:
+		if a.log != nil {
+			fmt.Fprintf(a.log, "access: %s's kept session could not be read back: %v\n", s.user.Called(), err)
+		}
+		return s, true
+	case !found:
+		delete(a.sessions, id)
+		a.ended++
+		return held{}, false
+	}
+	if a.keep != nil {
+		merged := false
+		if k.UsedAt.After(s.usedAt) {
+			s.usedAt, merged = k.UsedAt, true
+		}
+		if k.RoleAt.After(s.roleAt) {
+			s.user.Role, s.roleAt, merged = k.User.Role, k.RoleAt, true
+		}
+		if merged {
+			s.changes++
+		}
+	}
+	s.checkedAt = now
+	a.sessions[id] = s
+	return s, true
+}
+
+// Activity records that the person did something in the interface, which is what keeps a session
+// from ending for being idle.
+func (a *Authenticator) Activity(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if _, ok := a.User(r); !ok {
+		w.WriteHeader(http.StatusUnauthorized)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func later(a, b time.Time) time.Time {
@@ -519,7 +734,7 @@ func (a *Authenticator) held(id string) (held, bool) {
 		if !found || err != nil || json.Unmarshal(record, &k) != nil {
 			return held{}, false
 		}
-		s = held{user: k.User, roleAt: k.RoleAt, usedAt: k.UsedAt}
+		s = held{user: k.User, roleAt: k.RoleAt, usedAt: k.UsedAt, checkedAt: a.now()}
 		a.mu.Lock()
 		// A session ended while this one was read may be this one, read before it was deleted.
 		if a.ended != ended {
@@ -616,10 +831,76 @@ func (a *Authenticator) forget(id string) {
 	a.mu.Unlock()
 }
 
+// endedSession is why a session ended, and when.
+type endedSession struct {
+	why string
+	at  time.Time
+}
+
+// maxEnded bounds how many ended sessions are remembered at once; the oldest beyond it are let go.
+const maxEnded = 4096
+
+// end ends a session and remembers why, so the next request presenting it can be told.
+func (a *Authenticator) end(id, why string) {
+	a.forget(id)
+	now := a.now()
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.why[sessionDigest(id)] = endedSession{why: why, at: now}
+	if len(a.why) <= maxEnded {
+		return
+	}
+	for digest, e := range a.why {
+		if now.Sub(e.at) > a.ttl {
+			delete(a.why, digest)
+		}
+	}
+	for len(a.why) > maxEnded {
+		oldest := ""
+		for digest, e := range a.why {
+			if oldest == "" || e.at.Before(a.why[oldest].at) {
+				oldest = digest
+			}
+		}
+		delete(a.why, oldest)
+	}
+}
+
+// Ended says why the session a request presents, which User refused, is no longer live: "idle",
+// "expired" or "role-gone", or "ended" where it ended on another server or before this one started.
+// It is empty for a request that presents no session at all.
+func (a *Authenticator) Ended(r *http.Request) string {
+	cookie, err := r.Cookie(SessionCookie)
+	if err != nil || cookie.Value == "" {
+		return ""
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if e, ok := a.why[sessionDigest(cookie.Value)]; ok {
+		return e.why
+	}
+	return "ended"
+}
+
+// Idle is how long the request's session has before it ends unused, and the whole of that limit,
+// counted from when the person last did something; both are zero with no live session.
+func (a *Authenticator) Idle(r *http.Request) (left, limit time.Duration) {
+	cookie, err := r.Cookie(SessionCookie)
+	if err != nil {
+		return 0, 0
+	}
+	s, ok := a.held(cookie.Value)
+	now := a.now()
+	if !ok || now.After(s.user.Expires) || now.Sub(s.usedAt) > a.idle {
+		return 0, 0
+	}
+	return a.idle - now.Sub(s.usedAt), a.idle
+}
+
 // sessionDigest is how a session is named where it is kept: never by the cookie itself.
 func sessionDigest(id string) string { return audit.Digest([]byte(id)) }
 
-// changes reports whether a request may change something, which is when a stale role is read again.
+// changes reports whether a request may change something, which is use of the session.
 func changes(r *http.Request) bool {
 	switch r.Method {
 	case http.MethodGet, http.MethodHead, http.MethodOptions:

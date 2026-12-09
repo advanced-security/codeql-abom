@@ -2,6 +2,7 @@ package ghapp
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"testing"
 )
@@ -10,15 +11,17 @@ func signInApp(t *testing.T) (*fakeGitHub, *App) {
 	t.Helper()
 	key, _ := testKeys(t)
 	c := newClock()
-	f := newFakeGitHub(t, key, c.Now, fakeInstallation{ID: 1, Login: "acme", Type: "Organization", Selection: "all"})
+	f := newFakeGitHub(t, key, c.Now, fakeInstallation{ID: 1, Login: "acme", Type: "Organization", Selection: "selected",
+		Repos: []string{"queries"}, Granted: maps.Clone(HomePermissions)})
 	a := f.app(c.Now)
 	a.Credentials.ClientSecret = testClientSecret
 	return f, a
 }
 
-// Signing in reads who the person is with a user token used once, then revoked: ABOM keeps no token
-// that acts as a person, and its own App reads everything else.
-func TestSigningInReadsWhoThePersonIsAndKeepsNoUserToken(t *testing.T) {
+// Signing in reads who the person is and leaves their authorization of the App in place. Revoking a
+// GitHub App's user token ends that authorization, so GitHub would ask them to authorize the App
+// again at every sign-in, and report each sign-in to the App as the person revoking it.
+func TestSigningInReadsWhoThePersonIsAndLeavesTheirAuthorizationInPlace(t *testing.T) {
 	f, a := signInApp(t)
 	f.people["ghu_signed-in"] = fakePerson{ID: 583231, Login: "octocat", Name: "The Octocat"}
 
@@ -27,11 +30,8 @@ func TestSigningInReadsWhoThePersonIsAndKeepsNoUserToken(t *testing.T) {
 	if err != nil || who != (SignInUser{ID: 583231, Login: "octocat", Name: "The Octocat"}) {
 		t.Fatalf("WhoIs = %+v, %v", who, err)
 	}
-	if !slices.Contains(f.revoked, "ghu_signed-in") {
-		t.Errorf("the user token was not revoked after use; revoked %v", f.revoked)
-	}
-	if _, err := a.WhoIs(context.Background(), "ghu_signed-in"); err == nil {
-		t.Error("a revoked user token still said who it was")
+	if len(f.revoked) != 0 {
+		t.Errorf("signing in revoked %v, which ends the person's authorization of the App", f.revoked)
 	}
 }
 
@@ -69,8 +69,8 @@ func TestRolesAreReadWithAMembersOnlyInstallationToken(t *testing.T) {
 	}
 }
 
-// An installation that has not approved everything the App asks for names what it lacks, so its
-// owners know what to approve before people can sign in.
+// An installation that has not approved everything the reader asks for names what it lacks, so its
+// owners know what to approve before ABOM can read what it needs.
 func TestAnInstallationNamesThePermissionsItHasNotApproved(t *testing.T) {
 	granted := map[string]string{}
 	for _, g := range Permissions {
@@ -79,8 +79,46 @@ func TestAnInstallationNamesThePermissionsItHasNotApproved(t *testing.T) {
 	if got := Unapproved(granted); len(got) != 0 {
 		t.Errorf("an installation that approved everything lacks %v", got)
 	}
-	delete(granted, "members")
-	if got := Unapproved(granted); !slices.Equal(got, []string{"members: read"}) {
-		t.Errorf("Unapproved = %v; want members: read", got)
+	delete(granted, "security_events")
+	if got := Unapproved(granted); !slices.Equal(got, []string{"security_events: read"}) {
+		t.Errorf("Unapproved = %v; want security_events: read", got)
+	}
+}
+
+// A grant naming a team the organization does not have grants nobody, so it is refused before anyone
+// signs in rather than read as a team with no members.
+func TestATeamIsReadAsPresentOrAbsentWithAMembersToken(t *testing.T) {
+	f, a := signInApp(t)
+	f.members["acme/abom-operators"] = map[string]string{}
+
+	for team, want := range map[string]bool{"abom-operators": true, "abom-operator": false} {
+		got, err := a.TeamExists(context.Background(), "acme", team)
+		if err != nil || got != want {
+			t.Errorf("TeamExists(acme, %s) = %v, %v; want %v", team, got, err, want)
+		}
+	}
+}
+
+// Where GitHub delivers the App's events is its webhook configuration, read as the App: the address it
+// was created with may since have been changed in its settings.
+func TestAnAppSaysWhereGitHubDeliversItsEvents(t *testing.T) {
+	f, a := signInApp(t)
+	f.hookURL = "https://smee.io/qZMqBW9relayChannel"
+
+	if got, err := a.DeliveryURL(context.Background()); err != nil || got != f.hookURL {
+		t.Errorf("DeliveryURL = %q, %v; want %q", got, err, f.hookURL)
+	}
+}
+
+// A user token sign-in refuses is revoked, with the App's client credentials.
+func TestARefusedUserTokenIsRevoked(t *testing.T) {
+	f, a := signInApp(t)
+
+	if err := a.RevokeUserToken(context.Background(), "ghu_refused"); err != nil || !slices.Contains(f.revoked, "ghu_refused") {
+		t.Errorf("RevokeUserToken = %v; revoked %v", err, f.revoked)
+	}
+	a.Credentials.ClientSecret = "not-the-secret"
+	if err := a.RevokeUserToken(context.Background(), "ghu_other"); err == nil || slices.Contains(f.revoked, "ghu_other") {
+		t.Errorf("a revocation with the wrong client secret = %v; revoked %v", err, f.revoked)
 	}
 }

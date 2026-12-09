@@ -366,7 +366,7 @@ else
                 : new() { ["data-abom-component"] = value, ["data-abom-component-role"] = _files[value].Role };
 
     private static string? ExportRefusal(QueryComponentsShown shown) =>
-        !shown.Exportable ? "No publisher App is configured; create one with codeql-abom app create --publisher."
+        !shown.Exportable ? "No home App is configured; create one with codeql-abom app create --home, and install it on the home repository."
         : shown.ExportBlocked.Length > 0 ? shown.ExportBlocked
         : null;
 

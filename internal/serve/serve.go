@@ -118,7 +118,7 @@ type Config struct {
 	AllowRemoteControl bool
 	// AllowedHosts are names admitted beside loopback, exactly as listed.
 	AllowedHosts []string
-	// Publisher opens export pull requests; nil where no publisher App is configured.
+	// Publisher opens export pull requests; nil where no home App is configured.
 	Publisher Publisher
 	// Access signs people in; nil leaves whoever is at this machine the only principal.
 	Access Access
@@ -198,15 +198,24 @@ func (s *Server) observe(t routing, next http.Handler) http.Handler {
 		switch {
 		case rec.status >= http.StatusBadRequest:
 			fmt.Fprintf(s.Log, "%s serve: %d %s %s %s\n", time.Now().UTC().Format(time.RFC3339),
-				rec.status, r.Method, r.URL.RequestURI(), strings.TrimSpace(rec.body.String()))
+				rec.status, r.Method, logged(r), strings.TrimSpace(rec.body.String()))
 		case took >= slowRequest:
 			// A graph that answers correctly but takes seconds is the complaint users actually
 			// report, and it is invisible in a log that only keeps failures.
 			fmt.Fprintf(s.Log, "%s serve: slow %s %s took %dms\n",
-				time.Now().UTC().Format(time.RFC3339), r.Method, r.URL.RequestURI(),
+				time.Now().UTC().Format(time.RFC3339), r.Method, logged(r),
 				took.Milliseconds())
 		}
 	})
+}
+
+// logged is a request's address as the log keeps it: under /auth/ only the path, since a sign-in's
+// code and state travel in the query, and the code is a credential until it is exchanged.
+func logged(r *http.Request) string {
+	if strings.HasPrefix(r.URL.Path, "/auth/") {
+		return r.URL.EscapedPath()
+	}
+	return r.URL.RequestURI()
 }
 
 // slowRequest is the point past which a reader notices waiting.

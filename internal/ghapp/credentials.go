@@ -11,6 +11,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -22,9 +23,10 @@ import (
 
 // Owner-only files beside the database, never in it; the client secret is not kept because nothing reads it.
 const (
-	appFile    = "app.json"
-	keyFile    = "private-key.pem"
-	secretFile = "webhook-secret"
+	appFile          = "app.json"
+	keyFile          = "private-key.pem"
+	secretFile       = "webhook-secret"
+	clientSecretFile = "client-secret"
 )
 
 // errConfigured reports a directory that already holds an App.
@@ -42,8 +44,8 @@ type Credentials struct {
 	WebhookURL string          `json:"webhookUrl"`
 	CreatedAt  string          `json:"createdAt"`
 	Key        *rsa.PrivateKey `json:"-"`
-	// ClientSecret signs people in with GitHub. Never stored with the App, since nothing else reads
-	// it: whoever turns sign-in on generates one in the App's settings and gives it to serve.
+	// ClientSecret signs people in with GitHub. Never in app.json: the home App, which signs people
+	// in, keeps the one it was created with in its own file (ClientSecretFile); the reader keeps none.
 	ClientSecret string `json:"-"`
 }
 
@@ -73,8 +75,8 @@ type Rotation struct {
 // DefaultDir is the App directory beside the database it serves.
 func DefaultDir(dbPath string) string { return besideDatabase(dbPath, "github-app") }
 
-// DefaultPublisherDir is where the publisher App's identity lives: beside the reader's, apart from it.
-func DefaultPublisherDir(dbPath string) string { return besideDatabase(dbPath, "github-app-publisher") }
+// DefaultHomeDir is where the home App's identity lives: beside the reader's, apart from it.
+func DefaultHomeDir(dbPath string) string { return besideDatabase(dbPath, "github-app-home") }
 
 // besideDatabase is the directory leaf beside a SQLite database; a PostgreSQL one has no beside.
 func besideDatabase(dbPath, leaf string) string {
@@ -89,6 +91,26 @@ func KeyFile(dir string) string { return filepath.Join(dir, keyFile) }
 
 // WebhookSecretFile is where the receiver reads the App's webhook secret.
 func WebhookSecretFile(dir string) string { return filepath.Join(dir, secretFile) }
+
+// ClientSecretFile is where the home App keeps the client secret it signs people in with.
+func ClientSecretFile(dir string) string { return filepath.Join(dir, clientSecretFile) }
+
+// SaveClientSecret keeps the client secret GitHub created the home App with, which it shows only then.
+func SaveClientSecret(dir, secret string) error {
+	return writeOwnerOnly(ClientSecretFile(dir), []byte(secret))
+}
+
+// ClientSecret is the client secret kept in dir; empty, without an error, where none is kept.
+func ClientSecret(dir string) (string, error) {
+	secret, err := readOwnerOnly(ClientSecretFile(dir))
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("reading the App's client secret: %w", err)
+	}
+	return strings.TrimSpace(string(secret)), nil
+}
 
 // Configured reports whether dir holds an App.
 func Configured(dir string) bool {

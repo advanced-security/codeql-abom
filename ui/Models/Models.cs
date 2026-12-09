@@ -1211,9 +1211,19 @@ public sealed record Me
     /// <summary>How the server orders the roles; a role it does not rank is below them all.</summary>
     public IReadOnlyDictionary<string, int> Ranks { get; init; } = new Dictionary<string, int>();
 
+    /// <summary>How long the session has before it ends unused; absent without a session.</summary>
+    public SessionIdle? Idle { get; init; }
+
     public string WordsFor(string operation) => Words.TryGetValue(operation, out var words) ? words : operation;
 
     public int RankOf(string role) => Ranks.TryGetValue(role, out var rank) ? rank : 0;
+}
+
+/// <summary>A session's time before it ends unused, and the whole of the idle limit, in seconds.</summary>
+public sealed record SessionIdle
+{
+    public int LeftSeconds { get; init; }
+    public int LimitSeconds { get; init; }
 }
 
 public sealed record GrantedRole
@@ -2938,13 +2948,13 @@ public sealed record QueryComponentsShown
     /// <summary>The newest test run of any version, under any CodeQL; null when nothing has tested it.</summary>
     public ComponentTestRun? NewestTest { get; init; }
 
-    /// <summary>Whether a publisher App is configured; whether GitHub agrees is asked on export.</summary>
+    /// <summary>Whether the home App is configured; whether GitHub agrees is asked on export.</summary>
     public bool Exportable { get; init; }
 
     /// <summary>The one repository an export would open its pull request in; empty when not known.</summary>
     public string ExportTarget { get; init; } = string.Empty;
 
-    /// <summary>Why an export cannot be opened now, as the publisher's installation says; empty when it can.</summary>
+    /// <summary>Why an export cannot be opened now, as the home App's installation says; empty when it can.</summary>
     public string ExportBlocked { get; init; } = string.Empty;
 }
 

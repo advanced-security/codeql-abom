@@ -122,14 +122,14 @@ public class QueryComponentsTests : AbomTestContext
     }
 
     [Fact]
-    public void WithNoPublisherTheExportIsOfferedDisabledSayingWhy()
+    public void WithNoHomeAppTheExportIsOfferedDisabledSayingWhy()
     {
         var panel = Panel();
 
         Assert.Empty(panel.FindAll("[data-abom-component-export]"));
         var blocked = panel.Find("[data-abom-component-export-blocked]");
         Assert.True(blocked.HasAttribute("disabled"));
-        Assert.Contains("app create --publisher", blocked.Closest("[data-abom-tip]")!.GetAttribute("data-abom-tip"));
+        Assert.Contains("app create --home", blocked.Closest("[data-abom-tip]")!.GetAttribute("data-abom-tip"));
     }
 
     [Fact]
@@ -173,7 +173,7 @@ public class QueryComponentsTests : AbomTestContext
     public void ARefusedExportSaysWhyAndOpensNothing()
     {
         RefuseWrite("api/queries/export", System.Net.HttpStatusCode.Conflict,
-            "the publisher App is installed on every repository of acme; choose only the repository exports go to");
+            "the home App is installed on every repository of acme; choose only the home repository");
         var panel = Panel(exportable: true);
 
         panel.Find("[data-abom-component-export]").Click();
