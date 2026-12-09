@@ -111,7 +111,7 @@ for row in "${mapping[@]}"; do
 done
 
 echo "imported $copied trees under $corpus/$owner"
-if copyleft_files=$(grep -RIlE \
+if copyleft_files=$(grep -RIliE \
   '(^|[^[:alnum:]])(A|L)?GPL([^[:alnum:]]|$)|Affero|GNU[[:space:]]+(Lesser[[:space:]]+)?General Public License|SPDX-License-Identifier:[[:space:]]*(A|L)?GPL' \
   "$corpus"); then
   echo "import: copyleft license text remains in corpus files:"
