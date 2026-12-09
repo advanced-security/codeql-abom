@@ -16,6 +16,9 @@ import (
 // home repository's test.yml.
 const TestsWorkflow = "Test queries"
 
+// pageSize is GitHub's largest page; a list is read page by page until one comes back short.
+const pageSize = 100
+
 // TestRun is the newest run of TestsWorkflow on a head: its conclusion once it finishes, such as
 // success or failure, and pending until then.
 type TestRun struct {
@@ -67,20 +70,29 @@ func (p *Publisher) Status(ctx context.Context, t Target, number int) (Status, e
 	if pull.Merged {
 		s.State, s.MergeSHA, s.MergedAt = "merged", pull.MergeSHA, pull.MergedAt
 	}
-	var runs struct {
-		Runs []struct {
-			Name       string    `json:"name"`
-			Status     string    `json:"status"`
-			Conclusion string    `json:"conclusion"`
-			URL        string    `json:"html_url"`
-			CreatedAt  time.Time `json:"created_at"`
-		} `json:"workflow_runs"`
+	type listedRun struct {
+		Name       string    `json:"name"`
+		Status     string    `json:"status"`
+		Conclusion string    `json:"conclusion"`
+		URL        string    `json:"html_url"`
+		CreatedAt  time.Time `json:"created_at"`
 	}
-	if err := c(repo+"/actions/runs?"+neturl.Values{"head_sha": {s.Head}, "per_page": {"100"}}.Encode(), &runs); err != nil {
-		return Status{}, err
+	var runs []listedRun
+	for page := 1; ; page++ {
+		var batch struct {
+			Runs []listedRun `json:"workflow_runs"`
+		}
+		query := neturl.Values{"head_sha": {s.Head}, "per_page": {strconv.Itoa(pageSize)}, "page": {strconv.Itoa(page)}}
+		if err := c(repo+"/actions/runs?"+query.Encode(), &batch); err != nil {
+			return Status{}, err
+		}
+		runs = append(runs, batch.Runs...)
+		if len(batch.Runs) < pageSize {
+			break
+		}
 	}
 	var newest time.Time
-	for _, r := range runs.Runs {
+	for _, r := range runs {
 		if r.Name != TestsWorkflow || !r.CreatedAt.After(newest) {
 			continue
 		}
@@ -109,15 +121,14 @@ type listedRelease struct {
 // asked of each release in turn, oldest first; none is the zero Release. Every page is read, since
 // GitHub lists the newest first.
 func releaseHolding(c func(path string, into any) error, repo, merge string, merged time.Time) (Release, error) {
-	const size = 100
 	var listed []listedRelease
 	for page := 1; ; page++ {
 		var batch []listedRelease
-		if err := c(fmt.Sprintf("%s/releases?per_page=%d&page=%d", repo, size, page), &batch); err != nil {
+		if err := c(fmt.Sprintf("%s/releases?per_page=%d&page=%d", repo, pageSize, page), &batch); err != nil {
 			return Release{}, err
 		}
 		listed = append(listed, batch...)
-		if len(batch) < size {
+		if len(batch) < pageSize {
 			break
 		}
 	}

@@ -38,21 +38,11 @@ func (h *home) serve(t *testing.T) (*Publisher, *ghapptest.App) {
 	app.Handle("GET /repos/acme/queries/actions/runs", func(w http.ResponseWriter, r *http.Request) {
 		runs := []map[string]any{}
 		if r.URL.Query().Get("head_sha") == "head-sha" {
-			runs = h.runs
+			runs = paged(r, h.runs)
 		}
-		reply(w, map[string]any{"total_count": len(runs), "workflow_runs": runs})
+		reply(w, map[string]any{"total_count": len(h.runs), "workflow_runs": runs})
 	})
-	app.Handle("GET /repos/acme/queries/releases", func(w http.ResponseWriter, r *http.Request) {
-		size, page := 30, 1
-		if n, err := strconv.Atoi(r.URL.Query().Get("per_page")); err == nil {
-			size = n
-		}
-		if n, err := strconv.Atoi(r.URL.Query().Get("page")); err == nil {
-			page = n
-		}
-		from := min((page-1)*size, len(h.releases))
-		reply(w, h.releases[from:min(from+size, len(h.releases))])
-	})
+	app.Handle("GET /repos/acme/queries/releases", func(w http.ResponseWriter, r *http.Request) { reply(w, paged(r, h.releases)) })
 	app.Handle("GET /repos/acme/queries/compare/{basehead}", func(w http.ResponseWriter, r *http.Request) {
 		base, tag, _ := strings.Cut(r.PathValue("basehead"), "...")
 		h.mu.Lock()
@@ -142,4 +132,34 @@ func TestTheFirstReleaseHoldingAnExportIsFoundPastTheFirstPage(t *testing.T) {
 	if err != nil || got.Release.Tag != "v0.0.0" {
 		t.Errorf("the release holding the merge = %+v, %v; want v0.0.0, the first published since it", got.Release, err)
 	}
+}
+
+// An export's tests are its newest Test queries run however many other runs came after it on the same
+// head: once a release holds the export it is read no more, so a run missed then is missed for good.
+func TestAnExportsTestRunIsFoundPastTheFirstPageOfRuns(t *testing.T) {
+	h := &home{pull: map[string]any{"state": "open", "merged": false, "head": map[string]any{"sha": "head-sha"}}}
+	for n := range 120 {
+		h.runs = append(h.runs, run("Lint", "completed", "success", "https://github.com/acme/queries/actions/runs/1",
+			merged.Add(time.Duration(200-n)*time.Minute)))
+	}
+	h.runs = append(h.runs, run("Test queries", "completed", "success", "https://github.com/acme/queries/actions/runs/2", merged))
+	p, _ := h.serve(t)
+
+	got, err := p.Status(context.Background(), Target{Owner: "acme", Repo: "queries"}, 7)
+	if want := (TestRun{Conclusion: "success", URL: "https://github.com/acme/queries/actions/runs/2"}); err != nil || got.Tests != want {
+		t.Errorf("the tests = %+v, %v; want %+v, past the first page of runs", got.Tests, err, want)
+	}
+}
+
+// paged answers a list a page at a time, as GitHub does, by per_page (30 unless named) and page.
+func paged(r *http.Request, all []map[string]any) []map[string]any {
+	size, page := 30, 1
+	if n, err := strconv.Atoi(r.URL.Query().Get("per_page")); err == nil {
+		size = n
+	}
+	if n, err := strconv.Atoi(r.URL.Query().Get("page")); err == nil {
+		page = n
+	}
+	from := min((page-1)*size, len(all))
+	return all[from:min(from+size, len(all))]
 }
