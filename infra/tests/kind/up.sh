@@ -207,8 +207,12 @@ if [ -f "$app_dir/app.json" ]; then
   chart+=(--set githubApp.secretName=abom-github-app)
 fi
 if [ -f "$home_dir/app.json" ]; then
-  k -n abom create secret generic abom-home-app --dry-run=client -o yaml \
-    --from-file="$home_dir/app.json" --from-file="$home_dir/private-key.pem" --from-file="$home_dir/webhook-secret" | apply
+  home_files=(--from-file="$home_dir/app.json" --from-file="$home_dir/private-key.pem" --from-file="$home_dir/webhook-secret")
+  # GitHub sign-in reads the client secret app create --home kept, from the home App's own Secret.
+  if [ -f "$home_dir/client-secret" ]; then
+    home_files+=(--from-file="$home_dir/client-secret")
+  fi
+  k -n abom create secret generic abom-home-app --dry-run=client -o yaml "${home_files[@]}" | apply
   chart+=(--set homeApp.secretName=abom-home-app)
 fi
 
