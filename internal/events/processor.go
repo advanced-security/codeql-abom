@@ -693,15 +693,15 @@ func (p *Processor) workflowRun(ctx context.Context, d store.EventDelivery) (out
 	}
 	run, repo := e.WorkflowRun, e.Repository.FullName
 	what := fmt.Sprintf("run %d of %s in %s", run.ID, run.Path, repo)
+	// The home repository's test runs are an export's tests, owned or not, and one starting changes them.
+	if p.Exports != nil {
+		p.Exports(repo)
+	}
 	switch {
 	case e.Action != "completed":
 		return settle(store.EventIgnored, ReasonNotCompleted, "%s is %s", what, e.Action), nil
 	case run.ID < 1 || run.RunAttempt < 0:
 		return settle(store.EventFailed, ReasonUnparseable, "%s names attempt %d", what, run.RunAttempt), nil
-	}
-	// The home repository's test runs are an export's tests, owned or not.
-	if p.Exports != nil {
-		p.Exports(repo)
 	}
 	owned, err := p.Store.RepositoryIsOwned(repo)
 	if err != nil || !owned {

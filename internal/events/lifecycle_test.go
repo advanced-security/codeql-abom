@@ -556,3 +556,26 @@ func TestAnExportsPullRequestARunOrAReleaseHasItsStatusReadAgain(t *testing.T) {
 	drainWith(t, p)
 	f.settled("p-2", store.EventIgnored, ReasonExportChanged)
 }
+
+// A test run that starts or reruns on an export's head changes what its status says, so the status is
+// read again at once; only a completed run is recorded as what a workflow called.
+func TestAnUnfinishedRunStillHasItsExportsReadAgain(t *testing.T) {
+	f := newFixture(t)
+	p := f.processor()
+	var asked []string
+	p.Exports = func(repository string) { asked = append(asked, repository) }
+	for id, action := range map[string]string{"w-1": "requested", "w-2": "in_progress"} {
+		f.deliver(id, "workflow_run", encode(map[string]any{"action": action,
+			"repository": map[string]any{"full_name": "acme/queries"},
+			"workflow_run": map[string]any{"id": 3, "run_attempt": 1, "name": "Test queries", "path": ".github/workflows/test.yml",
+				"head_sha": "head-sha"}}))
+	}
+	drainWith(t, p)
+
+	for _, id := range []string{"w-1", "w-2"} {
+		f.settled(id, store.EventIgnored, ReasonNotCompleted)
+	}
+	if want := []string{"acme/queries", "acme/queries"}; !slices.Equal(asked, want) {
+		t.Errorf("export status asked for %v; want %v", asked, want)
+	}
+}
