@@ -106,11 +106,20 @@ type listedRelease struct {
 }
 
 // releaseHolding is the first release published since the merge whose tag holds the merge commit,
-// asked of each release in turn, oldest first; none is the zero Release.
+// asked of each release in turn, oldest first; none is the zero Release. Every page is read, since
+// GitHub lists the newest first.
 func releaseHolding(c func(path string, into any) error, repo, merge string, merged time.Time) (Release, error) {
+	const size = 100
 	var listed []listedRelease
-	if err := c(repo+"/releases?per_page=100", &listed); err != nil {
-		return Release{}, err
+	for page := 1; ; page++ {
+		var batch []listedRelease
+		if err := c(fmt.Sprintf("%s/releases?per_page=%d&page=%d", repo, size, page), &batch); err != nil {
+			return Release{}, err
+		}
+		listed = append(listed, batch...)
+		if len(batch) < size {
+			break
+		}
 	}
 	slices.SortFunc(listed, func(a, b listedRelease) int { return a.PublishedAt.Compare(b.PublishedAt) })
 	for _, r := range listed {

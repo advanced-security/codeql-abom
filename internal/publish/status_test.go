@@ -3,9 +3,11 @@ package publish
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -40,7 +42,17 @@ func (h *home) serve(t *testing.T) (*Publisher, *ghapptest.App) {
 		}
 		reply(w, map[string]any{"total_count": len(runs), "workflow_runs": runs})
 	})
-	app.Handle("GET /repos/acme/queries/releases", func(w http.ResponseWriter, _ *http.Request) { reply(w, h.releases) })
+	app.Handle("GET /repos/acme/queries/releases", func(w http.ResponseWriter, r *http.Request) {
+		size, page := 30, 1
+		if n, err := strconv.Atoi(r.URL.Query().Get("per_page")); err == nil {
+			size = n
+		}
+		if n, err := strconv.Atoi(r.URL.Query().Get("page")); err == nil {
+			page = n
+		}
+		from := min((page-1)*size, len(h.releases))
+		reply(w, h.releases[from:min(from+size, len(h.releases))])
+	})
 	app.Handle("GET /repos/acme/queries/compare/{basehead}", func(w http.ResponseWriter, r *http.Request) {
 		base, tag, _ := strings.Cut(r.PathValue("basehead"), "...")
 		h.mu.Lock()
@@ -111,5 +123,23 @@ func TestAnExportsStatusIsItsPullRequestItsTestsAndTheFirstReleaseHoldingIt(t *t
 	h.pull = map[string]any{"state": "closed", "merged": false, "head": map[string]any{"sha": "head-sha"}}
 	if got, err := p.Status(ctx, target, 7); err != nil || got.State != "closed" || got.Release != (Release{}) {
 		t.Errorf("a pull request closed unmerged = %+v, %v; want closed, in no release", got, err)
+	}
+}
+
+// The release that carries an export is the first since its merge, however many came after: GitHub lists
+// releases newest first a page at a time, and the oldest can be past the first page by the time anyone asks.
+func TestTheFirstReleaseHoldingAnExportIsFoundPastTheFirstPage(t *testing.T) {
+	h := &home{pull: map[string]any{"state": "closed", "merged": true, "merge_commit_sha": "merge-sha",
+		"merged_at": merged.Format(time.RFC3339), "head": map[string]any{"sha": "head-sha"}}, holds: map[string]bool{}}
+	for n := 149; n >= 0; n-- {
+		tag := fmt.Sprintf("v0.%d.0", n)
+		h.releases = append(h.releases, release(tag, merged.Add(time.Duration(n+1)*time.Hour), false))
+		h.holds[tag] = true
+	}
+	p, _ := h.serve(t)
+
+	got, err := p.Status(context.Background(), Target{Owner: "acme", Repo: "queries"}, 7)
+	if err != nil || got.Release.Tag != "v0.0.0" {
+		t.Errorf("the release holding the merge = %+v, %v; want v0.0.0, the first published since it", got.Release, err)
 	}
 }
