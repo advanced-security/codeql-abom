@@ -333,6 +333,12 @@ flowchart LR
 scaffolded packs and ql-mcp's tools pack pin the same version, `make check-versions` fails when
 they disagree, and the compiles step warns when the operator's lock resolved another.
 
+**The scaffolded query pack names its extractor, `actions`.** Code scanning runs a pack's queries for
+the language the pack names, and `codeql/actions-all` depends on a second language's libraries, so a
+pack naming none runs no query under a configuration's `packs:`, and nothing says so. ABOM writes the
+line only into a pack it scaffolds: in a pack that already exists the manifest is the operator's, and
+adding it moves the pack's digest, so its queries run again.
+
 **ABOM installs the pack it scaffolded.** The CLI compiles no query and no test in a pack whose
 dependencies were never installed, even when the package cache holds every one. So before anything
 compiles in the operator's pack, ABOM runs `codeql pack install` in it and then in its test pack,
