@@ -3,6 +3,8 @@
 @inject AbomApi Api
 @inject IJSRuntime JS
 @inject InstanceService Instance
+@inject FollowService Follow
+@implements IDisposable
 
 @* Everything that makes one query run, as the query directory holds it now. A file is listed because
    it is on disk, and named missing because it is not. The summary and the actions stay in place;
@@ -285,8 +287,19 @@ else
     private ApiProblem? _exportRefused;
     private bool _exporting;
     private int _reading;
+    private Timer? _timer;
+    private TimeSpan _beat;
 
-    protected override Task OnParametersSetAsync() => Load();
+    /// <summary>How often what became of each export is read again while the components are open.</summary>
+    public TimeSpan Beat => _beat;
+
+    protected override void OnInitialized() => Follow.Changed += Arm;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        await Load();
+        Arm();
+    }
 
     private async Task Load()
     {
@@ -341,6 +354,48 @@ else
         _exported = export;
         _exportRefused = refusal;
         _exporting = false;
+        if (export is not null)
+        {
+            await RefreshExports();
+        }
+    }
+
+    // Only the exports are taken: the components and their digest stay the ones the reader reviewed.
+    private async Task RefreshExports()
+    {
+        var (fresh, _) = await Api.GetQueryComponentsAsync(QueryId);
+        if (fresh is not null && _shown is not null && fresh.Query == _shown.Query)
+        {
+            _shown = _shown with { Exports = fresh.Exports, ExportTarget = fresh.ExportTarget, ExportBlocked = fresh.ExportBlocked };
+        }
+    }
+
+    private void Arm()
+    {
+        if (_timer is not null && Follow.Interval == _beat)
+        {
+            return;
+        }
+        _timer?.Dispose();
+        _beat = Follow.Interval;
+        _timer = new Timer(async _ =>
+        {
+            try
+            {
+                await InvokeAsync(RefreshExports);
+            }
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+            {
+                return;
+            }
+            await InvokeAsync(StateHasChanged);
+        }, null, _beat, _beat);
+    }
+
+    public void Dispose()
+    {
+        Follow.Changed -= Arm;
+        _timer?.Dispose();
     }
 
     private async Task Copy(string text) => await JS.InvokeVoidAsync("navigator.clipboard.writeText", text);

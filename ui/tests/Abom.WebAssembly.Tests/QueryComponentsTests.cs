@@ -236,4 +236,39 @@ public class QueryComponentsTests : AbomTestContext
         Assert.NotEmpty(panel.FindAll("[data-abom-component-bundle]"));
         Assert.Empty(panel.FindAll("[data-abom-demo-withheld]"));
     }
+
+    // An export's pull request is listed with what became of it as soon as it opens, beside the file the
+    // reader has open; only the exports are read again, so the bundle stays the one the reader reviewed.
+    [Fact]
+    public void AnExportIsFollowedWithoutReopeningAndTheReviewedBundleStays()
+    {
+        AnswerWrite("api/queries/export", """
+            {"url":"https://github.com/acme/queries/pull/7","target":"acme/queries","decision":"sha256:dd","bundle":"b"}
+            """);
+        var panel = Panel(exportable: true);
+        Choose(panel, "[data-abom-component='src/A.ql']");
+        panel.WaitForAssertion(() => Assert.NotEmpty(panel.FindAll("[data-abom-component-view='src/A.ql']")));
+        Assert.Empty(panel.FindAll("[data-abom-component-export-status]"));
+
+        Answer("api/queries/components?", Manifest("null", exportable: true, exports: """
+            [{"version":"v2v2v2v2v2v2v2v2","bundle":"b2","repository":"acme/queries","number":7,
+              "url":"https://github.com/acme/queries/pull/7","openedAt":"2026-12-03T09:00:00Z","state":"","tests":"",
+              "testsUrl":"","release":"","releaseUrl":"","checkedAt":null}]
+            """).Replace(Bundle, new string('f', 64)));
+        panel.Find("[data-abom-component-export]").Click();
+
+        panel.WaitForAssertion(() => Assert.Contains("#7", panel.Find("[data-abom-component-export-status]").TextContent));
+        Assert.NotEmpty(panel.FindAll("[data-abom-component-view='src/A.ql']"));
+        Assert.Equal(Bundle, panel.Find("[data-abom-component-digest]").GetAttribute("data-abom-component-digest"));
+    }
+
+    // What became of each export changes on GitHub while the dialog is open, so it is read again on the
+    // reader's beat, as every open view is.
+    [Fact]
+    public void TheExportsAreReadAgainOnTheReadersBeat()
+    {
+        var panel = Panel(exportable: true);
+
+        Assert.Equal(TimeSpan.FromSeconds(FollowService.DefaultSeconds), panel.Instance.Beat);
+    }
 }
