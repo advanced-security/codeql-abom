@@ -48,9 +48,10 @@ func TestTheTestPackDeclaresItsExtractor(t *testing.T) {
 	}
 }
 
-// Two packs, because a test pack declares an extractor and a query pack must not: one manifest
-// cannot be both, and the CLI reads them differently.
-func TestTheTestsAreTheirOwnPack(t *testing.T) {
+// Code scanning runs a query pack's queries for the language its manifest names. One that names
+// none depends, through codeql/actions-all, on two languages' libraries, and a configuration's
+// `packs:` then runs none of its queries, without saying so.
+func TestTheQueryPackDeclaresItsExtractor(t *testing.T) {
 	if TestPack == Pack {
 		t.Fatal("the tests share the query pack's name, which the CLI refuses")
 	}
@@ -63,8 +64,8 @@ func TestTheTestsAreTheirOwnPack(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(queries), "extractor:") {
-		t.Errorf("the query pack declares an extractor:\n%s", queries)
+	if !strings.Contains(string(queries), "extractor: actions\n") {
+		t.Errorf("the query pack declares no extractor:\n%s", queries)
 	}
 }
 

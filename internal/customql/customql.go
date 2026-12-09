@@ -256,6 +256,10 @@ func stubHelp(name string, want Requested) string {
 // The authoring environment is part of a query's provenance: a query unit-tested against one
 // version of the `actions` library and executed under another can behave differently, and nothing
 // downstream would say which one produced a result.
+//
+// It names the extractor because code scanning runs a pack's queries for the language the pack
+// names. codeql/actions-all depends on a second language's libraries, so a pack naming none reads as
+// declaring two, and a configuration's `packs:` runs none of its queries, without saying so.
 func manifestFor(cliVersion string) string {
 	version := cliVersion
 	if version == "" {
@@ -264,6 +268,7 @@ func manifestFor(cliVersion string) string {
 	return fmt.Sprintf(`name: %s
 version: %s
 library: false
+extractor: actions
 dependencies:
   codeql/actions-all: %s
 suites: codeql-suites
