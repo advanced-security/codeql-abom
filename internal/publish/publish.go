@@ -15,7 +15,7 @@ import (
 )
 
 // Misinstalled is a home App GitHub reports installed somewhere other than exactly one repository
-// with exactly ghapp.HomePermissions; failing to read the installations at all is not one.
+// with the permissions ghapp.HomeDiff accepts; failing to read the installations at all is not one.
 type Misinstalled struct{ Reason string }
 
 func (e *Misinstalled) Error() string { return e.Reason }
@@ -45,8 +45,8 @@ type Publisher struct {
 }
 
 // Target reads where the home App is installed and refuses unless it is exactly one repository with
-// exactly ghapp.HomePermissions. Read each time, so a widened installation is refused at the next
-// export.
+// ghapp.HomePermissions, less any ghapp.HomeWhenApproved grant not approved yet. Read each time, so a
+// widened installation is refused at the next export.
 func (p *Publisher) Target(ctx context.Context) (Target, error) {
 	sync := p.App.ReadInstallations(ctx)
 	if sync.Unread != "" {
@@ -77,7 +77,7 @@ func (p *Publisher) Target(ctx context.Context) (Target, error) {
 		return Target{}, &Misinstalled{fmt.Sprintf("the home App is installed on %d repositories of %s; it may write to one only",
 			len(inst.Repositories), inst.Owner)}
 	}
-	if wrong := ghapp.HomePermissions.Diff(inst.Permissions); len(wrong) > 0 {
+	if wrong := ghapp.HomeDiff(inst.Permissions); len(wrong) > 0 {
 		return Target{}, &Misinstalled{fmt.Sprintf("the home App's permissions differ: %s; it holds contents and "+
 			"pull requests write, actions, metadata, members and Copilot requests read, and nothing else",
 			strings.Join(wrong, "; "))}

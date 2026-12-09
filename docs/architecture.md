@@ -1328,10 +1328,12 @@ a plan whose bytes differ on every run, and builds your query directory only wit
 test pack, so CodeQL checks the bundle rather than producing it.
 
 **An export is a pull request you merge, opened by the home App, which writes nowhere else.**
-The home App holds contents and pull requests write, metadata read and members read, and must be
-installed on exactly one repository, the home repository. One installed more broadly, or holding
-anything else, stops serve rather than leave ABOM holding a write it must not; an installation that
-cannot be read is asked again at each export. An export re-reads every component, refuses one whose digest changed since it was
+The home App holds contents and pull requests write, and actions, metadata, members and Copilot
+requests read, and must be installed on exactly one repository, the home repository. One installed
+more broadly, or holding anything else, stops serve rather than leave ABOM holding a write it must
+not. Actions and Copilot requests each serve one feature, following what became of exports and agent
+sessions: until an owner approves one, that feature refuses, naming it, and the rest works. An
+installation that cannot be read is asked again at each export. An export re-reads every component, refuses one whose digest changed since it was
 listed, signs the decision to send it, and commits the components with a record of that decision
 to a branch of their own. That repository's workflows test and publish; ABOM merges, tags and
 publishes nothing. `infra/qlaas-repo-template/` is a starting point for it. ABOM keeps each pull

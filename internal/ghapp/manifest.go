@@ -229,6 +229,22 @@ var HomeEvents = []Subscription{
 // HomePermissions is everything the home App holds: its grants, as a set.
 var HomePermissions = permissionSetOf(homeGrants)
 
+// HomeWhenApproved is what the home App asks for that one feature alone needs: until an owner approves
+// it, that feature refuses, naming it, and the rest of the home App works.
+var HomeWhenApproved = PermissionSet{"actions": "read", "organization_copilot_requests": "read"}
+
+// HomeDiff names how granted differs from HomePermissions, as Diff does, except a HomeWhenApproved
+// permission not granted yet.
+func HomeDiff(granted map[string]string) []string {
+	required := PermissionSet{}
+	for name, access := range HomePermissions {
+		if _, ok := granted[name]; ok || HomeWhenApproved[name] == "" {
+			required[name] = access
+		}
+	}
+	return required.Diff(granted)
+}
+
 // ExportPermissions is what an export's token carries: the home repository, and nothing of its organization.
 var ExportPermissions = PermissionSet{"contents": "write", "pull_requests": "write", "metadata": "read"}
 

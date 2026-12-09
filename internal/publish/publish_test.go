@@ -172,6 +172,8 @@ func TestTheHomeAppIsRefusedUnlessItHoldsExactlyOneRepositoryAndItsPermissions(t
 			"metadata": "read"}, "selected", "queries")}, "members"},
 		"a read where write": {[]ghapptest.Installation{installation(map[string]string{"contents": "read", "pull_requests": "write",
 			"metadata": "read", "members": "read"}, "selected", "queries")}, "contents"},
+		"a feature's read as a write": {[]ghapptest.Installation{installation(map[string]string{"contents": "write",
+			"pull_requests": "write", "metadata": "read", "members": "read", "actions": "write"}, "selected", "queries")}, "actions"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			p, _ := publisher(t, &github{installations: c.installations})
@@ -179,6 +181,27 @@ func TestTheHomeAppIsRefusedUnlessItHoldsExactlyOneRepositoryAndItsPermissions(t
 			var mis *Misinstalled
 			if !errors.As(err, &mis) || !strings.Contains(err.Error(), c.why) {
 				t.Errorf("Target = %v; want it refused as misinstalled, naming %q", err, c.why)
+			}
+		})
+	}
+}
+
+// A grant only one feature needs is the installation's owner's to approve when they choose: until then
+// that feature refuses, naming it, and the home repository is still where exports go and who signs in.
+func TestAGrantOnlyOneFeatureNeedsIsNotRequiredToFindTheHomeRepository(t *testing.T) {
+	for name, unapproved := range map[string][]string{
+		"Copilot requests": {"organization_copilot_requests"},
+		"actions":          {"actions"},
+		"neither":          {"actions", "organization_copilot_requests"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			granted := maps.Clone(exact)
+			for _, permission := range unapproved {
+				delete(granted, permission)
+			}
+			p, _ := publisher(t, &github{installations: []ghapptest.Installation{installation(granted, "selected", "queries")}})
+			if target, err := p.Target(context.Background()); err != nil || target != (Target{Owner: "acme", Repo: "queries"}) {
+				t.Errorf("Target with %v not approved = %v, %v; want acme/queries", unapproved, target, err)
 			}
 		})
 	}
