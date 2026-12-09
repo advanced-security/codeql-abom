@@ -1,15 +1,25 @@
 package main
 
 import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/advanced-security/codeql-abom/internal/access"
+	"github.com/advanced-security/codeql-abom/internal/audit"
 	"github.com/advanced-security/codeql-abom/internal/authz"
 	"github.com/advanced-security/codeql-abom/internal/ghapp"
 	"github.com/advanced-security/codeql-abom/internal/publish"
+	"github.com/advanced-security/codeql-abom/internal/serve"
+	"github.com/advanced-security/codeql-abom/internal/store"
 )
 
 // Sign-in is configured from flags, with the secret from a file or the environment and never from
@@ -95,5 +105,80 @@ func TestGitHubSignInUsesTheClientSecretTheHomeAppKept(t *testing.T) {
 	t.Setenv(githubSecretEnv, "from-env")
 	if cfg, err := c.githubConfig(home); err != nil || cfg.ClientSecret != "from-env" {
 		t.Errorf("GitHub sign-in with a client secret named as well = %q, %v; want the named one", cfg.ClientSecret, err)
+	}
+}
+
+// homeTeams stands in for the home App: every team the role map names exists, and nobody is asked about.
+type homeTeams struct{}
+
+func (homeTeams) WhoIs(context.Context, string) (access.GitHubUser, error) {
+	return access.GitHubUser{}, nil
+}
+func (homeTeams) Role(context.Context, string, string, int64) (string, error) {
+	return "", nil
+}
+func (homeTeams) TeamExists(context.Context, string, string) (bool, error) { return true, nil }
+func (homeTeams) RevokeUserToken(context.Context, string) error            { return nil }
+
+// changeLookups counts how often a store is asked whether GitHub reported a membership change.
+type changeLookups struct {
+	store.Backend
+	asked atomic.Int64
+}
+
+func (c *changeLookups) SessionRolesStaleSince() (time.Time, bool, error) {
+	c.asked.Add(1)
+	return c.Backend.SessionRolesStaleSince()
+}
+
+// Every signed-in request asks whether GitHub reported a membership change, and the interface reads
+// through the read pool so that no read waits behind a write: asked of the writer, every request,
+// static files too, queues behind discovery's writes. The pool is opened after sign-in is wired.
+func TestASignedInRequestAsksTheReadPoolWhetherItsRoleChanged(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "abom.db")
+	s, err := store.Open(path, store.Options{AuthzDir: store.DefaultAuthzDir(path)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	if err := s.Migrate(); err != nil {
+		t.Fatal(err)
+	}
+	writer, pool := &changeLookups{Backend: s}, &changeLookups{Backend: s}
+	srv := &serve.Server{Store: writer}
+	srv.Log = io.Discard
+	a, err := newGitHubSignIn(context.Background(), access.GitHubConfig{App: homeTeams{}, HomeOrg: "acme",
+		Web: "https://github.com", ClientID: "Iv23li", ClientSecret: "s3cret",
+		RedirectURL: "https://abom.example/auth/callback", Refresh: 5 * time.Minute,
+		RoleMap: map[string]string{"acme/abom-operators": authz.RoleOperator}}, srv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.ReadPool = pool
+
+	now := time.Now()
+	u := access.User{ID: "https://github.com#583231", Username: "octocat", Role: authz.RoleOperator,
+		Claimed: []string{"acme/abom-operators"}, Grants: []access.Grant{{By: "acme/abom-operators", Role: authz.RoleOperator}},
+		Expires: now.Add(time.Hour), Provider: "GitHub"}
+	record, err := json.Marshal(struct {
+		User   access.User `json:"user"`
+		RoleAt time.Time   `json:"roleAt"`
+		UsedAt time.Time   `json:"usedAt"`
+	}{u, now, now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PutSession(audit.Digest([]byte("kept-session")), record, now, u.Expires); err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequest(http.MethodGet, "/api/summary", nil)
+	r.AddCookie(&http.Cookie{Name: access.SessionCookie, Value: "kept-session"})
+
+	if got, ok := a.User(r); !ok || got.Role != authz.RoleOperator {
+		t.Fatalf("the kept session signed in %+v, %v; want octocat as an operator", got, ok)
+	}
+	if writer.asked.Load() != 0 || pool.asked.Load() == 0 {
+		t.Errorf("a signed-in read asked the writer %d times and the read pool %d whether its role changed; "+
+			"want the read pool alone", writer.asked.Load(), pool.asked.Load())
 	}
 }

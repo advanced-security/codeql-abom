@@ -153,8 +153,7 @@ func wireAccess(ctx context.Context, c accessFlags, home *homeApp, srv *serve.Se
 		if err != nil {
 			return "", err
 		}
-		cfg.Log, cfg.Sessions, cfg.RolesChanged = srv.Log, srv.Store, srv.Store
-		if a, err = access.NewGitHub(ctx, cfg); err != nil {
+		if a, err = newGitHubSignIn(ctx, cfg, srv); err != nil {
 			return "", fmt.Errorf("--auth=github: %w", err)
 		}
 		through = "GitHub at " + cfg.Web + ", by the teams of " + cfg.HomeOrg
@@ -172,4 +171,21 @@ func wireAccess(ctx context.Context, c accessFlags, home *homeApp, srv *serve.Se
 	srv.Access = a
 	srv.AllowedHosts = append(srv.AllowedHosts, a.Host())
 	return through, nil
+}
+
+// newGitHubSignIn signs people in through the home App, keeping sessions in the server's store.
+func newGitHubSignIn(ctx context.Context, cfg access.GitHubConfig, srv *serve.Server) (*access.Authenticator, error) {
+	cfg.Log, cfg.Sessions, cfg.RolesChanged = srv.Log, srv.Store, interfaceReads{srv}
+	return access.NewGitHub(ctx, cfg)
+}
+
+// interfaceReads asks whether a role changed where the interface reads, so no signed-in request waits
+// behind a write to learn it. It looks for the read pool when asked: the pool opens after sign-in is wired.
+type interfaceReads struct{ srv *serve.Server }
+
+func (r interfaceReads) SessionRolesStaleSince() (time.Time, bool, error) {
+	if r.srv.ReadPool != nil {
+		return r.srv.ReadPool.SessionRolesStaleSince()
+	}
+	return r.srv.Store.SessionRolesStaleSince()
 }

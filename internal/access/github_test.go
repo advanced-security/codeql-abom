@@ -246,6 +246,32 @@ func TestAMembershipChangeGitHubReportsHasEveryRoleReadBeforeItReadAgain(t *test
 	}
 }
 
+// A role counts as read from when sign-in began reading it, so a membership GitHub ends, and reports,
+// while the rest of someone's teams are still being read has it read again by their first request,
+// rather than left standing until the refresh window passes.
+func TestAMembershipChangeReportedDuringSignInHasTheRoleReadAgain(t *testing.T) {
+	g := &gitHub{person: octocat, roles: map[string]string{"acme/abom-operators|octocat": "member"}}
+	reported := &changed{}
+	a, s, now := newGitHubSignInWith(t, GitHubConfig{App: g, RolesChanged: reported,
+		RoleMap: map[string]string{"acme/abom-operators": authz.RoleOperator}})
+	removed := false
+	g.answered = func() {
+		if removed {
+			return
+		}
+		removed = true
+		delete(g.roles, "acme/abom-operators|octocat")
+		*now = now.Add(time.Second)
+		reported.since = *now
+		*now = now.Add(time.Second)
+	}
+	c := signedIn(t, a, s)
+
+	if u, ok := a.User(as(c, http.MethodGet)); ok {
+		t.Errorf("a membership ended while signing in still let a read run as %+v; want the session ended", u)
+	}
+}
+
 // GitHub signs people in as GitHub, and as the server's host when it is not github.com, and the
 // page offers to sign in with it by that name.
 func TestSigningInWithGitHubSaysSo(t *testing.T) {

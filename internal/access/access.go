@@ -370,6 +370,8 @@ func (a *Authenticator) Callback(w http.ResponseWriter, r *http.Request) {
 			r.URL.Query().Get("error_description")))
 		return
 	}
+	// A role is as old as the first membership read: a change reported while the rest are read is newer.
+	readFrom := a.now()
 	u, err := a.provider.identify(r.Context(), r.URL.Query().Get("code"), l)
 	if errors.As(err, new(noGrant)) {
 		a.refuse(w, r, "no-role", err.Error())
@@ -386,7 +388,7 @@ func (a *Authenticator) Callback(w http.ResponseWriter, r *http.Request) {
 	now := a.now()
 	u.Expires, u.Provider = now.Add(a.ttl), a.provider.name()
 	id := random()
-	a.begin(id, held{user: u, roleAt: now, usedAt: now, checkedAt: now})
+	a.begin(id, held{user: u, roleAt: readFrom, usedAt: now, checkedAt: now})
 	// No Max-Age: the browser forgets the session when it closes.
 	http.SetCookie(w, &http.Cookie{Name: SessionCookie, Value: id, Path: "/", HttpOnly: true, Secure: a.secure,
 		SameSite: http.SameSiteStrictMode})
