@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"strconv"
+	"sync/atomic"
 	"time"
 
 	"github.com/advanced-security/codeql-abom/internal/ghapp"
@@ -20,6 +21,9 @@ type homeApp struct {
 	app *ghapp.App
 	// target is the home repository, and its owner the home org; zero where the installation could not be read.
 	target publish.Target
+	// followed is the home repository as the export reading last read it, since exports open wherever
+	// the installation is now; nil until it has read one.
+	followed atomic.Pointer[publish.Target]
 	// secret verifies the App's own deliveries.
 	secret []byte
 	// dir holds the App's files, among them the client secret it was created with, where one is kept.
@@ -95,16 +99,15 @@ func settleExports(ctx context.Context, h *homeApp, s store.ExportStore, every t
 }
 
 // settle reads each unsettled export of the home repository once, and keeps what it reads. An export
-// of another repository is not the home App's to read.
+// of another repository is not the home App's to read. Where the home App is installed is read each
+// time, as an export reads it.
 func (h *homeApp) settle(ctx context.Context, s store.ExportStore, log io.Writer) {
-	target := h.target
-	if target.Owner == "" {
-		var err error
-		if target, err = h.publisher().Target(ctx); err != nil {
-			fmt.Fprintf(log, "serve: the home repository could not be read, so no export is followed: %v\n", err)
-			return
-		}
+	target, err := h.publisher().Target(ctx)
+	if err != nil {
+		fmt.Fprintf(log, "serve: the home repository could not be read, so no export is followed: %v\n", err)
+		return
 	}
+	h.followed.Store(&target)
 	exports, err := s.UnsettledExports()
 	if err != nil {
 		fmt.Fprintf(log, "serve: reading the exports to follow: %v\n", err)
@@ -128,11 +131,16 @@ func (h *homeApp) settle(ctx context.Context, s store.ExportStore, log io.Writer
 	}
 }
 
-// changed wakes the reading for a delivery about the home repository, and ignores every other; while
-// the home repository is unread, any delivery wakes it, since the reading names it.
+// changed wakes the reading for a delivery about the home repository the reading last read, or the
+// one read at startup before it has, and ignores every other; while neither is known, any delivery
+// wakes it, since the reading names it.
 func (h *homeApp) changed(wake func()) func(repository string) {
 	return func(repository string) {
-		if h.target.Owner == "" || repository == h.target.String() {
+		home := h.target
+		if followed := h.followed.Load(); followed != nil {
+			home = *followed
+		}
+		if home.Owner == "" || repository == home.String() {
 			wake()
 		}
 	}

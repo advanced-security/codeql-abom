@@ -163,3 +163,38 @@ func TestADeliveryWakesTheReadingWhileTheHomeRepositoryIsUnread(t *testing.T) {
 		t.Errorf("a delivery woke the reading %d times while the home repository was unread; want once", woken)
 	}
 }
+
+// Exports open wherever the home App is installed now, so the reading follows the same repository: one
+// the installation moved to while serve ran has its exports read, and its deliveries wake the reading.
+func TestTheReadingFollowsTheHomeRepositoryTheInstallationNamesNow(t *testing.T) {
+	s, err := store.Open(filepath.Join(t.TempDir(), "abom.db"), store.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	if err := s.Migrate(); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RecordExport(store.QueryExport{Query: "abom/actions/unpinned", Version: "v1", Bundle: "sha-1",
+		Repository: "has-ghas/abom-queries", Number: 7, URL: "https://github.com/has-ghas/abom-queries/pull/7",
+		Branch: "abom/export/unpinned-v1", Decision: "d-1", OpenedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	h := settledHome(t)
+	h.target = publish.Target{Owner: "has-ghas", Repo: "old-queries"}
+
+	var log strings.Builder
+	h.settle(context.Background(), s, &log)
+
+	exports, err := s.QueryExports("abom/actions/unpinned")
+	if err != nil || len(exports) != 1 || exports[0].State != "merged" {
+		t.Errorf("exports = %+v, %v, log %q; want #7 of the repository the installation names now, read", exports, err, log.String())
+	}
+	woken := 0
+	changed := h.changed(func() { woken++ })
+	changed("has-ghas/old-queries")
+	changed("has-ghas/abom-queries")
+	if woken != 1 {
+		t.Errorf("deliveries woke the reading %d times; want once, for the repository the installation names now", woken)
+	}
+}
