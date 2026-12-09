@@ -26,6 +26,12 @@
                 Nobody has used ABOM here for a while, so this session ends in @Clock(endsAt - DateTimeOffset.UtcNow).
                 Signing in again brings you back to this page.
             </MudText>
+            @if (_stayFailed)
+            {
+                <MudAlert Severity="Severity.Error" Dense="true" Class="mt-2" data-abom-idle-stay-failed>
+                    ABOM could not keep your session, so it may still end. Press Stay signed in again.
+                </MudAlert>
+            }
             @if (_signOutFailed)
             {
                 <MudAlert Severity="Severity.Error" Dense="true" Class="mt-2" data-abom-idle-sign-out-failed>
@@ -55,6 +61,7 @@
     private DateTimeOffset? _endsAt;
     private MudDialog? _dialog;
     private bool _signOutFailed;
+    private bool _stayFailed;
 
     protected override void OnInitialized() => _ = WatchAsync(_stop.Token);
 
@@ -139,13 +146,21 @@
             await InvokeAsync(() => open.CloseAsync());
         }
         _endsAt = endsAt;
+        if (endsAt is null)
+        {
+            _stayFailed = _signOutFailed = false;
+        }
         await InvokeAsync(StateHasChanged);
     }
 
+    // A stay that failed says so and leaves the question open, since the session may still end.
     private async Task Stay()
     {
-        await Api.KeepSessionAsync();
-        Wake();
+        _stayFailed = (await Api.KeepSessionAsync()).Problem is not null;
+        if (!_stayFailed)
+        {
+            Wake();
+        }
     }
 
     private async Task SignOut()

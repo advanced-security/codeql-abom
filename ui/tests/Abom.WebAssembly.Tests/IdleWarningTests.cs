@@ -136,6 +136,24 @@ public sealed class IdleWarningTests : AbomTestContext
         Assert.Equal(false, JSInterop.Invocations["abomActivity.asking"][^1].Arguments[0]);
     }
 
+    // Staying that failed says so, and the question stays to be answered again: the person asked to stay,
+    // and nothing else would tell them their session may still end.
+    [Fact]
+    public void StayingThatFailedSaysSoAndAsksAgain()
+    {
+        var dialogs = Show(SignedIn(30));
+        dialogs.WaitForElement("[data-abom-idle-stay]");
+        RefuseWrite("auth/activity", System.Net.HttpStatusCode.InternalServerError, "the store is unavailable");
+
+        dialogs.Find("[data-abom-idle-stay]").Click();
+
+        dialogs.WaitForAssertion(() =>
+        {
+            Assert.Contains("could not keep your session", dialogs.Find("[data-abom-idle-stay-failed]").TextContent);
+            Assert.NotEmpty(dialogs.FindAll("[data-abom-idle-stay]"));
+        });
+    }
+
     // A sign-out that failed says so, rather than leaving the question open as if nothing was pressed.
     [Fact]
     public void ASignOutThatFailedSaysSo()
