@@ -152,3 +152,14 @@ func TestTheHomeAppReadsWhatBecameOfEachExport(t *testing.T) {
 		t.Errorf("deliveries woke the reading %d times; want once, for the home repository", woken)
 	}
 }
+
+// A home repository GitHub could not name at startup is read again by the reading itself, which follows
+// its exports alone; a delivery has to wake it, or every export waits out the sweep until a restart.
+func TestADeliveryWakesTheReadingWhileTheHomeRepositoryIsUnread(t *testing.T) {
+	woken := 0
+	changed := (&homeApp{}).changed(func() { woken++ })
+	changed("has-ghas/abom-queries")
+	if woken != 1 {
+		t.Errorf("a delivery woke the reading %d times while the home repository was unread; want once", woken)
+	}
+}

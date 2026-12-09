@@ -128,10 +128,11 @@ func (h *homeApp) settle(ctx context.Context, s store.ExportStore, log io.Writer
 	}
 }
 
-// changed wakes the reading for a delivery about the home repository, and ignores every other.
+// changed wakes the reading for a delivery about the home repository, and ignores every other; while
+// the home repository is unread, any delivery wakes it, since the reading names it.
 func (h *homeApp) changed(wake func()) func(repository string) {
 	return func(repository string) {
-		if h.target.Owner != "" && repository == h.target.String() {
+		if h.target.Owner == "" || repository == h.target.String() {
 			wake()
 		}
 	}
