@@ -1830,7 +1830,9 @@ repositories across three accounts, 1,600 nodes, 900 edges, 1,632 findings cover
 rules the default suite can report**, four advisories that all reach something, and one repository
 that is deliberately clean. Most of it is imported from GitHub's own Actions query tests by
 `scripts/import-actions-test-fixtures.sh`, because the trees known to produce a finding are the
-ones CodeQL tests its own queries with. The six rules nothing exercises are listed with reasons in
+ones CodeQL tests its own queries with. The web-frontend tree has five original MIT-licensed
+replacements maintained in `testdata/corpus-replacements/`; importing the test tree overlays those
+files and rejects copyleft license text. The six rules nothing exercises are listed with reasons in
 `cmd/abom-corpus`, and the test fails both when a rule is unexplained and when a listed one starts
 firing.
 

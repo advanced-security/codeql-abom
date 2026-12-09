@@ -62,7 +62,8 @@ func watchesRegistered(client *fake.Clientset, resources ...string) func() bool 
 	}
 }
 
-// startWatched starts an attempt and its pod with the worker running, once the watch has seen both.
+// startWatched starts an attempt and its pod with the worker running, once the watch has seen both and
+// seen the Job resumed: a Job it still holds as made suspended is one Wait asks the API server about.
 func startWatched(t *testing.T, k *Kubernetes, client *fake.Clientset, ctx context.Context, attempt string) *corev1.Pod {
 	t.Helper()
 	if err := k.Start(ctx, Launch{Attempt: attempt, Grant: authz.Envelope{PayloadType: authz.PayloadType}}); err != nil {
@@ -70,9 +71,9 @@ func startWatched(t *testing.T, k *Kubernetes, client *fake.Clientset, ctx conte
 	}
 	pod := attemptPod(t, k, client, ctx, attempt, corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{{Name: "worker",
 		State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{StartedAt: metav1.Now()}}}}})
-	waittest.Until(t, "the watch to see the attempt's Job and pod", func() bool {
-		_, err := k.watch.jobs.Jobs("abom").Get(k.name(attempt))
-		return err == nil && len(k.attemptPods(attempt)) == 1
+	waittest.Until(t, "the watch to see the attempt's Job resumed and its pod", func() bool {
+		job, err := k.watch.jobs.Jobs("abom").Get(k.name(attempt))
+		return err == nil && !suspended(job) && len(k.attemptPods(attempt)) == 1
 	})
 	return pod
 }
