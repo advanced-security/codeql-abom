@@ -768,9 +768,12 @@ func (p *Processor) signInChanged(_ context.Context, d store.EventDelivery) (out
 }
 
 // exportChanged has the status of the repository's export pull requests read again: a pull request
-// opened, merged or closed, or a release published, says what became of an export.
+// opened, merged or closed, or a release published, says what became of an export. One reopened was
+// settled as closed, so it is unsettled first.
 func (p *Processor) exportChanged(_ context.Context, d store.EventDelivery) (outcome, error) {
 	var e struct {
+		Action     string `json:"action"`
+		Number     int    `json:"number"`
 		Repository struct {
 			FullName string `json:"full_name"`
 		} `json:"repository"`
@@ -781,6 +784,11 @@ func (p *Processor) exportChanged(_ context.Context, d store.EventDelivery) (out
 	if p.Exports == nil {
 		return settle(store.EventIgnored, ReasonExportChanged, "%s in %s: no export status is read here",
 			d.Event, e.Repository.FullName), nil
+	}
+	if d.Event == "pull_request" && e.Action == "reopened" {
+		if _, err := p.Store.ReopenExport(e.Repository.FullName, e.Number); err != nil {
+			return outcome{}, err
+		}
 	}
 	p.Exports(e.Repository.FullName)
 	return settle(store.EventDone, ReasonExportChanged, "%s in %s: its exports' status is read again",

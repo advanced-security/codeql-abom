@@ -36,7 +36,8 @@ CREATE INDEX IF NOT EXISTS idx_query_export_query ON abom_query_export(query_id,
 // ExportStore keeps the pull requests query exports opened in the home repository.
 type ExportStore interface {
 	// RecordExport keeps an export's pull request. One kept already keeps when it opened, and takes
-	// this export's decision: exporting the same bundle again answers the same pull request.
+	// this export's decision: exporting the same bundle again answers the same pull request, which is
+	// open, so one kept as closed is read again.
 	RecordExport(e QueryExport) error
 	// QueryExports are a query's exports, newest first.
 	QueryExports(query string) ([]QueryExport, error)
@@ -44,6 +45,9 @@ type ExportStore interface {
 	UnsettledExports() ([]QueryExport, error)
 	// SettleExport keeps what was last read of an export's pull request.
 	SettleExport(repository string, number int, s ExportStatus) error
+	// ReopenExport has an export closed unmerged read again, its pull request having been reopened; one
+	// merged cannot reopen. It answers whether one was.
+	ReopenExport(repository string, number int) (bool, error)
 }
 
 // QueryExport is one pull request an export opened.
@@ -79,7 +83,8 @@ func (s *Store) RecordExport(e QueryExport) error {
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (repository, number) DO UPDATE SET query_id = excluded.query_id,
 		  query_version = excluded.query_version, bundle_sha256 = excluded.bundle_sha256, url = excluded.url,
-		  branch = excluded.branch, decision = excluded.decision`,
+		  branch = excluded.branch, decision = excluded.decision,
+		  checked_at = CASE WHEN abom_query_export.state = 'closed' THEN NULL ELSE abom_query_export.checked_at END`,
 		e.Repository, e.Number, e.Query, e.Version, e.Bundle, e.URL, e.Branch, e.Decision, exportTime(e.OpenedAt))
 	if err != nil {
 		return fmt.Errorf("recording the export of %s %s as %s#%d: %w", e.Query, e.Version, e.Repository, e.Number, err)
@@ -108,6 +113,16 @@ func (s *Store) SettleExport(repository string, number int, st ExportStatus) err
 		return fmt.Errorf("keeping the status of %s#%d: %w", repository, number, err)
 	}
 	return nil
+}
+
+func (s *Store) ReopenExport(repository string, number int) (bool, error) {
+	res, err := s.db.Exec(`UPDATE abom_query_export SET checked_at = NULL
+		WHERE repository = ? AND number = ? AND state = 'closed'`, repository, number)
+	if err != nil {
+		return false, fmt.Errorf("reopening %s#%d: %w", repository, number, err)
+	}
+	reopened, err := res.RowsAffected()
+	return reopened > 0, err
 }
 
 func (s *Store) exportRows(what, where string, args ...any) ([]QueryExport, error) {

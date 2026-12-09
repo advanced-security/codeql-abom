@@ -579,3 +579,33 @@ func TestAnUnfinishedRunStillHasItsExportsReadAgain(t *testing.T) {
 		t.Errorf("export status asked for %v; want %v", asked, want)
 	}
 }
+
+// An export's pull request closed unmerged is settled, and reopened it is not: the reopening is what
+// says to read it again, so the delivery unsettles it before the reading is woken.
+func TestAReopenedExportIsReadAgain(t *testing.T) {
+	f := newFixture(t)
+	p := f.processor()
+	var asked []string
+	p.Exports = func(repository string) { asked = append(asked, repository) }
+	if err := f.store.RecordExport(store.QueryExport{Query: "acme/q", Version: "v1", Bundle: "sha-1", Repository: "acme/queries",
+		Number: 7, URL: "https://github.com/acme/queries/pull/7", Branch: "abom/export/q-v1", Decision: "d-1",
+		OpenedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.SettleExport("acme/queries", 7, store.ExportStatus{State: "closed", CheckedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+
+	f.deliver("p-1", "pull_request", encode(map[string]any{"action": "reopened", "number": 7,
+		"repository": map[string]any{"full_name": "acme/queries"}}))
+	drainWith(t, p)
+
+	f.settled("p-1", store.EventDone, ReasonExportChanged)
+	unsettled, err := f.store.UnsettledExports()
+	if err != nil || len(unsettled) != 1 || unsettled[0].Number != 7 {
+		t.Errorf("unsettled = %+v, %v; want #7, reopened", unsettled, err)
+	}
+	if !slices.Equal(asked, []string{"acme/queries"}) {
+		t.Errorf("export status asked for %v; want acme/queries", asked)
+	}
+}

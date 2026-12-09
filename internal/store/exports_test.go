@@ -103,3 +103,49 @@ func TestAnExportOpenedAgainKeepsWhenItsPullRequestOpened(t *testing.T) {
 		t.Errorf("another query's exports = %+v, %v; want none", none, err)
 	}
 }
+
+// A pull request closed unmerged can be reopened, so an export GitHub says was reopened, or one an export
+// answers again with it, is read again rather than left closed for good; a merged one cannot reopen.
+func TestAClosedExportReopenedIsReadAgain(t *testing.T) {
+	s := newTestStore(t)
+	first := recordedExport(t, s)
+	closed := ExportStatus{State: "closed", Head: "head-sha", CheckedAt: exportOpened.Add(time.Hour)}
+	if err := s.SettleExport("acme/queries", 7, closed); err != nil {
+		t.Fatal(err)
+	}
+	if got := unsettledNumbers(t, s); len(got) != 0 {
+		t.Fatalf("unsettled = %v; want none while #7 is closed", got)
+	}
+
+	if reopened, err := s.ReopenExport("acme/queries", 7); err != nil || !reopened {
+		t.Errorf("ReopenExport = %v, %v; want #7 reopened", reopened, err)
+	}
+	if got := unsettledNumbers(t, s); !slices.Equal(got, []int{7}) {
+		t.Errorf("unsettled = %v; want #7, reopened, read again", got)
+	}
+
+	if err := s.SettleExport("acme/queries", 7, closed); err != nil {
+		t.Fatal(err)
+	}
+	again := first
+	again.Decision = "d-2"
+	if err := s.RecordExport(again); err != nil {
+		t.Fatal(err)
+	}
+	if got := unsettledNumbers(t, s); !slices.Equal(got, []int{7}) {
+		t.Errorf("unsettled = %v; want #7, which an export answered again open, read again", got)
+	}
+
+	merged := ExportStatus{State: "merged", Head: "head-sha", MergeSHA: "merge-sha", MergedAt: exportOpened.Add(2 * time.Hour),
+		ReleaseTag: "v0.2.0", ReleaseURL: "https://github.com/acme/queries/releases/tag/v0.2.0",
+		ReleasedAt: exportOpened.Add(24 * time.Hour), CheckedAt: exportOpened.Add(25 * time.Hour)}
+	if err := s.SettleExport("acme/queries", 7, merged); err != nil {
+		t.Fatal(err)
+	}
+	if reopened, err := s.ReopenExport("acme/queries", 7); err != nil || reopened {
+		t.Errorf("ReopenExport of a merged export = %v, %v; want it left settled", reopened, err)
+	}
+	if got := unsettledNumbers(t, s); len(got) != 0 {
+		t.Errorf("unsettled = %v; want none once a release holds #7", got)
+	}
+}
