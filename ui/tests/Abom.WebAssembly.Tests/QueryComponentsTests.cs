@@ -250,16 +250,19 @@ public class QueryComponentsTests : AbomTestContext
         panel.WaitForAssertion(() => Assert.NotEmpty(panel.FindAll("[data-abom-component-view='src/A.ql']")));
         Assert.Empty(panel.FindAll("[data-abom-component-export-status]"));
 
-        Answer("api/queries/components?", Manifest("null", exportable: true, exports: """
-            [{"version":"v2v2v2v2v2v2v2v2","bundle":"b2","repository":"acme/queries","number":7,
+        Answer("api/queries/exports?", """
+            {"exports":[{"version":"v2v2v2v2v2v2v2v2","bundle":"b2","repository":"acme/queries","number":7,
               "url":"https://github.com/acme/queries/pull/7","openedAt":"2026-12-03T09:00:00Z","state":"","tests":"",
-              "testsUrl":"","release":"","releaseUrl":"","checkedAt":null}]
-            """).Replace(Bundle, new string('f', 64)));
+              "testsUrl":"","release":"","releaseUrl":"","checkedAt":null}]}
+            """);
         panel.Find("[data-abom-component-export]").Click();
 
         panel.WaitForAssertion(() => Assert.Contains("#7", panel.Find("[data-abom-component-export-status]").TextContent));
         Assert.NotEmpty(panel.FindAll("[data-abom-component-view='src/A.ql']"));
         Assert.Equal(Bundle, panel.Find("[data-abom-component-digest]").GetAttribute("data-abom-component-digest"));
+        // Only the exports are read again: the components, which ask GitHub and hash the bundle, are not.
+        Assert.Single(Sent, r => r.Url.Contains("api/queries/components?"));
+        Assert.Contains(Sent, r => r.Url.Contains("api/queries/exports?query=acme%2Fa"));
     }
 
     // What became of each export changes on GitHub while the dialog is open, so it is read again on the
@@ -270,5 +273,22 @@ public class QueryComponentsTests : AbomTestContext
         var panel = Panel(exportable: true);
 
         Assert.Equal(TimeSpan.FromSeconds(FollowService.DefaultSeconds), panel.Instance.Beat);
+    }
+
+    // A dialog closed while its components are still being read never starts following: nothing would be
+    // left to stop it, and the closed dialog would ask again on every beat.
+    [Fact]
+    public async Task ADialogClosedWhileItsComponentsAreReadNeverStartsFollowing()
+    {
+        Answer("api/queries/components?", Manifest("null", exportable: true));
+        var release = Withhold("api/queries/components?");
+        var panel = Render<QueryComponents>(p => p.Add(c => c.QueryId, "acme/a"));
+        var dialog = panel.Instance;
+
+        await DisposeComponentsAsync();
+        release();
+
+        Assert.False(SpinWait.SpinUntil(() => dialog.Beat != TimeSpan.Zero, TimeSpan.FromSeconds(1)),
+            "a closed dialog started following once its components arrived");
     }
 }

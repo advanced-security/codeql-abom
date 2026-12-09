@@ -289,6 +289,7 @@ else
     private int _reading;
     private Timer? _timer;
     private TimeSpan _beat;
+    private bool _disposed;
 
     /// <summary>How often what became of each export is read again while the components are open.</summary>
     public TimeSpan Beat => _beat;
@@ -360,19 +361,22 @@ else
         }
     }
 
-    // Only the exports are taken: the components and their digest stay the ones the reader reviewed.
+    // Only the exports are read: the components and their digest stay the ones the reader reviewed, and
+    // nothing asks GitHub on each beat.
     private async Task RefreshExports()
     {
-        var (fresh, _) = await Api.GetQueryComponentsAsync(QueryId);
-        if (fresh is not null && _shown is not null && fresh.Query == _shown.Query)
+        var query = QueryId;
+        var exports = await Api.GetQueryExportsAsync(query);
+        if (exports is not null && _shown is not null && _shown.Query == query)
         {
-            _shown = _shown with { Exports = fresh.Exports, ExportTarget = fresh.ExportTarget, ExportBlocked = fresh.ExportBlocked };
+            _shown = _shown with { Exports = exports };
         }
     }
 
     private void Arm()
     {
-        if (_timer is not null && Follow.Interval == _beat)
+        // Load answering after the dialog closed would otherwise start a timer nothing stops.
+        if (_disposed || (_timer is not null && Follow.Interval == _beat))
         {
             return;
         }
@@ -394,6 +398,7 @@ else
 
     public void Dispose()
     {
+        _disposed = true;
         Follow.Changed -= Arm;
         _timer?.Dispose();
     }
