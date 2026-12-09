@@ -462,7 +462,7 @@ func TestAReferenceGitHubCouldNotNameMakesNoPublisher(t *testing.T) {
 // generator that changes what a world holds bumps Generation, so a store marked with a world is
 // never read against a different one under the same name; then the new digest is recorded here.
 var worlds = map[string]string{
-	"w-7da7db2c3be3": "b18e4b72f4edb8c7",
+	"w-2e9c7ed645d9": "69053e6eff674aef",
 }
 
 func TestAWorldsNameChangesWithWhatItHolds(t *testing.T) {

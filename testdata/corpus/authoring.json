@@ -1,5 +1,5 @@
 {
-  "cliVersion": "2.27.2",
+  "cliVersion": "2.27.6",
   "runs": [
     {
       "query": "CheckoutTagPin",

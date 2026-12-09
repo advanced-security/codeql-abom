@@ -3,11 +3,22 @@ else.
 
 CodeQL's Actions query tests
 ----------------------------
-testdata/corpus/globex-industries holds the .github trees of the Actions query tests in
+testdata/corpus/globex-industries holds .github trees from the Actions query tests in
 https://github.com/github/codeql (actions/ql/test/query-tests), which
-scripts/import-actions-test-fixtures.sh copies there. The SARIF test fixtures also carry the
-descriptions and help of CodeQL's own queries, which CodeQL wrote into them. Both are under the
-MIT License at the end of this file.
+scripts/import-actions-test-fixtures.sh copies there. In the web-frontend tree, five files are
+original synthetic content maintained in scripts/corpus-replacements/globex-industries/web-frontend
+and licensed under the MIT License in that tree. They replace upstream files that carried a
+different license:
+
+- .github/workflows/test28.yml
+- .github/workflows/test29.yml
+- .github/actions/action6/action.yml
+- .github/actions/action7/action.yml
+- .github/actions/external/contoso/nada-action/action.yaml
+
+The other imported .github material is from github/codeql. The SARIF test fixtures also carry the
+descriptions and help of CodeQL's own queries, which CodeQL wrote into them. These materials are
+under the MIT License below.
 
 GitHub Advisory Database
 ------------------------
