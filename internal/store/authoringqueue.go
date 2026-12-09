@@ -80,7 +80,7 @@ func (s *Store) draftPicks(session int64) ([]DraftPick, error) {
 func (s *Store) BeginQueuedSession(session int64) error {
 	res, err := s.db.Exec(`UPDATE abom_authoring_session SET state = ?, started_at = ?
 		WHERE row_id = ? AND state = ?`,
-		SessionRunning, time.Now().UTC().Format(time.RFC3339), session, SessionQueued)
+		SessionRunning, s.db.now().Format(time.RFC3339), session, SessionQueued)
 	if err != nil {
 		return fmt.Errorf("beginning session %d: %w", session, err)
 	}

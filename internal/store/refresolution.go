@@ -63,7 +63,7 @@ func (s *Store) RecordRefResolution(r RefResolution) error {
 		return fmt.Errorf("a resolution needs an owner, repo, tag and commit")
 	}
 	if r.ResolvedAt == "" {
-		r.ResolvedAt = time.Now().UTC().Format(time.RFC3339)
+		r.ResolvedAt = s.db.now().Format(time.RFC3339)
 	}
 	// A claim never displaces a measurement, and a measurement always promotes a claim, whichever
 	// order they arrive in.
@@ -131,7 +131,7 @@ func (s *Store) BackfillRefResolutions() (int, error) {
 		 WHERE f.owner IS NOT NULL AND f.repo IS NOT NULL
 		   AND f.ref <> '' AND f.resolved_sha IS NOT NULL AND f.resolved_sha <> ''
 		   AND (f.ref GLOB 'v[0-9]*' OR f.ref GLOB '[0-9]*')`,
-		ResolutionCrawl, time.Now().UTC().Format(time.RFC3339))
+		ResolutionCrawl, s.db.now().Format(time.RFC3339))
 	if err != nil {
 		return 0, fmt.Errorf("backfilling resolutions from the queue: %w", err)
 	}

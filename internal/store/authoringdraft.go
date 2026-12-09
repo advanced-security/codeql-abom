@@ -89,7 +89,7 @@ func recordRequestDraft(w execer, d RequestDraft) (int64, error) {
 	}
 	at := d.DraftedAt
 	if at == "" {
-		at = time.Now().UTC().Format(time.RFC3339)
+		at = w.now().Format(time.RFC3339)
 	}
 	res, err := w.Exec(`
 		INSERT INTO abom_request_draft (session_id, drafted_at, description, compliant, non_compliant,

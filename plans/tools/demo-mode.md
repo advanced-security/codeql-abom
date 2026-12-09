@@ -256,9 +256,13 @@ It never publishes, enables code scanning, creates alerts or implies offline dis
    review: 333 files, about 6,700 lines of code, tests and docs beside about 140,000 lines of recorded
    data. It goes first because other planned and in-progress work is validated against the demo data
    it produces. Land it as, each depending on the one before:
-   1. The store and corpus changes the recorder relies on, with no data change: catalog run reads,
-      the corpus key directory passed in rather than read from the environment, and recorded scenario
-      files kept out of the synthetic pool.
+   1. Built: what the recorder relies on in the store and corpus, with no data change. The store
+      stamps every row and decision by its own clock (`store.Options.Now`, nil the wall clock), which
+      a replay will move; a catalog read counts each query of a run of several against its own
+      version, fetching only the queries the run named; `abom-corpus --authz-dir` names the key
+      directory, and a corpus built as of a time (`corpus.Options.Now`) resets the key beside its
+      database and refuses a named key too new for it before touching anything; and a directory
+      holding a recorded `scenario.json` is kept out of the synthetic pool.
    2. `internal/scenario` (record, replay, export, append), tested against a recording the test builds.
    3. `demo check`, `demo export`, `demo serve --record`, and the `internal/demo` workspace checks.
    4. The recording itself, made by 3 and marked generated in `.gitattributes`, replacing
