@@ -284,9 +284,12 @@ public class PropertyScopeTests : AbomTestContext
         Pick(cut, "tags", "x");
         Pick(cut, "tags", "y");
 
-        var draft = cut.Find("[data-abom-scope-draft]").TextContent;
-        Assert.DoesNotContain("Platform", draft);
-        Assert.Contains("team = Infra and tags = x and tags = y", draft);
+        cut.WaitForAssertion(() =>
+        {
+            var draft = cut.Find("[data-abom-scope-draft]").TextContent;
+            Assert.DoesNotContain("Platform", draft);
+            Assert.Contains("team = Infra and tags = x and tags = y", draft);
+        });
     }
 
     // The warning comes before the scope is added, while choosing the default can still be undone.
