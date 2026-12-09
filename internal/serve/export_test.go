@@ -25,9 +25,12 @@ type pullRequests struct {
 	reused  bool
 	opened  []publish.Export
 	written []string
+	// targets counts reads of where the home App is installed, each a call to GitHub.
+	targets int
 }
 
 func (p *pullRequests) Target(context.Context) (publish.Target, error) {
+	p.targets++
 	return publish.Target{Owner: "acme", Repo: "queries"}, p.refuse
 }
 
@@ -372,5 +375,41 @@ func TestTheComponentsSayWhatBecameOfEachExport(t *testing.T) {
 	if len(got) != 1 || got[0]["state"] != "merged" || got[0]["tests"] != "success" || got[0]["release"] != "v0.2.0" ||
 		got[0]["releaseUrl"] != "https://github.com/acme/queries/releases/tag/v0.2.0" || got[0]["checkedAt"] == nil {
 		t.Errorf("exports = %+v; want #7 merged, its tests passed, in v0.2.0", got)
+	}
+}
+
+// An open dialog reads its query's exports again on every beat, so they are answered from what ABOM
+// kept alone: neither GitHub, asked where the home App is installed, nor the bundle, hashed again.
+func TestAQuerysExportsAreAnsweredFromWhatWasKeptAlone(t *testing.T) {
+	s, _, _ := controlServer(t, "")
+	s.QueryDir = queryWorkspace(t, []string{"A"})
+	p := &pullRequests{}
+	s.Publisher = p
+	w := httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, exportRequest("acme/a", reviewed(t, s, "acme/a")))
+	if w.Code != http.StatusOK {
+		t.Fatalf("export answered %d: %s", w.Code, w.Body.String())
+	}
+	asked := p.targets
+
+	w = httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, localRequest(http.MethodGet, "/api/queries/exports?query=acme/a", nil))
+	var got struct {
+		Exports []map[string]any `json:"exports"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || w.Code != http.StatusOK {
+		t.Fatalf("exports = %d %s", w.Code, w.Body.String())
+	}
+	if len(got.Exports) != 1 || got.Exports[0]["number"] != float64(7) {
+		t.Errorf("exports = %+v; want #7", got.Exports)
+	}
+	if p.targets != asked {
+		t.Errorf("reading the exports asked GitHub where the home App is installed %d times; want none", p.targets-asked)
+	}
+
+	w = httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, localRequest(http.MethodGet, "/api/queries/exports", nil))
+	if w.Code != http.StatusBadRequest {
+		t.Errorf("exports of no query answered %d; want 400", w.Code)
 	}
 }

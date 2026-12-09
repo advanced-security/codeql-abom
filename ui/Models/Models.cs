@@ -2981,6 +2981,11 @@ public sealed record QueryExportStatus
     public DateTimeOffset? CheckedAt { get; init; }
 }
 
+public sealed record QueryExportList
+{
+    public IReadOnlyList<QueryExportStatus> Exports { get; init; } = [];
+}
+
 /// <summary>The pull request an export opened, where, and the decision that sent it.</summary>
 public sealed record QueryExport
 {

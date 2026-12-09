@@ -132,6 +132,28 @@ func (s *Server) queryComponentsList(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, out, nil)
 }
 
+// queryExports serves what became of a query's exports as ABOM last read it, and nothing else: an open
+// dialog asks on every beat, so it neither asks GitHub where the home App is nor hashes the bundle.
+func (s *Server) queryExports(w http.ResponseWriter, r *http.Request) {
+	id := r.URL.Query().Get("query")
+	if id == "" {
+		writeError(w, http.StatusBadRequest, "name the query whose exports to show")
+		return
+	}
+	exports, err := s.Store.QueryExports(id)
+	if err != nil {
+		writeJSON(w, nil, err)
+		return
+	}
+	out := struct {
+		Exports []exportStatus `json:"exports"`
+	}{Exports: make([]exportStatus, 0, len(exports))}
+	for _, e := range exports {
+		out.Exports = append(out.Exports, exportStatusOf(e))
+	}
+	writeJSON(w, out, nil)
+}
+
 // queryComponent opens one component by its path. Only a path the query's components name is read,
 // so the request never chooses a file.
 func (s *Server) queryComponent(w http.ResponseWriter, r *http.Request) {

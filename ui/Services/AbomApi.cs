@@ -244,6 +244,10 @@ public sealed class AbomApi(HttpClient http, TutorialService? tutorial = null)
         SendAsync<StepFile>(HttpMethod.Get,
             $"api/queries/component?query={Uri.EscapeDataString(queryId)}&path={Uri.EscapeDataString(path)}", null, ct);
 
+    /// <summary>What became of a query's exports as ABOM last read it, without asking GitHub anything.</summary>
+    public async Task<IReadOnlyList<QueryExportStatus>?> GetQueryExportsAsync(string queryId, CancellationToken ct = default) =>
+        (await ReadAsync<QueryExportList>($"api/queries/exports?query={Uri.EscapeDataString(queryId)}", ct))?.Exports;
+
     /// <summary>Opens a pull request of a query in the home repository, the home App's one repository.</summary>
     public Task<ApiResult<QueryExport>> ExportQueryAsync(string queryId, string bundleSha256, CancellationToken ct = default) =>
         SendAsync<QueryExport>(HttpMethod.Post,
