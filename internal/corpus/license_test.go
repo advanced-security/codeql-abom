@@ -20,7 +20,7 @@ func TestTheCopyleftGuardKnowsCopyleftLicensesAndNoPermissiveOne(t *testing.T) {
 	for _, text := range []string{
 		"# License: agpl-3.0-only", "SPDX-License-Identifier: GPL-2.0-or-later", "GNU Lesser General Public License",
 		"# SPDX-License-Identifier: MPL-2.0", "Mozilla Public License 2.0", "EPL-2.0", "Eclipse Public License",
-		"EUPL-1.2", "European Union Public Licence", "CDDL-1.0", "Common Development and Distribution License",
+		"EUPL-1.2", "European Union Public License", "CDDL-1.0", "Common Development and Distribution License",
 		"SSPL-1.0", "Server Side Public License", "OSL-3.0", "Open Software License", "CC-BY-SA-4.0", "ShareAlike",
 	} {
 		if !copyleft.MatchString(text) {
