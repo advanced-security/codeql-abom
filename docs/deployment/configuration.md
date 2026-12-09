@@ -117,7 +117,9 @@ Run readers explicitly and let process orchestration retry coordinator startup a
 `--read-pool` has the interface read a PostgreSQL store through a connection of its own, so no write
 holds a read back. It reads the database the coordinator writes, so what a control writes is there
 for the next read. Every interface read goes through it, except the query catalog and prune, which
-answer from what the coordinator holds beside the store. Responses read through it say
+answer from what the coordinator holds beside the store. With GitHub sign-in, so does each request's
+check for a membership change GitHub reported; the session itself is read back from the store every
+minute at most, or every quarter of the idle limit when that is shorter. Responses read through it say
 `X-Abom-Read-Source: read-pool`. The chart turns it on (`database.readPool`).
 
 Consistency checks use native, isolated snapshots on either backend. PostgreSQL checks require
