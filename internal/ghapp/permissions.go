@@ -75,6 +75,19 @@ func Unapproved(granted map[string]string) []string {
 	return readerPermissions.missingFrom(granted)
 }
 
+// Unrequested is what an installation holds that the reader does not ask for, or holds at more access
+// than it asks, as "name: access", sorted.
+func Unrequested(granted map[string]string) []string {
+	var extra []string
+	for name, access := range granted {
+		if accessLevel[access] > accessLevel[readerPermissions[name]] {
+			extra = append(extra, name+": "+access)
+		}
+	}
+	slices.Sort(extra)
+	return extra
+}
+
 // Diff names each permission granted holds short of p, beyond it or at another access, sorted.
 func (p PermissionSet) Diff(granted map[string]string) []string {
 	var diff []string

@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -61,7 +62,8 @@ func (g *github) serve(t *testing.T) *ghapptest.App {
 		head := strings.TrimPrefix(r.URL.Query().Get("head"), "acme:")
 		pulls := []map[string]any{}
 		if url, ok := g.open[head]; ok && r.URL.Query().Get("state") == "open" {
-			pulls = append(pulls, map[string]any{"html_url": url})
+			number, _ := strconv.Atoi(url[strings.LastIndex(url, "/")+1:])
+			pulls = append(pulls, map[string]any{"html_url": url, "number": number})
 		}
 		reply(w, pulls)
 	})
@@ -125,7 +127,8 @@ func installation(perms map[string]string, selection string, repos ...string) gh
 	return ghapptest.Installation{ID: 42, Login: "acme", Selection: selection, Repos: repos, Granted: perms}
 }
 
-var exact = map[string]string{"contents": "write", "pull_requests": "write", "metadata": "read", "members": "read"}
+var exact = map[string]string{"contents": "write", "pull_requests": "write", "metadata": "read", "members": "read",
+	"organization_copilot_requests": "read", "actions": "read"}
 
 // exportToken is what an export writes with: the home repository, and nothing of its organization.
 var exportToken = map[string]string{"contents": "write", "pull_requests": "write", "metadata": "read"}
@@ -169,6 +172,8 @@ func TestTheHomeAppIsRefusedUnlessItHoldsExactlyOneRepositoryAndItsPermissions(t
 			"metadata": "read"}, "selected", "queries")}, "members"},
 		"a read where write": {[]ghapptest.Installation{installation(map[string]string{"contents": "read", "pull_requests": "write",
 			"metadata": "read", "members": "read"}, "selected", "queries")}, "contents"},
+		"a feature's read as a write": {[]ghapptest.Installation{installation(map[string]string{"contents": "write",
+			"pull_requests": "write", "metadata": "read", "members": "read", "actions": "write"}, "selected", "queries")}, "actions"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			p, _ := publisher(t, &github{installations: c.installations})
@@ -176,6 +181,27 @@ func TestTheHomeAppIsRefusedUnlessItHoldsExactlyOneRepositoryAndItsPermissions(t
 			var mis *Misinstalled
 			if !errors.As(err, &mis) || !strings.Contains(err.Error(), c.why) {
 				t.Errorf("Target = %v; want it refused as misinstalled, naming %q", err, c.why)
+			}
+		})
+	}
+}
+
+// A grant only one feature needs is the installation's owner's to approve when they choose: until then
+// that feature refuses, naming it, and the home repository is still where exports go and who signs in.
+func TestAGrantOnlyOneFeatureNeedsIsNotRequiredToFindTheHomeRepository(t *testing.T) {
+	for name, unapproved := range map[string][]string{
+		"Copilot requests": {"organization_copilot_requests"},
+		"actions":          {"actions"},
+		"neither":          {"actions", "organization_copilot_requests"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			granted := maps.Clone(exact)
+			for _, permission := range unapproved {
+				delete(granted, permission)
+			}
+			p, _ := publisher(t, &github{installations: []ghapptest.Installation{installation(granted, "selected", "queries")}})
+			if target, err := p.Target(context.Background()); err != nil || target != (Target{Owner: "acme", Repo: "queries"}) {
+				t.Errorf("Target with %v not approved = %v, %v; want acme/queries", unapproved, target, err)
 			}
 		})
 	}
@@ -206,12 +232,12 @@ func TestAnExportIsOneCommitOnItsOwnBranchAndAPullRequest(t *testing.T) {
 		t.Fatalf("target = %+v", target)
 	}
 
-	url, reused, err := p.Open(context.Background(), target, unpinned)
+	opened, err := p.Open(context.Background(), target, unpinned)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if url != "https://github.com/acme/queries/pull/7" || reused {
-		t.Errorf("url = %q, reused %v", url, reused)
+	if want := (Opened{URL: "https://github.com/acme/queries/pull/7", Number: 7, Branch: unpinned.Branch}); opened != want {
+		t.Errorf("opened %+v; want %+v", opened, want)
 	}
 	if len(g.trees) != 1 || g.trees[0]["base_tree"] != "head-tree" || len(g.trees[0]["tree"].([]any)) != 2 {
 		t.Errorf("trees = %+v; want one tree of both files on the default branch's", g.trees)
@@ -243,13 +269,13 @@ func TestExportingTheSameBundleAgainAnswersItsOpenPullRequest(t *testing.T) {
 	written := func() [4]int { return [4]int{len(g.trees), len(g.refs), len(g.pulls), len(g.moved)} }
 	ctx := context.Background()
 
-	first, _, err := p.Open(ctx, target, unpinned)
+	first, err := p.Open(ctx, target, unpinned)
 	if err != nil {
 		t.Fatal(err)
 	}
-	again, reused, err := p.Open(ctx, target, unpinned)
-	if err != nil || again != first || !reused {
-		t.Errorf("exporting again = %q, reused %v, %v; want the open pull request %q", again, reused, err, first)
+	again, err := p.Open(ctx, target, unpinned)
+	if err != nil || again.URL != first.URL || again.Number != first.Number || !again.Reused {
+		t.Errorf("exporting again = %+v, %v; want the open pull request %+v", again, err, first)
 	}
 	if got := written(); got != [4]int{1, 1, 1, 0} {
 		t.Errorf("exporting again wrote %v trees, refs, pulls and moves; want one of each in all and no move", got)
@@ -260,9 +286,9 @@ func TestExportingTheSameBundleAgainAnswersItsOpenPullRequest(t *testing.T) {
 	delete(g.open, unpinned.Branch)
 	second := unpinned
 	second.Files = []File{unpinned.Files[0], {Path: unpinned.Files[1].Path, Content: []byte("{\"decision\":\"second\"}\n")}}
-	reopened, reused, err := p.Open(ctx, target, second)
-	if err != nil || reopened == first || reused {
-		t.Errorf("exporting after its pull request closed = %q, reused %v, %v; want a new pull request", reopened, reused, err)
+	reopened, err := p.Open(ctx, target, second)
+	if err != nil || reopened.Number == first.Number || reopened.Reused {
+		t.Errorf("exporting after its pull request closed = %+v, %v; want a new pull request", reopened, err)
 	}
 	if got := written(); got != [4]int{2, 1, 2, 1} {
 		t.Fatalf("reopening left %v trees, refs, pulls and moves; want the branch moved to a commit holding this decision", got)
@@ -282,7 +308,7 @@ func TestAnExportWritesOnlyItsOwnBranchWhateverItIsNamed(t *testing.T) {
 	p, target, _ := publishing(t, g)
 	odd := unpinned
 	odd.Branch = "abom/export/other#a?b%2F"
-	if _, _, err := p.Open(context.Background(), target, odd); err != nil {
+	if _, err := p.Open(context.Background(), target, odd); err != nil {
 		t.Fatal(err)
 	}
 	if len(g.moved) != 0 || len(g.refs) != 1 || g.refs[0]["ref"] != "refs/heads/"+odd.Branch {

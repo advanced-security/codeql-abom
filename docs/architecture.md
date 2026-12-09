@@ -71,7 +71,8 @@ key and webhook secret as 0600 files beside the database, never in it. The App i
 installable only on the account that owns it; letting other accounts install it is decided in
 GitHub's settings for the App, not by ABOM. The App asks once for everything it uses: to read
 metadata, contents, code-scanning results, administration, actions, and the organization's custom
-properties and administration, and to make Copilot requests for authoring. It asks for no write: a
+properties and administration. Copilot requests for authoring are the home App's, billed to the home
+org. It asks for no write: a
 dependency snapshot and default setup belong to the repository, which a lockfile and its own
 settings govern. Administration and actions are read because
 GitHub delivers protection, ruleset, security-and-analysis and workflow-run events only to an App
@@ -80,7 +81,7 @@ to the call or the event handler that needs it.
 
 **Each call carries a token minted for it.** A crawl's token holds the reads its installation
 granted and nothing else; a Copilot session's holds Copilot requests alone, minted fresh for the
-session for the organization it is billed to, and handed to the CLI as its client token rather than
+session by the home App for the home org, which it is billed to, and handed to the CLI as its client token rather than
 through its environment. The CLI's token provider refuses an installation token for naming no
 account, and a client token is not refreshed, so a session ends a few minutes before its token's
 hour does. A permission an installation has not approved refuses its call, naming the
@@ -429,7 +430,7 @@ files and from ABOM's own records.
 
 **In a cluster a session is a Job of the `authoring` pool, and the coordinator still decides what
 is kept.** The worker runs the same session code against a snapshot of what the session reads, and
-the Copilot CLI runs beside it as a native sidecar holding only a Copilot token the App minted for
+the Copilot CLI runs beside it as a native sidecar holding only a Copilot token the home App minted for
 that session, revoked once the worker is done. Sessions beyond `--authoring-concurrency` wait their
 turn, and each is checked again against the decision that asked for it as it begins.
 
@@ -1327,13 +1328,20 @@ a plan whose bytes differ on every run, and builds your query directory only wit
 test pack, so CodeQL checks the bundle rather than producing it.
 
 **An export is a pull request you merge, opened by the home App, which writes nowhere else.**
-The home App holds contents and pull requests write, metadata read and members read, and must be
-installed on exactly one repository, the home repository. One installed more broadly, or holding
-anything else, stops serve rather than leave ABOM holding a write it must not; an installation that
-cannot be read is asked again at each export. An export re-reads every component, refuses one whose digest changed since it was
+The home App holds contents and pull requests write, and actions, metadata, members and Copilot
+requests read, and must be installed on exactly one repository, the home repository. One installed
+more broadly, or holding anything else, stops serve rather than leave ABOM holding a write it must
+not. Actions and Copilot requests each serve one feature, following what became of exports and agent
+sessions: until an owner approves one, that feature refuses, naming it, and the rest works. An
+installation that cannot be read is asked again at each export. An export re-reads every component, refuses one whose digest changed since it was
 listed, signs the decision to send it, and commits the components with a record of that decision
 to a branch of their own. That repository's workflows test and publish; ABOM merges, tags and
-publishes nothing. `infra/qlaas-repo-template/` is a starting point for it.
+publishes nothing. `infra/qlaas-repo-template/` is a starting point for it. ABOM keeps each pull
+request an export opened and follows what became of it through the home App: whether it merged, the
+newest `Test queries` run on its head, and the first release whose tag holds its merge commit. It
+reads them again when a `pull_request`, `workflow_run` or `release` delivery names the home
+repository, and every 15 minutes for one that was lost; the query's components show each, and say
+when one has not been read from GitHub yet.
 
 ### Derived and external
 

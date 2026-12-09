@@ -23,6 +23,7 @@ import (
 	"github.com/advanced-security/codeql-abom/internal/ghapp"
 	"github.com/advanced-security/codeql-abom/internal/ghapp/ghapptest"
 	"github.com/advanced-security/codeql-abom/internal/ghauth"
+	"github.com/advanced-security/codeql-abom/internal/publish"
 	"github.com/advanced-security/codeql-abom/internal/store"
 	"github.com/advanced-security/codeql-abom/internal/toolchain"
 )
@@ -221,7 +222,7 @@ func installationsOnly(t *testing.T) (*ghapp.App, func(token string) map[string]
 // each one carries a token minted for it.
 func TestWithAnAppNoCallReadsThePersonsToken(t *testing.T) {
 	app, carries := installationsOnly(t)
-	creds := newCredentials(app, "")
+	creds := newCredentials(app)
 	creds.operator = func(context.Context) string {
 		t.Error("the person's token was read with an App configured")
 		return "gho_person"
@@ -234,14 +235,18 @@ func TestWithAnAppNoCallReadsThePersonsToken(t *testing.T) {
 			client.Token, client.Allowed)
 	}
 
+	home := homeInstalled(t)
 	var o authoringOptions
-	creds.copilot(&o)
+	creds.copilot(&o, &homeApp{app: home.App(), target: publish.Target{Owner: "has-ghas", Repo: "abom-queries"}})
 	if o.mint == nil || o.credential.Kind != toolchain.CredentialInstallation || !strings.Contains(o.credential.Source, "has-ghas") {
 		t.Fatalf("authoring with an App: mint=%v credential %+v; want an installation token for has-ghas", o.mint != nil, o.credential)
 	}
 	token, _, err := o.mint(ctx, false)
-	if want := map[string]string{"organization_copilot_requests": "read"}; err != nil || !maps.Equal(carries(token), want) {
-		t.Errorf("the Copilot token carries %v, %v; want %v", carries(token), err, want)
+	if minted := lastMint(home); err != nil || minted.Token != token || !maps.Equal(minted.Permissions, ghapp.CopilotPermissions) {
+		t.Errorf("the Copilot token is %+v, %v; want the home App's, carrying %v", minted, err, ghapp.CopilotPermissions)
+	}
+	if carries(token) != nil {
+		t.Error("the reading App minted the Copilot token")
 	}
 
 	id, err := creds.verify()(ctx)
@@ -263,37 +268,66 @@ func TestWithAnAppTheServerWritesNothing(t *testing.T) {
 	app, _ := installationsOnly(t)
 	for _, cfg := range []serveConfig{{submitTargets: []string{"has-ghas/test-repo-1"}},
 		{enableTargets: []string{"has-ghas/test-repo-1"}}, {enableAccounts: []string{"has-ghas"}}} {
-		err := newCredentials(app, "").refuseWrites(cfg)
+		err := newCredentials(app).refuseWrites(cfg)
 		if err == nil || !strings.Contains(err.Error(), "App") {
 			t.Errorf("write targets %q %q %q beside an App = %v; want the server refused",
 				cfg.submitTargets, cfg.enableTargets, cfg.enableAccounts, err)
 		}
 	}
-	if err := newCredentials(app, "").refuseWrites(serveConfig{}); err != nil {
+	if err := newCredentials(app).refuseWrites(serveConfig{}); err != nil {
 		t.Errorf("an App with no write targets was refused: %v", err)
 	}
-	if err := newCredentials(nil, "").refuseWrites(serveConfig{submitTargets: []string{"x/y"}, enableTargets: []string{"x/z"}}); err != nil {
+	if err := newCredentials(nil).refuseWrites(serveConfig{submitTargets: []string{"x/y"}, enableTargets: []string{"x/z"}}); err != nil {
 		t.Errorf("without an App the operator's write targets were refused: %v", err)
 	}
 }
 
-// An App owned by a user has no organization to bill, so Copilot is refused with what to name.
-func TestAnAppOwnedByAUserNamesNoOrganizationToBill(t *testing.T) {
-	app, _ := installationsOnly(t)
-	app.Credentials.Owner, app.Credentials.OwnerKind = "data-douser", "user"
-	var o authoringOptions
-	newCredentials(app, "").copilot(&o)
-	if _, _, err := o.mint(context.Background(), false); err == nil || !strings.Contains(err.Error(), "--authoring-org") {
-		t.Errorf("minting with no organization to bill = %v; want a refusal naming --authoring-org", err)
+// homeInstalled is the home App installed on has-ghas/abom-queries alone, with exactly what it asks for.
+func homeInstalled(t *testing.T) *ghapptest.App {
+	t.Helper()
+	return ghapptest.NewApp(t, ghapptest.Installation{ID: 77, Login: "has-ghas", Selection: "selected",
+		Repos: []string{"abom-queries"}, Granted: ghapp.HomePermissions})
+}
+
+func lastMint(a *ghapptest.App) ghapptest.Mint {
+	mints := a.Mints()
+	if len(mints) == 0 {
+		return ghapptest.Mint{}
 	}
-	if !strings.Contains(o.credential.Remedy, "--authoring-org") {
-		t.Errorf("readiness remedy %q does not say how to name the organization", o.credential.Remedy)
+	return mints[len(mints)-1]
+}
+
+// Copilot requests are billed to the home org through the home App. A server with only the reading
+// App refuses each session, naming how to create the home App, rather than fall back to a person's
+// token; one whose home org was not read at startup reads it from the installation as it mints.
+func TestCopilotRequestsAreBilledToTheHomeOrgThroughTheHomeApp(t *testing.T) {
+	ctx := context.Background()
+	reader, carries := installationsOnly(t)
+	var o authoringOptions
+	newCredentials(reader).copilot(&o, nil)
+	if o.mint == nil {
+		t.Fatal("with the reading App alone, sessions keep a person's token")
+	}
+	if token, _, err := o.mint(ctx, false); err == nil || carries(token) != nil || !strings.Contains(err.Error(), "app create --home") {
+		t.Errorf("minting with the reading App alone = %q, %v; want a refusal naming app create --home", token, err)
+	}
+	if !strings.Contains(o.credential.Remedy, "app create --home") {
+		t.Errorf("readiness remedy %q does not say how to create the home App", o.credential.Remedy)
+	}
+
+	home := homeInstalled(t)
+	o = authoringOptions{}
+	newCredentials(nil).copilot(&o, &homeApp{app: home.App()})
+	token, _, err := o.mint(ctx, false)
+	if minted := lastMint(home); err != nil || minted.Token != token || minted.Installation != 77 ||
+		!maps.Equal(minted.Permissions, ghapp.CopilotPermissions) {
+		t.Errorf("with the home org unread at startup the Copilot token is %+v, %v; want one from installation 77", minted, err)
 	}
 }
 
 // Without an App, the local and development path keeps the operator's token for every call.
 func TestWithoutAnAppEveryCallKeepsTheOperatorsToken(t *testing.T) {
-	creds := newCredentials(nil, "")
+	creds := newCredentials(nil)
 	reads := 0
 	creds.operator = func(context.Context) string { reads++; return "gho_person" }
 	ctx := context.Background()
@@ -305,7 +339,7 @@ func TestWithoutAnAppEveryCallKeepsTheOperatorsToken(t *testing.T) {
 		t.Errorf("the default setup writer carries %q; want the operator's token", p.Token)
 	}
 	var o authoringOptions
-	creds.copilot(&o)
+	creds.copilot(&o, nil)
 	if o.mint != nil || o.credential.Kind != "" {
 		t.Errorf("authoring without an App mints (%v) or names %+v; want gh, as before", o.mint != nil, o.credential)
 	}

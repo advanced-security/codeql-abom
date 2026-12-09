@@ -59,8 +59,8 @@ const (
 	docEvents      = "https://docs.github.com/en/webhooks/webhook-events-and-payloads"
 )
 
-// Permissions is everything the App requests: reads, and Copilot requests for authoring, each call
-// minted only the subset it needs. It writes nothing to a repository.
+// Permissions is everything the App requests, all reads, each call minted only the subset it needs. It
+// writes nothing to a repository.
 var Permissions = []Grant{
 	{Permission: "metadata", Access: "read",
 		Doc: docPermissions + `#repository-permissions-for-metadata (GitHub grants it to every App)`,
@@ -130,12 +130,6 @@ var Permissions = []Grant{
 			{"catalog.Client.ActionsPermissions", "GET /repos/{owner}/{repo}/actions/permissions",
 				"/actions/permissions"},
 		}},
-	// Copilot requests from an installation token are billed to the installing organization.
-	{Permission: "organization_copilot_requests", Access: "read",
-		Doc: "https://docs.github.com/en/copilot/how-tos/copilot-sdk/auth/server-to-server-tokens",
-		Uses: []Use{
-			{"harness.Copilot.Run", "Copilot requests from an authoring session", "Copilot token"},
-		}},
 }
 
 // Events omits installation, installation_repositories and ping, which every App gets unasked.
@@ -163,8 +157,7 @@ var Events = []Subscription{
 func NewManifest(name, homepage, webhookURL, redirectURL string) Manifest {
 	m := Manifest{
 		Name: name, URL: homepage, RedirectURL: redirectURL,
-		Description: "Reads repositories for codeql-abom, the Actions Bill of Materials, and makes " +
-			"Copilot requests for query authoring. Requests no write access.",
+		Description:        "Reads repositories for codeql-abom, the Actions Bill of Materials. Requests no write access.",
 		HookAttributes:     HookAttributes{URL: webhookURL, Active: true},
 		DefaultPermissions: map[string]string{},
 		DefaultEvents:      []string{},
@@ -177,8 +170,8 @@ func NewManifest(name, homepage, webhookURL, redirectURL string) Manifest {
 }
 
 // homeGrants is everything the home App, a second App so the reader writes nothing, requests: to write
-// pull requests of query exports in its one repository, and to read its organization's teams to sign
-// people in.
+// pull requests of query exports in its one repository, to read its organization's teams to sign people
+// in, and to make Copilot requests for query authoring, billed to that organization.
 var homeGrants = []Grant{
 	{Permission: "contents", Access: "write",
 		Doc: docPermissions + "#repository-permissions-for-contents",
@@ -187,12 +180,20 @@ var homeGrants = []Grant{
 			{"publish.commit", "POST /repos/{owner}/{repo}/git/trees", "/git/trees"},
 			{"publish.commit", "POST /repos/{owner}/{repo}/git/commits", "/git/commits"},
 			{"publish.commit", "POST /repos/{owner}/{repo}/git/refs", "/git/refs"},
+			{"publish.releaseHolding", "GET /repos/{owner}/{repo}/releases", "/releases"},
+			{"publish.releaseHolding", "GET /repos/{owner}/{repo}/compare/{basehead}", "/compare/"},
 		}},
 	{Permission: "pull_requests", Access: "write",
 		Doc: docPermissions + "#repository-permissions-for-pull-requests",
 		Uses: []Use{
 			{"publish.Publisher.Open", "POST /repos/{owner}/{repo}/pulls", "/pulls"},
 			{"publish.Publisher.Open", "GET /repos/{owner}/{repo}/pulls", "/pulls?"},
+			{"publish.Publisher.Status", "GET /repos/{owner}/{repo}/pulls/{pull_number}", "/pulls/"},
+		}},
+	{Permission: "actions", Access: "read",
+		Doc: docPermissions + "#repository-permissions-for-actions",
+		Uses: []Use{
+			{"publish.Publisher.Status", "GET /repos/{owner}/{repo}/actions/runs", "/actions/runs"},
 		}},
 	{Permission: "metadata", Access: "read",
 		Doc:  docPermissions + `#repository-permissions-for-metadata (GitHub grants it to every App)`,
@@ -204,21 +205,52 @@ var homeGrants = []Grant{
 			{"ghapp.App.Role", "GET /orgs/{org}/teams/{team_slug}/memberships/{username}", "/teams/"},
 			{"ghapp.App.TeamExists", "GET /orgs/{org}/teams/{team_slug}", "/teams/"},
 		}},
+	// Copilot requests from an installation token are billed to the installing organization, the home org.
+	{Permission: "organization_copilot_requests", Access: "read",
+		Doc: "https://docs.github.com/en/copilot/how-tos/copilot-sdk/auth/server-to-server-tokens",
+		Uses: []Use{
+			{"harness.Copilot.Run", "Copilot requests from an authoring session", "Copilot token"},
+		}},
 }
 
 // HomeEvents say when the home organization's memberships change, so a person a change left without a
-// grant is signed out at their next request rather than when their role is next read.
+// grant is signed out at their next request rather than when their role is next read; and when an
+// export's pull request, its tests or a release of the home repository change, so its status is read
+// again at once rather than at the next reconcile.
 var HomeEvents = []Subscription{
 	{Event: "membership", Permission: "members", Handler: "events.Processor.signInChanged"},
 	{Event: "organization", Permission: "members", Handler: "events.Processor.signInChanged"},
 	{Event: "team", Permission: "members", Handler: "events.Processor.signInChanged"},
+	{Event: "pull_request", Permission: "pull_requests", Handler: "events.Processor.exportChanged"},
+	{Event: "workflow_run", Permission: "actions", Handler: "events.Processor.workflowRun"},
+	{Event: "release", Permission: "contents", Handler: "events.Processor.exportChanged"},
 }
 
 // HomePermissions is everything the home App holds: its grants, as a set.
 var HomePermissions = permissionSetOf(homeGrants)
 
+// HomeWhenApproved is what the home App asks for that one feature alone needs: until an owner approves
+// it, that feature refuses, naming it, and the rest of the home App works.
+var HomeWhenApproved = PermissionSet{"actions": "read", "organization_copilot_requests": "read"}
+
+// HomeDiff names how granted differs from HomePermissions, as Diff does, except a HomeWhenApproved
+// permission not granted yet.
+func HomeDiff(granted map[string]string) []string {
+	required := PermissionSet{}
+	for name, access := range HomePermissions {
+		if _, ok := granted[name]; ok || HomeWhenApproved[name] == "" {
+			required[name] = access
+		}
+	}
+	return required.Diff(granted)
+}
+
 // ExportPermissions is what an export's token carries: the home repository, and nothing of its organization.
 var ExportPermissions = PermissionSet{"contents": "write", "pull_requests": "write", "metadata": "read"}
+
+// StatusPermissions read what became of an export: its pull request, the runs of its tests, and the
+// releases whose tags hold it.
+var StatusPermissions = PermissionSet{"pull_requests": "read", "actions": "read", "contents": "read", "metadata": "read"}
 
 // readerPermissions is everything the reader App requests, as a set.
 var readerPermissions = permissionSetOf(Permissions)
@@ -237,8 +269,9 @@ func newHomeManifest(name, homepage, webhookURL, redirectURL, signInURL string) 
 	m := Manifest{
 		Name: name, URL: homepage, RedirectURL: redirectURL,
 		Description: "Opens pull requests of codeql-abom query exports in the one repository it is installed " +
-			"on, and reads its organization's teams to sign people in to ABOM. Install it on that repository " +
-			"only; it is refused anywhere else.",
+			"on, reads its organization's teams to sign people in to ABOM, and makes Copilot requests for " +
+			"query authoring, billed to that organization. Install it on that repository only; it is refused " +
+			"anywhere else.",
 		HookAttributes:     HookAttributes{URL: webhookURL, Active: true},
 		DefaultPermissions: map[string]string{},
 		DefaultEvents:      []string{},

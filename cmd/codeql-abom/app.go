@@ -341,6 +341,10 @@ func runAppInstallations(ctx context.Context, args []string, stdout, stderr io.W
 		if lacks := ghapp.Unapproved(inst.Permissions); len(lacks) > 0 {
 			fmt.Fprintf(stdout, "; an owner of %s has yet to approve %s", inst.Owner, strings.Join(lacks, ", "))
 		}
+		if extra := ghapp.Unrequested(inst.Permissions); len(extra) > 0 {
+			fmt.Fprintf(stdout, "; it holds %s, which ABOM does not ask for: remove it in the App's settings",
+				strings.Join(extra, ", "))
+		}
 		fmt.Fprintln(stdout)
 	}
 	declared, err := s.OwnedScope()

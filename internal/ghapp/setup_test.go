@@ -339,10 +339,11 @@ func TestACallbackWithAStateThisProcessDidNotIssueIsRefused(t *testing.T) {
 	}
 }
 
-// The home App is a second App whose manifest asks for one repository's contents and pull requests,
-// and for its organization's memberships with the events that say when they change: what it writes,
-// and who may sign in.
-func TestTheHomeAppsManifestAsksForItsWritesAndItsOrganizationsMemberships(t *testing.T) {
+// The home App is a second App whose manifest asks for one repository's contents, pull requests and
+// workflow runs, for its organization's memberships, and for Copilot requests billed to that
+// organization, with the events that say when memberships and exports change: what it writes, what
+// became of it, who may sign in, and who pays for authoring.
+func TestTheHomeAppsManifestAsksForWhatItWritesReadsAndBills(t *testing.T) {
 	s := newSetup(filepath.Join(t.TempDir(), "github-app-home"), "", nil)
 	s.Home = true
 	s.SignInURL = "https://abom.example.com/auth/callback"
@@ -358,11 +359,12 @@ func TestTheHomeAppsManifestAsksForItsWritesAndItsOrganizationsMemberships(t *te
 	if err := json.Unmarshal([]byte(got.Manifest), &m); err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]string{"contents": "write", "pull_requests": "write", "metadata": "read", "members": "read"}
+	want := map[string]string{"contents": "write", "pull_requests": "write", "metadata": "read", "members": "read",
+		"organization_copilot_requests": "read", "actions": "read"}
 	if !maps.Equal(m.DefaultPermissions, want) || !m.HookAttributes.Active || m.HookAttributes.URL != s.WebhookURL {
 		t.Errorf("manifest = %+v; want exactly %v, delivered to %s", m, want, s.WebhookURL)
 	}
-	events := []string{"membership", "organization", "team"}
+	events := []string{"membership", "organization", "pull_request", "release", "team", "workflow_run"}
 	if !slices.Equal(slices.Sorted(slices.Values(m.DefaultEvents)), events) || !slices.Equal(slices.Sorted(slices.Values(got.Events)), events) {
 		t.Errorf("events: manifest %v, page %v; want %v", m.DefaultEvents, got.Events, events)
 	}

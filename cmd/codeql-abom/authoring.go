@@ -34,8 +34,6 @@ type authoringOptions struct {
 	concurrency int
 	// token is the credential sessions authenticate with; nil asks gh for the operator's.
 	token func(context.Context) (string, error)
-	// org is the organization an App's Copilot requests are billed to; empty is the App's owner.
-	org string
 	// mint and credential are set where an App is configured: sessions then authenticate with an
 	// installation token minted for them, and readiness says so.
 	mint       func(ctx context.Context, refresh bool) (string, time.Time, error)
@@ -58,8 +56,6 @@ func (o *authoringOptions) register(fs *flag.FlagSet) {
 			minimumCredits, clusterCredits))
 	fs.IntVar(&o.concurrency, "authoring-concurrency", 1,
 		"authoring sessions that work at once in a cluster; the rest wait their turn")
-	fs.StringVar(&o.org, "authoring-org", "",
-		"organization a GitHub App's Copilot requests are billed to (default: the App's owner)")
 }
 
 // minimumCredits is the least the Copilot CLI takes as a session's limit; it refuses a session asking

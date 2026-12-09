@@ -149,6 +149,7 @@ func (s *Server) table() []route {
 		{pattern: "GET /api/queries/asts", h: s.queryASTs, params: []string{"query"}},
 		{pattern: "GET /api/queries/step", h: s.queryStep, params: []string{"query", "step"}},
 		{pattern: "GET /api/queries/components", h: s.queryComponentsList, params: []string{"query"}},
+		{pattern: "GET /api/queries/exports", h: s.queryExports, params: []string{"query"}},
 		{pattern: "GET /api/queries/component", h: s.queryComponent, params: []string{"query", "path"}},
 		{pattern: "GET /api/queries/bundle", h: s.queryBundle, params: []string{"query"}, demo: withheld},
 		{pattern: "POST /api/queries/export", h: s.exportQuery, params: []string{"query", "bundle"}, op: authz.OpExportQuery},

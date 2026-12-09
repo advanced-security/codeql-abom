@@ -38,8 +38,11 @@ run of that query version.
    codeql-abom app status --home --db <abom.db>
    ```
 
-   The App asks for contents and pull requests write and metadata read on this repository, and
-   members read on the organization, with `membership`, `organization` and `team` events.
+   The App asks for contents and pull requests write and actions and metadata read on this
+   repository, and members read and Copilot requests on the organization, with `membership`,
+   `organization`, `team`, `pull_request`, `workflow_run` and `release` events. Agent sessions'
+   Copilot requests are billed to this organization, and ABOM follows each export's pull request
+   through its tests, its merge and the release that carries it.
    `app status --home` names this repository. It refuses an App installed on all repositories, on
    more than one, or holding any other permission. Serve refuses to start with such an App, rather
    than hold a write it must not.

@@ -14,11 +14,11 @@
 #   authoring-drill.sh chaos    a deleted session pod, a coordinator restart, a deleted listener, a memory hog
 #   authoring-drill.sh verify   codeql-abom audit verify, in the coordinator
 #
-#   ABOM_DRILL_ORG        the organization sessions bill their Copilot requests to (default has-ghas)
+#   ABOM_DRILL_ORG        the home org, which sessions bill their Copilot requests to (default has-ghas)
 #   ABOM_DRILL_GITHUB_IP  an address of GitHub's that no session's pod may reach directly (default 140.82.112.3)
 #   ABOM_DRILL_MINUTES    the longest a session is waited for (default 50)
 #   ABOM_DRILL_OUT        where each phase's report is written (default .abom/tmp/authoring-drill)
-# and up.sh's own, which size the cluster; ABOM_APP_DIR names the App that mints each session's token.
+# and up.sh's own, which size the cluster; ABOM_HOME_APP_DIR names the home App, which mints each session's token.
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
 # shellcheck source=infra/tests/kind/lib.sh
@@ -268,12 +268,12 @@ pinned() {
 }
 
 phase_up() {
-  local values=.abom/kind/authoring-drill.json app=${ABOM_APP_DIR:-.abom/db/github-app}
-  [ -f "$app/app.json" ] || die "no GitHub App at $app: each session's token is one the App mints; name it with ABOM_APP_DIR"
+  local values=.abom/kind/authoring-drill.json home=${ABOM_HOME_APP_DIR:-.abom/db/github-app-home}
+  [ -f "$home/app.json" ] ||
+    die "no home App at $home: each session's token is one the home App mints, billed to the home org; name it with ABOM_HOME_APP_DIR"
   mkdir -p "$(dirname "$values")"
-  jq -n --arg org "$org" '{egressProxy: {replicas: 2}, workers: {authoring: {credits: 250}},
-    coordinator: {extraArgs: ["--authoring-org=\($org)"]}}' >"$values"
-  ABOM_APP_DIR=$app ABOM_KIND_VALUES="${ABOM_KIND_VALUES:+$ABOM_KIND_VALUES }$values" "$here/up.sh"
+  jq -n '{egressProxy: {replicas: 2}, workers: {authoring: {credits: 250}}}' >"$values"
+  ABOM_HOME_APP_DIR=$home ABOM_KIND_VALUES="${ABOM_KIND_VALUES:+$ABOM_KIND_VALUES }$values" "$here/up.sh"
   k -n abom rollout status deploy/abom-egress-proxy --timeout=300s
   for _ in $(seq 1 36); do
     sessions_here >/dev/null 2>&1 && break

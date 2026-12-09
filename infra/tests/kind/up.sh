@@ -24,6 +24,8 @@
 #   ABOM_KIND_WORKER_MEMORY     memory each discovery Job may use
 #   ABOM_APP_DIR                GitHub App directory to read as (default .abom/db/github-app; absent reads
 #                               public only)
+#   ABOM_HOME_APP_DIR           the home App's directory, which signs people in, opens exports and mints
+#                               sessions' Copilot tokens (default .abom/db/github-app-home; absent offers none)
 #   ABOM_KIND_VALUES            values files layered over these, separated by spaces, such as stress.sh's
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
@@ -32,6 +34,7 @@ cd "$(dirname "$0")/../../.."
 
 need kind kubectl helm docker openssl
 app_dir=${ABOM_APP_DIR:-.abom/db/github-app}
+home_dir=${ABOM_HOME_APP_DIR:-.abom/db/github-app-home}
 
 # cluster creates the cluster sized to the VM, or checks the one that exists sets analysis apart.
 cluster() {
@@ -202,6 +205,15 @@ if [ -f "$app_dir/app.json" ]; then
   k -n abom create secret generic abom-github-app --dry-run=client -o yaml \
     --from-file="$app_dir/app.json" --from-file="$app_dir/private-key.pem" --from-file="$app_dir/webhook-secret" | apply
   chart+=(--set githubApp.secretName=abom-github-app)
+fi
+if [ -f "$home_dir/app.json" ]; then
+  home_files=(--from-file="$home_dir/app.json" --from-file="$home_dir/private-key.pem" --from-file="$home_dir/webhook-secret")
+  # GitHub sign-in reads the client secret app create --home kept, from the home App's own Secret.
+  if [ -f "$home_dir/client-secret" ]; then
+    home_files+=(--from-file="$home_dir/client-secret")
+  fi
+  k -n abom create secret generic abom-home-app --dry-run=client -o yaml "${home_files[@]}" | apply
+  chart+=(--set homeApp.secretName=abom-home-app)
 fi
 
 h upgrade --install abom infra/k8s/helm/codeql-abom -n abom "${chart[@]}"

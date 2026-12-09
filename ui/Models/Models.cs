@@ -2956,6 +2956,34 @@ public sealed record QueryComponentsShown
 
     /// <summary>Why an export cannot be opened now, as the home App's installation says; empty when it can.</summary>
     public string ExportBlocked { get; init; } = string.Empty;
+
+    /// <summary>The pull requests the query's exports opened, newest first, with what became of each.</summary>
+    public IReadOnlyList<QueryExportStatus> Exports { get; init; } = [];
+}
+
+/// <summary>
+/// One export's pull request as last read from GitHub: open, merged or closed (unmerged), its tests'
+/// conclusion or pending, and the first release holding its merge. Each is empty, and CheckedAt null,
+/// until GitHub has been asked.
+/// </summary>
+public sealed record QueryExportStatus
+{
+    public string Version { get; init; } = string.Empty;
+    public string Repository { get; init; } = string.Empty;
+    public int Number { get; init; }
+    public string Url { get; init; } = string.Empty;
+    public DateTimeOffset OpenedAt { get; init; }
+    public string State { get; init; } = string.Empty;
+    public string Tests { get; init; } = string.Empty;
+    public string TestsUrl { get; init; } = string.Empty;
+    public string Release { get; init; } = string.Empty;
+    public string ReleaseUrl { get; init; } = string.Empty;
+    public DateTimeOffset? CheckedAt { get; init; }
+}
+
+public sealed record QueryExportList
+{
+    public IReadOnlyList<QueryExportStatus> Exports { get; init; } = [];
 }
 
 /// <summary>The pull request an export opened, where, and the decision that sent it.</summary>

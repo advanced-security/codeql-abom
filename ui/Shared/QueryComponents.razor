@@ -3,6 +3,8 @@
 @inject AbomApi Api
 @inject IJSRuntime JS
 @inject InstanceService Instance
+@inject FollowService Follow
+@implements IDisposable
 
 @* Everything that makes one query run, as the query directory holds it now. A file is listed because
    it is on disk, and named missing because it is not. The summary and the actions stay in place;
@@ -115,6 +117,51 @@ else
                 @(opened.Reused ? "A pull request for this bundle was already open" : "Pull request opened") in
                 <span class="abom-path">@opened.Target</span>, under decision <span class="abom-path">@CommitText.Short(opened.Decision)</span>.
             </MudAlert>
+        }
+        @if (shown.Exports.Count > 0)
+        {
+            <div class="abom-component-exports mb-2" data-abom-component-exports>
+                @foreach (var e in shown.Exports)
+                {
+                    <div class="abom-component-export" data-abom-component-export-status="@e.Number">
+                        <MudLink Href="@QueryHelpHtml.SafeUrl(e.Url)" Target="_blank" Typo="Typo.body2" rel="noopener" data-abom-export-pull
+                                 title="@($"Open pull request #{e.Number} in {e.Repository} on GitHub.")">
+                            #@e.Number
+                        </MudLink>
+                        <span class="abom-path" title="@($"The version of the query this pull request exports: {e.Version}.")">@CommitText.Short(e.Version)</span>
+                        @if (e.CheckedAt is null)
+                        {
+                            <span class="mud-text-secondary">not read from GitHub yet</span>
+                        }
+                        else
+                        {
+                            <span>@StateWords(e.State)</span>
+                            @if (e.TestsUrl.Length > 0)
+                            {
+                                <MudLink Href="@QueryHelpHtml.SafeUrl(e.TestsUrl)" Target="_blank" Typo="Typo.body2" rel="noopener" data-abom-export-tests
+                                         title="Open the Test queries run on this pull request's head on GitHub.">
+                                    @TestsWords(e.Tests)
+                                </MudLink>
+                            }
+                            else
+                            {
+                                <span>@TestsWords(e.Tests)</span>
+                            }
+                            @if (e.Release.Length > 0)
+                            {
+                                <MudLink Href="@QueryHelpHtml.SafeUrl(e.ReleaseUrl)" Target="_blank" Typo="Typo.body2" rel="noopener" data-abom-export-release
+                                         title="@($"Open release {e.Release}, the first whose tag holds this pull request's merge, on GitHub.")">
+                                    in @e.Release
+                                </MudLink>
+                            }
+                            else if (e.State == "merged")
+                            {
+                                <span class="mud-text-secondary">in no release yet</span>
+                            }
+                        }
+                    </div>
+                }
+            </div>
         }
 
         <div class="abom-components-panes" data-viewing="@(_selected is null ? null : "")">
@@ -240,8 +287,20 @@ else
     private ApiProblem? _exportRefused;
     private bool _exporting;
     private int _reading;
+    private Timer? _timer;
+    private TimeSpan _beat;
+    private bool _disposed;
 
-    protected override Task OnParametersSetAsync() => Load();
+    /// <summary>How often what became of each export is read again while the components are open.</summary>
+    public TimeSpan Beat => _beat;
+
+    protected override void OnInitialized() => Follow.Changed += Arm;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        await Load();
+        Arm();
+    }
 
     private async Task Load()
     {
@@ -296,6 +355,52 @@ else
         _exported = export;
         _exportRefused = refusal;
         _exporting = false;
+        if (export is not null)
+        {
+            await RefreshExports();
+        }
+    }
+
+    // Only the exports are read: the components and their digest stay the ones the reader reviewed, and
+    // nothing asks GitHub on each beat.
+    private async Task RefreshExports()
+    {
+        var query = QueryId;
+        var exports = await Api.GetQueryExportsAsync(query);
+        if (exports is not null && _shown is not null && _shown.Query == query)
+        {
+            _shown = _shown with { Exports = exports };
+        }
+    }
+
+    private void Arm()
+    {
+        // Load answering after the dialog closed would otherwise start a timer nothing stops.
+        if (_disposed || (_timer is not null && Follow.Interval == _beat))
+        {
+            return;
+        }
+        _timer?.Dispose();
+        _beat = Follow.Interval;
+        _timer = new Timer(async _ =>
+        {
+            try
+            {
+                await InvokeAsync(RefreshExports);
+            }
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+            {
+                return;
+            }
+            await InvokeAsync(StateHasChanged);
+        }, null, _beat, _beat);
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        Follow.Changed -= Arm;
+        _timer?.Dispose();
     }
 
     private async Task Copy(string text) => await JS.InvokeVoidAsync("navigator.clipboard.writeText", text);
@@ -369,6 +474,22 @@ else
         !shown.Exportable ? "No home App is configured; create one with codeql-abom app create --home, and install it on the home repository."
         : shown.ExportBlocked.Length > 0 ? shown.ExportBlocked
         : null;
+
+    private static string StateWords(string state) => state switch
+    {
+        "merged" => "merged",
+        "closed" => "closed without merging",
+        _ => state,
+    };
+
+    private static string TestsWords(string tests) => tests switch
+    {
+        "" => "no test run yet",
+        "success" => "tests passed",
+        "failure" => "tests failed",
+        "pending" => "tests running",
+        _ => $"tests {tests.Replace('_', ' ')}",
+    };
 
     private static string ExportTip(QueryComponentsShown shown) =>
         $"Open a pull request of these files{(shown.ExportTarget.Length > 0 ? $" in {shown.ExportTarget}" : "")}; its own workflow tests and publishes once it is merged there.";
