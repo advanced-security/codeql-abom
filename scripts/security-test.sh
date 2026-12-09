@@ -9,7 +9,8 @@ set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 
 packages=(./internal/serve ./internal/customql ./internal/store ./cmd/codeql-abom ./internal/execution ./internal/harness
-	./internal/authz ./internal/access ./internal/egress ./internal/loopback ./internal/authoringpool ./internal/agentnet ./internal/telemetry)
+	./internal/authz ./internal/access ./internal/egress ./internal/loopback ./internal/authoringpool ./internal/agentnet ./internal/telemetry
+	./internal/ghapp)
 prefixes=(
 	TestHTTPBoundary
 	TestQueryLifecycle
@@ -54,12 +55,23 @@ prefixes=(
 	TestASignOutDuringARefreshOfTheSessionStaysSignedOut
 	TestASignOutWhileASessionIsReadBackStaysSignedOut
 	TestASessionSignedOutElsewhereEndsAtItsNextRefresh
-	TestARequestThatReadTheSessionEarlierNeverRestoresARoleTakenAway
+	TestARequestThatReadTheSessionEarlierNeverBringsBackOneEndedForItsRole
 	TestAnOlderReadOfARoleNeverReplacesANewerOne
 	TestTheNewestChangeToASessionIsTheOneKept
 	TestARoleIsReadAgainForTheAccountNotTheLogin
-	TestARemovedMemberLosesTheRole
-	TestAMembershipThatCannotBeReadRefusesTheChange
+	TestARemovedMemberIsSignedOutByTheirFirstRequestAfterTheRefreshWindow
+	TestAMembershipThatCannotBeReadIsNoRoleForThatRequest
+	TestAMembershipChangeGitHubReportsHasEveryRoleReadBeforeItReadAgain
+	TestAGrantNamesATeamOfTheHomeOrgOrItsOwners
+	TestSomeoneNoGrantNamesIsNotSignedIn
+	TestASessionEndsOnceNobodyHasUsedItForTheIdleLimit
+	TestTheSessionCookieEndsWithTheBrowser
+	TestATokenThatNeverExpiresSignsNobodyIn
+	TestASignInRefusalNamesThePageThatSaysWhy
+	TestTheLogNeverKeepsASignInsCode
+	TestTheHomeAppKeepsTheClientSecretItSignsPeopleInWith
+	TestAClientSecretOthersCanReadIsRefused
+	TestAppStatusNamesTheKeyByFingerprintAndPrintsNoSecret
 	TestARoleMapThatCannotBeReadIsRefused
 	TestOnlyThisMachineIsLoopback
 	TestEgressTunnelsOnlyToAllowedHosts
