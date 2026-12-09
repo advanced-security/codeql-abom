@@ -63,10 +63,15 @@
         }
     }
 
-    // A read that fails keeps who you were last read as: the page says it could not read you again.
+    // A read that fails keeps who you were last read as: the page says it could not read you again. One
+    // that finds a session after a failure starts reporting use, or the session would end as idle.
     private void Reread() => _ = InvokeAsync(async () =>
     {
         _me = await Roles.MeAsync() ?? _me;
+        if (_me is { Mode: "signed-in" })
+        {
+            await JS.InvokeVoidAsync("abomActivity.start");
+        }
         StateHasChanged();
     });
 

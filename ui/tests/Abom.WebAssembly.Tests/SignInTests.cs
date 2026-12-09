@@ -396,6 +396,23 @@ public class SignInTests : AbomTestContext
         Assert.Empty(cut.FindAll("[data-abom-you='local']"));
     }
 
+    // Who you are could not be read when the bar was drawn, and is read later: what the person does is
+    // reported from then on, or a session in use would end as idle.
+    [Fact]
+    public async Task ASessionReadOnlyAfterAFailureStillHasItsUseReported()
+    {
+        Refuse("api/me", HttpStatusCode.InternalServerError, "the store is unavailable");
+        var bar = Render<Shared.SignedIn>();
+        bar.WaitForAssertion(() => Assert.Contains(Sent, r => r.Url.EndsWith("api/me", StringComparison.Ordinal)));
+        Assert.Empty(JSInterop.Invocations["abomActivity.start"]);
+
+        Recover("api/me");
+        Answer("api/me", GitHubAdmin);
+        await Services.GetRequiredService<RoleService>().RefreshAsync();
+
+        bar.WaitForAssertion(() => Assert.Single(JSInterop.Invocations["abomActivity.start"]));
+    }
+
     // An API answer that says to sign in takes the browser to ABOM's own sign-in page, the one it
     // names, remembering where it was. Never to the provider: the interface asks by itself, and a
     // session that ended unused or signed out would be signed straight back in with nobody there.

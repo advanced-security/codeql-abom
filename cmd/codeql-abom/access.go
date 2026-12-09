@@ -37,7 +37,7 @@ func addAccessFlags(fs *flag.FlagSet) *accessFlags {
 	fs.StringVar(&c.githubRoleMap, "github-role-map", "", "the home org's teams as ABOM roles, and its owners: org/team or org:owners, such as acme/abom-operators=operator,acme:owners=admin")
 	fs.StringVar(&c.githubSecretFile, "github-client-secret-file", "", "file holding the home App's client secret (default: $"+githubSecretEnv+")")
 	fs.DurationVar(&c.githubRefresh, "github-role-refresh", 5*time.Minute, "how old a role read from GitHub may be before a request reads it again")
-	fs.DurationVar(&c.idle, "session-idle", 15*time.Minute, "how long a session lasts once the person stops using it; the interface's own polling is not use")
+	fs.DurationVar(&c.idle, "session-idle", 15*time.Minute, "how long a session lasts once the person stops using it, at least 3m; the interface's own polling is not use")
 	fs.StringVar(&c.issuer, "oidc-issuer", "", "the provider's issuer, such as https://login.microsoftonline.com/<tenant>/v2.0")
 	fs.StringVar(&c.clientID, "oidc-client-id", "", "this deployment's client ID with the provider")
 	fs.StringVar(&c.secretFile, "oidc-client-secret-file", "", "file holding the client secret (default: $"+oidcSecretEnv+")")

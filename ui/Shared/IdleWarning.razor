@@ -2,6 +2,7 @@
 @using Abom.WebAssembly.Services
 @implements IDisposable
 @inject AbomApi Api
+@inject RoleService Roles
 @inject NavigationManager Navigation
 @inject IJSRuntime JS
 
@@ -61,7 +62,8 @@
     {
         while (!stop.IsCancellationRequested)
         {
-            var me = await Api.ReadMeAsync(stop);
+            // Through the shared role state: a read re-checks the role, and whatever shows it is told.
+            var me = await Roles.RefreshAsync();
             if (me is { Mode: not "signed-in" })
             {
                 return;

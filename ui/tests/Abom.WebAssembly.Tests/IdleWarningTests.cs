@@ -12,9 +12,10 @@ namespace Abom.WebAssembly.Tests;
 /// </summary>
 public sealed class IdleWarningTests : AbomTestContext
 {
-    private static string SignedIn(int left) => """
-        {"mode":"signed-in","user":{"id":"https://github.com#583231","name":"The Octocat","username":"octocat","role":"viewer",
-          "claimed":["acme/abom-viewers"],"grants":[{"by":"acme/abom-viewers","role":"viewer"}],
+    private static string SignedIn(int left, string role = "viewer") => """
+        {"mode":"signed-in","user":{"id":"https://github.com#583231","name":"The Octocat","username":"octocat","role":"
+        """.TrimEnd() + role + """
+        ","claimed":["acme/abom-viewers"],"grants":[{"by":"acme/abom-viewers","role":"viewer"}],
           "provider":"GitHub","expires":"2026-11-25T20:00:00Z"},
          "may":[],"needs":{},"idle":{"leftSeconds":
         """ + left + """
@@ -147,6 +148,29 @@ public sealed class IdleWarningTests : AbomTestContext
 
         dialogs.WaitForAssertion(() => Assert.Contains("could not end the session",
             dialogs.Find("[data-abom-idle-sign-out-failed]").TextContent));
+    }
+
+    // A read of who you are is news to everything that shows your role: reads now read a role again, so
+    // one GitHub changed reaches the bar and the controls without waiting for a change the old role may
+    // not allow.
+    [Fact]
+    public async Task WhatItReadsOfYouReachesEverythingThatShowsYourRole()
+    {
+        Answer("api/me", SignedIn(30));
+        var roles = Services.GetRequiredService<Services.RoleService>();
+        Assert.Equal("viewer", (await roles.MeAsync())?.User?.Role);
+        var told = 0;
+        roles.Changed += () => told++;
+        Answer("api/me", SignedIn(30, role: "operator"));
+
+        var dialogs = Render<MudDialogProvider>();
+        Render<Shared.IdleWarning>(p => p.Add(w => w.Recheck, TimeSpan.FromMilliseconds(100)));
+
+        dialogs.WaitForAssertion(() =>
+        {
+            Assert.Equal("operator", roles.MeAsync().GetAwaiter().GetResult()?.User?.Role);
+            Assert.True(told > 0, "nothing showing a role was told it changed");
+        });
     }
 
     [Fact]

@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/url"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -267,7 +269,10 @@ func relayTarget(addr string) string {
 
 // startRelays relays every channel this server reads to its receiver, which verifies each signature.
 func startRelays(ctx context.Context, cfg serveConfig, apps []*ghapp.App, verified bool, log io.Writer) error {
-	channels := relayChannels(ctx, cfg.eventsRelay, apps, log)
+	channels, err := relayChannels(ctx, cfg.eventsRelay, apps, log)
+	if err != nil {
+		return fmt.Errorf("serve: %w", err)
+	}
 	if len(channels) == 0 {
 		return nil
 	}
@@ -286,7 +291,9 @@ func startRelays(ctx context.Context, cfg serveConfig, apps []*ghapp.App, verifi
 // relayChannels are the channels this server reads deliveries from, each once: those its Apps deliver
 // to, as GitHub says now or, where it cannot be read, as each was created to, then those named. Where
 // each App's events go is said, a channel by its host alone, since its address reads every delivery.
-func relayChannels(ctx context.Context, named string, apps []*ghapp.App, log io.Writer) []string {
+// Only a smee.io channel is followed from an App's settings, rebuilt on that host: what GitHub says
+// never chooses where this server connects. Another is read only where --events-relay names it.
+func relayChannels(ctx context.Context, named string, apps []*ghapp.App, log io.Writer) ([]string, error) {
 	var channels []string
 	add := func(channel string) {
 		if !slices.Contains(channels, channel) {
@@ -302,10 +309,14 @@ func relayChannels(ctx context.Context, named string, apps []*ghapp.App, log io.
 		if err != nil {
 			address, as = app.Credentials.WebhookURL, ", as it was created to"
 		}
+		channel, followed := smeeChannel(address)
 		switch {
-		case relayChannel(address):
+		case followed:
 			fmt.Fprintf(log, "serve: %s delivers through %s%s, which this server reads\n", slug, deliveredTo(address), as)
-			add(address)
+			add(channel)
+		case relayChannel(address):
+			fmt.Fprintf(log, "serve: %s delivers through %s%s, which this server does not read by itself; "+
+				"name it in --events-relay to read it\n", slug, deliveredTo(address), as)
 		case address == "":
 			fmt.Fprintf(log, "serve: %s delivers nowhere recorded%s, so its events do not arrive\n", slug, as)
 		default:
@@ -314,7 +325,31 @@ func relayChannels(ctx context.Context, named string, apps []*ghapp.App, log io.
 		}
 	}
 	for _, channel := range strings.FieldsFunc(named, func(r rune) bool { return r == ',' || unicode.IsSpace(r) }) {
+		if err := absoluteURL("--events-relay", channel); err != nil {
+			return nil, err
+		}
 		add(channel)
 	}
-	return channels
+	return channels, nil
+}
+
+// smeeRelay is the one relay serve follows an App's settings to by itself.
+const smeeRelay = "https://smee.io/"
+
+// smeeID is a smee.io channel's name.
+var smeeID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+
+// smeeChannel is the smee.io channel an App delivers to, rebuilt on smee.io from its name alone;
+// false for any other address, however it is spelled.
+func smeeChannel(address string) (string, bool) {
+	u, err := url.Parse(address)
+	if err != nil || u.Scheme != "https" || u.Host != "smee.io" || u.RawQuery != "" || u.Fragment != "" ||
+		u.User != nil {
+		return "", false
+	}
+	id := strings.TrimPrefix(u.Path, "/")
+	if !smeeID.MatchString(id) {
+		return "", false
+	}
+	return smeeRelay + id, true
 }

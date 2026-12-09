@@ -389,6 +389,24 @@ func TestASessionSaysHowLongItHasBeforeItEndsUnused(t *testing.T) {
 	}
 }
 
+// The page reports use at most every half minute, and the server records it at most every quarter
+// of the idle limit, up to a minute: under three minutes, somebody using ABOM could be asked whether
+// they are still there, or signed out as idle. Such a limit is refused, not taken.
+func TestAnIdleLimitTooShortForUseToBeSeenIsRefused(t *testing.T) {
+	cfg := GitHubConfig{App: &gitHub{}, HomeOrg: "acme", Web: "https://github.com", ClientID: "Iv23li",
+		ClientSecret: "s3cret", RedirectURL: redirectURL, RoleMap: map[string]string{"acme/abom-viewers": authz.RoleViewer}}
+	for _, idle := range []time.Duration{20 * time.Second, 2*time.Minute + 59*time.Second} {
+		cfg.Idle = idle
+		if _, err := NewGitHub(context.Background(), cfg); err == nil || !strings.Contains(err.Error(), "3m0s") {
+			t.Errorf("an idle limit of %s = %v; want it refused, naming the shortest", idle, err)
+		}
+	}
+	cfg.Idle = 3 * time.Minute
+	if _, err := NewGitHub(context.Background(), cfg); err != nil {
+		t.Errorf("an idle limit of three minutes = %v", err)
+	}
+}
+
 // A GitHub App can issue user tokens that never expire. ABOM drops the one it signs a person in
 // with, unrevoked, so it is only safe while GitHub expires it: one that never would signs nobody in,
 // and the page and the log say which setting to turn back on.
@@ -446,6 +464,41 @@ func TestARequestThatReadTheSessionEarlierNeverBringsBackOneEndedForItsRole(t *t
 	}
 	if u, ok := a.User(as(c, http.MethodGet)); ok {
 		t.Errorf("a request that read the session earlier brought it back as %+v", u)
+	}
+}
+
+// A read that comes while another request reads the role again waits for what that read finds: none
+// answers with the role from before, however long GitHub takes, so a membership GitHub ended grants
+// nothing in the meantime.
+func TestAReadWhileTheRoleIsReadAgainWaitsForWhatItFinds(t *testing.T) {
+	g := &gitHub{person: octocat, roles: map[string]string{"acme/abom-operators|octocat": "member"}}
+	a, site, now := newGitHubSignIn(t, g, map[string]string{"acme/abom-operators": authz.RoleOperator})
+	c := signedIn(t, a, site)
+	delete(g.roles, "acme/abom-operators|octocat")
+	*now = now.Add(6 * time.Minute)
+	hook, reached, release := pause()
+	g.answered = hook
+	changed := make(chan bool)
+	go func() { _, ok := a.User(as(c, http.MethodPost)); changed <- ok }()
+	<-reached
+
+	read := make(chan string, 1)
+	go func() {
+		u, ok := a.User(as(c, http.MethodGet))
+		read <- map[bool]string{true: "signed in as " + u.Role, false: "not signed in"}[ok]
+	}()
+	select {
+	case got := <-read:
+		t.Fatalf("a read answered while the role was read again: %s", got)
+	case <-time.After(100 * time.Millisecond):
+	}
+	release()
+
+	if <-changed {
+		t.Error("the change ran signed in after the membership ended")
+	}
+	if got := <-read; got != "not signed in" {
+		t.Errorf("the read that waited was %s", got)
 	}
 }
 

@@ -55,7 +55,10 @@ const loginTTL = 10 * time.Minute
 // session does not rewrite it on every request.
 const (
 	defaultIdle = 15 * time.Minute
-	touchEvery  = time.Minute
+	// minIdle is the shortest idle limit use can be seen within: the page reports it at most every half
+	// minute, and the server records it at most every quarter of the limit, up to a minute.
+	minIdle    = 3 * time.Minute
+	touchEvery = time.Minute
 )
 
 // SessionStore keeps sessions where a restart or a rollout does not reach: an opaque record by the
@@ -154,8 +157,12 @@ type held struct {
 	// asked orders reads of the role by when they were asked, and changes counts what changed here:
 	// neither is kept, so a server reading the session back starts both again.
 	asked, changes uint64
-	// reading counts the reads of the role under way here.
-	reading int
+}
+
+// roleRead is the reads of one session's role under way here, and closed once none is.
+type roleRead struct {
+	n    int
+	done chan struct{}
 }
 
 // keptSession is a held session as the store keeps it.
@@ -194,6 +201,8 @@ type Authenticator struct {
 	why map[string]endedSession
 	// asks numbers each read of a role as it is asked.
 	asks uint64
+	// reads are the reads of a role under way here, by session.
+	reads map[string]*roleRead
 }
 
 func authenticate(p provider, redirectURL string, ttl, refresh, idle time.Duration, keep SessionStore, log io.Writer) (*Authenticator, error) {
@@ -208,9 +217,13 @@ func authenticate(p provider, redirectURL string, ttl, refresh, idle time.Durati
 	if idle <= 0 {
 		idle = defaultIdle
 	}
+	if idle < minIdle {
+		return nil, fmt.Errorf("access: an idle limit of %s is shorter than %s: the page reports use at most every "+
+			"half minute, so somebody using ABOM could be signed out as idle", idle, minIdle)
+	}
 	return &Authenticator{provider: p, redirect: redirectURL, secure: redirect.Scheme == "https", ttl: ttl,
 		refresh: refresh, idle: idle, every: min(touchEvery, idle/4), keep: keep, log: log, now: time.Now, mac: mac,
-		sessions: map[string]held{}, why: map[string]endedSession{}}, nil
+		sessions: map[string]held{}, why: map[string]endedSession{}, reads: map[string]*roleRead{}}, nil
 }
 
 // roles refuses a role map naming no ABOM role, rather than read it as granting nothing.
@@ -567,21 +580,31 @@ func (a *Authenticator) stale(s held, now time.Time) bool {
 	return err != nil || (ok && since.After(s.roleAt))
 }
 
-// reread reads the session's role again. A read goes on with the role held while another request
-// reads it; a change always reads it for itself.
+// reread reads the session's role again. A change always reads it for itself. A read that comes while
+// another request reads it waits for what that read finds, never answering with the role from before,
+// which a membership GitHub ended would otherwise go on granting for as long as GitHub took.
 func (a *Authenticator) reread(r *http.Request, id string, s held) (User, bool) {
 	a.mu.Lock()
-	h, still := a.sessions[id]
-	if !still {
+	if _, still := a.sessions[id]; !still {
 		a.mu.Unlock()
 		return User{}, false
 	}
-	if h.reading > 0 && !changes(r) {
+	if under, reading := a.reads[id]; reading && !changes(r) {
 		a.mu.Unlock()
-		return h.user, true
+		select {
+		case <-under.done:
+		case <-r.Context().Done():
+			return User{}, false
+		}
+		// Decided afresh: the role that read found, or, where it found none to keep, a read of its own.
+		return a.User(r)
 	}
-	h.reading++
-	a.sessions[id] = h
+	under := a.reads[id]
+	if under == nil {
+		under = &roleRead{done: make(chan struct{})}
+		a.reads[id] = under
+	}
+	under.n++
 	a.asks++
 	asked, at := a.asks, a.now()
 	a.mu.Unlock()
@@ -602,7 +625,7 @@ func (a *Authenticator) reread(r *http.Request, id string, s held) (User, bool) 
 	}
 	// A read asked before the one already applied, here or on another server, is older than it, however
 	// late it answered.
-	gone := false
+	gone, still := false, false
 	if s, still = a.change(id, func(h *held) {
 		if asked > h.asked && !at.Before(h.roleAt) {
 			h.user.Role, h.roleAt, h.asked = role, at, asked
@@ -621,13 +644,15 @@ func (a *Authenticator) reread(r *http.Request, id string, s held) (User, bool) 
 	return s.user, true
 }
 
-// read is a read of a session's role finished.
+// read is a read of a session's role finished; the last one under way lets those waiting on it go.
 func (a *Authenticator) read(id string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if h, ok := a.sessions[id]; ok && h.reading > 0 {
-		h.reading--
-		a.sessions[id] = h
+	if under, ok := a.reads[id]; ok {
+		if under.n--; under.n == 0 {
+			close(under.done)
+			delete(a.reads, id)
+		}
 	}
 }
 

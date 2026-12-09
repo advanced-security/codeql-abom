@@ -302,8 +302,8 @@ vouched for you, what granted your role, what it lets you do and when the sessio
 your role does not allow is offered disabled, naming the role it needs. Sessions are kept in the
 database, by a digest of the cookie, so a restart or a rollout signs nobody out: one through an
 identity provider lasts an hour, since its roles are read only at sign-in, one through GitHub lasts
-eight hours, and either ends once nobody has used it for `--session-idle` (15 minutes; the chart's
-`signIn.idle`). Only what the person does counts as use, never the interface's own polling, and the
+eight hours, and either ends once nobody has used it for `--session-idle` (15 minutes, and at least
+3; the chart's `signIn.idle`). Only what the person does counts as use, never the interface's own polling, and the
 session cookie lasts as long as the browser. A minute before a session would end unused, the page asks
 whether anybody is still there, counting down; staying, or use in another tab, puts the question away.
 A page whose session ends goes to ABOM's sign-in page,

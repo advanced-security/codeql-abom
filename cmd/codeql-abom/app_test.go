@@ -7,6 +7,7 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -147,14 +148,17 @@ func TestServeReadsEveryChannelItsAppsDeliverTo(t *testing.T) {
 		app(2, "abom-home", "https://smee.io/homeChannel", ""),
 		app(3, "abom-public", "https://abom.example/api/events/github", ""),
 		app(4, "abom-unsaid", "", ""),
+		// What an App's settings say is not trusted to choose where serve connects.
+		app(5, "abom-inside", "", "http://169.254.169.254/latest/metaChannel"),
+		app(6, "abom-crooked", "", "https://smee.io/a/../crookedChannel?to=elsewhere"),
 	}
 	var log strings.Builder
 
-	got := relayChannels(context.Background(), "https://smee.io/namedChannel, https://smee.io/readerChannel", apps, &log)
+	got, err := relayChannels(context.Background(), "https://smee.io/namedChannel, https://smee.io/readerChannel", apps, &log)
 
 	want := []string{"https://smee.io/readerChannel", "https://smee.io/homeChannel", "https://smee.io/namedChannel"}
-	if !slices.Equal(got, want) {
-		t.Errorf("channels = %v, want %v", got, want)
+	if err != nil || !slices.Equal(got, want) {
+		t.Errorf("channels = %v, %v; want %v", got, err, want)
 	}
 	said := log.String()
 	for _, want := range []string{
@@ -162,6 +166,8 @@ func TestServeReadsEveryChannelItsAppsDeliverTo(t *testing.T) {
 		"abom-home delivers through a relay channel on smee.io, as it was created to",
 		"abom-public delivers to https://abom.example/api/events/github",
 		"abom-unsaid delivers nowhere recorded",
+		"abom-inside delivers through a relay channel on 169.254.169.254, which this server does not read by itself",
+		"abom-crooked delivers through a relay channel on smee.io, which this server does not read by itself",
 	} {
 		if !strings.Contains(said, want) {
 			t.Errorf("the log does not say %q:\n%s", want, said)
@@ -169,5 +175,16 @@ func TestServeReadsEveryChannelItsAppsDeliverTo(t *testing.T) {
 	}
 	if strings.Contains(said, "Channel") {
 		t.Errorf("the log names a channel's address:\n%s", said)
+	}
+}
+
+// A channel named in --events-relay that is no address is refused when serve starts, rather than
+// retried for ever while serve says it is relaying.
+func TestARelayChannelThatIsNoAddressIsRefused(t *testing.T) {
+	for _, named := range []string{"smee.io/channel", "https://smee.io/a, not a url"} {
+		if _, err := relayChannels(context.Background(), named, nil, io.Discard); err == nil ||
+			!strings.Contains(err.Error(), "--events-relay") {
+			t.Errorf("relayChannels(%q) = %v; want it refused, naming --events-relay", named, err)
+		}
 	}
 }

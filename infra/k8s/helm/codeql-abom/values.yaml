@@ -74,7 +74,8 @@ signIn:
   roleMap: ""
   # github only: how old a role may be before a request reads it again, such as 5m.
   roleRefresh: ""
-  # How long a session lasts once the person stops using it, such as 15m; empty is 15 minutes.
+  # How long a session lasts once the person stops using it, such as 15m; empty is 15 minutes, and
+  # less than 3m is refused.
   idle: ""
   # A Secret holding the client secret under the key client-secret. Required for oidc. For github, the home
   # App's own Secret holds the one app create --home kept; name a Secret here only for one generated later.
