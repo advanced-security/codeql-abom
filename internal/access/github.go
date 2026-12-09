@@ -30,6 +30,8 @@ type GitHub interface {
 	Role(ctx context.Context, org, team string, account int64) (string, error)
 	// TeamExists reports whether org has the team.
 	TeamExists(ctx context.Context, org, team string) (bool, error)
+	// RevokeUserToken ends a user token, which sign-in does only to one that never expires.
+	RevokeUserToken(ctx context.Context, token string) error
 }
 
 // RolesChanged says when GitHub last reported a change of membership, after which no role read
@@ -187,8 +189,12 @@ func (g *gitHubProvider) identify(ctx context.Context, code string, l login) (Us
 		return User{}, fmt.Errorf("the code could not be exchanged: %w", err)
 	}
 	// The token is dropped unrevoked, since revoking it ends the person's authorization of the App,
-	// so it is only let go of while GitHub expires it.
+	// so it is only let go of while GitHub expires it. One that never expires is refused, and revoked:
+	// left alone it would stay valid for ever.
 	if token.Expiry.IsZero() {
+		if err := g.app.RevokeUserToken(ctx, token.AccessToken); err != nil {
+			return User{}, fmt.Errorf("%w, and it could not be revoked: %v", errNeverExpires, err)
+		}
 		return User{}, errNeverExpires
 	}
 	who, err := g.app.WhoIs(ctx, token.AccessToken)

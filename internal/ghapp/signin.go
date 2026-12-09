@@ -1,7 +1,9 @@
 package ghapp
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -45,6 +47,27 @@ func (a *App) WhoIs(ctx context.Context, token string) (SignInUser, error) {
 		return SignInUser{}, errors.New("GitHub did not say who signed in")
 	}
 	return SignInUser{ID: who.ID, Login: who.Login, Name: who.Name}, nil
+}
+
+// RevokeUserToken ends a user token. Sign-in revokes only one GitHub issued with no expiry, which it
+// refuses: revoking ends the person's authorization of the App, and an unrevoked one would stay valid.
+func (a *App) RevokeUserToken(ctx context.Context, token string) error {
+	body, err := json.Marshal(map[string]string{"access_token": token})
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodDelete,
+		a.base()+"/applications/"+url.PathEscape(a.Credentials.ClientID)+"/token", bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.SetBasicAuth(a.Credentials.ClientID, a.Credentials.ClientSecret)
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("X-GitHub-Api-Version", apiVersion)
+	if _, _, err := Do(a.HTTP, req, token, a.Credentials.ClientSecret); err != nil {
+		return fmt.Errorf("revoking a user token: %w", err)
+	}
+	return nil
 }
 
 // Role is the account's role in org, "admin" or "member", or in org's team when team is named,

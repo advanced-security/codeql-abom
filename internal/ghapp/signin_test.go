@@ -109,3 +109,16 @@ func TestAnAppSaysWhereGitHubDeliversItsEvents(t *testing.T) {
 		t.Errorf("DeliveryURL = %q, %v; want %q", got, err, f.hookURL)
 	}
 }
+
+// A user token sign-in refuses is revoked, with the App's client credentials.
+func TestARefusedUserTokenIsRevoked(t *testing.T) {
+	f, a := signInApp(t)
+
+	if err := a.RevokeUserToken(context.Background(), "ghu_refused"); err != nil || !slices.Contains(f.revoked, "ghu_refused") {
+		t.Errorf("RevokeUserToken = %v; revoked %v", err, f.revoked)
+	}
+	a.Credentials.ClientSecret = "not-the-secret"
+	if err := a.RevokeUserToken(context.Background(), "ghu_other"); err == nil || slices.Contains(f.revoked, "ghu_other") {
+		t.Errorf("a revocation with the wrong client secret = %v; revoked %v", err, f.revoked)
+	}
+}

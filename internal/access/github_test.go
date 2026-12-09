@@ -33,6 +33,13 @@ type gitHub struct {
 	absent map[string]bool
 	// asked counts the memberships read.
 	asked atomic.Int64
+	// revoked are the user tokens it was asked to revoke.
+	revoked []string
+}
+
+func (g *gitHub) RevokeUserToken(_ context.Context, token string) error {
+	g.revoked = append(g.revoked, token)
+	return nil
 }
 
 func (g *gitHub) WhoIs(_ context.Context, token string) (GitHubUser, error) {
@@ -423,6 +430,16 @@ func TestATokenThatNeverExpiresSignsNobodyIn(t *testing.T) {
 	}
 	if !strings.Contains(log.String(), "Expire user authorization tokens") {
 		t.Errorf("the log does not name the setting: %s", log.String())
+	}
+	// Refused, it is revoked: left alone it would stay valid for ever, which is what the refusal is for.
+	if len(g.revoked) != 1 || g.revoked[0] == "" || len(g.shown) != 0 {
+		t.Errorf("the token that never expires was revoked %v and shown %v; want revoked once, never used", g.revoked, g.shown)
+	}
+
+	// One that expires is left as GitHub issued it, so the person's authorization of the App stands.
+	s.NoExpiry = false
+	if _, cookies := signIn(t, a, s, "/"); session(cookies) == nil || len(g.revoked) != 1 {
+		t.Errorf("signing in with an expiring token revoked %v", g.revoked)
 	}
 }
 
