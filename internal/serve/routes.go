@@ -349,16 +349,23 @@ func (s *Server) guardRequests(t routing, next http.Handler) http.Handler {
 func (s *Server) signedIn(w http.ResponseWriter, r *http.Request, pattern string) (*http.Request, bool) {
 	u, ok := s.Access.User(r)
 	if !ok {
-		if pattern == "/" && safe(r.Method) && s.entry(r.URL.Path) {
-			w.Header().Set("Cache-Control", "no-store")
-			http.Redirect(w, r, "/auth/login?return="+url.QueryEscape(r.URL.RequestURI()), http.StatusFound)
-			return r, false
-		}
-		// ABOM's own page, never GitHub's: the interface asks by itself, and a session that ended
-		// unused or signed out would otherwise be signed straight back in with nobody there.
-		page := "/auth/"
-		if why := s.Access.Ended(r); why != "" {
+		// ABOM's own page, never GitHub's, which would sign a session that ended unused or signed out
+		// straight back in with nobody there.
+		page, why := "/auth/", s.Access.Ended(r)
+		if why != "" {
 			page += "?signin=" + url.QueryEscape(why)
+		}
+		// Only a person opening a page goes on by a redirect: one with no session straight to sign in,
+		// one whose session ended to the page that says so. The interface's own fetch is refused.
+		if pattern == "/" && safe(r.Method) && s.entry(r.URL.Path) && navigation(r) {
+			back := url.QueryEscape(r.URL.RequestURI())
+			target := "/auth/login?return=" + back
+			if why != "" {
+				target = page + "&return=" + back
+			}
+			w.Header().Set("Cache-Control", "no-store")
+			http.Redirect(w, r, target, http.StatusFound)
+			return r, false
 		}
 		writeProblem(w, problemSignInRequired, "sign in to use ABOM", withLogin(page))
 		return r, false
@@ -370,6 +377,13 @@ func (s *Server) signedIn(w http.ResponseWriter, r *http.Request, pattern string
 		return r, false
 	}
 	return r.WithContext(withUser(r.Context(), u)), true
+}
+
+// navigation reports whether a request is a person opening a page, as a browser marks one. A request
+// a browser does not mark, as curl's is not, is taken for one.
+func navigation(r *http.Request) bool {
+	mode := r.Header.Get("Sec-Fetch-Mode")
+	return mode == "" || mode == "navigate"
 }
 
 // decidedControl signs the decision a control is, or refuses the request and answers false.

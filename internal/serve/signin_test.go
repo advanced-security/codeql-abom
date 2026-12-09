@@ -456,3 +456,36 @@ func TestTheLogNeverKeepsASignInsCode(t *testing.T) {
 		t.Errorf("the log keeps the sign-in's code or state: %q", log.String())
 	}
 }
+
+// Only a person opening a page with no session goes straight to sign in. A page opened again where its
+// session ended, as a restored or reloaded tab is, goes to ABOM's page, which says why and waits: GitHub
+// would sign it straight back in. The interface's own fetch of a page, which looks for a newer build,
+// is refused, never redirected, or it would start a sign-in of its own over one in progress.
+func TestOnlyAPersonOpeningAPageWithNoSessionGoesStraightToSignIn(t *testing.T) {
+	s, _, _ := controlServer(t, "")
+	s.UI = fstest.MapFS{"index.html": {Data: []byte("<html></html>")}}
+	s.Access = signedIn
+	open := func(session, mode, path string) *httptest.ResponseRecorder {
+		r := localRequest(http.MethodGet, path, nil)
+		if mode != "" {
+			r.Header.Set("Sec-Fetch-Mode", mode)
+		}
+		return serveAs(s, session, r)
+	}
+
+	if w := open("", "navigate", "/inventory"); w.Code != http.StatusFound ||
+		w.Header().Get("Location") != "/auth/login?return=%2Finventory" {
+		t.Errorf("opening a page with no session answered %d to %q", w.Code, w.Header().Get("Location"))
+	}
+	if w := open("ended:idle", "navigate", "/inventory"); w.Code != http.StatusFound ||
+		w.Header().Get("Location") != "/auth/?signin=idle&return=%2Finventory" {
+		t.Errorf("opening a page whose session ended answered %d to %q", w.Code, w.Header().Get("Location"))
+	}
+	for _, session := range []string{"", "ended:idle"} {
+		w := open(session, "cors", "/")
+		if w.Code != http.StatusUnauthorized || w.Header().Get("Location") != "" || len(w.Result().Cookies()) != 0 {
+			t.Errorf("the interface's own fetch of a page, session %q, answered %d to %q", session, w.Code,
+				w.Header().Get("Location"))
+		}
+	}
+}

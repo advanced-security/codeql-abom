@@ -69,6 +69,7 @@ prefixes=(
 	TestTheSessionCookieEndsWithTheBrowser
 	TestATokenThatNeverExpiresSignsNobodyIn
 	TestASignInRefusalNamesThePageThatSaysWhy
+	TestOnlyAPersonOpeningAPageWithNoSessionGoesStraightToSignIn
 	TestTheLogNeverKeepsASignInsCode
 	TestTheHomeAppKeepsTheClientSecretItSignsPeopleInWith
 	TestAClientSecretOthersCanReadIsRefused
