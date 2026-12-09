@@ -96,6 +96,10 @@ func NewGitHub(ctx context.Context, cfg GitHubConfig) (*Authenticator, error) {
 	if len(cfg.RoleMap) == 0 {
 		return nil, errors.New("access: a GitHub role map is required, or nobody who signs in holds a role")
 	}
+	if cfg.Refresh <= 0 {
+		return nil, fmt.Errorf("access: --github-role-refresh of %s never reads a role again, so it would outlive "+
+			"a membership GitHub ended for the whole of the session; name a positive interval, such as 5m", cfg.Refresh)
+	}
 	if err := roles(cfg.RoleMap); err != nil {
 		return nil, err
 	}

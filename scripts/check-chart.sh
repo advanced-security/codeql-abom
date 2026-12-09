@@ -458,6 +458,7 @@ refuse "GitHub sign-in granting every member of an organization" "acme=viewer na
 refuse "GitHub sign-in granting by two organizations' teams" "names more than one organization" "${github[@]}" \
 	--set 'signIn.roleMap=acme/abom-viewers=viewer\,other/abom-admins=admin'
 refuse "an idle limit that is no duration" "/signIn/idle" "${github[@]}" --set signIn.idle=soon
+refuse "a role refresh that never comes" "/signIn/roleRefresh" "${github[@]}" --set signIn.roleRefresh=0s
 refuse "an ingress on another host than sign-in returns to" "is not the host of signIn.redirectUrl" "${oidc[@]}" \
 	"${web[@]}" --set ingress.enabled=true --set ingress.host=other.example
 refuse "an ingress the network policy admits nothing to" "needs networkPolicy.webFrom" "${oidc[@]}" \

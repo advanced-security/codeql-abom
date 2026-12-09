@@ -328,7 +328,7 @@ the person: it never starts signing in by itself, since the provider can answer 
   break-glass. Serve refuses a key naming another organization, every member, or a team the home
   org does not have, and someone no key grants a role is not signed in. Memberships are read with
   the home App's `members: read` permission. A role read more than `--github-role-refresh` ago
-  (5 minutes) is read again by the next request, by account ID, and so is every role read before a
+  (5 minutes; never zero) is read again by the next request, by account ID, and so is every role read before a
   `membership`, `organization` or `team` delivery: someone removed from a team loses what it
   granted at once, their session ending when no grant remains, and a login renamed and taken by
   somebody else never carries their role. The token GitHub issues for signing in is used once, to

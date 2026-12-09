@@ -565,12 +565,10 @@ func (a *Authenticator) User(r *http.Request) (User, bool) {
 	return a.reread(r, id, s)
 }
 
-// stale reports whether a session's role is to be read again before this request.
+// stale reports whether a session's role is to be read again before this request: once the refresh
+// window has passed, and whatever the window, once GitHub reported a membership change after it was read.
 func (a *Authenticator) stale(s held, now time.Time) bool {
-	if a.refresh <= 0 {
-		return false
-	}
-	if now.Sub(s.roleAt) > a.refresh {
+	if a.refresh > 0 && now.Sub(s.roleAt) > a.refresh {
 		return true
 	}
 	if a.changed == nil {

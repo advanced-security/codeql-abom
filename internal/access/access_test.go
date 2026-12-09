@@ -741,7 +741,7 @@ func TestARoleMapThatCannotBeReadIsRefused(t *testing.T) {
 	for _, bad := range []map[string]string{{"acme/abom-viewers": "superuser"}, {"/team": authz.RoleViewer},
 		{"acme:members": authz.RoleViewer}, {"acme/abom/viewers": authz.RoleViewer}} {
 		if _, err := NewGitHub(ctx, GitHubConfig{App: &gitHub{}, Web: "https://github.com", HomeOrg: "acme",
-			ClientID: "Iv23li", ClientSecret: "s3cret", RedirectURL: redirectURL, RoleMap: bad}); err == nil {
+			ClientID: "Iv23li", ClientSecret: "s3cret", RedirectURL: redirectURL, RoleMap: bad, Refresh: 5 * time.Minute}); err == nil {
 			t.Errorf("NewGitHub accepted the role map %v", bad)
 		}
 	}
@@ -751,12 +751,12 @@ func TestARoleMapThatCannotBeReadIsRefused(t *testing.T) {
 		t.Errorf("New accepted an app role mapped to no ABOM role: %v", err)
 	}
 	if _, err := NewGitHub(ctx, GitHubConfig{App: &gitHub{}, Web: "https://github.com", HomeOrg: "acme", ClientID: "Iv23li",
-		RedirectURL: redirectURL, RoleMap: map[string]string{"acme/abom-viewers": authz.RoleViewer}}); err == nil ||
+		RedirectURL: redirectURL, RoleMap: map[string]string{"acme/abom-viewers": authz.RoleViewer}, Refresh: 5 * time.Minute}); err == nil ||
 		!strings.Contains(err.Error(), "client secret") {
 		t.Errorf("NewGitHub without the App's client secret = %v; want it to say what is missing", err)
 	}
 	if _, err := NewGitHub(ctx, GitHubConfig{App: &gitHub{}, Web: "https://github.com", HomeOrg: "acme", ClientID: "Iv23li",
-		ClientSecret: "s3cret", RedirectURL: redirectURL}); err == nil {
+		ClientSecret: "s3cret", RedirectURL: redirectURL, Refresh: 5 * time.Minute}); err == nil {
 		t.Error("NewGitHub accepted no role map, which grants nobody anything")
 	}
 	if _, err := New(context.Background(), Config{Issuer: "https://issuer.invalid", ClientID: "abom"}); err == nil {

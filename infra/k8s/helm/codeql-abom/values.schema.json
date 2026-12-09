@@ -310,7 +310,7 @@
         },
         "roleRefresh": {
           "type": "string",
-          "pattern": "^$|^[0-9]+(s|m|h)$"
+          "pattern": "^$|^0*[1-9][0-9]*(s|m|h)$"
         },
         "idle": {
           "type": "string",

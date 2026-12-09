@@ -72,7 +72,7 @@ signIn:
   # Claims or memberships as ABOM roles. For github, required, and only the home org's teams and owners, such
   # as acme/abom-operators=operator,acme:owners=admin.
   roleMap: ""
-  # github only: how old a role may be before a request reads it again, such as 5m.
+  # github only: how old a role may be before a request reads it again, such as 5m; never zero.
   roleRefresh: ""
   # How long a session lasts once the person stops using it, such as 15m; empty is 15 minutes, and
   # less than 3m is refused.

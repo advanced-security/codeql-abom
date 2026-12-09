@@ -252,7 +252,7 @@ func TestSigningInWithGitHubSaysSo(t *testing.T) {
 	for web, want := range map[string]string{"https://github.com": "Sign in with GitHub<",
 		"https://ghe.example.com": "Sign in with GitHub at ghe.example.com<"} {
 		a, err := NewGitHub(context.Background(), GitHubConfig{App: &gitHub{}, Web: web, HomeOrg: "acme",
-			ClientID: "Iv23li", ClientSecret: "s3cret", RedirectURL: redirectURL,
+			ClientID: "Iv23li", ClientSecret: "s3cret", RedirectURL: redirectURL, Refresh: 5 * time.Minute,
 			RoleMap: map[string]string{"acme/abom-viewers": authz.RoleViewer}})
 		if err != nil {
 			t.Fatal(err)
@@ -270,7 +270,7 @@ func TestSigningInWithGitHubSaysSo(t *testing.T) {
 func TestAGrantNamesATeamOfTheHomeOrgOrItsOwners(t *testing.T) {
 	ready := func(g *gitHub, home string, roleMap map[string]string) error {
 		_, err := NewGitHub(context.Background(), GitHubConfig{App: g, Web: "https://github.com", HomeOrg: home,
-			ClientID: "Iv23li", ClientSecret: "s3cret", RedirectURL: redirectURL, RoleMap: roleMap})
+			ClientID: "Iv23li", ClientSecret: "s3cret", RedirectURL: redirectURL, RoleMap: roleMap, Refresh: 5 * time.Minute})
 		return err
 	}
 	g := &gitHub{absent: map[string]bool{"acme/ghosts": true}}
@@ -401,7 +401,8 @@ func TestASessionSaysHowLongItHasBeforeItEndsUnused(t *testing.T) {
 // they are still there, or signed out as idle. Such a limit is refused, not taken.
 func TestAnIdleLimitTooShortForUseToBeSeenIsRefused(t *testing.T) {
 	cfg := GitHubConfig{App: &gitHub{}, HomeOrg: "acme", Web: "https://github.com", ClientID: "Iv23li",
-		ClientSecret: "s3cret", RedirectURL: redirectURL, RoleMap: map[string]string{"acme/abom-viewers": authz.RoleViewer}}
+		ClientSecret: "s3cret", RedirectURL: redirectURL, RoleMap: map[string]string{"acme/abom-viewers": authz.RoleViewer},
+		Refresh: 5 * time.Minute}
 	for _, idle := range []time.Duration{20 * time.Second, 2*time.Minute + 59*time.Second} {
 		cfg.Idle = idle
 		if _, err := NewGitHub(context.Background(), cfg); err == nil || !strings.Contains(err.Error(), "3m0s") {
@@ -411,6 +412,38 @@ func TestAnIdleLimitTooShortForUseToBeSeenIsRefused(t *testing.T) {
 	cfg.Idle = 3 * time.Minute
 	if _, err := NewGitHub(context.Background(), cfg); err != nil {
 		t.Errorf("an idle limit of three minutes = %v", err)
+	}
+}
+
+// A role GitHub sign-in never reads again would outlive a membership GitHub ended for the whole of
+// the session, so a refresh interval that is not positive is refused rather than taken.
+func TestARoleRefreshThatNeverComesIsRefused(t *testing.T) {
+	cfg := GitHubConfig{App: &gitHub{}, HomeOrg: "acme", Web: "https://github.com", ClientID: "Iv23li",
+		ClientSecret: "s3cret", RedirectURL: redirectURL, RoleMap: map[string]string{"acme/abom-viewers": authz.RoleViewer},
+		Refresh: 5 * time.Minute}
+	for _, refresh := range []time.Duration{0, -time.Minute} {
+		cfg.Refresh = refresh
+		if _, err := NewGitHub(context.Background(), cfg); err == nil || !strings.Contains(err.Error(), "--github-role-refresh") {
+			t.Errorf("a role refresh of %s = %v; want it refused, naming the flag", refresh, err)
+		}
+	}
+}
+
+// A membership change GitHub reported has a role read again whatever the refresh setting: the
+// deliveries are what revocation rests on, and no setting turns them off.
+func TestAMembershipChangeIsReadAgainWhateverTheRefreshSetting(t *testing.T) {
+	g := &gitHub{person: octocat, roles: map[string]string{"acme/abom-operators|octocat": "member"}}
+	a, site, now := newGitHubSignIn(t, g, map[string]string{"acme/abom-operators": authz.RoleOperator})
+	stale := &changed{}
+	a.changed, a.refresh = stale, 0
+	c := signedIn(t, a, site)
+	delete(g.roles, "acme/abom-operators|octocat")
+
+	*now = now.Add(time.Minute)
+	stale.since = *now
+	*now = now.Add(time.Second)
+	if u, ok := a.User(as(c, http.MethodGet)); ok {
+		t.Errorf("after GitHub reported a membership change, with no refresh window, the session ran as %+v", u)
 	}
 }
 
