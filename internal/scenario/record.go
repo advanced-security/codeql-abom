@@ -350,8 +350,12 @@ func (r *Recorder) admit(w http.ResponseWriter, req *http.Request) (admitted, bo
 		p.stopping = live
 	}
 	r.mu.Lock()
-	r.seq++
-	p.seq, p.at = r.seq, r.now().UTC()
+	// A stop is numbered once the server stops the session: one it refuses changed nothing, and is not kept.
+	if !stopping {
+		r.seq++
+		p.seq = r.seq
+	}
+	p.at = r.now().UTC()
 	r.before = before
 	if idIn(runStart, req.Method, req.URL.Path) != 0 {
 		r.runControl = p.seq
@@ -362,17 +366,25 @@ func (r *Recorder) admit(w http.ResponseWriter, req *http.Request) (admitted, bo
 
 // keepControl writes down a control the server answered with status.
 func (r *Recorder) keepControl(req *http.Request, p admitted, status int) {
-	c := Control{At: OffsetOf(r.start, p.at), Persona: req.Header.Get(PersonaHeader), Method: req.Method,
-		Path: req.URL.RequestURI(), Status: status}
-	if len(bytes.TrimSpace(p.body)) > 0 {
-		c.Body = json.RawMessage(compact(p.body))
-	}
 	if p.stopping != nil {
-		// A replay runs the session to its end before the stop, so the stop leaves the pack as the session did.
+		// Waiting for a session a refused stop left working would hold every control, the real stop among them.
+		if status != http.StatusOK {
+			return
+		}
+		// A replay runs the session to its end before the stop, so the stop leaves the pack as the session did,
+		// and what the session asked for until then is its own.
 		if err := r.awaitEnd(p.stopping); err != nil {
 			r.fail(err)
 		}
-		c.Stopped = status == http.StatusOK
+		r.mu.Lock()
+		r.seq++
+		p.seq = r.seq
+		r.mu.Unlock()
+	}
+	c := Control{At: OffsetOf(r.start, p.at), Persona: req.Header.Get(PersonaHeader), Method: req.Method,
+		Path: req.URL.RequestURI(), Status: status, Stopped: p.stopping != nil}
+	if len(bytes.TrimSpace(p.body)) > 0 {
+		c.Body = json.RawMessage(compact(p.body))
 	}
 	if idIn(runCancel, req.Method, req.URL.Path) != 0 && status == http.StatusOK {
 		ctx, cancel := context.WithTimeout(context.Background(), closeWait)

@@ -216,7 +216,7 @@ func (r *replayer) control(h http.Handler, seq int, c Control) error {
 		return fault
 	}
 	if len(c.Landing) > 0 {
-		if err := r.landFiles(filepath.Join(r.setup.Dir, controlLanding(seq)), c.Landing, true,
+		if err := r.landFiles(controlLanding(seq), c.Landing, true,
 			c.At.From(r.setup.Anchor)); err != nil {
 			return err
 		}
@@ -875,7 +875,7 @@ func (r *replayer) apply(session int64, s *recordedSession, e store.AuthoringEnt
 
 // land writes a session's pack changes as of at; test databases go last so they are newer than their fixtures.
 func (r *replayer) land(s *recordedSession, at time.Time) error {
-	return r.landFiles(filepath.Join(r.setup.Dir, sessionLanding(s.name)), s.Landing, false, at)
+	return r.landFiles(sessionLanding(s.name), s.Landing, false, at)
 }
 
 // lock writes the locks provisioning gave the pack before control seq over any it held, as provisioning does.
@@ -888,7 +888,7 @@ func (r *replayer) lock(seq int, c Control) error {
 			return fmt.Errorf("%q names no lock file in the query pack", l.Path)
 		}
 	}
-	bodies, err := readTree(filepath.Join(r.setup.Dir, controlLocks(seq)))
+	bodies, err := readTree(r.setup.Dir, controlLocks(seq))
 	if err != nil {
 		return err
 	}
@@ -918,15 +918,15 @@ func (r *replayer) lock(seq int, c Control) error {
 	return nil
 }
 
-// landFiles copies landing's files from the directory from, skipping ones already reproduced, and dates
-// every file it leaves at, so the pack keeps the replayed timeline rather than the wall clock's.
+// landFiles copies landing's files from the scenario's directory from, skipping ones already reproduced,
+// and dates every file it leaves at, so the pack keeps the replayed timeline rather than the wall clock's.
 func (r *replayer) landFiles(from string, landing []Landed, reproduced bool, at time.Time) error {
 	for _, l := range landing {
 		if !regular.Plain(l.Path) {
 			return fmt.Errorf("%q names a path outside the query pack", l.Path)
 		}
 	}
-	bodies, err := readTree(from)
+	bodies, err := readTree(r.setup.Dir, from)
 	if err != nil {
 		return err
 	}
@@ -988,40 +988,58 @@ func inDatabase(path string) int {
 	return 0
 }
 
-// readTree reads every file under dir by its slash path within it; a landing that only removed files
-// has no directory, since git keeps none that is empty.
-func readTree(dir string) (map[string][]byte, error) {
+// readTree reads every file under sub, a path within the scenario at dir, by its slash path within sub,
+// refusing a link on any directory of the way from dir; a landing that only removed files has no
+// directory, since git keeps none that is empty.
+func readTree(dir, sub string) (map[string][]byte, error) {
 	out := map[string][]byte{}
 	root, err := os.OpenRoot(dir)
-	if errors.Is(err, fs.ErrNotExist) {
-		return out, nil
-	}
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = root.Close() }()
-	err = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			if errors.Is(err, fs.ErrNotExist) && path == dir {
-				return filepath.SkipDir
-			}
+	sub = filepath.ToSlash(sub)
+	if sub != "." {
+		if err := directoryWithin(root, sub); errors.Is(err, fs.ErrNotExist) {
+			return out, nil
+		} else if err != nil {
+			return nil, err
+		}
+	}
+	err = fs.WalkDir(root.FS(), sub, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
 			return err
 		}
-		if d.IsDir() {
-			return nil
-		}
-		rel, err := filepath.Rel(dir, path)
-		if err != nil {
-			return err
-		}
-		body, err := readScenarioFile(root, filepath.ToSlash(rel))
+		body, err := readScenarioFile(root, path)
 		if err != nil {
 			return err
 		}
-		out[filepath.ToSlash(rel)] = body
+		if sub != "." {
+			path = strings.TrimPrefix(path, sub+"/")
+		}
+		out[path] = body
 		return nil
 	})
 	return out, err
+}
+
+// directoryWithin refuses the slash path sub unless each step of it within root is a directory, not a link.
+func directoryWithin(root *os.Root, sub string) error {
+	if !regular.Plain(sub) {
+		return &regular.Refused{Path: sub, Why: "it is outside the scenario"}
+	}
+	parts := strings.Split(sub, "/")
+	for i := range parts {
+		info, err := root.Lstat(filepath.FromSlash(strings.Join(parts[:i+1], "/")))
+		if err != nil {
+			return err
+		}
+		if !info.IsDir() {
+			return &regular.Refused{Path: sub, Why: "a directory on its way is a link or a file, and a replay " +
+				"never follows one out of the scenario"}
+		}
+	}
+	return nil
 }
 
 func readScenarioFile(root *os.Root, path string) ([]byte, error) {
