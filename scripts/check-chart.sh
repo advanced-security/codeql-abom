@@ -116,6 +116,7 @@ oidc=(--set signIn.mode=oidc --set signIn.issuer=https://issuer.example --set si
 
 render default
 ! grep -qE -- '-cpu-limit=$' "$out" || note "a pool with no CPU limit set renders an empty one"
+! grep -qF 'database-ca' "$out" || note "the default profile mounts a database authority nobody named"
 # The monitoring stack is off unless asked for: nothing of it renders, from its charts or from this one.
 ! grep -qE '^# Source: codeql-abom/(charts/|templates/monitoring-stack.yaml)|name: abom-monitoring$' "$out" ||
 	note "the default profile renders part of the monitoring stack"
@@ -198,6 +199,12 @@ grep -qF -- '--worker-no-proxy=169.254.170.23,fd00:ec2::23' "$out" || note "on E
 # The runbook taints the analysis group, so a Job that does not tolerate it never schedules there.
 grep -qF 'tolerations\":[{\"effect\":\"NoSchedule\",\"key\":\"abom.github.com/analysis\"' "$out" ||
 	note "on EKS no Job tolerates the analysis group's taint"
+# No image trusts the authorities RDS signs with, so sslmode=verify-full needs the bundle mounted where
+# the URL's sslrootcert names it.
+render database-ca "${filled[@]}" --set database.caConfigMap=rds-ca
+for want in '{name: database-ca, mountPath: /etc/abom/database-ca, readOnly: true}' 'configMap: {name: rds-ca}'; do
+	deployment abom-coordinator | has -F -- "$want" || note "with database.caConfigMap the coordinator does not render $want"
+done
 # Numbers as a values file gives them: 0 lifts a Job's CPU cap, and a priority is written as an integer.
 render numbers --set-json workers.discovery.cpuLimit=0 --set-json priority.control=2000000 \
 	--set workers.attestor.memoryLimit=512Mi

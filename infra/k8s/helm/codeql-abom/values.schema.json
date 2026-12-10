@@ -166,6 +166,9 @@
         },
         "readPool": {
           "type": "boolean"
+        },
+        "caConfigMap": {
+          "$ref": "#/$defs/named"
         }
       }
     },

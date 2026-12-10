@@ -9,7 +9,11 @@ image:
   tag: <version>
 
 # S3 through each ServiceAccount's identity: no access keys. The Secret database.secretName names
-# holds DATABASE_URL for RDS PostgreSQL, with sslmode=verify-full.
+# holds DATABASE_URL for RDS PostgreSQL, with sslmode=verify-full and sslrootcert=/etc/abom/database-ca/ca.crt,
+# the RDS bundle this ConfigMap holds as ca.crt.
+database:
+  caConfigMap: abom-database-ca
+
 objectStore:
   region: <region>
   bucket: <bucket>
