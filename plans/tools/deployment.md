@@ -512,7 +512,10 @@ repository's discovery analysis cost several times a simulated one's CPU. Owed, 
    with an ACM certificate for a host under a domain the operator controls, `signIn.mode: github`
    with the home App's callback at that host, and webhook deliveries by relay or a reachable
    receiver. Check every "Check it" item in [the runbook](../../docs/deployment/kubernetes.md#check-it)
-   that a port-forward could not: the redirect, `/api/me`, a viewer refused.
+   that a port-forward could not: the redirect, `/api/me`, a viewer refused. The coordinator's side
+   reads as ready: `/healthz` on the web port answers the ALB without a host check or a session, the
+   session cookie is `Secure` because the redirect URL is `https` rather than because the hop is,
+   and the interface polls, holding no connection the ALB's idle timeout could cut.
 2. **Declared ownership at install.** A fresh install crawls nothing until someone declares owned
    accounts in Settings; an install has no way to declare them, so a production install that
    nobody opens in a browser stays idle.
