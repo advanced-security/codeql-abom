@@ -111,6 +111,40 @@ func TestBothPacksPinTheActionsLibraryABOMsOwnQueriesRun(t *testing.T) {
 	}
 }
 
+// A pack scaffolded under an earlier ABOM keeps the library it was scaffolded with, so what it pins
+// is read from its manifest, never assumed to be the one this ABOM scaffolds.
+func TestThePinnedActionsLibraryIsReadFromThePacksManifest(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "custom")
+	if _, err := Scaffold(dir, "2.27.1"); err != nil {
+		t.Fatalf("Scaffold: %v", err)
+	}
+	if got, err := PinnedActionsAll(dir); err != nil || got != ActionsAll {
+		t.Errorf("a freshly scaffolded pack pins %q (%v), want %s", got, err, ActionsAll)
+	}
+	manifest := filepath.Join(dir, "qlpack.yml")
+	body, err := os.ReadFile(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	older := strings.Replace(string(body), "codeql/actions-all: "+ActionsAll, "codeql/actions-all: 0.0.9", 1)
+	if err := os.WriteFile(manifest, []byte(older), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := PinnedActionsAll(dir); err != nil || got != "0.0.9" {
+		t.Errorf("a pack pinning 0.0.9 reads as %q (%v)", got, err)
+	}
+	unpinned := strings.Replace(older, "  codeql/actions-all: 0.0.9\n", "", 1)
+	if err := os.WriteFile(manifest, []byte(unpinned), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := PinnedActionsAll(dir); err == nil {
+		t.Errorf("a pack depending on no codeql/actions-all reads as %q, want an error", got)
+	}
+	if got, err := PinnedActionsAll(t.TempDir()); err == nil {
+		t.Errorf("a directory holding no pack reads as %q, want an error", got)
+	}
+}
+
 // A marker in a fixture is read only by the postprocess query, so a test pack without it has
 // no way to fail before its query exists except for want of an .expected.
 func TestTheTestPackCarriesTheQueryThatReadsItsMarkers(t *testing.T) {
