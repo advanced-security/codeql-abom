@@ -1,11 +1,11 @@
 # syntax=docker/dockerfile:1.7
 # One image for the coordinator and the analysis workers: the ABOM binary, its interface, ABOM's
-# query packs with their dependencies installed, and the CodeQL CLI for the target platform, checked
-# against the checksum its release publishes. Every base is pinned by digest, and the Go one is the
+# query packs with their dependencies installed, and the CodeQL CLI for the target platform, at the
+# SHA-256 infra/docker/codeql.sha256 pins. Every base is pinned by digest, and the Go one is the
 # Go go.mod names; scripts/check-versions.sh holds both.
 #
 # `--target authoring` is that image with what an authoring session's agent runs beside it: Node at
-# .node-version, checked against the checksums its release publishes, and the Copilot CLI and ql-mcp
+# .node-version, at the SHA-256 infra/docker/node.sha256 pins, and the Copilot CLI and ql-mcp
 # from infra/docker/authoring's lock, installed without running their scripts and run directly, so
 # nothing is fetched when a session starts.
 
@@ -46,25 +46,23 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
 
 FROM fetch AS codeql
 ARG TARGETARCH
-COPY .codeql-version /tmp/.codeql-version
+COPY .codeql-version infra/docker/codeql.sha256 /tmp/
 RUN set -eu; version="$(cat /tmp/.codeql-version)"; \
     case "$TARGETARCH" in amd64) asset=codeql-linux64.zip ;; arm64) asset=codeql-linux-arm64.zip ;; *) exit 1 ;; esac; \
-    base="https://github.com/github/codeql-cli-binaries/releases/download/${version}"; \
-    curl -fsSL -o /tmp/codeql.zip "$base/$asset"; \
-    curl -fsSL -o /tmp/codeql.sha "$base/$asset.checksum.txt"; \
-    echo "$(cut -d' ' -f1 /tmp/codeql.sha)  /tmp/codeql.zip" | sha256sum -c -; \
-    unzip -q /tmp/codeql.zip -d /opt; rm /tmp/codeql.zip
+    file="codeql-cli-binaries/${version}/${asset}"; mkdir -p "/tmp/${file%/*}"; \
+    curl -fsSL -o "/tmp/$file" "https://github.com/github/codeql-cli-binaries/releases/download/${version}/${asset}"; \
+    (cd /tmp && awk -v f="$file" '$2 == f' codeql.sha256 | sha256sum -c -); \
+    unzip -q "/tmp/$file" -d /opt; rm -r /tmp/codeql-cli-binaries
 
 FROM fetch AS node
 ARG TARGETARCH
-COPY .node-version /tmp/.node-version
+COPY .node-version infra/docker/node.sha256 /tmp/
 RUN set -eu; version="$(cat /tmp/.node-version)"; \
     case "$TARGETARCH" in amd64) arch=x64 ;; arm64) arch=arm64 ;; *) exit 1 ;; esac; \
-    asset="node-${version}-linux-${arch}.tar.xz"; base="https://nodejs.org/dist/${version}"; \
-    curl -fsSL -o "/tmp/$asset" "$base/$asset"; \
-    curl -fsSL -o /tmp/SHASUMS256.txt "$base/SHASUMS256.txt"; \
-    (cd /tmp && grep " $asset\$" SHASUMS256.txt | sha256sum -c -); \
-    mkdir -p /opt/node && tar -xJf "/tmp/$asset" -C /opt/node --strip-components=1; rm "/tmp/$asset"
+    asset="node-${version}-linux-${arch}.tar.xz"; file="node/${version}/${asset}"; mkdir -p "/tmp/${file%/*}"; \
+    curl -fsSL -o "/tmp/$file" "https://nodejs.org/dist/${version}/${asset}"; \
+    (cd /tmp && awk -v f="$file" '$2 == f' node.sha256 | sha256sum -c -); \
+    mkdir -p /opt/node && tar -xJf "/tmp/$file" -C /opt/node --strip-components=1; rm -r /tmp/node
 COPY infra/docker/authoring/package.json infra/docker/authoring/package-lock.json /opt/authoring/
 RUN cd /opt/authoring && PATH=/opt/node/bin:$PATH npm ci --omit=dev --ignore-scripts --no-audit --no-fund
 

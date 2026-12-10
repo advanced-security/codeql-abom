@@ -151,6 +151,10 @@ jobs:
           LATEST: ${{ needs.detect.outputs.latest }}
         run: printf 'v%s\n' "${LATEST}" > .codeql-version
 
+      # The image installs the CLI only at the bytes infra/docker/codeql.sha256 pins.
+      - name: Upgrade - Pin the new CLI's archives
+        run: ./scripts/pin-downloads.sh
+
       - name: Upgrade - Setup CodeQL
         uses: $/.github/actions/setup-codeql
 
@@ -214,6 +218,7 @@ jobs:
             `${{ needs.detect.outputs.latest }}`.
 
             - `.codeql-version` pinned to the new release
+            - `infra/docker/codeql.sha256` pinned to the SHA-256 the release publishes for each archive the image installs
             - every pack under `ql/` bumped to match, since a pack tracks the CLI it is compiled for
             - the ql-mcp pins in `internal/runner/printast.go` and `internal/harness/copilot.go`
               moved to the matching ql-mcp release
