@@ -800,7 +800,7 @@ func (r *replayer) lock(seq int, c Control) error {
 		return nil
 	}
 	for _, l := range c.Locks {
-		if !regular.Plain(l.Path) || !isLock(l.Path) || l.After == "" {
+		if !filepath.IsLocal(l.Path) || !regular.Plain(l.Path) || !isLock(l.Path) || l.After == "" {
 			return fmt.Errorf("%q names no lock file in the query pack", l.Path)
 		}
 	}
@@ -808,20 +808,26 @@ func (r *replayer) lock(seq int, c Control) error {
 	if err != nil {
 		return err
 	}
+	// Through the pack's root, so a scenario cannot write a lock anywhere a link in the pack points.
+	pack, err := os.OpenRoot(r.setup.Pack)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = pack.Close() }()
 	at := c.At.From(r.setup.Anchor)
 	for _, l := range c.Locks {
 		body, ok := bodies[l.Path]
 		if !ok || digestOf(body) != l.After {
 			return fmt.Errorf("the scenario does not hold %s as provisioning left it", l.Path)
 		}
-		path := filepath.Join(r.setup.Pack, filepath.FromSlash(l.Path))
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		file := filepath.FromSlash(l.Path)
+		if err := pack.MkdirAll(filepath.Dir(file), 0o755); err != nil {
 			return err
 		}
-		if err := os.WriteFile(path, body, 0o644); err != nil {
+		if err := pack.WriteFile(file, body, 0o644); err != nil {
 			return err
 		}
-		if err := os.Chtimes(path, at, at); err != nil {
+		if err := pack.Chtimes(file, at, at); err != nil {
 			return err
 		}
 	}

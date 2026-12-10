@@ -143,9 +143,10 @@ func recordAControl(t *testing.T, root, dir string) {
 		t.Fatal(err)
 	}
 	defer ws.Close()
-	// A CodeQL that is not there names no release, so a machine with one installed records what CI does.
+	// A CodeQL on no PATH names no release, so a machine with one installed records what CI does; a bare
+	// name, since an absolute one would put the test's temporary directory in the recorded error.
 	cfg, err := parseDemoServeArgs([]string{"--dir", root, "--record", dir,
-		"--codeql", filepath.Join(t.TempDir(), "codeql")}, &bytes.Buffer{})
+		"--codeql", "codeql-abom-test-absent-codeql"}, &bytes.Buffer{})
 	if err != nil {
 		t.Fatal(err)
 	}
