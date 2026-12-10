@@ -135,7 +135,8 @@ func runAppCreate(ctx context.Context, args []string, stdout, stderr io.Writer) 
 		_ = srv.Shutdown(shutdown)
 	}()
 
-	fmt.Fprintf(stdout, "Open %s/ in your browser. It lists every permission the App requests and why.\n", base)
+	fmt.Fprintf(stdout, "Open %s/ in your browser to create %s for %s. It lists every permission the App requests and why.\n",
+		base, appName, *owner)
 	fmt.Fprintln(stdout, "Nothing is created until you click Create GitHub App on GitHub's page. Waiting up to an hour.")
 	select {
 	case creds := <-setup.Created:
@@ -233,8 +234,8 @@ func printCreated(w io.Writer, c ghapp.Credentials, dir string) {
 	fmt.Fprintf(w, "  private key     %s (0600, %s)\n", ghapp.KeyFile(dir), ghapp.Fingerprint(&c.Key.PublicKey))
 	fmt.Fprintf(w, "  webhook secret  %s (0600)\n", ghapp.WebhookSecretFile(dir))
 	fmt.Fprintln(w, "Next:")
-	fmt.Fprintf(w, "  1. Install it, choosing only the repositories ABOM should read: %s/installations/new\n",
-		strings.TrimSuffix(c.HTMLURL, "/"))
+	fmt.Fprintf(w, "  1. Install it on %s, choosing Only select repositories, then only the repositories ABOM should read: %s/installations/new\n",
+		c.Owner, strings.TrimSuffix(c.HTMLURL, "/"))
 	fmt.Fprintln(w, "  2. Serve as the App: serve finds it beside --db, uses its webhook secret, and records its installations.")
 	if advice := relayAdvice(c.WebhookURL); advice != "" {
 		fmt.Fprintln(w, "     "+advice)
@@ -249,8 +250,8 @@ func printHomeCreated(w io.Writer, c ghapp.Credentials, dir, signIn string) {
 	if kept != "" {
 		fmt.Fprintf(w, "  client secret   %s (0600), which --auth=github signs people in with\n", ghapp.ClientSecretFile(dir))
 	}
-	steps := []string{fmt.Sprintf("Install it on the home repository, where queries are built and released, and no other: %s/installations/new",
-		strings.TrimSuffix(c.HTMLURL, "/"))}
+	steps := []string{fmt.Sprintf("Install it on %s, choosing Only select repositories, then the home repository alone, "+
+		"where queries are built and released: %s/installations/new", c.Owner, strings.TrimSuffix(c.HTMLURL, "/"))}
 	if kept == "" {
 		steps = append(steps, "For --auth=github, generate a client secret in its settings on GitHub, and give it to serve "+
 			"in --github-client-secret-file or $"+githubSecretEnv+".")
