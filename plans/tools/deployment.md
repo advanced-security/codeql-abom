@@ -514,7 +514,10 @@ repository's discovery analysis cost several times a simulated one's CPU. Owed, 
    with an ACM certificate for a host under a domain the operator controls, `signIn.mode: github`
    with the home App's callback at that host, and webhook deliveries by relay or a reachable
    receiver. Check every "Check it" item in [the runbook](../../docs/deployment/kubernetes.md#check-it)
-   that a port-forward could not: the redirect, `/api/me`, a viewer refused.
+   that a port-forward could not: the redirect, `/api/me`, a viewer refused. The coordinator's side
+   reads as ready: `/healthz` on the web port answers the ALB without a host check or a session, the
+   session cookie is `Secure` because the redirect URL is `https` rather than because the hop is,
+   and the interface polls, holding no connection the ALB's idle timeout could cut.
 2. **Declared ownership at install.** A fresh install crawls nothing until someone declares owned
    accounts in Settings; an install has no way to declare them, so a production install that
    nobody opens in a browser stays idle.
@@ -524,8 +527,10 @@ repository's discovery analysis cost several times a simulated one's CPU. Owed, 
 5. **Pool sizing from real repositories.** The chart's defaults and the runbook's figures come
    from simulated repositories; size `workers.*` and the analysis group from real ones.
 6. **Webhook deliveries without a third party.** A public relay channel carries every payload
-   through someone else's service. Production receives them at `/api/events/github` behind the
-   ingress, or through a relay the operator runs.
+   through someone else's service. The EKS profile's load balancer is internal, which GitHub cannot
+   reach, so production needs a path from GitHub to `/api/events/github` alone: a public listener
+   that forwards that one path, which needs no session because every delivery is HMAC-signed, or a
+   relay the operator runs. Choose one, and keep the rest of the interface internal.
 7. **An attempt on a reclaimed spot node.** Jobs now ask autoscalers not to take their node, but a
    spot reclaim takes it anyway, and an attempt is never retried, so the runbook asks for on-demand
    groups. Retrying an attempt its node took would let analysis run on Spot; show the loss on screen
