@@ -264,14 +264,25 @@ It never publishes, enables code scanning, creates alerts or implies offline dis
       refuses a key too new for it before touching anything, never replacing a key another database
       may sign with; and a directory
       holding a recorded `scenario.json` is kept out of the synthetic pool.
-   2. `internal/scenario` (record, replay, export, append), tested against a recording the test builds.
-   3. `demo check`, `demo export`, `demo serve --record`, and the `internal/demo` workspace checks.
-   4. The recording itself, made by 3 and marked generated in `.gitattributes`, replacing
-      `authoring.json`. It is reviewed by its generator and `demo check`, not line by line.
+   2. Built: `internal/scenario` records a Demo's controls, sessions and runs, exports them as a
+      scenario with machine names and times replaced, appends a re-test to one, and replays one
+      through the server's own handlers on a clock it moves. It lands with every caller, because
+      `TestEveryInternalPackageIsReachableFromABinary` and
+      `TestNoExportedNameInInternalIsOnlyUsedByTests` refuse a package or an exported name no binary
+      uses: `demo serve --record`, `demo export [--append]`, and the corpus build, which replays a
+      scenario beside its fixtures in place of laying out `authoring.json`. None is recorded yet, so no
+      data changes. A replay refuses a landing or an analysis file that names a path outside the pack
+      or the scenario.
+   3. `demo check` and the `internal/demo` workspace checks.
+   4. The recording itself, made by 2 and marked generated in `.gitattributes`, replacing
+      `authoring.json` and the corpus build's way of laying it out (`seedQueries`, `--record-queries`).
+      It is reviewed by its generator and `demo check`, not line by line. A key too new for the
+      replayed history is refused rather than replaced, so a rebuild after a longer recording may
+      need another key directory.
    5. The interface: tutorial evidence, a linked request opening in the requests grid, a run opening
       its own query version, unreadable examples reported as such.
-   6. The re-test in `update-codeql.yml`, `scripts/record-demo-scenario.py`, `docs/demo.md` and the
-      fixture skill.
+   6. The re-test in `update-codeql.yml`, `scripts/record-demo-scenario.py`, the rest of
+      `docs/demo.md` and the fixture skill.
 
    Rebuild each piece on main rather than cherry-picking the branch: it predates #91 and #92 and
    conflicts with main in `internal/customql/customql.go`. Re-record 4 rather than carry it over: 22

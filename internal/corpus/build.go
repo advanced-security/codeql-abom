@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -23,6 +24,8 @@ import (
 	"github.com/advanced-security/codeql-abom/internal/graph"
 	"github.com/advanced-security/codeql-abom/internal/ingest"
 	"github.com/advanced-security/codeql-abom/internal/lockfile"
+	"github.com/advanced-security/codeql-abom/internal/scenario"
+	"github.com/advanced-security/codeql-abom/internal/serve"
 	"github.com/advanced-security/codeql-abom/internal/store"
 )
 
@@ -39,7 +42,8 @@ type Options struct {
 	// AuthzDir is a decision key directory the operator named; empty is the store's default: the one
 	// ABOM_AUTHZ_DIR names, or beside a SQLite database.
 	AuthzDir string
-	// Now is when the corpus is built, which everything it holds is stamped with; zero is the wall clock.
+	// Now is when the corpus is built, which everything it holds is stamped with; zero is the wall
+	// clock. A recorded history is replayed to end an hour before it, over a base built a day earlier.
 	Now time.Time
 	// Demo marks the database as Demo practice data before anything is written to it, so a build
 	// that stops halfway is still refused by every ordinary command.
@@ -54,36 +58,19 @@ func Build(o Options) error {
 		o.Out = io.Discard
 	}
 	dbPath, fixtures, queries, without := o.Database, o.Fixtures, o.Queries, o.Without
-	var clock func() time.Time
-	from := time.Now().UTC()
-	if !o.Now.IsZero() {
-		at := o.Now.UTC()
-		clock, from = func() time.Time { return at }, at
-	}
-	// Resolved once, so the key checked is the key the store signs with.
-	keys := cmp.Or(o.AuthzDir, store.DefaultAuthzDir(dbPath))
-	if err := refuseAKeyAfter(keys, from); err != nil {
+	h, err := recordedHistory(queries, filepath.Join(filepath.Dir(fixtures), scenarioDir), o.Now)
+	if err != nil {
 		return err
 	}
-	if err := resetCorpusDatabase(dbPath); err != nil {
-		return err
+	if h.replay != nil && without["findings"] {
+		return errors.New("--without=findings cannot replay the recorded scenario, whose runs report findings; " +
+			"build without --queries")
 	}
-
-	s, err := openCorpusStore(dbPath, keys, o.Demo != nil, clock)
+	s, err := openBuilt(o, h)
 	if err != nil {
 		return err
 	}
 	defer s.Close()
-	if o.Demo != nil {
-		if err := s.MarkDemo(*o.Demo); err != nil {
-			return err
-		}
-	}
-	if store.IsPostgresTarget(dbPath) {
-		if err := refuseWhenPopulated(s); err != nil {
-			return err
-		}
-	}
 
 	repos, err := Repositories(fixtures)
 	if err != nil {
@@ -109,12 +96,122 @@ func Build(o Options) error {
 		return err
 	}
 	if queries != "" {
-		if err := seedQueries(s, fixtures, queries); err != nil {
+		if err := layOutHistory(o, s, h, queries, repos); err != nil {
 			return fmt.Errorf("laying out the query pack: %w", err)
 		}
 	}
 
 	return report(o.Out, s, dbPath)
+}
+
+// openBuilt is the fresh database the corpus is built into, stamping by the history's clock.
+func openBuilt(o Options, h history) (store.Backend, error) {
+	// Resolved once, so the key checked is the key the store signs with.
+	keys := cmp.Or(o.AuthzDir, store.DefaultAuthzDir(o.Database))
+	if err := refuseAKeyAfter(keys, h.from); err != nil {
+		return nil, err
+	}
+	if err := resetCorpusDatabase(o.Database); err != nil {
+		return nil, err
+	}
+	s, err := openCorpusStore(o.Database, keys, o.Demo != nil, h.clock)
+	if err != nil {
+		return nil, err
+	}
+	if o.Demo != nil {
+		if err := s.MarkDemo(*o.Demo); err != nil {
+			return nil, errors.Join(err, s.Close())
+		}
+	}
+	if store.IsPostgresTarget(o.Database) {
+		if err := refuseWhenPopulated(s); err != nil {
+			return nil, errors.Join(err, s.Close())
+		}
+	}
+	return s, nil
+}
+
+// base is how long before a recorded history's first control the corpus it ran over was built.
+const base = 24 * time.Hour
+
+// history is the scenario recorded beside the fixtures, if any, and the clock a build stamps by.
+type history struct {
+	dir      string
+	scenario scenario.Scenario
+	// recorded is whether a scenario lies beside the fixtures, which the query pack is laid out from.
+	recorded bool
+	// replay moves through the history from anchor, its first control; nil when there is none to replay.
+	replay *scenario.Clock
+	anchor time.Time
+	// clock is what the store stamps by, nil the wall clock, and from the earliest it stamps.
+	clock func() time.Time
+	from  time.Time
+}
+
+func recordedHistory(queries, dir string, now time.Time) (history, error) {
+	h := history{dir: dir, from: time.Now().UTC()}
+	if !now.IsZero() {
+		at := now.UTC()
+		h.clock, h.from = func() time.Time { return at }, at
+	}
+	if queries == "" {
+		return h, nil
+	}
+	var tools []scenario.ToolCall
+	var err error
+	h.scenario, tools, err = scenario.Load(dir)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return h, nil
+	case err != nil:
+		return h, fmt.Errorf("reading the scenario: %w", err)
+	}
+	h.recorded = true
+	if len(h.scenario.Controls) == 0 {
+		return h, nil
+	}
+	span, err := scenario.Span(dir, h.scenario, tools)
+	if err != nil {
+		return h, fmt.Errorf("reading the scenario: %w", err)
+	}
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	h.anchor = now.Add(-time.Hour).Add(-time.Duration(span) * time.Millisecond).Truncate(time.Millisecond)
+	h.replay = scenario.NewClock(h.anchor.Add(-base))
+	h.clock, h.from = h.replay.Now, h.replay.Now()
+	return h, nil
+}
+
+// layOutHistory lays the query pack out for the recorded history and replays it through the
+// server's own handlers; with none recorded, it seeds the pack from the recording of its tests.
+func layOutHistory(o Options, s store.Backend, h history, queries string, repos []string) error {
+	if !h.recorded {
+		return seedQueries(s, o.Fixtures, queries)
+	}
+	if err := layOutQueries(queries, h.scenario.Began(), h.scenario.Scaffolded()); err != nil {
+		return err
+	}
+	if h.replay == nil {
+		return nil
+	}
+	held := map[string]bool{}
+	for _, r := range repos {
+		held[r] = true
+	}
+	root := filepath.Dir(queries)
+	instance := serve.Instance{Mode: serve.ModeDemo, Repositories: "simulated"}
+	if o.Demo != nil {
+		instance.Dataset, instance.Scenario = o.Demo.ID, o.Demo.Scenario
+	}
+	if err := scenario.Replay(context.Background(), scenario.Setup{
+		Dir: h.dir, Store: s, Clock: h.replay, Anchor: h.anchor, Pack: queries, Demo: root,
+		Work: filepath.Join(root, "work"), Served: func(r string) bool { return held[r] },
+		Instance: instance, Log: io.Discard,
+	}); err != nil {
+		return fmt.Errorf("replaying the scenario: %w", err)
+	}
+	return nil
 }
 
 // Omitted reads a --without list into a set.

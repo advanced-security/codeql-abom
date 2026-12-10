@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -14,10 +15,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/advanced-security/codeql-abom/internal/authz"
 	"github.com/advanced-security/codeql-abom/internal/demo"
 	"github.com/advanced-security/codeql-abom/internal/egress"
 	"github.com/advanced-security/codeql-abom/internal/expand"
 	"github.com/advanced-security/codeql-abom/internal/runner"
+	"github.com/advanced-security/codeql-abom/internal/scenario"
 	"github.com/advanced-security/codeql-abom/internal/serve"
 	"github.com/advanced-security/codeql-abom/internal/store"
 	"github.com/advanced-security/codeql-abom/internal/toolchain"
@@ -129,6 +132,101 @@ func TestDemoServerIsComposedOnlyFromLocalBackends(t *testing.T) {
 	}
 	if executor.Crawl.SourcePolicy == nil {
 		t.Error("runs fetch with no source policy to admit what they fetch")
+	}
+}
+
+// recordAControl serves the workspace at root recording into dir, and files one request as avery-analyst.
+func recordAControl(t *testing.T, root, dir string) {
+	t.Helper()
+	ws, err := demo.Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ws.Close()
+	// A CodeQL on no PATH names no release, so a machine with one installed records what CI does; a bare
+	// name, since an absolute one would put the test's temporary directory in the recorded error.
+	cfg, err := parseDemoServeArgs([]string{"--dir", root, "--record", dir,
+		"--codeql", "codeql-abom-test-absent-codeql"}, &bytes.Buffer{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.recorder, err = scenario.NewRecorder(cfg.record, ws.Layout.Root, ws.Layout.Pack(), ws.Store); err != nil {
+		t.Fatal(err)
+	}
+	srv, err := newDemoServer(cfg, ws, "http://127.0.0.1:1", &bytes.Buffer{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if executor, ok := srv.Executor.(*expand.Executor); !ok || executor.Remote == nil || !executor.RemoteOnly {
+		t.Errorf("a recording Demo runs analyses through %#v, which keeps none of what they answer", srv.Executor)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/api/query-requests", strings.NewReader(
+		`{"description":"Report a self-hosted runner.","compliant":"a","nonCompliant":"b","kind":"missed"}`))
+	req.Host = "127.0.0.1"
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Abom-Control", "1")
+	req.Header.Set(scenario.PersonaHeader, "avery-analyst")
+	got := httptest.NewRecorder()
+	demoHandler(srv, cfg.recorder).ServeHTTP(got, req)
+	if got.Code != http.StatusOK {
+		t.Fatalf("filing the request: %d %s", got.Code, got.Body)
+	}
+	if err := cfg.recorder.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// What demo serve --record keeps, demo export turns into a scenario, and a re-test recorded later is
+// appended after it under the release it ran with.
+func TestDemoExportTurnsWhatDemoServeRecordedIntoAScenario(t *testing.T) {
+	root := demoWorkspace(t)
+	out := t.TempDir()
+	body, err := json.Marshal(scenario.Scenario{Format: scenario.Format, CodeQL: "2.27.6",
+		Personas: []scenario.Persona{{Username: "avery-analyst", Name: "Avery", Role: authz.RoleAnalyst}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(out, "scenario.json"), body, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	first := filepath.Join(t.TempDir(), "first")
+	recordAControl(t, root, first)
+	var said bytes.Buffer
+	if err := run(t.Context(), []string{"demo", "export", "--recording", first, "--out", out}, &said, &said); err != nil {
+		t.Fatalf("demo export: %v\n%s", err, said.String())
+	}
+	s, _, err := scenario.Load(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := s.Capabilities; c == nil || !c.Tester || !c.Printer || c.Files || !c.RunInstaller {
+		t.Errorf("the scenario records capabilities %+v; want tester, printer and run installer, but no file reader", c)
+	}
+	if len(s.Controls) != 1 || s.Controls[0].Persona != "avery-analyst" || s.Controls[0].Path != "/api/query-requests" {
+		t.Fatalf("the scenario holds %+v, want the one request avery-analyst filed", s.Controls)
+	}
+
+	again := filepath.Join(t.TempDir(), "again")
+	recordAControl(t, root, again)
+	if err := run(t.Context(), []string{"demo", "export", "--recording", again, "--out", out, "--append", "2.27.7"},
+		&said, &said); err != nil {
+		t.Fatalf("demo export --append: %v\n%s", err, said.String())
+	}
+	if s, _, err = scenario.Load(out); err != nil {
+		t.Fatal(err)
+	}
+	if len(s.Controls) != 2 || s.CodeQL != "2.27.7" || s.Controls[1].At <= s.Controls[0].At {
+		t.Errorf("after appending, the scenario ends under %s with %+v; want the re-test after the history, under 2.27.7",
+			s.CodeQL, s.Controls)
+	}
+}
+
+// demo export needs a recording to turn into a scenario, and refuses to guess one.
+func TestDemoExportNeedsARecording(t *testing.T) {
+	var out bytes.Buffer
+	if err := run(t.Context(), []string{"demo", "export"}, &out, &out); err == nil ||
+		!strings.Contains(err.Error(), "--recording") {
+		t.Errorf("demo export with no recording answered %v", err)
 	}
 }
 

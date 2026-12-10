@@ -142,7 +142,7 @@ func (s *Server) printAndRecordQueryAST(
 		writeError(w, http.StatusBadGateway, err.Error())
 		return false
 	}
-	printedAt := time.Now().UTC()
+	printedAt := s.Store.Now().UTC()
 	tree, err := s.Printer.PrintAST(r.Context(), plan.database, plan.fixtures)
 	if err != nil {
 		writeError(w, http.StatusBadGateway, err.Error())

@@ -259,6 +259,35 @@ is stopped and says what it spent.
 - On a workstation nothing stops another program from ignoring the proxy, so the server's own
   refusals and the empty environment are the boundary there. The dev container adds a firewall.
 
+## Recording a Demo's history
+
+`codeql-abom demo serve --record <dir>` keeps every change made through the API, in order: each
+control, as the persona its `X-Abom-Demo-Persona` header names, what each session and run kept, and
+every answer CodeQL gave. `codeql-abom demo export --recording <dir>` turns that into a scenario in
+`testdata/corpus/scenario`, with directories and times replaced and any file naming the machine
+refused; `--append <release>` adds a re-test recorded under a newer CodeQL after the history it
+re-tests. Where a scenario is present, `make corpus` and `demo init` replay it through the server's
+own handlers instead of laying out the recorded query tests, so the history ends an hour before
+the build, over a corpus built a day before it began. A replay refuses a scenario naming a file
+outside its query pack.
+
+A replay runs each session to its end before the next control, so while a session works the
+recording refuses every other control except that session's stop. A run can be canceled while it is
+under way; the replay cancels it at the same CodeQL call. A recording Demo sends every analysis to
+its recorded worker, even over a database it holds, and keeps the lock files provisioning gave the
+query pack, which a replay writes back before the first control so its evaluations are keyed as the
+recorded ones were.
+
+```mermaid
+flowchart LR
+  serve["demo serve --record"] -->|"controls, sessions,<br/>runs, CodeQL answers"| rec["recording"]
+  rec -->|"demo export"| scen["testdata/corpus/scenario"]
+  retest["re-test under a<br/>newer CodeQL"] -->|"demo export --append"| scen
+  scen -->|"make corpus, demo init"| inst["replayed through<br/>the server's handlers"]
+  scen -. "a landing outside the pack" .-> refused["refused"]
+  style refused fill:#3d1d1d
+```
+
 ## Leaving Demo
 
 A Demo is not switched off from the interface. Stop the server and start ABOM on your own
