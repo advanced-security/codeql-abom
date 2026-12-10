@@ -894,7 +894,7 @@ func (r *replayer) landFiles(from string, landing []Landed, reproduced bool, at 
 	for _, l := range landing {
 		path := filepath.Join(r.setup.Pack, filepath.FromSlash(l.Path))
 		fileAt := at
-		if l.At != 0 {
+		if l.At != nil {
 			fileAt = l.At.From(r.setup.Anchor)
 		}
 		if reproduced && have[l.Path] == l.After {

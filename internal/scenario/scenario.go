@@ -155,10 +155,10 @@ type Entry struct {
 
 // Landed is a changed file's digest before and after; empty means created or removed.
 type Landed struct {
-	Path   string `json:"path"`
-	Before string `json:"before,omitempty"`
-	After  string `json:"after,omitempty"`
-	At     Offset `json:"at,omitempty"`
+	Path   string  `json:"path"`
+	Before string  `json:"before,omitempty"`
+	After  string  `json:"after,omitempty"`
+	At     *Offset `json:"at,omitempty"`
 }
 
 // ToolCall is one answer CodeQL gave the server outside a session, looked up again by what was asked.
