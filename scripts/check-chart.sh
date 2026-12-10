@@ -219,6 +219,8 @@ for want in "image: 111111111111.dkr.ecr.us-east-1.amazonaws.com/codeql-abom:1.0
 done
 refuse "a digest with an authoring image derived from it" "workers.authoring.image" "${filled[@]}" --set image.digest="$digest" \
 	--set workers.authoring.image=
+refuse "a digest beside an authoring image named by tag" "by its own digest" "${filled[@]}" --set image.digest="$digest" \
+	--set workers.authoring.image=registry.example/agent:1
 refuse "a digest that is not one" "digest" "${filled[@]}" --set image.digest=latest
 # Numbers as a values file gives them: 0 lifts a Job's CPU cap, and a priority is written as an integer.
 render numbers --set-json workers.discovery.cpuLimit=0 --set-json priority.control=2000000 \
