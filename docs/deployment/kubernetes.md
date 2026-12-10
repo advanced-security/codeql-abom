@@ -250,7 +250,8 @@ flowchart LR
    as it does to the coordinator. The build installs the CodeQL CLI and Node only at the SHA-256
    `infra/docker/codeql.sha256` and `infra/docker/node.sha256` pin, and fails on any other bytes.
 3. **Database.** RDS PostgreSQL 17 at `<RDS_ENDPOINT>`, private, with
-   `sslmode=verify-full`. Put its URL in the `abom-database` Secret under `DATABASE_URL`; only the
+   `sslmode=verify-full`, on db.t4g.small or larger: a micro instance runs short of memory while
+   discovery crawls. Put its URL in the `abom-database` Secret under `DATABASE_URL`; only the
    coordinator mounts it. No image trusts the authorities RDS signs with: put your region's RDS
    certificate bundle in the ConfigMap `abom-database-ca` under `ca.crt`, which the profile's
    `database.caConfigMap` mounts at `/etc/abom/database-ca/ca.crt`, and name that path as the URL's
@@ -485,6 +486,11 @@ measure.
   offer. The chart's default is 12. One coordinator watches its Jobs rather than asking for each, so
   the cluster, not the client's request budget, bounds them. It consumes a result in about a quarter
   of a second; 80 Jobs on 24 cores ran about 4,000 analyses an hour, with the workers' CPU the limit.
+- **The coordinator itself** mostly waits on its Jobs and the store, and on EKS used a small part of
+  a core while discovery crawled. The chart reserves a quarter of one, uncapped so deriving reach can
+  take more, and requests its memory at the 2Gi limit, so the kubelet evicts analysis first.
+- **The database** runs short of memory before CPU: on EKS a db.t4g.micro's freeable memory ran low
+  while discovery crawled, with its CPU mostly idle. Start at db.t4g.small.
 - **The store's one writer is the next limit.** Each cycle's derivation of reach still reads the
   whole graph: about 4 seconds at 3,500 of 100,000 analyzed, and a full recompute about 9, holding the
   writer. Watch *Deriving reach, by step* in `infra/k8s/helm/codeql-abom/dashboards/abom-where-time-goes.json`.

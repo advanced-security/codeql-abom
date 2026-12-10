@@ -137,6 +137,18 @@ oidc=(--set signIn.mode=oidc --set signIn.issuer=https://issuer.example --set si
 render default
 ! grep -qE -- '-cpu-limit=$' "$out" || note "a pool with no CPU limit set renders an empty one"
 ! grep -qF 'database-ca' "$out" || note "the default profile mounts a database authority nobody named"
+# The coordinator mostly waits on Jobs and the store: a quarter of a core, uncapped for deriving reach. Its
+# memory is requested at its limit, so the kubelet evicts analysis before it.
+resources=$(doc Deployment abom-coordinator | awk '/^          resources:/ {on=1; next} on && !/^            / {exit} on')
+read -r request_cpu limit_cpu request_memory limit_memory <<<"$(awk '/limits:/ {s = "limit"} /requests:/ {s = "request"}
+	/cpu:/ {v[s "_cpu"] = $2} /memory:/ {v[s "_memory"] = $2}
+	END {print v["request_cpu"], (v["limit_cpu"] == "" ? "none" : v["limit_cpu"]), v["request_memory"], v["limit_memory"]}' <<<"$resources")"
+if [ "$request_cpu" != 250m ] || [ "$limit_cpu" != none ]; then
+	note "the coordinator requests $request_cpu of CPU, limited to $limit_cpu; want a quarter of a core, uncapped"
+fi
+if [ -z "$limit_memory" ] || [ "$request_memory" != "$limit_memory" ]; then
+	note "the coordinator requests $request_memory of memory, limited to $limit_memory; want it requested at its limit"
+fi
 # The monitoring stack is off unless asked for: nothing of it renders, from its charts or from this one.
 ! grep -qE '^# Source: codeql-abom/(charts/|templates/monitoring-stack.yaml)|name: abom-monitoring$' "$out" ||
 	note "the default profile renders part of the monitoring stack"

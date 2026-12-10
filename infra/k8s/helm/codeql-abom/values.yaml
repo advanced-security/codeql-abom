@@ -304,8 +304,9 @@ coordinator:
   maxDepth: 2
   storage: 5Gi
   # Memory is requested at its limit, so the kubelet evicts analysis first; CPU is uncapped, as workers are capped.
+  # It mostly waits on Jobs and the store, so a quarter of a core is reserved for it, not a whole one.
   resources:
-    requests: {cpu: "1", memory: 2Gi}
+    requests: {cpu: 250m, memory: 2Gi}
     limits: {memory: 2Gi}
   extraArgs: []
 
