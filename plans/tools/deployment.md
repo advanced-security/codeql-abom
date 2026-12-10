@@ -491,19 +491,22 @@ query-kind routing rather than duplicating analysis policy.
    and multiarchitecture manifests. Bind app/CodeQL/commit metadata, use exact semver tags and
    immutable digests, and promote the same bytes tested. Do not deploy a floating `latest`.
    Depends on native image qualification and the separate publication prerequisites.
+4. **Verify every fetched artifact against a pin this repository holds.** The Dockerfile checks the
+   CodeQL archive and Node against checksums fetched from the same release, which catches a broken
+   download and not a replaced one; it installs Debian packages unpinned on a pinned base, so two
+   builds of one commit can differ; and it downloads ql-mcp's tool pack by version, not by digest.
+   Pin each digest beside its version, as `.codeql-version` pins the version, and refuse a mismatch.
+   Until images are built here, the EKS route builds them on an operator's machine, with no
+   provenance beyond the digest the push prints.
 
 ### Phase 5: Private Helm deployment and operational qualification
 
-**EKS qualification, next.** The chart and its EKS profile ran on a real EKS cluster (Kubernetes
-1.37, arm64 Graviton node groups, RDS PostgreSQL 17, S3, a KMS decision key, EKS Pod Identity,
-the VPC CNI's network policy) with no change but the values a dev install sets: no sign-in and no
-ingress, reached by port-forward. Each Job ran as its pool's ServiceAccount on the tainted
-analysis group; only its attestor was handed the pool's role; a pod labelled as a worker reached
-neither the coordinator, the instance metadata service nor GitHub directly. Real repositories
-measured 110 to 120 CPU-seconds and about 1.3 GiB at peak per discovery analysis at one CPU, against
-15 to 20 CPU-seconds for simulated ones. With Cluster Autoscaler on the system group and
-`coordinator.concurrency` at 12, nine Jobs waiting on one analysis node became four Ready spot nodes
-and twelve running Jobs in about seventy seconds. Owed, in order:
+**EKS qualification, next.** The chart and its EKS profile have run on a real EKS cluster with no
+change but the values a dev install sets: no sign-in and no ingress, reached by port-forward. Each
+Job ran as its pool's ServiceAccount on the tainted analysis group; only its attestor was handed the
+pool's role; a pod labelled as a worker reached neither the coordinator, the instance metadata
+service nor GitHub directly; Cluster Autoscaler grew the analysis group for the Jobs waiting on it.
+A real repository's discovery analysis cost several times a simulated one's CPU. Owed, in order:
 
 1. **GitHub sign-in by the home org's teams, through an ingress.** The production path: an ALB
    with an ACM certificate for a host under a domain the operator controls, `signIn.mode: github`
@@ -518,6 +521,17 @@ and twelve running Jobs in about seventy seconds. Owed, in order:
 4. **Entra ID sign-in on EKS.** Built and untested against a real tenant; after GitHub sign-in.
 5. **Pool sizing from real repositories.** The chart's defaults and the runbook's figures come
    from simulated repositories; size `workers.*` and the analysis group from real ones.
+6. **Webhook deliveries without a third party.** A public relay channel carries every payload
+   through someone else's service. Production receives them at `/api/events/github` behind the
+   ingress, or through a relay the operator runs.
+7. **An attempt on a reclaimed spot node.** Jobs now ask autoscalers not to take their node, but a
+   spot reclaim takes it anyway, and an attempt is never retried. Decide between on-demand analysis
+   nodes and retrying an attempt its node took, and show the loss on screen either way.
+8. **Discovery after a coordinator is replaced.** It stays paused unless resume-on-start is on, so
+   an unattended cluster that loses its coordinator stops crawling. Decide whether an install sets
+   resume-on-start, and where a reader sees that discovery is paused.
+9. **The database credential.** `DATABASE_URL` holds a static password in a Secret. Decide between
+   RDS IAM authentication through the coordinator's role and a rotated secret.
 
 **The operational gates,** for any cluster:
 

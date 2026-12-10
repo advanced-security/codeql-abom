@@ -1,6 +1,9 @@
 image:
   repository: codeql-abom
   tag: dev
+  # sha256:<digest> of the tag, so every pod and Job, on any node, runs the bytes that were tested;
+  # with it, workers.authoring.image names the authoring image by its own digest.
+  digest: ""
   # When nodes pull the image: for the coordinator, the egress proxy and every Job alike.
   pullPolicy: IfNotPresent
 

@@ -118,6 +118,11 @@ func TestAnAttestorBesideEveryWorkerHoldsItsSecrets(t *testing.T) {
 	if job.Spec.Template.Annotations["eks.amazonaws.com/skip-containers"] != "worker,agent" {
 		t.Errorf("a cloud role annotated on the pool's ServiceAccount would reach the worker: %v", job.Spec.Template.Annotations)
 	}
+	// An attempt that is evicted fails and is never retried, so a node scaled in under it loses its work.
+	if job.Spec.Template.Annotations["cluster-autoscaler.kubernetes.io/safe-to-evict"] != "false" ||
+		job.Spec.Template.Annotations["karpenter.sh/do-not-disrupt"] != "true" {
+		t.Errorf("an autoscaler may take an attempt's node from under it: %v", job.Spec.Template.Annotations)
+	}
 	if attestor.SecurityContext == nil || attestor.SecurityContext.ReadOnlyRootFilesystem == nil ||
 		!*attestor.SecurityContext.ReadOnlyRootFilesystem {
 		t.Error("the attestor may write its root filesystem")

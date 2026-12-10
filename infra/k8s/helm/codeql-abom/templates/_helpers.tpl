@@ -7,7 +7,7 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- define "abom.coordinatorSelector" -}}
 {app.kubernetes.io/instance: {{ .Release.Name }}, app.kubernetes.io/component: coordinator}
 {{- end -}}
-{{- define "abom.image" -}}{{ .Values.image.repository }}:{{ .Values.image.tag }}{{- end -}}
+{{- define "abom.image" -}}{{ .Values.image.repository }}:{{ .Values.image.tag }}{{ with .Values.image.digest }}@{{ . }}{{ end }}{{- end -}}
 {{- /* The worker pools, in the order serve names them: each one's key under workers and
    serviceAccounts, its ServiceAccount's name after the release, the prefix of serve's flags, its
    egress listener's port and that listener's metrics port, and whether its pods run an agent. */ -}}
@@ -66,7 +66,9 @@ s3.{{ .region }}.{{ include "abom.awsDomain" .region }}
 {{- end -}}
 {{- /* The image an authoring session's agent runs: the image built with --target authoring. */ -}}
 {{- define "abom.agentImage" -}}
-{{- with .Values.workers.authoring.image }}{{ . }}{{ else }}{{ include "abom.image" . }}-authoring{{ end -}}
+{{- if .Values.workers.authoring.image }}{{ .Values.workers.authoring.image }}
+{{- else if .Values.image.digest }}{{ fail "image.digest pins ABOM's image; the authoring image is another build, so name it in workers.authoring.image by its own digest" }}
+{{- else }}{{ include "abom.image" . }}-authoring{{ end -}}
 {{- end -}}
 {{- /* The host:port a simulated GitHub is reached at, from simulation.apiUrl, refusing a simulation
    that names no world, no authority, a base read in the clear, or this release's own namespace; empty
