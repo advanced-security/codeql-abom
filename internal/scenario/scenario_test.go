@@ -588,8 +588,21 @@ func TestARecordedTesterKeepsItsCodeQLVersion(t *testing.T) {
 		t.Fatalf("reading recorded version: %v", err)
 	}
 	var version string
-	if err := json.Unmarshal(call.Answer, &version); err != nil || call.Tool != ToolVersion || version != testCodeQL {
+	if err := json.Unmarshal(call.Answer, &version); err != nil || call.Tool != ToolTesterVersion || version != testCodeQL {
 		t.Errorf("recorded version is %+v (%v), want %s", call, err, testCodeQL)
+	}
+}
+
+func TestRecorderRefusesOversizedControlBodies(t *testing.T) {
+	recorded := startRecording(t)
+	called := false
+	h := recorded.rec.Handler(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { called = true }))
+	got := control(t, h, "avery-analyst", http.MethodPost, "/api/control", strings.Repeat("x", (4<<20)+1))
+	if got.Code != http.StatusRequestEntityTooLarge || called {
+		t.Fatalf("oversized control answered %d and reached the handler=%t, want 413 before dispatch", got.Code, called)
+	}
+	if err := recorded.rec.Close(); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -614,6 +627,147 @@ func TestAReplayMarksUnusableAnswersAsDivergence(t *testing.T) {
 				t.Errorf("divergence = %v, want %v", replay.fault, test.fault)
 			}
 		})
+	}
+}
+
+func TestRecordingRetainsItsMachineForExportLeakChecks(t *testing.T) {
+	t.Setenv("HOME", "/home/alice")
+	t.Setenv("USER", "alice")
+	recorded := startRecording(t)
+	if err := recorded.rec.Close(); err != nil {
+		t.Fatal(err)
+	}
+	var machine map[string]json.RawMessage
+	if err := readJSON(filepath.Join(recorded.dir, recordingFile), &machine); err != nil {
+		t.Fatal(err)
+	}
+	var home, user string
+	if err := json.Unmarshal(machine["home"], &home); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(machine["user"], &user); err != nil {
+		t.Fatal(err)
+	}
+	x := exporter{home: home, user: user}
+	if home != "/home/alice" || user != "alice" ||
+		x.leaks("file:///home/alice/.codeql/packages/x.ql") == "" {
+		t.Fatalf("recording machine is %q/%q and leak reason is %q; want its home and account preserved for export", home, user,
+			x.leaks("file:///home/alice/.codeql/packages/x.ql"))
+	}
+}
+
+func TestReplayPreservesRecordedVersionAndPackInstallFailures(t *testing.T) {
+	clock := NewClock(time.Now())
+	r := &replayer{setup: Setup{Clock: clock}, seq: 1, runControl: 1, answers: map[answerKey][]ToolCall{
+		{control: 1, tool: ToolTesterVersion}: {{Err: "CodeQL version unavailable"}},
+		{control: 1, tool: ToolVersion}:       {{Err: "CodeQL version unavailable"}},
+		{control: 1, tool: "install-pack"}:    {{Err: "pack dependencies unavailable"}},
+	}}
+	if _, err := (replayTester{r}).Version(context.Background()); err == nil || err.Error() != "CodeQL version unavailable" {
+		t.Errorf("tester Version returned %v, want the recorded failure", err)
+	}
+	if _, err := (replayResolver{r}).Version(context.Background()); err == nil || err.Error() != "CodeQL version unavailable" {
+		t.Errorf("resolver Version returned %v, want the recorded failure", err)
+	}
+	if err := (replayTester{r}).InstallPack(context.Background()); err == nil || err.Error() != "pack dependencies unavailable" {
+		t.Errorf("InstallPack returned %v, want the recorded failure", err)
+	}
+	success := &replayer{setup: Setup{Clock: clock}, seq: 1, runControl: 1, answers: map[answerKey][]ToolCall{
+		{control: 1, tool: ToolTesterVersion}:  {{Answer: json.RawMessage(`"2.27.6"`)}},
+		{control: 1, tool: ToolVersion}:        {{Answer: json.RawMessage(`"2.27.6"`)}},
+		{control: 1, tool: ToolPrinterVersion}: {{Answer: json.RawMessage(`"2.27.6"`)}},
+	}}
+	for _, answer := range []struct {
+		name string
+		get  func() (string, error)
+	}{
+		{name: "tester", get: func() (string, error) { return (replayTester{success}).Version(context.Background()) }},
+		{name: "resolver", get: func() (string, error) { return (replayResolver{success}).Version(context.Background()) }},
+		{name: "printer", get: func() (string, error) { return (replayPrinter{success}).Version(context.Background()) }},
+	} {
+		if got, err := answer.get(); err != nil || got != "2.27.6" {
+			t.Errorf("%s Version returned %q (%v), want 2.27.6", answer.name, got, err)
+		}
+	}
+}
+
+func TestRecordedAnalysisPreservesNothingToAnalyzeKind(t *testing.T) {
+	recorded := startRecording(t)
+	want := &expand.NothingToAnalyze{Tree: expand.Tree{Ref: "HEAD", SHA: workerCommit}, Why: "no workflows"}
+	recorded.rec.tool(ToolAnalyze, "acme/empty@HEAD", nil, want, "")
+	if err := recorded.rec.Close(); err != nil {
+		t.Fatal(err)
+	}
+	var call ToolCall
+	if err := readLines(filepath.Join(recorded.dir, toolsLog), func(body []byte) error {
+		return json.Unmarshal(body, &call)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	r := &replayer{setup: Setup{Clock: NewClock(time.Now())}, answers: map[answerKey][]ToolCall{
+		{control: call.Control, tool: call.Tool, key: call.Key}: {call},
+	}}
+	got, err := r.answerAt(call.Control, call.Tool, call.Key)
+	var nothing *expand.NothingToAnalyze
+	if !errors.As(err, &nothing) || nothing.Why != want.Why || nothing.Tree.SHA != want.Tree.SHA || got.Err == "" {
+		t.Fatalf("replayed answer is %+v with error %#v, want the structured no-workflow result", got, err)
+	}
+}
+
+type failedPackInstaller struct {
+	packTester
+	err error
+}
+
+func (x failedPackInstaller) InstallPack(context.Context) error { return x.err }
+
+func TestRecorderKeepsPackInstallFailures(t *testing.T) {
+	recorded := startRecording(t)
+	want := errors.New("pack dependencies unavailable")
+	if err := recorded.rec.Tester(failedPackInstaller{err: want}).InstallPack(context.Background()); err == nil {
+		t.Fatal("the recording tester hid the pack install failure")
+	}
+	if err := recorded.rec.Close(); err != nil {
+		t.Fatal(err)
+	}
+	var call ToolCall
+	if err := readLines(filepath.Join(recorded.dir, toolsLog), func(body []byte) error {
+		return json.Unmarshal(body, &call)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if call.Tool != "install-pack" || call.Err != want.Error() {
+		t.Errorf("recorded install call is %+v, want the failure %q", call, want)
+	}
+	r := &replayer{setup: Setup{Clock: NewClock(time.Now())}, answers: map[answerKey][]ToolCall{
+		{control: call.Control, tool: call.Tool, key: call.Key}: {call},
+	}}
+	if err := (replayTester{r}).InstallPack(context.Background()); err == nil || err.Error() != want.Error() {
+		t.Errorf("replayed InstallPack returned %v, want the recorded failure %q", err, want)
+	}
+}
+
+func TestReplayKeepsExampleReaderAbsentWhenRecordingHadNone(t *testing.T) {
+	instance := newInstance(t, nil)
+	r := &replayer{setup: Setup{Store: instance.st, Clock: NewClock(time.Now())}, answers: map[answerKey][]ToolCall{}}
+	if got := r.server().Files; got != nil {
+		t.Errorf("replay installed an example reader %#v although the recording had none", got)
+	}
+}
+
+func TestLinkedExampleUnavailableInRecordingIsUnavailableInReplay(t *testing.T) {
+	recorded := startRecording(t)
+	srv := &serve.Server{Store: recorded.st, Config: serve.Config{Instance: serve.Instance{Mode: serve.ModeDemo},
+		WorkDir: recorded.work(), QueryDir: recorded.pack}}
+	h := recorded.rec.Handler(srv.Handler())
+	request := `{"description":"Report a workflow issue.","compliant":"runs-on: hosted",` +
+		`"examples":[{"side":"non-compliant","url":"https://github.com/octo/app/blob/feature/x/.github/workflows/ci.yml#L2-L3"}]}`
+	if got := control(t, h, "avery-analyst", http.MethodPost, "/api/query-requests", request); got.Code != http.StatusServiceUnavailable {
+		t.Fatalf("recording without an example reader answered %d %s, want 503", got.Code, got.Body)
+	}
+	out := recorded.export(t, testCodeQL)
+	if _, err := replay(t, out, time.Date(2026, 6, 1, 9, 0, 0, 0, time.UTC)); err != nil {
+		t.Fatalf("replaying the unavailable linked example: %v", err)
 	}
 }
 
@@ -684,7 +838,7 @@ func TestAPrintedTreeOutsideASessionIsRecordedAndReplayed(t *testing.T) {
 		t.Fatal(err)
 	}
 	replay := &replayer{setup: Setup{Clock: NewClock(time.Now())}, answers: answers}
-	got, err := (replayTester{replay}).PrintAST(context.Background(), "test/db", []string{"test/ci.yml"})
+	got, err := (replayPrinter{replay}).PrintAST(context.Background(), "test/db", []string{"test/ci.yml"})
 	if err != nil || got != want {
 		t.Errorf("replayed tree = %+v (%v), want %+v", got, err, want)
 	}
@@ -948,6 +1102,34 @@ func TestAReplayMissingARecordedAnalysisStops(t *testing.T) {
 	if _, err := replay(t, out, time.Date(2026, 6, 1, 9, 0, 0, 0, time.UTC), "acme-corp/payments"); err == nil ||
 		!strings.Contains(err.Error(), "001.sarif") {
 		t.Fatalf("a replay missing the run's recorded findings answered %v, want it refused naming them", err)
+	}
+}
+
+type nothingAnalysis struct{}
+
+func (nothingAnalysis) Run(_ context.Context, task expand.RemoteTask, _ string) (expand.RemoteOutput, error) {
+	return expand.RemoteOutput{}, &expand.NothingToAnalyze{
+		Tree: expand.Tree{Ref: task.Ref, SHA: workerCommit}, Why: "no workflows or action manifest",
+	}
+}
+
+// A repository with no Actions files is a settled reading, not a failed analysis, after replay too.
+func TestReplayedRunKeepsNothingToAnalyzeStatus(t *testing.T) {
+	recorded, h, cli := recordedRun(t, nothingAnalysis{})
+	if got := control(t, h, "avery-analyst", http.MethodPost, "/api/runs/1/start", `{}`); got.Code != http.StatusOK {
+		t.Fatalf("starting the run: %d %s", got.Code, got.Body)
+	}
+	was := ended(t, recorded.st, 1)
+	if len(was.Members) != 1 || was.Members[0].Status != store.AnalysisNothing ||
+		was.Members[0].Detail != "no workflows or action manifest" {
+		t.Fatalf("recorded run member is %+v, want the structured no-workflow result", was.Members)
+	}
+	anchor := time.Date(2026, 6, 1, 9, 0, 0, 0, time.UTC)
+	built := replayed(t, recorded.export(t, cli), anchor, "acme-corp/payments")
+	got, err := built.st.AnalysisRun(1)
+	if err != nil || len(got.Members) != 1 || got.Members[0].Status != store.AnalysisNothing ||
+		got.Members[0].Detail != was.Members[0].Detail {
+		t.Errorf("replayed run member is %+v (%v), want %+v", got.Members, err, was.Members)
 	}
 }
 
@@ -1432,6 +1614,73 @@ func TestALandedDatabaseIsNewerThanEveryFixtureItWasExtractedFrom(t *testing.T) 
 	}
 }
 
+func TestRecorderKeepsTheMtimeOffsetOfALandedFile(t *testing.T) {
+	recorded := startRecording(t)
+	before, err := PackFiles(recorded.pack)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(recorded.pack, "src", "Mtime.ql")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("select 1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	modified := recorded.rec.start.Add(3*time.Second + 250*time.Millisecond)
+	if err := os.Chtimes(path, modified, modified); err != nil {
+		t.Fatal(err)
+	}
+	landed, err := recorded.rec.landed(1, before)
+	if err != nil || len(landed) != 1 || landed[0].At != OffsetOf(recorded.rec.start, modified) {
+		t.Fatalf("landed files are %+v (%v), want the file's modification offset %d", landed, err,
+			OffsetOf(recorded.rec.start, modified))
+	}
+}
+
+func TestAReplayedSessionPreservesFixtureChangesMadeAfterExtraction(t *testing.T) {
+	anchor := time.Date(2026, 6, 1, 9, 0, 0, 0, time.UTC)
+	databaseAt, fixtureAt := anchor.Add(time.Minute), anchor.Add(2*time.Minute)
+	dir, landed := t.TempDir(), t.TempDir()
+	paths := map[string]string{
+		"test/Query/Query.testproj/codeql-database.yml": "creationMetadata:\n  cliVersion: " + testCodeQL + "\n",
+		"test/Query/.github/workflows/ci.yml":           "on: push\n",
+	}
+	sessionDir := filepath.Join(dir, sessionLanding("01"))
+	var files []Landed
+	for path, body := range paths {
+		full := filepath.Join(sessionDir, filepath.FromSlash(path))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		at := databaseAt
+		if strings.Contains(path, ".github/workflows") {
+			at = fixtureAt
+		}
+		files = append(files, Landed{Path: path, After: digestOf([]byte(body)), At: OffsetOf(anchor, at)})
+	}
+	r := &replayer{setup: Setup{Dir: dir, Pack: landed, Anchor: anchor}}
+	if err := r.land(&recordedSession{Session: Session{Landing: files}, name: "01"}, anchor.Add(3*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	stat := func(path string) time.Time {
+		info, err := os.Stat(filepath.Join(landed, filepath.FromSlash(path)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return info.ModTime()
+	}
+	database := stat("test/Query/Query.testproj/codeql-database.yml")
+	fixture := stat("test/Query/.github/workflows/ci.yml")
+	if !database.Before(fixture) || !fixture.Equal(fixtureAt) {
+		t.Errorf("the database time is %s and fixture time is %s; want extraction at %s before the later fixture edit at %s",
+			database, fixture, databaseAt, fixtureAt)
+	}
+}
+
 func TestAReplayRefusesSymlinkedScenarioFiles(t *testing.T) {
 	outside := filepath.Join(t.TempDir(), "outside")
 	if err := os.WriteFile(outside, []byte("outside"), 0o600); err != nil {
@@ -1447,6 +1696,26 @@ func TestAReplayRefusesSymlinkedScenarioFiles(t *testing.T) {
 	remote := replayRemote{r: &replayer{setup: Setup{Dir: scenarioDir}}}
 	if _, err := remote.analysis(ToolCall{File: "linked", Answer: json.RawMessage(`{}`)}, t.TempDir()); err == nil {
 		t.Error("analysis followed a symlink outside the scenario")
+	}
+}
+
+func TestSessionLoadersRefuseSymlinkedSessionFiles(t *testing.T) {
+	outside := filepath.Join(t.TempDir(), "outside.json")
+	if err := os.WriteFile(outside, []byte(`{"startedBy":"avery-analyst"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, sessionsDir), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(dir, sessionsDir, "01.json")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadSession(dir, "01"); err == nil {
+		t.Error("LoadSession followed a symlink outside the scenario")
+	}
+	if _, err := loadRecordedSession(dir, "01"); err == nil {
+		t.Error("replay followed a symlink outside the scenario")
 	}
 }
 
@@ -1714,6 +1983,52 @@ func TestASessionAppendedToAHistoryReplaysAfterIt(t *testing.T) {
 	}
 	if len(trees) != 1 || trees[0].SessionID != second[0].RowID {
 		t.Errorf("the appended session printed %+v, want its own one tree", trees)
+	}
+}
+
+// Appending over a read-only artifact must stage the full history and replace it atomically.
+func TestAppendReplacesReadOnlyArtifactsAsAWhole(t *testing.T) {
+	recorded := startRecording(t)
+	srv := &serve.Server{Store: recorded.st, Config: serve.Config{Instance: serve.Instance{Mode: serve.ModeDemo},
+		WorkDir: recorded.work(), QueryDir: recorded.pack, Authoring: recorded.agent}}
+	h := recorded.rec.Handler(srv.Handler())
+	request := `{"description":"Report a self-hosted runner.","compliant":"a","nonCompliant":"b","kind":"missed"}`
+	for _, c := range []struct{ path, body string }{{"/api/query-requests", request}, {"/api/query-requests/1/sessions", `{}`}} {
+		if got := control(t, h, "avery-analyst", http.MethodPost, c.path, c.body); got.Code != http.StatusOK {
+			t.Fatalf("%s: %d %s", c.path, got.Code, got.Body)
+		}
+	}
+	<-recorded.agent.done
+	out := recorded.export(t, testCodeQL)
+	anchor := time.Date(2026, 6, 1, 9, 0, 0, 0, time.UTC)
+	x := extend(t, out, anchor)
+	agent := &fakeAgent{records: x.rec.Records(x.st), pack: x.base.pack, done: make(chan struct{})}
+	again := &serve.Server{Store: x.st, Config: serve.Config{Instance: serve.Instance{Mode: serve.ModeDemo},
+		WorkDir: filepath.Join(x.base.demo, "work"), QueryDir: x.base.pack, Authoring: agent}}
+	h = x.rec.Handler(again.Handler())
+	for _, c := range []struct{ path, body string }{{"/api/query-requests", request}, {"/api/query-requests/2/sessions", `{}`}} {
+		if got := control(t, h, "avery-analyst", http.MethodPost, c.path, c.body); got.Code != http.StatusOK {
+			t.Fatalf("%s: %d %s", c.path, got.Code, got.Body)
+		}
+	}
+	<-agent.done
+	if err := x.rec.Close(); err != nil {
+		t.Fatal(err)
+	}
+	tools := filepath.Join(out, toolsFile)
+	if err := os.Chmod(tools, 0o444); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := Append(x.dir, out, testCodeQL, 24*time.Hour); err != nil {
+		t.Fatalf("Append with a read-only prior tools file: %v", err)
+	}
+	merged, _, err := Load(out)
+	if err != nil || len(merged.Controls) != 4 {
+		t.Fatalf("the appended scenario has %d controls (%v), want the four controls from both histories", len(merged.Controls), err)
+	}
+	if _, err := replay(t, out, anchor); err != nil {
+		t.Fatalf("the atomically appended scenario does not replay: %v", err)
 	}
 }
 

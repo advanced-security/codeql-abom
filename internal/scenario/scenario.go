@@ -158,6 +158,7 @@ type Landed struct {
 	Path   string `json:"path"`
 	Before string `json:"before,omitempty"`
 	After  string `json:"after,omitempty"`
+	At     Offset `json:"at,omitempty"`
 }
 
 // ToolCall is one answer CodeQL gave the server outside a session, looked up again by what was asked.
@@ -168,8 +169,10 @@ type ToolCall struct {
 	Tool    string `json:"tool"`
 	Key     string `json:"key"`
 	// Answer is what came back, and Err why nothing did.
-	Answer json.RawMessage `json:"answer,omitempty"`
-	Err    string          `json:"err,omitempty"`
+	Answer  json.RawMessage `json:"answer,omitempty"`
+	Err     string          `json:"err,omitempty"`
+	ErrKind string          `json:"errKind,omitempty"`
+	ErrData json.RawMessage `json:"errData,omitempty"`
 	// File names what an analysis wrote, beside the scenario.
 	File string `json:"file,omitempty"`
 	// Canceled is whether the cancel of the run it answered cut the call short.
@@ -181,11 +184,14 @@ type ToolCall struct {
 // The tools whose answers a scenario keeps.
 const (
 	ToolVersion         = "version"
+	ToolTesterVersion   = "tester-version"
+	ToolPrinterVersion  = "printer-version"
 	ToolResolveQueries  = "resolve-queries"
 	ToolResolveMetadata = "resolve-metadata"
 	ToolAnalyze         = "analyze"
 	ToolRunTests        = "run-tests"
 	ToolPrintAST        = "print-ast"
+	ToolInstallPack     = "install-pack"
 )
 
 // TestsKey is what a test run is looked up by: the tests it was asked to run.
@@ -279,10 +285,7 @@ func outside(name string) error {
 // LoadSession reads the session a control names.
 func LoadSession(dir, name string) (Session, error) {
 	var s Session
-	if !filepath.IsLocal(name) {
-		return s, outside(name)
-	}
-	body, err := os.ReadFile(filepath.Join(dir, sessionsDir, name+".json"))
+	body, err := readSessionFile(dir, name)
 	if err != nil {
 		return Session{}, err
 	}
@@ -290,6 +293,18 @@ func LoadSession(dir, name string) (Session, error) {
 		return Session{}, fmt.Errorf("reading session %s: %w", name, err)
 	}
 	return s, nil
+}
+
+func readSessionFile(dir, name string) ([]byte, error) {
+	if !filepath.IsLocal(name) {
+		return nil, outside(name)
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = root.Close() }()
+	return readScenarioFile(root, filepath.ToSlash(filepath.Join(sessionsDir, name+".json")))
 }
 
 // Span is how long the scenario lasted: from its first control to the last thing anything did.

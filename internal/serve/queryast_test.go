@@ -97,6 +97,43 @@ func TestABOMPrintsAQuerysTreeItselfAndItCountsForTheASTStep(t *testing.T) {
 	}
 }
 
+func TestPrintedASTUsesTheStoreClock(t *testing.T) {
+	anchor := time.Date(2026, 6, 1, 9, 0, 0, 123000000, time.UTC)
+	db := filepath.Join(t.TempDir(), "abom.db")
+	st, err := store.Open(db, store.Options{BulkLoad: true, AuthzDir: store.DefaultAuthzDir(db), Now: func() time.Time {
+		return anchor
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	if err := st.Migrate(); err != nil {
+		t.Fatal(err)
+	}
+	verifiedAs(t, st, "operator")
+	s := &Server{Store: st}
+	root := queryWorkspace(t, []string{"A"})
+	yml := filepath.Join(root, "test", "A", "A.testproj", "codeql-database.yml")
+	if err := os.MkdirAll(filepath.Dir(yml), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(yml, []byte("---\nprimaryLanguage: actions\nfinalised: true\n"), 0o644); err != nil { //nolint:misspell // the CLI's key
+		t.Fatal(err)
+	}
+	later := time.Now().Add(time.Minute)
+	if err := os.Chtimes(yml, later, later); err != nil {
+		t.Fatal(err)
+	}
+	s.Tester, s.Printer, s.QueryDir = &fakeTester{}, &fakePrinter{}, root
+	if code, body := printTree(t, s, versionOf(t, root, "A")); code != http.StatusOK {
+		t.Fatalf("printing answered %d: %s", code, body)
+	}
+	trees, err := st.QueryASTs("acme/a")
+	if err != nil || len(trees) != 1 || trees[0].PrintedAt != anchor.Format(time.RFC3339Nano) {
+		t.Fatalf("printed AST timestamps are %+v (%v), want the replay clock at %s", trees, err, anchor.Format(time.RFC3339Nano))
+	}
+}
+
 // A tree is printed over a database that holds the fixtures as they are, at a person's asking,
 // when nothing else holds CodeQL; otherwise it would describe code that is gone.
 func TestPrintingIsRefusedWhereTheTreeWouldNotDescribeTheFixtures(t *testing.T) {

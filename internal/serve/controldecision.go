@@ -15,8 +15,9 @@ import (
 	"github.com/advanced-security/codeql-abom/internal/store"
 )
 
-// maxControlBody bounds a control's body: none sends more than a declaration naming each repository it includes.
-const maxControlBody = 4 << 20
+// MaxControlBody bounds a control's body: none sends more than a declaration naming each repository it includes.
+const MaxControlBody = 4 << 20
+const maxControlBody = MaxControlBody
 
 // recordControl signs and logs the decision about a control before its handler runs, which a control unrecorded never does.
 func (s *Server) recordControl(w http.ResponseWriter, r *http.Request, rt route) (authz.Decision, bool) {
@@ -44,7 +45,7 @@ func (s *Server) recordControl(w http.ResponseWriter, r *http.Request, rt route)
 		writeProblem(w, problemRoleTooLow, refused)
 		return d, false
 	}
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxControlBody))
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, MaxControlBody))
 	if err != nil {
 		writeError(w, http.StatusRequestEntityTooLarge, "the request could not be read: "+err.Error())
 		return authz.Decision{}, false

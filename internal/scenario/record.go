@@ -40,6 +40,8 @@ type Recording struct {
 	Format int    `json:"format"`
 	Demo   string `json:"demo"`
 	Pack   string `json:"pack"`
+	Home   string `json:"home,omitempty"`
+	User   string `json:"user,omitempty"`
 	// ActionsAll is the codeql/actions-all the pack depended on when recording began.
 	ActionsAll string `json:"actionsAll,omitempty"`
 	// Locks are the lock files the pack held when recording began, which provisioning wrote; their
@@ -114,8 +116,9 @@ func NewRecorder(dir, demo, pack string, runs Runs) (*Recorder, error) {
 	}
 	r := &Recorder{dir: dir, pack: pack, runs: runs, now: time.Now, live: map[int64]*liveSession{}}
 	r.start = r.now().UTC()
+	home, _ := os.UserHomeDir()
 	body, err := json.MarshalIndent(Recording{Format: Format, Demo: demo, Pack: pack, ActionsAll: pinned,
-		Locks: locks, Start: r.start}, "", "  ")
+		Home: home, User: os.Getenv("USER"), Locks: locks, Start: r.start}, "", "  ")
 	if err != nil {
 		return nil, err
 	}
@@ -262,7 +265,7 @@ type admitted struct {
 
 // admit lets a control through to the server, answering for it instead where the recording cannot keep it.
 func (r *Recorder) admit(w http.ResponseWriter, req *http.Request) (admitted, bool) {
-	body, err := io.ReadAll(req.Body)
+	body, err := io.ReadAll(http.MaxBytesReader(w, req.Body, serve.MaxControlBody))
 	if err == nil {
 		err = r.flush()
 	}
@@ -285,6 +288,11 @@ func (r *Recorder) admit(w http.ResponseWriter, req *http.Request) (admitted, bo
 		before, err = PackFiles(r.pack)
 	}
 	if err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			http.Error(w, "the request body is too large", http.StatusRequestEntityTooLarge)
+			return admitted{}, false
+		}
 		http.Error(w, "the recording could not be kept, so nothing was done: "+err.Error(),
 			http.StatusInternalServerError)
 		return admitted{}, false
@@ -470,7 +478,11 @@ func (r *Recorder) writeSession(l *liveSession) error {
 	var landed []Landed
 	for _, path := range sortedKeys(union(l.base, after)) {
 		if l.base[path] != after[path] {
-			landed = append(landed, Landed{Path: path, Before: l.base[path], After: after[path]})
+			at, err := r.landedAt(path, after[path])
+			if err != nil {
+				return err
+			}
+			landed = append(landed, Landed{Path: path, Before: l.base[path], After: after[path], At: at})
 		}
 	}
 	l.Landing = landed
@@ -501,7 +513,11 @@ func (r *Recorder) landed(seq int, before map[string]string) ([]Landed, error) {
 	var landed []Landed
 	for _, path := range sortedKeys(union(before, after)) {
 		if before[path] != after[path] {
-			landed = append(landed, Landed{Path: path, Before: before[path], After: after[path]})
+			at, err := r.landedAt(path, after[path])
+			if err != nil {
+				return nil, err
+			}
+			landed = append(landed, Landed{Path: path, Before: before[path], After: after[path], At: at})
 		}
 	}
 	if len(landed) == 0 {
@@ -517,6 +533,17 @@ func (r *Recorder) landed(seq int, before map[string]string) ([]Landed, error) {
 		return nil, err
 	}
 	return landed, writeLanding(filepath.Join(r.dir, recordedLanding(seq)), r.pack, landed)
+}
+
+func (r *Recorder) landedAt(path, after string) (Offset, error) {
+	if after == "" {
+		return 0, nil
+	}
+	info, err := os.Stat(filepath.Join(r.pack, filepath.FromSlash(path)))
+	if err != nil {
+		return 0, err
+	}
+	return OffsetOf(r.start, info.ModTime()), nil
 }
 
 func union(a, b map[string]string) map[string]string {
@@ -699,7 +726,10 @@ func (r *Recorder) runTool(ctx context.Context, name, key string, answer any, er
 
 func (r *Recorder) keepCall(call ToolCall, answer any, err error, run bool) {
 	if err != nil {
-		call.Err = err.Error()
+		if merr := recordStructuredError(&call, err); merr != nil {
+			r.fail(merr)
+			return
+		}
 	} else if answer != nil {
 		body, merr := json.Marshal(answer)
 		if merr != nil {
@@ -715,6 +745,27 @@ func (r *Recorder) keepCall(call ToolCall, answer any, err error, run bool) {
 	}
 	r.mu.Unlock()
 	r.write(r.tools, call)
+}
+
+func recordStructuredError(call *ToolCall, err error) error {
+	call.Err = err.Error()
+	var nothing *expand.NothingToAnalyze
+	if !errors.As(err, &nothing) {
+		return nil
+	}
+	call.ErrKind = "nothing-to-analyze"
+	body, err := json.Marshal(recordedNothing{Ref: nothing.Tree.Ref, SHA: nothing.Tree.SHA, Why: nothing.Why})
+	if err != nil {
+		return err
+	}
+	call.ErrData = body
+	return nil
+}
+
+type recordedNothing struct {
+	Ref string `json:"ref"`
+	SHA string `json:"sha"`
+	Why string `json:"why"`
 }
 
 // Resolver keeps what CodeQL answered a run about the queries a suite holds and what each declares.
@@ -845,7 +896,7 @@ type printer struct {
 
 func (x printer) Version(ctx context.Context) (string, error) {
 	got, err := x.ASTPrinter.Version(ctx)
-	x.r.tool(ToolVersion, "", got, err, "")
+	x.r.tool(ToolPrinterVersion, "", got, err, "")
 	return got, err
 }
 
@@ -869,6 +920,12 @@ func (x tester) RunTests(ctx context.Context, tests []string) (runner.TestResult
 	return got, err
 }
 
+func (x tester) InstallPack(ctx context.Context) error {
+	err := x.QueryTester.InstallPack(ctx)
+	x.r.tool(ToolInstallPack, "", true, err, "")
+	return err
+}
+
 type tester struct {
 	serve.QueryTester
 	r *Recorder
@@ -876,7 +933,7 @@ type tester struct {
 
 func (x tester) Version(ctx context.Context) (string, error) {
 	got, err := x.QueryTester.Version(ctx)
-	x.r.tool(ToolVersion, "", got, err, "")
+	x.r.tool(ToolTesterVersion, "", got, err, "")
 	return got, err
 }
 
