@@ -92,7 +92,9 @@ func Export(recording, out string) error {
 func (x *exporter) control(seq int, c Control) (Control, error) {
 	c.At -= x.first
 	for i := range c.Landing {
-		c.Landing[i].At -= x.first
+		if c.Landing[i].At != nil {
+			*c.Landing[i].At -= x.first
+		}
 	}
 	var err error
 	if c.Body != nil {
@@ -199,7 +201,9 @@ func (x *exporter) session(recorded string) (string, string, error) {
 	s := raw.Session
 	s.Start -= x.first
 	for i := range s.Landing {
-		s.Landing[i].At -= x.first
+		if s.Landing[i].At != nil {
+			*s.Landing[i].At -= x.first
+		}
 	}
 	entries := make([]json.RawMessage, 0, len(raw.Entries))
 	for i, e := range raw.Entries {

@@ -482,7 +482,7 @@ func (r *Recorder) writeSession(l *liveSession) error {
 			if err != nil {
 				return err
 			}
-			landed = append(landed, Landed{Path: path, Before: l.base[path], After: after[path], At: at})
+			landed = append(landed, Landed{Path: path, Before: l.base[path], After: after[path], At: offsetPointer(at)})
 		}
 	}
 	l.Landing = landed
@@ -517,7 +517,7 @@ func (r *Recorder) landed(seq int, before map[string]string) ([]Landed, error) {
 			if err != nil {
 				return nil, err
 			}
-			landed = append(landed, Landed{Path: path, Before: before[path], After: after[path], At: at})
+			landed = append(landed, Landed{Path: path, Before: before[path], After: after[path], At: offsetPointer(at)})
 		}
 	}
 	if len(landed) == 0 {
@@ -545,6 +545,8 @@ func (r *Recorder) landedAt(path, after string) (Offset, error) {
 	}
 	return OffsetOf(r.start, info.ModTime()), nil
 }
+
+func offsetPointer(offset Offset) *Offset { return &offset }
 
 func union(a, b map[string]string) map[string]string {
 	out := make(map[string]string, len(a)+len(b))

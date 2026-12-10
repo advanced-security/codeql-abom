@@ -1631,10 +1631,28 @@ func TestRecorderKeepsTheMtimeOffsetOfALandedFile(t *testing.T) {
 	if err := os.Chtimes(path, modified, modified); err != nil {
 		t.Fatal(err)
 	}
+	zeroPath := filepath.Join(recorded.pack, "src", "AtStart.ql")
+	if err := os.WriteFile(zeroPath, []byte("select 2\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(zeroPath, recorded.rec.start, recorded.rec.start); err != nil {
+		t.Fatal(err)
+	}
 	landed, err := recorded.rec.landed(1, before)
-	if err != nil || len(landed) != 1 || landed[0].At != OffsetOf(recorded.rec.start, modified) {
-		t.Fatalf("landed files are %+v (%v), want the file's modification offset %d", landed, err,
-			OffsetOf(recorded.rec.start, modified))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var foundModified, foundZero bool
+	for _, file := range landed {
+		switch file.Path {
+		case "src/Mtime.ql":
+			foundModified = file.At != nil && *file.At == OffsetOf(recorded.rec.start, modified)
+		case "src/AtStart.ql":
+			foundZero = file.At != nil && *file.At == 0
+		}
+	}
+	if !foundModified || !foundZero {
+		t.Errorf("landed files are %+v, want the nonzero and exact-zero modification offsets", landed)
 	}
 }
 
@@ -1660,7 +1678,7 @@ func TestAReplayedSessionPreservesFixtureChangesMadeAfterExtraction(t *testing.T
 		if strings.Contains(path, ".github/workflows") {
 			at = fixtureAt
 		}
-		files = append(files, Landed{Path: path, After: digestOf([]byte(body)), At: OffsetOf(anchor, at)})
+		files = append(files, Landed{Path: path, After: digestOf([]byte(body)), At: offsetPointer(OffsetOf(anchor, at))})
 	}
 	r := &replayer{setup: Setup{Dir: dir, Pack: landed, Anchor: anchor}}
 	if err := r.land(&recordedSession{Session: Session{Landing: files}, name: "01"}, anchor.Add(3*time.Minute)); err != nil {

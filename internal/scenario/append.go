@@ -101,7 +101,9 @@ func appendControls(addedDir, staging string, n *numbering, was *Scenario, contr
 func (n *numbering) control(addedDir, staging string, seq int, c Control) (Control, error) {
 	c.At += n.shift
 	for i := range c.Landing {
-		c.Landing[i].At += n.shift
+		if c.Landing[i].At != nil {
+			*c.Landing[i].At += n.shift
+		}
 	}
 	c.Body = json.RawMessage(n.text(string(c.Body)))
 	c.Path = n.text(c.Path)
@@ -269,7 +271,9 @@ func (n *numbering) session(scratch, out, name string) (string, error) {
 	}
 	s.Start += n.shift
 	for i := range s.Landing {
-		s.Landing[i].At += n.shift
+		if s.Landing[i].At != nil {
+			*s.Landing[i].At += n.shift
+		}
 	}
 	for i, raw := range s.Entries {
 		var at struct {
