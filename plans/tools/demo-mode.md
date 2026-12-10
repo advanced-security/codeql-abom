@@ -260,8 +260,9 @@ It never publishes, enables code scanning, creates alerts or implies offline dis
       stamps every row and decision by its own clock (`store.Options.Now`, nil the wall clock), which
       a replay will move; a catalog read counts each query of a run of several against its own
       version, fetching only the queries the run named; `abom-corpus --authz-dir` names the key
-      directory, and a corpus built as of a time (`corpus.Options.Now`) resets the key beside its
-      database and refuses a named key too new for it before touching anything; and a directory
+      directory, and a corpus built as of a time (`corpus.Options.Now`) is dated by it throughout and
+      refuses a key too new for it before touching anything, never replacing a key another database
+      may sign with; and a directory
       holding a recorded `scenario.json` is kept out of the synthetic pool.
    2. `internal/scenario` (record, replay, export, append), tested against a recording the test builds.
    3. `demo check`, `demo export`, `demo serve --record`, and the `internal/demo` workspace checks.

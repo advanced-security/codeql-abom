@@ -7,7 +7,7 @@ import (
 
 func TestNetworkCorpusTargetNeverCreatesAURLShapedDirectory(t *testing.T) {
 	t.Chdir(t.TempDir())
-	if err := resetCorpusDatabase("postgresql://operator:password@host/abom", true); err != nil {
+	if err := resetCorpusDatabase("postgresql://operator:password@host/abom"); err != nil {
 		t.Fatal(err)
 	}
 	entries, err := os.ReadDir(".")

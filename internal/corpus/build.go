@@ -7,6 +7,7 @@
 package corpus
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -35,8 +36,8 @@ type Options struct {
 	Queries string
 	// Without names facts to leave out: advisories, findings.
 	Without map[string]bool
-	// AuthzDir is a decision key directory the operator named; empty keeps the key beside a SQLite
-	// database, which a rebuild starts over with it.
+	// AuthzDir is a decision key directory the operator named; empty is the store's default: the one
+	// ABOM_AUTHZ_DIR names, or beside a SQLite database.
 	AuthzDir string
 	// Now is when the corpus is built, which everything it holds is stamped with; zero is the wall clock.
 	Now time.Time
@@ -59,14 +60,16 @@ func Build(o Options) error {
 		at := o.Now.UTC()
 		clock, from = func() time.Time { return at }, at
 	}
-	if err := refuseANamedKeyAfter(o.AuthzDir, from); err != nil {
+	// Resolved once, so the key checked is the key the store signs with.
+	keys := cmp.Or(o.AuthzDir, store.DefaultAuthzDir(dbPath))
+	if err := refuseAKeyAfter(keys, from); err != nil {
 		return err
 	}
-	if err := resetCorpusDatabase(dbPath, o.AuthzDir == ""); err != nil {
+	if err := resetCorpusDatabase(dbPath); err != nil {
 		return err
 	}
 
-	s, err := openCorpusStore(dbPath, o.AuthzDir, o.Demo != nil, clock)
+	s, err := openCorpusStore(dbPath, keys, o.Demo != nil, clock)
 	if err != nil {
 		return err
 	}
@@ -142,8 +145,8 @@ func refuseWhenPopulated(s store.Backend) error {
 	return nil
 }
 
-// A key directory the operator named is theirs to replace, so one too new for the build is refused before any reset.
-func refuseANamedKeyAfter(dir string, from time.Time) error {
+// A key may sign for other databases in its directory, so one too new for the build is refused, never replaced.
+func refuseAKeyAfter(dir string, from time.Time) error {
 	if dir == "" {
 		return nil
 	}
@@ -160,27 +163,19 @@ func refuseANamedKeyAfter(dir string, from time.Time) error {
 			continue
 		}
 		return fmt.Errorf("the decision key %s in %s is trusted from %s, after this corpus is built at %s, "+
-			"so it can sign none of it; name an empty directory with %s, or unset it to keep the key beside the database",
-			k.KeyID, dir, k.NotBefore, from.Format(time.RFC3339Nano), authz.KeyDirEnv)
+			"so it can sign none of it; name an empty key directory with --authz-dir or %s, or build into a "+
+			"directory of its own", k.KeyID, dir, k.NotBefore, from.Format(time.RFC3339Nano), authz.KeyDirEnv)
 	}
 	return nil
 }
 
-func resetCorpusDatabase(dbPath string, keyBeside bool) error {
+func resetCorpusDatabase(dbPath string) error {
 	if store.IsPostgresTarget(dbPath) {
 		return nil
 	}
 	for _, suffix := range []string{"", "-wal", "-shm"} {
 		if err := os.Remove(dbPath + suffix); err != nil && !os.IsNotExist(err) {
 			return err
-		}
-	}
-	// The key beside the database signed only it, and may be trusted from after the time a rebuild is built at.
-	if keyBeside {
-		if dir := store.AuthzDirBeside(dbPath); dir != "" {
-			if err := os.RemoveAll(dir); err != nil {
-				return err
-			}
 		}
 	}
 	return os.MkdirAll(filepath.Dir(dbPath), 0o755)
