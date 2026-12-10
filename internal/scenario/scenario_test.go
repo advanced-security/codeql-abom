@@ -1410,6 +1410,66 @@ func (*stoppableAgent) Draft(int64, string, []harness.Picked, string, string) (s
 	return store.AuthoringSession{}, errors.New("this agent drafts nothing")
 }
 
+// A stop the server refuses changed nothing, and the session it named still works: waiting for that
+// session would hold every control, the real stop among them, so the recording keeps nothing of it.
+func TestARefusedStopNeitherHoldsTheRecordingNorIsKept(t *testing.T) {
+	recorded := startRecording(t)
+	agent := &stoppableAgent{records: recorded.rec.Records(recorded.st), pack: recorded.pack,
+		working: map[int64]chan struct{}{}, wrote: make(chan struct{}), done: make(chan struct{})}
+	srv := &serve.Server{Store: recorded.st, Config: serve.Config{Instance: serve.Instance{Mode: serve.ModeDemo},
+		WorkDir: recorded.work(), QueryDir: recorded.pack, Authoring: agent}}
+	h := recorded.rec.Handler(srv.Handler())
+	request := `{"description":"Report a self-hosted runner.","compliant":"a","nonCompliant":"b","kind":"missed"}`
+	if got := control(t, h, "avery-analyst", http.MethodPost, "/api/query-requests", request); got.Code != http.StatusOK {
+		t.Fatalf("filing the request: %d %s", got.Code, got.Body)
+	}
+	if got := control(t, h, "avery-analyst", http.MethodPost, "/api/query-requests/1/sessions", `{}`); got.Code != http.StatusOK {
+		t.Fatalf("starting the session: %d %s", got.Code, got.Body)
+	}
+	<-agent.wrote
+
+	refused := make(chan int, 1)
+	go func() {
+		req := httptest.NewRequest(http.MethodPost, "/api/query-requests/1/sessions/stop", strings.NewReader(`{}`))
+		req.Host = "127.0.0.1"
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set(PersonaHeader, "avery-analyst")
+		got := httptest.NewRecorder()
+		h.ServeHTTP(got, req)
+		refused <- got.Code
+	}()
+	select {
+	case code := <-refused:
+		if code == http.StatusOK {
+			t.Fatal("a stop without the control header was let through")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("a refused stop held the recording for the session it did not stop")
+	}
+	select {
+	case <-agent.done:
+		t.Fatal("the session ended though its stop was refused")
+	default:
+	}
+	if got := control(t, h, "avery-analyst", http.MethodPost, "/api/query-requests/1/sessions/stop", `{}`); got.Code != http.StatusOK {
+		t.Fatalf("stopping the session: %d %s", got.Code, got.Body)
+	}
+	<-agent.done
+
+	out := recorded.export(t, testCodeQL)
+	s, _, err := Load(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(s.Controls) != 3 || !s.Controls[2].Stopped || s.Controls[2].Status != http.StatusOK {
+		t.Fatalf("the scenario holds %+v, want the request, the session and the stop that stopped it", s.Controls)
+	}
+	built := replayed(t, out, time.Date(2026, 6, 1, 9, 0, 0, 0, time.UTC))
+	if sessions, err := built.st.AuthoringSessions(1); err != nil || len(sessions) != 1 || sessions[0].State != store.SessionStopped {
+		t.Fatalf("the replayed sessions are %+v (%v), want the one, stopped", sessions, err)
+	}
+}
+
 // A replay runs a session to its end before the next control, so a control that arrived while one
 // worked would replay over a pack it never saw: the recording refuses it, and keeps the stop.
 func TestARecordingKeepsASessionToItselfUntilItIsStopped(t *testing.T) {
@@ -1859,12 +1919,37 @@ func TestAReplayRefusesSymlinkedScenarioFiles(t *testing.T) {
 	if err := os.Symlink(outside, filepath.Join(scenarioDir, "linked")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := readTree(scenarioDir); err == nil {
+	if _, err := readTree(scenarioDir, "."); err == nil {
 		t.Error("landing tree followed a symlink outside the scenario")
 	}
 	remote := replayRemote{r: &replayer{setup: Setup{Dir: scenarioDir}}}
 	if _, err := remote.analysis(ToolCall{File: "linked", Answer: json.RawMessage(`{}`)}, t.TempDir()); err == nil {
 		t.Error("analysis followed a symlink outside the scenario")
+	}
+}
+
+// A landing is read from within the scenario, so a link anywhere on its way, not only below the
+// landing, cannot hand a replay a file from outside it to write into the pack.
+func TestALockLandingBehindALinkedScenarioDirectoryIsRefused(t *testing.T) {
+	outside := t.TempDir()
+	body := []byte("lockVersion: 1.0.0\n")
+	if err := os.MkdirAll(filepath.Join(outside, "001-locks"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(outside, "001-locks", lockFile), body, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	scenarioDir, pack := t.TempDir(), t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(scenarioDir, controlsDir)); err != nil {
+		t.Fatal(err)
+	}
+	r := &replayer{setup: Setup{Dir: scenarioDir, Pack: pack, Anchor: time.Date(2026, 6, 1, 9, 0, 0, 0, time.UTC)}}
+	err := r.lock(1, Control{Locks: []Landed{{Path: lockFile, After: digestOf(body)}}})
+	if err == nil {
+		t.Error("a lock was read through a linked scenario directory")
+	}
+	if _, statErr := os.Stat(filepath.Join(pack, lockFile)); !errors.Is(statErr, fs.ErrNotExist) {
+		t.Errorf("the pack holds a lock from outside the scenario (%v)", statErr)
 	}
 }
 

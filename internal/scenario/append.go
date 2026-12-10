@@ -153,7 +153,7 @@ func appendTools(addedDir, staging string, n *numbering, was, added []ToolCall) 
 
 // copyScenario copies only managed scenario files, refusing symlinks and special files.
 func copyScenario(from, to string) error {
-	files, err := readTree(from)
+	files, err := readTree(from, ".")
 	if err != nil {
 		return err
 	}
