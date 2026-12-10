@@ -284,6 +284,35 @@ func TestAFailedExportKeepsTheScenarioItWouldHaveReplaced(t *testing.T) {
 	}
 }
 
+func TestAFailedReplacementRestoresEveryPreviousScenarioFile(t *testing.T) {
+	out, staging := t.TempDir(), t.TempDir()
+	for _, dir := range []string{sessionsDir, runsDir, controlsDir} {
+		for _, root := range []string{out, staging} {
+			if err := os.Mkdir(filepath.Join(root, dir), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.WriteFile(filepath.Join(out, dir, "old"), []byte("old"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, file := range []string{toolsFile, scenarioFile} {
+		if err := os.WriteFile(filepath.Join(out, file), []byte("old"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := replaceWith(staging, out); err == nil {
+		t.Fatal("replacement without staged files succeeded")
+	}
+	for _, path := range []string{filepath.Join(sessionsDir, "old"), filepath.Join(runsDir, "old"),
+		filepath.Join(controlsDir, "old"), toolsFile, scenarioFile} {
+		body, err := os.ReadFile(filepath.Join(out, path))
+		if err != nil || string(body) != "old" {
+			t.Errorf("previous %s = %q (%v), want old", path, body, err)
+		}
+	}
+}
+
 func TestAToolErrorIsExportedWithoutTheDirectoryItWasRecordedIn(t *testing.T) {
 	demo := filepath.Join(t.TempDir(), "demo")
 	pack := filepath.Join(demo, "ql")
@@ -537,6 +566,53 @@ func (packResolver) ResolveMetadata(_ context.Context, path string) (runner.Meta
 }
 
 func (x packResolver) Version(context.Context) (string, error) { return x.cli, nil }
+
+func TestARecordedTesterKeepsItsCodeQLVersion(t *testing.T) {
+	recorded := startRecording(t)
+	tester := recorded.rec.Tester(packTester{packResolver{cli: testCodeQL}})
+	if _, err := tester.Version(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if err := recorded.rec.Close(); err != nil {
+		t.Fatal(err)
+	}
+	body, err := os.ReadFile(filepath.Join(recorded.dir, toolsLog))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var call ToolCall
+	if err := json.Unmarshal(bytes.TrimSpace(body), &call); err != nil {
+		t.Fatalf("reading recorded version: %v", err)
+	}
+	var version string
+	if err := json.Unmarshal(call.Answer, &version); err != nil || call.Tool != ToolVersion || version != testCodeQL {
+		t.Errorf("recorded version is %+v (%v), want %s", call, err, testCodeQL)
+	}
+}
+
+func TestAReplayMarksUnusableAnswersAsDivergence(t *testing.T) {
+	for _, test := range []struct {
+		name  string
+		calls []ToolCall
+		fault bool
+	}{
+		{name: "missing", fault: true},
+		{name: "malformed", calls: []ToolCall{{Answer: json.RawMessage(`not-json`)}}, fault: true},
+		{name: "recorded failure", calls: []ToolCall{{Err: "recorded refusal"}}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			replay := &replayer{setup: Setup{Clock: NewClock(time.Now())},
+				answers: map[answerKey][]ToolCall{{tool: ToolResolveQueries}: test.calls}}
+			var answer []string
+			if err := replay.decode(ToolResolveQueries, "", &answer); err == nil {
+				t.Fatal("an unusable answer succeeded")
+			}
+			if (replay.fault != nil) != test.fault {
+				t.Errorf("divergence = %v, want %v", replay.fault, test.fault)
+			}
+		})
+	}
+}
 
 // packTester is the CodeQL a recorded server asks what a query declares; it runs nothing.
 type packTester struct{ packResolver }
@@ -961,6 +1037,24 @@ func TestALandedDatabaseIsNewerThanEveryFixtureItWasExtractedFrom(t *testing.T) 
 		if modified(fixture).After(database) {
 			t.Errorf("%s landed after the database extracted from it", fixture)
 		}
+	}
+}
+
+func TestAReplayRefusesSymlinkedScenarioFiles(t *testing.T) {
+	outside := filepath.Join(t.TempDir(), "outside")
+	if err := os.WriteFile(outside, []byte("outside"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	scenarioDir := t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(scenarioDir, "linked")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readTree(scenarioDir); err == nil {
+		t.Error("landing tree followed a symlink outside the scenario")
+	}
+	remote := replayRemote{r: &replayer{setup: Setup{Dir: scenarioDir}}}
+	if _, err := remote.analysis(ToolCall{File: "linked", Answer: json.RawMessage(`{}`)}, t.TempDir()); err == nil {
+		t.Error("analysis followed a symlink outside the scenario")
 	}
 }
 
