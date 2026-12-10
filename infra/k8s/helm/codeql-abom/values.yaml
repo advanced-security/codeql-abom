@@ -1,6 +1,9 @@
 image:
   repository: codeql-abom
   tag: dev
+  # sha256:<digest> of the tag, so every pod and Job, on any node, runs the bytes that were tested;
+  # with it, workers.authoring.image names the authoring image by its own digest.
+  digest: ""
   # When nodes pull the image: for the coordinator, the egress proxy and every Job alike.
   pullPolicy: IfNotPresent
 
@@ -9,6 +12,9 @@ database:
   secretName: abom-database
   # The interface reads through a connection of its own, so no write holds a read back.
   readPool: true
+  # A ConfigMap holding ca.crt, the authority the database's certificate chains to, mounted at
+  # /etc/abom/database-ca/ca.crt for DATABASE_URL to name as its sslrootcert; empty mounts none.
+  caConfigMap: ""
 
 # Where each analysis attempt's outputs go: S3 on EKS, an S3-compatible store beside kind.
 objectStore:
@@ -48,6 +54,16 @@ ingress:
 # A Secret holding the GitHub App directory ABOM reads as; empty reads public repositories only.
 githubApp:
   secretName: ""
+
+# The accounts this install owns, as `codeql-abom own` and abom.local.json take them; a property scope is
+# {org, match: [{name, value}]}. The coordinator declares them when it starts with nothing declared, judged
+# as Settings judges a declaration. One made in Settings is never replaced, but one cleared there is
+# declared again at the next start while this names it. Empty declares nothing.
+own:
+  orgs: []
+  users: []
+  includes: []
+  properties: []
 
 # Your own query pack, kept on the coordinator's volume; empty offers no custom queries.
 customQueries:

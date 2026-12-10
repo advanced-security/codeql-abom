@@ -215,8 +215,9 @@ An optional untracked `abom.local.json` in the working directory can initialize 
 ```
 
 Only include the `includes` or `properties` property when you intend that restriction; each
-`properties` entry is the object `--property` takes. `--declare-file` selects
-another file. This is a declaration channel, not a general application configuration file. It is
+`properties` entry is the object `--property` takes. `--declare-file` selects another file; the
+Helm chart's `own` value holds the same object and writes the file its coordinator reads. This is a
+declaration channel, not a general application configuration file. It is
 read at startup, missing files are allowed, and malformed files are refused. What it declares is
 judged against the accounts last verified as anything `own` writes is. A declaration the role on
 record cannot support is not applied: the server says why and starts with nothing declared, so the

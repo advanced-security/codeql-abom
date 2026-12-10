@@ -7,7 +7,7 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- define "abom.coordinatorSelector" -}}
 {app.kubernetes.io/instance: {{ .Release.Name }}, app.kubernetes.io/component: coordinator}
 {{- end -}}
-{{- define "abom.image" -}}{{ .Values.image.repository }}:{{ .Values.image.tag }}{{- end -}}
+{{- define "abom.image" -}}{{ .Values.image.repository }}:{{ .Values.image.tag }}{{ with .Values.image.digest }}@{{ . }}{{ end }}{{- end -}}
 {{- /* The worker pools, in the order serve names them: each one's key under workers and
    serviceAccounts, its ServiceAccount's name after the release, the prefix of serve's flags, its
    egress listener's port and that listener's metrics port, and whether its pods run an agent. */ -}}
@@ -66,7 +66,11 @@ s3.{{ .region }}.{{ include "abom.awsDomain" .region }}
 {{- end -}}
 {{- /* The image an authoring session's agent runs: the image built with --target authoring. */ -}}
 {{- define "abom.agentImage" -}}
-{{- with .Values.workers.authoring.image }}{{ . }}{{ else }}{{ include "abom.image" . }}-authoring{{ end -}}
+{{- $image := .Values.workers.authoring.image -}}
+{{- if and .Values.image.digest (not (regexMatch "@sha256:[0-9a-f]{64}$" $image)) -}}
+{{- fail "image.digest pins ABOM's image; the authoring image is another build, so name it in workers.authoring.image by its own digest" -}}
+{{- end -}}
+{{- $image | default (printf "%s-authoring" (include "abom.image" .)) -}}
 {{- end -}}
 {{- /* The host:port a simulated GitHub is reached at, from simulation.apiUrl, refusing a simulation
    that names no world, no authority, a base read in the clear, or this release's own namespace; empty
@@ -97,6 +101,27 @@ s3.{{ .region }}.{{ include "abom.awsDomain" .region }}
 {{- end -}}
 {{- /* Non-empty when people sign in, by either provider, so every request needs a session. */ -}}
 {{- define "abom.signedIn" -}}{{ if ne .Values.signIn.mode "none" }}true{{ end }}{{- end -}}
+{{- /* Non-empty when own names an account for the coordinator to declare. It refuses, in declare.Accounts'
+   words, what serve would refuse at every start: an include or property scope under no declared account. */ -}}
+{{- define "abom.declares" -}}
+{{- with .Values.own }}
+{{- $orgs := list }}{{ range .orgs }}{{ $orgs = append $orgs (lower .) }}{{ end }}
+{{- $accounts := $orgs }}{{ range .users }}{{ $accounts = append $accounts (lower .) }}{{ end }}
+{{- range .includes }}
+{{- if not (regexMatch "^[^/]+/.+$" .) }}{{ fail (printf "own.includes: %q does not name owner/repo" .) }}{{ end }}
+{{- $owner := splitList "/" . | first }}
+{{- if not (has (lower $owner) $accounts) }}
+{{- fail (printf "own.includes: include %s names %s, which was not declared as an organization or user" . $owner) }}
+{{- end }}
+{{- end }}
+{{- range .properties }}
+{{- if not (has (lower .org) $orgs) }}
+{{- fail (printf "own.properties: a property scope names %s, which was not declared as an organization" .org) }}
+{{- end }}
+{{- end }}
+{{- if $accounts }}true{{ end }}
+{{- end }}
+{{- end -}}
 {{- /* Where a pod runs: the nodeSelector and tolerations one entry of placement names. */ -}}
 {{- define "abom.placement" -}}
 {{- with .nodeSelector }}

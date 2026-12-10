@@ -1,6 +1,6 @@
 # Installable releases and distributed Kubernetes execution
 
-**Status:** Source onboarding and the release workflow exist; clean-host qualification, installed-asset resolution and the first regular release are pending.
+**Status:** Source onboarding and the release workflow exist; clean-host qualification, installed-asset resolution and the first regular release are pending. Distributed execution (`internal/execution`), its image and the Helm chart are built and have run on kind and on EKS; GitHub sign-in through an ingress on EKS is next.
 
 ## Why this exists
 
@@ -102,16 +102,19 @@ represent skipped analysis as a clean result.
 | [allowControl](../../internal/serve/discovery.go) checks Host, fetch-site and a control header. | It is not authentication. A UI proxy must preserve the intended same-origin controls, and workers need their own authenticated protocol. |
 | [Store.Open](../../internal/store/store.go) limits its connection pool and enables WAL. | A process-local pool limit is not interprocess fencing; a volume marked ReadWriteOnce does not prevent two same-node writers either. |
 
-The current local boundary, not a claim that Kubernetes already exists:
+The cluster boundary as built and run on EKS. Sign-in through an ingress has not run there yet:
 
 ```mermaid
 flowchart LR
-    BROWSER["Browser<br/>WebAssembly UI"] -->|"HTTP"| SERVER["Local ABOM process<br/>API, supervisor and ingestion"]
-    SERVER -->|"local execution"| TOOLS["Git and CodeQL<br/>subprocesses"]
-    TOOLS -->|"local artifacts"| SERVER
-    SERVER -->|"owns persistence"| DB[("SQLite<br/>database and WAL")]
-    SERVER -. "no distributed backend yet" .-> JOBS["Independent Kubernetes Jobs<br/>pending"]
-    style JOBS fill:#3d2d1d
+    BROWSER["Browser<br/>WebAssembly UI"] -->|"port-forward"| COORD["Coordinator<br/>API, scheduling and ingestion"]
+    BROWSER -. "ingress with GitHub sign-in, not yet run on EKS" .-> COORD
+    COORD -->|"owns persistence"| DB[("PostgreSQL<br/>RDS")]
+    COORD -->|"signs grants, receipts, decisions"| KMS["KMS key"]
+    COORD -->|"creates"| JOB["Job<br/>worker and attestor"]
+    JOB -->|"attestor's pool role"| S3[("S3<br/>attempts and SARIF")]
+    JOB -->|"through its pool's listener"| PROXY["Egress proxy"]
+    PROXY -->|"allowed hosts"| GH["GitHub"]
+    COORD -->|"lands results"| S3
 ```
 
 ## Runtime contracts
@@ -449,22 +452,19 @@ Kubernetes work.
 
 ### Phase 3: Distributed execution with a local control
 
-1. **Extract the execution contract without changing answers.** Refactor the preparation, run,
-   resolver and authoring boundaries into typed tasks and artifact handles. Keep source/lock
-   evidence, pending-work decisions and persistence with the coordinator. Implement the local
-   adapter first and compare the deterministic corpus and copied real data before and after.
-   Cover every CodeQL caller, including metadata and test/AST paths. Depends on stable runtime
-   assets and identities, not on publishing a release.
-2. **Add durable attempts and transport.** Add store-owned task/attempt/receipt APIs and schema,
-     an S3 artifact adapter and a Kubernetes Job adapter. Use existing run/frontier identities and
-     the authenticated worker protocol. S3 and scheduler work can proceed in parallel once the
-     task contract is stable. Prove submit/reconcile/lease/cancel/idempotency behavior and hostile
-     artifact refusal before wiring a real crawl.
-3. **Wire the full supported feature set.** Run discovery, requested and held analyses, metadata,
-     query compilation/tests, AST and opt-in authoring through the selected backend. Reconcile
-     startup instead of assuming every external attempt died. Keep local semantics and expose
-     meaningful progress/failure states on existing surfaces. Depends on attempts, transport and
-     the local equivalence control. Prove the coordinator needs no installed CodeQL executable.
+`internal/execution` runs discovery, query tests, requested runs and authoring sessions as Jobs:
+each attempt is a signed grant, its worker reaches its pool's attestor alone, and the coordinator
+signs a receipt for every result it accepts or refuses. What is owed is the gate, not the build:
+
+1. **Prove distributed parity.** Run a copied corpus through the local and Kubernetes backends and
+   compare revisions, lock contexts, query and CLI identities and semantic results. Normalize only
+   documented timing and transport differences.
+2. **Prove recovery under interruption on EKS.** The failure-and-recovery row of
+   [Verification](#verification), each step in turn. On EKS a coordinator replaced mid-crawl deleted
+   its predecessor's Jobs and asked their work again, and left discovery paused, as designed; the
+   rest of that row has run on kind only.
+3. **Prove the coordinator needs no installed CodeQL executable.** The chart runs the coordinator
+   and every Job from one image, so nothing yet shows a coordinator without CodeQL works.
 
 The gate is equivalent evidence plus recovery under interruption, not a successful Kubernetes
 Job. New worker code must not obtain a Store or a live database path. Reuse existing parsers and
@@ -491,8 +491,57 @@ query-kind routing rather than duplicating analysis policy.
    and multiarchitecture manifests. Bind app/CodeQL/commit metadata, use exact semver tags and
    immutable digests, and promote the same bytes tested. Do not deploy a floating `latest`.
    Depends on native image qualification and the separate publication prerequisites.
+4. **Verify every fetched artifact against a pin this repository holds.** The CodeQL CLI and Node
+   archives are: `infra/docker/codeql.sha256` and `infra/docker/node.sha256` pin each one's SHA-256
+   for both architectures, `scripts/pin-downloads.sh` writes them from the release when a version
+   moves, and `check-versions` refuses pins for another version. Those pins trust the release when
+   they are written; Node's signed SHASUMS256 is not checked against its release keys. Still
+   unpinned: Debian packages, installed unpinned on a pinned base, so two builds of one commit can
+   differ; ql-mcp's tool pack and ABOM's pack dependencies, downloaded by version, not by digest;
+   and the interface's NuGet restore, which has no lock file. Until images are built here, the EKS
+   route builds them on an operator's machine, with no provenance beyond the digest the push prints.
 
 ### Phase 5: Private Helm deployment and operational qualification
+
+**EKS qualification, next.** The chart and its EKS profile have run on EKS with no change but the
+values a dev install sets: no sign-in and no ingress, reached by port-forward. Each Job ran as its
+pool's ServiceAccount on the tainted analysis group; only its attestor was handed the pool's role; a
+pod labelled as a worker reached neither the coordinator, the instance metadata service nor GitHub
+directly; Cluster Autoscaler grew the analysis group for the Jobs waiting on it. A GitHub
+repository's discovery analysis cost several times a simulated one's CPU. Owed, in order:
+
+1. **GitHub sign-in by the home org's teams, through an ingress.** The production path: an ALB
+   with an ACM certificate for a host under a domain the operator controls, `signIn.mode: github`
+   with the home App's callback at that host, and webhook deliveries by relay or a reachable
+   receiver. Check every "Check it" item in [the runbook](../../docs/deployment/kubernetes.md#check-it)
+   that a port-forward could not: the redirect, `/api/me`, a viewer refused. The coordinator's side
+   reads as ready: `/healthz` on the web port answers the ALB without a host check or a session, the
+   session cookie is `Secure` because the redirect URL is `https` rather than because the hop is,
+   and the interface polls, holding no connection the ALB's idle timeout could cut.
+2. **Discovery started at install.** `own` declares the owned accounts when the coordinator starts
+   with nothing declared, so nobody opens Settings; install with it on EKS. Discovery still starts
+   from the header, so an install nobody opens in a browser crawls nothing.
+3. **RDS with `sslmode=verify-full`.** `database.caConfigMap` mounts the RDS bundle; run it against
+   RDS, which ran with `sslmode=require` until the chart could.
+4. **Entra ID sign-in on EKS.** Built and untested against a real tenant; after GitHub sign-in.
+5. **Pool sizing from real repositories.** The chart's defaults and the runbook's figures come
+   from simulated repositories; size `workers.*` and the analysis group from real ones.
+6. **Webhook deliveries without a third party.** A public relay channel carries every payload
+   through someone else's service. The EKS profile's load balancer is internal, which GitHub cannot
+   reach, so production needs a path from GitHub to `/api/events/github` alone: a public listener
+   that forwards that one path, which needs no session because every delivery is HMAC-signed, or a
+   relay the operator runs. Choose one, and keep the rest of the interface internal.
+7. **An attempt on a reclaimed spot node.** Jobs now ask autoscalers not to take their node, but a
+   spot reclaim takes it anyway, and an attempt is never retried, so the runbook asks for on-demand
+   groups. Retrying an attempt its node took would let analysis run on Spot; show the loss on screen
+   either way.
+8. **Discovery after a coordinator is replaced.** It stays paused unless resume-on-start is on, so
+   an unattended cluster that loses its coordinator stops crawling. Decide whether an install sets
+   resume-on-start, and where a reader sees that discovery is paused.
+9. **The database credential.** `DATABASE_URL` holds a static password in a Secret. Decide between
+   RDS IAM authentication through the coordinator's role and a rotated secret.
+
+**The operational gates,** for any cluster:
 
 1. **Build the chart around the agreed prerequisites.** Create the custom chart, values schema,
    templates and tests under `infra/k8s/helm/codeql-abom/`. Deploy the UI, one coordinator,

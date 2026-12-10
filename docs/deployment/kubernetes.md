@@ -211,16 +211,40 @@ placeholders are `<ACCOUNT_ID>`, `<REGION>`, `<CLUSTER>`, `<ECR_REPO>`, `<RDS_EN
 1. **Cluster.** Private node groups: a system group for the coordinator and its dependencies,
    labelled `abom.github.com/nodes=system`, and a worker group of the image's architecture,
    labelled `abom.github.com/nodes=analysis` and tainted `abom.github.com/analysis=true:NoSchedule`,
-   as the profile's `placement` expects. Every Job tolerates that taint; nothing else does. The VPC CNI with network
-   policy enabled, so the chart's NetworkPolicies are enforced. IMDSv2 with a hop limit of 1, so a
-   pod cannot borrow its node's role.
-2. **Image.** `docker buildx build --platform linux/<arch> -f infra/docker/Dockerfile`, pushed to
-   `<ECR_REPO>`, and set `image.repository` and `image.tag`. Prefer the digest the push prints;
-   `image.pullPolicy` applies to every Job as it does to the coordinator.
+   as the profile's `placement` expects. Every Job tolerates that taint; nothing else does. Both
+   groups on-demand: an attempt is never retried, so a Spot reclaim loses the analysis it was
+   running. The cluster's API endpoint private, or private and public with the public side open only
+   to the addresses that administer it: private nodes reach a public-only endpoint from their NAT's
+   address, which that list refuses. Whoever reaches the endpoint with a role in the namespace
+   reaches the Secrets ABOM keeps there. The VPC CNI with network policy enabled, so the chart's
+   NetworkPolicies are enforced. IMDSv2 with a hop limit of 1, so a
+   pod cannot borrow its node's role. The EBS CSI driver add-on, with a role of its own, and a
+   StorageClass it provisions marked default: EKS marks none default, and the coordinator's volume
+   names no class. For the analysis group to grow with the Jobs waiting for it, Cluster Autoscaler on
+   the system group, discovering the analysis group by the tags EKS gives a managed node group;
+   `coordinator.concurrency` is how many Jobs the coordinator starts at once, and those beyond the
+   group's room wait until a node joins. To grow the analysis group from zero once it has had nodes,
+   tag its Auto Scaling group `k8s.io/cluster-autoscaler/node-template/label/abom.github.com/nodes`
+   `analysis` and `k8s.io/cluster-autoscaler/node-template/taint/abom.github.com/analysis`
+   `true:NoSchedule`: with no node to copy, those tags are how Cluster Autoscaler knows a Job fits
+   there. The system group in one availability zone, or a group per zone with Cluster Autoscaler's
+   `--balance-similar-node-groups`: the coordinator's EBS volume stays in the zone it was created in,
+   and a coordinator moved to a node in another zone cannot attach it.
+2. **Images.** `docker buildx build --platform linux/<arch> -f infra/docker/Dockerfile`, and again with
+   `--target authoring` for the agent's, pushed to `<ECR_REPO>` with tag immutability on. Set
+   `image.repository`, `image.tag` and `image.digest` to what the push prints, and
+   `workers.authoring.image` to the authoring image by its own digest: a tag can be pushed again, and a
+   node the cluster adds pulls whatever the tag names then. `image.pullPolicy` applies to every Job
+   as it does to the coordinator. The build installs the CodeQL CLI and Node only at the SHA-256
+   `infra/docker/codeql.sha256` and `infra/docker/node.sha256` pin, and fails on any other bytes.
 3. **Database.** RDS PostgreSQL 17 at `<RDS_ENDPOINT>`, private, with
    `sslmode=verify-full`. Put its URL in the `abom-database` Secret under `DATABASE_URL`; only the
-   coordinator mounts it.
-4. **Object store.** `<BUCKET>` with public access blocked, SSE-KMS, and a lifecycle rule
+   coordinator mounts it. No image trusts the authorities RDS signs with: put your region's RDS
+   certificate bundle in the ConfigMap `abom-database-ca` under `ca.crt`, which the profile's
+   `database.caConfigMap` mounts at `/etc/abom/database-ca/ca.crt`, and name that path as the URL's
+   `sslrootcert`.
+4. **Object store.** `<BUCKET>` with public access blocked, SSE-KMS, a bucket policy refusing every
+   request not made over TLS (`aws:SecureTransport` false), and a lifecycle rule
    expiring `attempts/` after a day. Set `objectStore.region`, `objectStore.bucket` and
    `objectStore.prefix`. Every attempt's objects live under `<prefix>attempts/<pool>/`, which is
    what confines a pool. Once an analysis's result has landed, the coordinator keeps its SARIF and
@@ -284,7 +308,11 @@ placeholders are `<ACCOUNT_ID>`, `<REGION>`, `<CLUSTER>`, `<ECR_REPO>`, `<RDS_EN
 11. **Install.** Copy the EKS profile, fill in every `<...>`, and
     `helm upgrade --install abom infra/k8s/helm/codeql-abom -n abom -f <your copy>`. Installing
     creates two cluster-wide PriorityClasses, three with monitoring, which needs the right to, or
-    `priority.create=false`.
+    `priority.create=false`. With `own` naming the accounts the install owns, the coordinator
+    declares them when it starts with nothing declared, as [Ownership](configuration.md#ownership)
+    describes; without it, they are declared in Settings. Discovery starts from the header either way.
+    Turn on *Resume the crawl when the server starts* in Settings too: a drained node or an upgrade
+    replaces the coordinator, and without it each replacement leaves the crawl paused.
 12. **Monitoring**, if you want it: the chart's own, as [Monitoring](#monitoring) describes, or a
     Prometheus you already run, such as Amazon Managed Service for Prometheus, named in
     `networkPolicy.scrapeFrom`. Where the Prometheus Operator's CRDs exist, the chart's ServiceMonitor
@@ -399,8 +427,9 @@ What the kind cluster is drilled against, on EKS:
 - The coordinator is ready and `/healthz` answers through the ALB.
 - Signing in comes back to `https://<HOST>/`, and `/api/me` names you and your role.
 - As a viewer, starting analysis is refused with the role it needs, and the refusal is in the log.
-- The coordinator's log names the decision key and each pool's identity, and says it verified the
-  authorities each egress proxy replica publishes.
+- The coordinator's log names the decision key by its SHA-256 digest, the digest of the public key
+  `aws kms get-public-key` returns for `<KMS_KEY_ARN>`; names each pool's identity; and says it
+  verified the authorities each egress proxy replica publishes.
 - A discovery Job runs as `abom-worker-discovery`, and its pod cannot reach the coordinator's port
   or the instance metadata service.
 - A discovery Job's worker container holds no AWS credential, variable or token file, and its
@@ -412,7 +441,9 @@ What the kind cluster is drilled against, on EKS:
 ## Size it
 
 These figures come from kind, against simulated enterprises of up to 100,000 repositories
-(`infra/tests/kind/stress.sh`, which reads no real repository).
+(`infra/tests/kind/stress.sh`, which reads no real repository). A real repository's analysis takes
+several times the CPU and memory a simulated one does: size the pools from what your own Jobs
+measure.
 
 - **A discovery Job** analyzes one repository on one thread, in 15–20 CPU-seconds, half of it the
   findings suites. CodeQL sizes its threads from the Job's CPU limit, so keep the limit at the
