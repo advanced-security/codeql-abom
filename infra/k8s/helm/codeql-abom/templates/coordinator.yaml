@@ -68,6 +68,9 @@ spec:
             - --probe-addr=0.0.0.0:9090
             - --ui-dir=/opt/abom/ui
             - --work-dir=/var/lib/abom/work
+            {{- if include "abom.declares" . }}
+            - --declare-file=/etc/abom/declaration/abom.local.json
+            {{- end }}
             # A replacement for a coordinator that died holding the lease waits it out rather than
             # restarting into a backoff that outlasts it.
             - --wait-for-coordinator=2m
@@ -249,6 +252,9 @@ spec:
             {{- if .Values.database.caConfigMap }}
             - {name: database-ca, mountPath: /etc/abom/database-ca, readOnly: true}
             {{- end }}
+            {{- if include "abom.declares" . }}
+            - {name: declaration, mountPath: /etc/abom/declaration, readOnly: true}
+            {{- end }}
             {{- if include "abom.simulated" . }}
             - {name: authority, mountPath: /etc/abom/authority, readOnly: true}
             {{- end }}
@@ -263,6 +269,10 @@ spec:
         {{- with .Values.database.caConfigMap }}
         - name: database-ca
           configMap: {name: {{ . }}}
+        {{- end }}
+        {{- if include "abom.declares" . }}
+        - name: declaration
+          configMap: {name: {{ include "abom.name" . }}-declaration}
         {{- end }}
         {{- if include "abom.simulated" . }}
         - name: authority
