@@ -211,12 +211,13 @@ placeholders are `<ACCOUNT_ID>`, `<REGION>`, `<CLUSTER>`, `<ECR_REPO>`, `<RDS_EN
 1. **Cluster.** Private node groups: a system group for the coordinator and its dependencies,
    labelled `abom.github.com/nodes=system`, and a worker group of the image's architecture,
    labelled `abom.github.com/nodes=analysis` and tainted `abom.github.com/analysis=true:NoSchedule`,
-   as the profile's `placement` expects. Every Job tolerates that taint; nothing else does. The
-   cluster's API endpoint private, or private and public with the public side open only to the
-   addresses that administer it: private nodes reach a public-only endpoint from their NAT's address,
-   which that list refuses. Whoever reaches the endpoint with a role in the namespace reaches the
-   Secrets ABOM keeps there. The VPC CNI with network
-   policy enabled, so the chart's NetworkPolicies are enforced. IMDSv2 with a hop limit of 1, so a
+   as the profile's `placement` expects. Every Job tolerates that taint; nothing else does. Both
+   groups on-demand: an attempt is never retried, so a Spot reclaim loses the analysis it was
+   running. The cluster's API endpoint private, or private and public with the public side open only
+   to the addresses that administer it: private nodes reach a public-only endpoint from their NAT's
+   address, which that list refuses. Whoever reaches the endpoint with a role in the namespace
+   reaches the Secrets ABOM keeps there. The VPC CNI with network policy enabled, so the chart's
+   NetworkPolicies are enforced. IMDSv2 with a hop limit of 1, so a
    pod cannot borrow its node's role. The EBS CSI driver add-on, with a role of its own, and a
    StorageClass it provisions marked default: EKS marks none default, and the coordinator's volume
    names no class. For the analysis group to grow with the Jobs waiting for it, Cluster Autoscaler on
