@@ -264,7 +264,11 @@ It never publishes, enables code scanning, creates alerts or implies offline dis
       refuses a key too new for it before touching anything, never replacing a key another database
       may sign with; and a directory
       holding a recorded `scenario.json` is kept out of the synthetic pool.
-   2. `internal/scenario` (record, replay, export, append), tested against a recording the test builds.
+   2. Built: `internal/scenario` records a Demo's controls, sessions and runs, exports them as a
+      scenario with machine names and times replaced, appends a re-test to one, and replays one
+      through the server's own handlers on a clock it moves. It is tested against recordings its
+      tests build. A replay refuses a landing or an analysis file that names a path outside the pack
+      or the scenario. Nothing calls it until 3.
    3. `demo check`, `demo export`, `demo serve --record`, and the `internal/demo` workspace checks.
    4. The recording itself, made by 3 and marked generated in `.gitattributes`, replacing
       `authoring.json`. It is reviewed by its generator and `demo check`, not line by line.

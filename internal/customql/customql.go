@@ -14,6 +14,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"gopkg.in/yaml.v3"
 )
 
 // Pack is the name the operator's pack carries.
@@ -92,6 +94,25 @@ func TestScaffold(name string) map[string]string {
 
 func testQLRef(name string) string {
 	return fmt.Sprintf("query: src/%s.ql\npostprocess: %s\n", name, Postprocess)
+}
+
+// PinnedActionsAll is the codeql/actions-all the pack at dir depends on, as its manifest says.
+func PinnedActionsAll(dir string) (string, error) {
+	body, err := os.ReadFile(filepath.Join(dir, "qlpack.yml"))
+	if err != nil {
+		return "", fmt.Errorf("custom queries: %s holds no pack: %w", dir, err)
+	}
+	var manifest struct {
+		Dependencies map[string]string `yaml:"dependencies"`
+	}
+	if err := yaml.Unmarshal(body, &manifest); err != nil {
+		return "", fmt.Errorf("custom queries: reading %s: %w", filepath.Join(dir, "qlpack.yml"), err)
+	}
+	pinned := manifest.Dependencies["codeql/actions-all"]
+	if pinned == "" {
+		return "", fmt.Errorf("custom queries: %s depends on no codeql/actions-all", dir)
+	}
+	return pinned, nil
 }
 
 // ScaffoldTest lays out the test of src/<name>.ql, where its fixtures go and a .qlref naming it,
