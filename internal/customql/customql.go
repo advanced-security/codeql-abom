@@ -41,6 +41,11 @@ const Postprocess = "utils/InlineExpectationsTestQuery.ql"
 //
 // Idempotent, and it never overwrites: the operator's queries and dependencies live here.
 func Scaffold(dir, cliVersion string) (bool, error) {
+	return ScaffoldPinned(dir, cliVersion, ActionsAll)
+}
+
+// ScaffoldPinned is Scaffold pinning codeql/actions-all to actionsAll rather than to ActionsAll.
+func ScaffoldPinned(dir, cliVersion, actionsAll string) (bool, error) {
 	if dir == "" {
 		return false, fmt.Errorf("custom queries: no directory named")
 	}
@@ -61,8 +66,8 @@ func Scaffold(dir, cliVersion string) (bool, error) {
 	}
 
 	files := map[string]string{
-		"qlpack.yml":          manifestFor(cliVersion),
-		"test/qlpack.yml":     testManifestFor(cliVersion),
+		"qlpack.yml":          manifestFor(cliVersion, actionsAll),
+		"test/qlpack.yml":     testManifestFor(cliVersion, actionsAll),
 		"test/" + Postprocess: postprocessQuery,
 		SuitePath:             suiteFile,
 		"src/README.md":       srcReadme,
@@ -281,7 +286,7 @@ func stubHelp(name string, want Requested) string {
 // It names the extractor because code scanning runs a pack's queries for the language the pack
 // names. codeql/actions-all depends on a second language's libraries, so a pack naming none reads as
 // declaring two, and a configuration's `packs:` runs none of its queries, without saying so.
-func manifestFor(cliVersion string) string {
+func manifestFor(cliVersion, actionsAll string) string {
 	version := cliVersion
 	if version == "" {
 		version = "0.0.1"
@@ -293,7 +298,7 @@ extractor: actions
 dependencies:
   codeql/actions-all: %s
 suites: codeql-suites
-`, Pack, version, ActionsAll)
+`, Pack, version, actionsAll)
 }
 
 // TestPack is the pack the query tests live in, which is a separate pack from the queries.
@@ -305,7 +310,7 @@ const TestPack = Pack + "-tests"
 // to use" — and the failure reads as a broken query rather than a missing line. Scaffolding it is
 // the difference between a directory an operator can write a test in and one they have to debug
 // first.
-func testManifestFor(cliVersion string) string {
+func testManifestFor(cliVersion, actionsAll string) string {
 	version := cliVersion
 	if version == "" {
 		version = "0.0.1"
@@ -317,7 +322,7 @@ extractor: actions
 dependencies:
   %s: "*"
   codeql/actions-all: %s
-`, TestPack, version, Pack, ActionsAll)
+`, TestPack, version, Pack, actionsAll)
 }
 
 // postprocessQuery reads a fixture's `# $ Alert` comments as expectations of the query under test:
