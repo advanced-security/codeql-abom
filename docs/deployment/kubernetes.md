@@ -222,7 +222,13 @@ placeholders are `<ACCOUNT_ID>`, `<REGION>`, `<CLUSTER>`, `<ECR_REPO>`, `<RDS_EN
    names no class. For the analysis group to grow with the Jobs waiting for it, Cluster Autoscaler on
    the system group, discovering the analysis group by the tags EKS gives a managed node group;
    `coordinator.concurrency` is how many Jobs the coordinator starts at once, and those beyond the
-   group's room wait until a node joins.
+   group's room wait until a node joins. To grow the analysis group from zero once it has had nodes,
+   tag its Auto Scaling group `k8s.io/cluster-autoscaler/node-template/label/abom.github.com/nodes`
+   `analysis` and `k8s.io/cluster-autoscaler/node-template/taint/abom.github.com/analysis`
+   `true:NoSchedule`: with no node to copy, those tags are how Cluster Autoscaler knows a Job fits
+   there. The system group in one availability zone, or a group per zone with Cluster Autoscaler's
+   `--balance-similar-node-groups`: the coordinator's EBS volume stays in the zone it was created in,
+   and a coordinator moved to a node in another zone cannot attach it.
 2. **Images.** `docker buildx build --platform linux/<arch> -f infra/docker/Dockerfile`, and again with
    `--target authoring` for the agent's, pushed to `<ECR_REPO>` with tag immutability on. Set
    `image.repository`, `image.tag` and `image.digest` to what the push prints, and
