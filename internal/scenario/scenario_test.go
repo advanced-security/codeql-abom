@@ -630,6 +630,95 @@ func TestAReplayMarksUnusableAnswersAsDivergence(t *testing.T) {
 	}
 }
 
+func restartedTerminalRun(t *testing.T) (*store.Store, int64) {
+	t.Helper()
+	instance := newInstance(t, nil)
+	id, err := instance.st.CreateAnalysisRun(store.AnalysisRequest{
+		RequestedBy: "operator", Queries: []store.AnalysisQuery{{QueryID: "acme/rule"}},
+		Gaps: []store.DatabaseGap{{Repository: "acme/app", Reason: "not analyzed"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := instance.st.SetAnalysisRunState(id, store.RunRunning); err != nil {
+		t.Fatal(err)
+	}
+	if err := instance.st.SetAnalysisRunState(id, store.RunComplete); err != nil {
+		t.Fatal(err)
+	}
+	return instance.st, id
+}
+
+func TestRecorderWaitsForTheCurrentRerunAfterAPriorTerminalState(t *testing.T) {
+	st, id := restartedTerminalRun(t)
+	polls, active := make(chan struct{}, 4), make(chan bool, 4)
+	r := &Recorder{runs: st, running: []int64{id}, runActive: func(got int64) bool {
+		if got != id {
+			t.Errorf("runActive called for %d, want %d", got, id)
+		}
+		polls <- struct{}{}
+		return <-active
+	}}
+	done := make(chan error, 1)
+	go func() { done <- r.settle(context.Background()) }()
+	select {
+	case <-polls:
+	case <-time.After(time.Second):
+		t.Fatal("settle did not ask whether this run invocation was active")
+	}
+	active <- true
+	select {
+	case err := <-done:
+		t.Fatalf("settle returned %v while the current run was active", err)
+	default:
+	}
+	select {
+	case <-polls:
+	case <-time.After(time.Second):
+		t.Fatal("settle did not recheck the active run")
+	}
+	active <- false
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestReplayAwaitsTheCurrentRerunAfterAPriorTerminalState(t *testing.T) {
+	st, id := restartedTerminalRun(t)
+	polls, active := make(chan struct{}, 4), make(chan bool, 4)
+	r := &replayer{setup: Setup{Store: st}, runActive: func(got int64) bool {
+		if got != id {
+			t.Errorf("runActive called for %d, want %d", got, id)
+		}
+		polls <- struct{}{}
+		return <-active
+	}}
+	done := make(chan error, 1)
+	go func() {
+		done <- r.awaitRun(Control{Method: http.MethodPost, Path: fmt.Sprintf("/api/runs/%d/start", id), Status: http.StatusOK})
+	}()
+	select {
+	case <-polls:
+	case <-time.After(time.Second):
+		t.Fatal("awaitRun did not ask whether this run invocation was active")
+	}
+	active <- true
+	select {
+	case err := <-done:
+		t.Fatalf("awaitRun returned %v while the current run was active", err)
+	default:
+	}
+	select {
+	case <-polls:
+	case <-time.After(time.Second):
+		t.Fatal("awaitRun did not recheck the active run")
+	}
+	active <- false
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestRecordingRetainsItsMachineForExportLeakChecks(t *testing.T) {
 	t.Setenv("HOME", "/home/alice")
 	t.Setenv("USER", "alice")
@@ -747,11 +836,59 @@ func TestRecorderKeepsPackInstallFailures(t *testing.T) {
 	}
 }
 
+func TestRecorderKeepsRunInstallerFailures(t *testing.T) {
+	recorded := startRecording(t)
+	want := errors.New("run pack dependencies unavailable")
+	recorded.rec.seq, recorded.rec.runControl = 1, 1
+	install := recorded.rec.RunInstaller(func(context.Context) error { return want })
+	if err := install(context.Background()); err == nil || err.Error() != want.Error() {
+		t.Fatalf("recorded run installer returned %v, want %q", err, want)
+	}
+	if err := recorded.rec.Close(); err != nil {
+		t.Fatal(err)
+	}
+	var call ToolCall
+	if err := readLines(filepath.Join(recorded.dir, toolsLog), func(body []byte) error {
+		return json.Unmarshal(body, &call)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if call.Tool != ToolRunInstall || call.Control != 1 || call.Err != want.Error() {
+		t.Fatalf("recorded run install is %+v, want the run's failure under control 1", call)
+	}
+	r := &replayer{setup: Setup{Store: recorded.st, Clock: NewClock(time.Now()), Pack: recorded.pack, Work: recorded.work()},
+		seq: 1, runControl: 1,
+		hasRunInstaller: true, answers: map[answerKey][]ToolCall{{control: 1, tool: ToolRunInstall}: {call}}}
+	executor, ok := r.server().Executor.(*expand.Executor)
+	if !ok || executor.Install == nil {
+		t.Fatal("replay did not configure the run installer")
+	}
+	if err := executor.Install(context.Background()); err == nil || err.Error() != want.Error() {
+		t.Errorf("replayed run installer returned %v, want %q", err, want)
+	}
+}
+
 func TestReplayKeepsExampleReaderAbsentWhenRecordingHadNone(t *testing.T) {
 	instance := newInstance(t, nil)
 	r := &replayer{setup: Setup{Store: instance.st, Clock: NewClock(time.Now())}, answers: map[answerKey][]ToolCall{}}
 	if got := r.server().Files; got != nil {
 		t.Errorf("replay installed an example reader %#v although the recording had none", got)
+	}
+}
+
+func TestReplayPreservesCapabilitiesWithoutToolCalls(t *testing.T) {
+	instance := newInstance(t, nil)
+	r := &replayer{setup: Setup{Store: instance.st, Pack: instance.pack, Clock: NewClock(time.Now())},
+		scenario: Scenario{Capabilities: &Capabilities{Tester: true, Printer: true, Files: false, RunInstaller: true}},
+		answers:  map[answerKey][]ToolCall{}}
+	srv := r.server()
+	if srv.Tester == nil || srv.Printer == nil || srv.Files != nil {
+		t.Fatalf("replay capabilities are tester=%t printer=%t files=%t; want true, true, false",
+			srv.Tester != nil, srv.Printer != nil, srv.Files != nil)
+	}
+	executor, ok := srv.Executor.(*expand.Executor)
+	if !ok || executor.Install == nil {
+		t.Fatal("replay did not configure the run installer recorded by the Demo")
 	}
 }
 
@@ -1196,6 +1333,20 @@ func TestARunCanceledWhileRecordingIsCanceledAtTheSamePointInTheReplay(t *testin
 	sameRun(t, recorded.st, built.st, anchor)
 	if got, err := built.st.AnalysisRun(1); err != nil || !slices.Equal(statuses(got), statuses(was)) {
 		t.Errorf("the replayed run's members are %v (%v); the recorded run's were %v", statuses(got), err, statuses(was))
+	}
+}
+
+func TestCanceledRunMatchesSuccessfulCancelAfterARefusedCancel(t *testing.T) {
+	controls := []Control{
+		{Method: http.MethodPost, Path: "/api/runs/1/start", Status: http.StatusOK},
+		{Method: http.MethodPost, Path: "/api/runs/9/cancel", Status: http.StatusConflict},
+		{Method: http.MethodPost, Path: "/api/runs/1/cancel", Status: http.StatusOK},
+	}
+	canceled := canceledRuns(controls)
+	tools := []ToolCall{{Control: 1, Tool: ToolAnalyze, Key: "acme/app@HEAD"}}
+	markCancels(tools, canceled)
+	if !canceled[1] || !tools[0].cancels {
+		t.Fatalf("canceled runs are %v and tool calls are %+v, want the run start marked canceled after the later successful cancel", canceled, tools)
 	}
 }
 
@@ -1714,6 +1865,33 @@ func TestAReplayRefusesSymlinkedScenarioFiles(t *testing.T) {
 	remote := replayRemote{r: &replayer{setup: Setup{Dir: scenarioDir}}}
 	if _, err := remote.analysis(ToolCall{File: "linked", Answer: json.RawMessage(`{}`)}, t.TempDir()); err == nil {
 		t.Error("analysis followed a symlink outside the scenario")
+	}
+}
+
+func TestLoadRefusesSymlinkedScenarioManifests(t *testing.T) {
+	for _, name := range []string{scenarioFile, toolsFile} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			if name == toolsFile {
+				if err := writeJSON(filepath.Join(dir, scenarioFile), Scenario{Format: Format, CodeQL: testCodeQL}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			outside := filepath.Join(t.TempDir(), "outside.json")
+			body := []byte(`[]`)
+			if name == scenarioFile {
+				body, _ = json.Marshal(Scenario{Format: Format, CodeQL: testCodeQL})
+			}
+			if err := os.WriteFile(outside, body, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(outside, filepath.Join(dir, name)); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := Load(dir); err == nil {
+				t.Errorf("Load followed the symlinked %s", name)
+			}
+		})
 	}
 }
 

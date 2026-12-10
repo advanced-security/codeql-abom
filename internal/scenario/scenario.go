@@ -50,10 +50,18 @@ type Scenario struct {
 	// CodeQL is the release every recorded answer came from.
 	CodeQL string `json:"codeql"`
 	// ActionsAll is the codeql/actions-all the query pack was scaffolded with when the history began.
-	ActionsAll string    `json:"actionsAll,omitempty"`
-	Personas   []Persona `json:"personas"`
+	ActionsAll   string        `json:"actionsAll,omitempty"`
+	Capabilities *Capabilities `json:"capabilities,omitempty"`
+	Personas     []Persona     `json:"personas"`
 	// Controls are what the server was asked to do, in the order it was asked.
 	Controls []Control `json:"controls"`
+}
+
+type Capabilities struct {
+	Tester       bool `json:"tester"`
+	Printer      bool `json:"printer"`
+	Files        bool `json:"files"`
+	RunInstaller bool `json:"runInstaller"`
 }
 
 // Persona is a fictional person who signed in to the instance the scenario was recorded on.
@@ -192,6 +200,7 @@ const (
 	ToolRunTests        = "run-tests"
 	ToolPrintAST        = "print-ast"
 	ToolInstallPack     = "install-pack"
+	ToolRunInstall      = "run-install"
 )
 
 // TestsKey is what a test run is looked up by: the tests it was asked to run.
@@ -200,7 +209,12 @@ func TestsKey(tests []string) string { return strings.Join(tests, ",") }
 // Load reads the scenario at dir.
 func Load(dir string) (Scenario, []ToolCall, error) {
 	var s Scenario
-	body, err := os.ReadFile(filepath.Join(dir, scenarioFile))
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return Scenario{}, nil, err
+	}
+	defer func() { _ = root.Close() }()
+	body, err := readScenarioFile(root, scenarioFile)
 	if err != nil {
 		return Scenario{}, nil, err
 	}
@@ -215,7 +229,7 @@ func Load(dir string) (Scenario, []ToolCall, error) {
 		return Scenario{}, nil, err
 	}
 	var tools []ToolCall
-	body, err = os.ReadFile(filepath.Join(dir, toolsFile))
+	body, err = readScenarioFile(root, toolsFile)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 	case err != nil:

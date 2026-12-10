@@ -199,6 +199,9 @@ func TestDemoExportTurnsWhatDemoServeRecordedIntoAScenario(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if c := s.Capabilities; c == nil || !c.Tester || !c.Printer || c.Files || !c.RunInstaller {
+		t.Errorf("the scenario records capabilities %+v; want tester, printer and run installer, but no file reader", c)
+	}
 	if len(s.Controls) != 1 || s.Controls[0].Persona != "avery-analyst" || s.Controls[0].Path != "/api/query-requests" {
 		t.Fatalf("the scenario holds %+v, want the one request avery-analyst filed", s.Controls)
 	}

@@ -65,7 +65,7 @@ func Export(recording, out string) error {
 		}
 	}
 	s := Scenario{Format: Format, CodeQL: authored.CodeQL, ActionsAll: cmp.Or(rec.ActionsAll, authored.Scaffolded()),
-		Personas: authored.Personas}
+		Capabilities: rec.Capabilities, Personas: authored.Personas}
 	for i, c := range controls {
 		if _, ok := authored.Persona(c.Persona); !ok {
 			return fmt.Errorf("control %d was made as %q, who is not one of the scenario's personas", i+1, c.Persona)

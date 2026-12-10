@@ -37,11 +37,12 @@ const (
 
 // Recording names where a recording was made, which an export puts placeholders in place of.
 type Recording struct {
-	Format int    `json:"format"`
-	Demo   string `json:"demo"`
-	Pack   string `json:"pack"`
-	Home   string `json:"home,omitempty"`
-	User   string `json:"user,omitempty"`
+	Format       int           `json:"format"`
+	Demo         string        `json:"demo"`
+	Pack         string        `json:"pack"`
+	Home         string        `json:"home,omitempty"`
+	User         string        `json:"user,omitempty"`
+	Capabilities *Capabilities `json:"capabilities,omitempty"`
 	// ActionsAll is the codeql/actions-all the pack depended on when recording began.
 	ActionsAll string `json:"actionsAll,omitempty"`
 	// Locks are the lock files the pack held when recording began, which provisioning wrote; their
@@ -53,25 +54,27 @@ type Recording struct {
 
 // Recorder records a Demo's controls, sessions and CodeQL answers.
 type Recorder struct {
-	dir  string
-	pack string
-	runs Runs
-	now  func() time.Time
+	dir       string
+	pack      string
+	runs      Runs
+	now       func() time.Time
+	recording Recording
 
 	// control holds one control at a time, so a session's changes to the pack are its own.
 	control sync.Mutex
 	// running are runs a control started, which may still be answering it; control guards it.
 	running []int64
 
-	mu       sync.Mutex
-	start    time.Time
-	seq      int
-	before   map[string]string
-	live     map[int64]*liveSession
-	ended    []*liveSession
-	analyses int
-	controls *os.File
-	tools    *os.File
+	mu        sync.Mutex
+	start     time.Time
+	seq       int
+	before    map[string]string
+	live      map[int64]*liveSession
+	ended     []*liveSession
+	analyses  int
+	controls  *os.File
+	tools     *os.File
+	runActive func(int64) bool
 	// runControl is the control that started the run still answering, whose answers they are.
 	runControl int
 	// calls counts a run's CodeQL calls under way and not yet kept, one of which a cancel waits for.
@@ -117,8 +120,9 @@ func NewRecorder(dir, demo, pack string, runs Runs) (*Recorder, error) {
 	r := &Recorder{dir: dir, pack: pack, runs: runs, now: time.Now, live: map[int64]*liveSession{}}
 	r.start = r.now().UTC()
 	home, _ := os.UserHomeDir()
-	body, err := json.MarshalIndent(Recording{Format: Format, Demo: demo, Pack: pack, ActionsAll: pinned,
-		Home: home, User: os.Getenv("USER"), Locks: locks, Start: r.start}, "", "  ")
+	r.recording = Recording{Format: Format, Demo: demo, Pack: pack, ActionsAll: pinned,
+		Home: home, User: os.Getenv("USER"), Locks: locks, Start: r.start}
+	body, err := json.MarshalIndent(r.recording, "", "  ")
 	if err != nil {
 		return nil, err
 	}
@@ -155,11 +159,38 @@ func (r *Recorder) Close() error {
 	defer r.control.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), closeWait)
 	defer cancel()
-	err := errors.Join(r.settle(ctx), r.flush())
+	err := errors.Join(r.settle(ctx), r.flush(), r.writeRecording())
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return errors.Join(err, r.controls.Close(), r.tools.Close())
 }
+
+func (r *Recorder) writeRecording() error {
+	r.mu.Lock()
+	recording := r.recording
+	r.mu.Unlock()
+	body, err := json.MarshalIndent(recording, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(r.dir, recordingFile), append(body, '\n'), 0o644)
+}
+
+// SetCapabilities records server interfaces that may reject a control before calling their tools.
+func (r *Recorder) SetCapabilities(capabilities Capabilities) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.recording.Capabilities == nil {
+		r.recording.Capabilities = &Capabilities{}
+	}
+	r.recording.Capabilities.Tester = r.recording.Capabilities.Tester || capabilities.Tester
+	r.recording.Capabilities.Printer = r.recording.Capabilities.Printer || capabilities.Printer
+	r.recording.Capabilities.Files = r.recording.Capabilities.Files || capabilities.Files
+	r.recording.Capabilities.RunInstaller = r.recording.Capabilities.RunInstaller || capabilities.RunInstaller
+}
+
+// SetRunActive tracks the server's in-memory execution rather than a run row's previous terminal state.
+func (r *Recorder) SetRunActive(active func(int64) bool) { r.runActive = active }
 
 // closeWait is how long closing waits for a run still answering, whose later answers it would lose.
 const closeWait = 5 * time.Minute
@@ -168,6 +199,18 @@ const closeWait = 5 * time.Minute
 // belongs to that control and a replay waits for it there.
 func (r *Recorder) settle(ctx context.Context) error {
 	for len(r.running) > 0 {
+		if r.runActive != nil {
+			if !r.runActive(r.running[0]) {
+				r.running = r.running[1:]
+				continue
+			}
+			select {
+			case <-ctx.Done():
+				return fmt.Errorf("run %d is still answering the control that started it: %w", r.running[0], ctx.Err())
+			case <-time.After(50 * time.Millisecond):
+			}
+			continue
+		}
 		run, err := r.runs.AnalysisRun(r.running[0])
 		if err != nil {
 			return err
@@ -199,6 +242,10 @@ func (r *Recorder) awaitCall(ctx context.Context) error {
 		}
 		under := false
 		for _, id := range r.running {
+			if r.runActive != nil {
+				under = under || r.runActive(id)
+				continue
+			}
 			run, err := r.runs.AnalysisRun(id)
 			if err != nil {
 				return err
@@ -887,6 +934,18 @@ func (x files) CommitFiles(ctx context.Context, repository, commit string, paths
 
 // Tester records CodeQL's metadata and test answers outside sessions.
 func (r *Recorder) Tester(inner serve.QueryTester) serve.QueryTester { return tester{inner, r} }
+
+func (r *Recorder) RunInstaller(inner func(context.Context) error) func(context.Context) error {
+	if inner == nil {
+		return nil
+	}
+	return func(ctx context.Context) error {
+		defer r.calling()()
+		err := inner(ctx)
+		r.runTool(ctx, ToolRunInstall, "", true, err, "")
+		return err
+	}
+}
 
 // Printer records the trees CodeQL printed outside sessions.
 func (r *Recorder) Printer(inner serve.ASTPrinter) serve.ASTPrinter { return printer{inner, r} }

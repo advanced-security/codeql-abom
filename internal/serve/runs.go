@@ -336,6 +336,9 @@ func (s *Server) runUnderWay(id int64) bool {
 	return ok
 }
 
+// RunUnderWay reports whether this server is executing the run's current invocation.
+func (s *Server) RunUnderWay(id int64) bool { return s.runUnderWay(id) }
+
 // stopRun cancels a run and reports whether there was one to cancel.
 //
 // Only runs this process started: a run left `running` by a server that died is not one this
