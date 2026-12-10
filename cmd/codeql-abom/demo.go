@@ -284,6 +284,7 @@ func newDemoServer(cfg demoServeConfig, ws demo.Workspace, provider string, stde
 		srv.Printer = r
 	}
 	if cfg.recorder != nil {
+		cfg.recorder.SetRunActive(srv.RunUnderWay)
 		srv.Tester = cfg.recorder.Tester(srv.Tester)
 		if srv.Printer != nil {
 			srv.Printer = cfg.recorder.Printer(srv.Printer)
@@ -331,6 +332,8 @@ func demoHandler(srv *serve.Server, rec *scenario.Recorder) http.Handler {
 	if rec == nil {
 		return srv.Handler()
 	}
+	rec.SetCapabilities(scenario.Capabilities{Tester: srv.Tester != nil, Printer: srv.Printer != nil,
+		Files: srv.Files != nil})
 	return rec.Handler(srv.Handler())
 }
 
@@ -343,6 +346,8 @@ func demoRunExecutor(s store.Backend, x *expand.Expander, work string, stderr io
 		e.Suites = []string{customql.Suite}
 		e.Resolver, e.Remote = rec.Resolver(e.Resolver), rec.Remote(analyzeHere{x})
 		e.RemoteOnly = true
+		e.Install = rec.RunInstaller(e.Install)
+		rec.SetCapabilities(scenario.Capabilities{RunInstaller: e.Install != nil})
 	}
 	return e
 }

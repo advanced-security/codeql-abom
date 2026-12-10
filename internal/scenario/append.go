@@ -68,6 +68,7 @@ func mergeAppend(addedDir, out, codeql string, was Scenario, wasTools []ToolCall
 	if err != nil {
 		return err
 	}
+	was.Capabilities = mergeCapabilities(was.Capabilities, added.Capabilities)
 	was.CodeQL = codeql
 	if err := writeJSON(filepath.Join(staging, toolsFile), wasTools); err != nil {
 		return err
@@ -76,6 +77,23 @@ func mergeAppend(addedDir, out, codeql string, was Scenario, wasTools []ToolCall
 		return err
 	}
 	return replaceWith(staging, out)
+}
+
+func mergeCapabilities(was, added *Capabilities) *Capabilities {
+	if was == nil && added == nil {
+		return nil
+	}
+	merged := Capabilities{}
+	if was != nil {
+		merged = *was
+	}
+	if added != nil {
+		merged.Tester = merged.Tester || added.Tester
+		merged.Printer = merged.Printer || added.Printer
+		merged.Files = merged.Files || added.Files
+		merged.RunInstaller = merged.RunInstaller || added.RunInstaller
+	}
+	return &merged
 }
 
 func preserveControlVersions(was *Scenario, codeql string) {

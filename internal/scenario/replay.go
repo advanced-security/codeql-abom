@@ -79,13 +79,22 @@ func Replay(ctx context.Context, setup Setup) error {
 		if call.Tool == ToolPrinterVersion || call.Tool == ToolPrintAST {
 			r.hasPrinter = true
 		}
+		if call.Tool == ToolRunInstall {
+			r.hasRunInstaller = true
+		}
 		k := answerKey{control: call.Control, tool: call.Tool, key: setup.timed(call.Key)}
 		r.answers[k] = append(r.answers[k], call)
+	}
+	if s.Capabilities != nil {
+		r.hasTester, r.hasPrinter = s.Capabilities.Tester, s.Capabilities.Printer
+		r.hasFiles, r.hasRunInstaller = s.Capabilities.Files, s.Capabilities.RunInstaller
 	}
 	previous := runner.CustomPackRoot()
 	runner.SetCustomPackRoot(setup.Pack)
 	defer runner.SetCustomPackRoot(previous)
-	handler := r.server().Handler()
+	server := r.server()
+	r.runActive = server.RunUnderWay
+	handler := server.Handler()
 	for i, c := range s.Controls {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -115,9 +124,11 @@ type replayer struct {
 	// reached says a run gave the last answer it gave before the recording canceled it.
 	reached chan struct{}
 	// hasFiles reports whether the recording server had an example-file reader.
-	hasFiles   bool
-	hasTester  bool
-	hasPrinter bool
+	hasFiles        bool
+	hasTester       bool
+	hasPrinter      bool
+	hasRunInstaller bool
+	runActive       func(int64) bool
 	// session is the one the control under way began, in the recording.
 	session *recordedSession
 	// began is the session the last control began, which the control after it may stop.
@@ -259,12 +270,18 @@ func (r *replayer) await(seq int, c Control) error {
 			return nil
 		case <-time.After(5 * time.Millisecond):
 		}
-		run, err := r.setup.Store.AnalysisRun(id)
-		if err != nil {
-			return err
-		}
-		if run.State != store.RunPending && run.State != store.RunRunning {
-			return fmt.Errorf("run %d ended %s before where the recording canceled it", id, run.State)
+		if r.runActive != nil {
+			if !r.runActive(id) {
+				return fmt.Errorf("run %d finished before where the recording canceled it", id)
+			}
+		} else {
+			run, err := r.setup.Store.AnalysisRun(id)
+			if err != nil {
+				return err
+			}
+			if run.State != store.RunPending && run.State != store.RunRunning {
+				return fmt.Errorf("run %d ended %s before where the recording canceled it", id, run.State)
+			}
 		}
 	}
 	return fmt.Errorf("run %d never reached where the recording canceled it", id)
@@ -304,11 +321,23 @@ func controlPath(c Control) string {
 // canceledRuns are the controls whose run the next control canceled while it was under way.
 func canceledRuns(controls []Control) map[int]bool {
 	out := map[int]bool{}
-	for i := 0; i+1 < len(controls); i++ {
-		start, next := controls[i], controls[i+1]
-		if id := idIn(runStart, start.Method, controlPath(start)); id != 0 && start.Status == http.StatusOK &&
-			next.Status == http.StatusOK && idIn(runCancel, next.Method, controlPath(next)) == id {
-			out[i+1] = false
+	for i, start := range controls {
+		id := idIn(runStart, start.Method, controlPath(start))
+		if id == 0 || start.Status != http.StatusOK {
+			continue
+		}
+		for j := i + 1; j < len(controls); j++ {
+			next := controls[j]
+			if idIn(runCancel, next.Method, controlPath(next)) == 0 {
+				break
+			}
+			if next.Status != http.StatusOK {
+				continue
+			}
+			if idIn(runCancel, next.Method, controlPath(next)) == id {
+				out[i+1] = false
+			}
+			break
 		}
 	}
 	return out
@@ -339,6 +368,13 @@ func (r *replayer) awaitRun(c Control) error {
 		return nil
 	}
 	for wait := time.Now().Add(5 * time.Minute); time.Now().Before(wait); {
+		if r.runActive != nil {
+			if !r.runActive(id) {
+				return nil
+			}
+			time.Sleep(5 * time.Millisecond)
+			continue
+		}
 		run, err := r.setup.Store.AnalysisRun(id)
 		if err != nil {
 			return err
@@ -436,12 +472,23 @@ func (r *replayer) decoded(call ToolCall, err error, tool, key string, v any) er
 
 // server answers from the record instead of CodeQL, Copilot or GitHub, as each control's persona.
 func (r *replayer) server() *serve.Server {
+	if capabilities := r.scenario.Capabilities; capabilities != nil {
+		r.hasTester, r.hasPrinter = capabilities.Tester, capabilities.Printer
+		r.hasFiles, r.hasRunInstaller = capabilities.Files, capabilities.RunInstaller
+	}
 	st := r.setup.Store
 	crawl := &expand.Expander{Store: st, Fetcher: &expand.Checkout{BaseURL: "https://github.demo.invalid"},
 		SourcePolicy: &sourcepolicy.Policy{Read: publicSources{}, Owned: st.RepositoryIsOwned, Now: r.setup.Clock.Now}}
+	var install func(context.Context) error
+	if r.hasRunInstaller {
+		install = func(ctx context.Context) error {
+			var installed bool
+			return r.decodeRun(ctx, ToolRunInstall, "", &installed)
+		}
+	}
 	executor := &expand.Executor{Store: st, Resolver: replayResolver{r}, Ingester: ingest.New(st, st.NewWriter(0)),
 		Crawl: crawl, Remote: replayRemote{r}, Suites: []string{customql.Suite},
-		WorkDir: filepath.Join(r.setup.Work, "runs")}
+		WorkDir: filepath.Join(r.setup.Work, "runs"), Install: install}
 	users := map[string]access.User{}
 	for _, p := range r.scenario.Personas {
 		users[p.Username] = p.User()
