@@ -450,7 +450,7 @@ What the kind cluster is drilled against, on EKS:
 - The coordinator is ready and `/healthz` answers through the ALB.
 - Signing in comes back to `https://<HOST>/`, and `/api/me` names you and your role.
 - A delivery redelivered from an App's *Advanced* settings is answered `202` through `<EVENTS_HOST>`,
-  and any other path there is not found.
+  or `200` where the original already arrived, and any other path there is not found.
 - As a viewer, starting analysis is refused with the role it needs, and the refusal is in the log.
 - The coordinator's log names the decision key by its SHA-256 digest, the digest of the public key
   `aws kms get-public-key` returns for `<KMS_KEY_ARN>`; names each pool's identity; and says it
