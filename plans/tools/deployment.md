@@ -525,8 +525,10 @@ repository's discovery analysis cost several times a simulated one's CPU. Owed, 
 5. **Pool sizing from real repositories.** The chart's defaults and the runbook's figures come
    from simulated repositories; size `workers.*` and the analysis group from real ones.
 6. **Webhook deliveries without a third party.** A public relay channel carries every payload
-   through someone else's service. Production receives them at `/api/events/github` behind the
-   ingress, or through a relay the operator runs.
+   through someone else's service. The EKS profile's load balancer is internal, which GitHub cannot
+   reach, so production needs a path from GitHub to `/api/events/github` alone: a public listener
+   that forwards that one path, which needs no session because every delivery is HMAC-signed, or a
+   relay the operator runs. Choose one, and keep the rest of the interface internal.
 7. **An attempt on a reclaimed spot node.** Jobs now ask autoscalers not to take their node, but a
    spot reclaim takes it anyway, and an attempt is never retried, so the runbook asks for on-demand
    groups. Retrying an attempt its node took would let analysis run on Spot; show the loss on screen
