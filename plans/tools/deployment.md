@@ -1,6 +1,6 @@
 # Installable releases and distributed Kubernetes execution
 
-**Status:** Source onboarding and the release workflow exist; clean-host qualification, installed-asset resolution and the first regular release are pending. Distributed execution (`internal/execution`), its image and the Helm chart are built and have run on kind and on a real EKS cluster; GitHub sign-in through an ingress on EKS is next.
+**Status:** Source onboarding and the release workflow exist; clean-host qualification, installed-asset resolution and the first regular release are pending. Distributed execution (`internal/execution`), its image and the Helm chart are built and have run on kind and on EKS; GitHub sign-in through an ingress on EKS is next.
 
 ## Why this exists
 
@@ -459,7 +459,7 @@ signs a receipt for every result it accepts or refuses. What is owed is the gate
 1. **Prove distributed parity.** Run a copied corpus through the local and Kubernetes backends and
    compare revisions, lock contexts, query and CLI identities and semantic results. Normalize only
    documented timing and transport differences.
-2. **Prove recovery under interruption on a real cluster.** The failure-and-recovery row of
+2. **Prove recovery under interruption on EKS.** The failure-and-recovery row of
    [Verification](#verification), each step in turn. On EKS a coordinator replaced mid-crawl deleted
    its predecessor's Jobs and asked their work again, and left discovery paused, as designed; the
    rest of that row has run on kind only.
@@ -501,12 +501,12 @@ query-kind routing rather than duplicating analysis policy.
 
 ### Phase 5: Private Helm deployment and operational qualification
 
-**EKS qualification, next.** The chart and its EKS profile have run on a real EKS cluster with no
-change but the values a dev install sets: no sign-in and no ingress, reached by port-forward. Each
-Job ran as its pool's ServiceAccount on the tainted analysis group; only its attestor was handed the
-pool's role; a pod labelled as a worker reached neither the coordinator, the instance metadata
-service nor GitHub directly; Cluster Autoscaler grew the analysis group for the Jobs waiting on it.
-A real repository's discovery analysis cost several times a simulated one's CPU. Owed, in order:
+**EKS qualification, next.** The chart and its EKS profile have run on EKS with no change but the
+values a dev install sets: no sign-in and no ingress, reached by port-forward. Each Job ran as its
+pool's ServiceAccount on the tainted analysis group; only its attestor was handed the pool's role; a
+pod labelled as a worker reached neither the coordinator, the instance metadata service nor GitHub
+directly; Cluster Autoscaler grew the analysis group for the Jobs waiting on it. A GitHub
+repository's discovery analysis cost several times a simulated one's CPU. Owed, in order:
 
 1. **GitHub sign-in by the home org's teams, through an ingress.** The production path: an ALB
    with an ACM certificate for a host under a domain the operator controls, `signIn.mode: github`
