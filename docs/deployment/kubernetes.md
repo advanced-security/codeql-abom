@@ -307,7 +307,11 @@ placeholders are `<ACCOUNT_ID>`, `<REGION>`, `<CLUSTER>`, `<ECR_REPO>`, `<RDS_EN
 11. **Install.** Copy the EKS profile, fill in every `<...>`, and
     `helm upgrade --install abom infra/k8s/helm/codeql-abom -n abom -f <your copy>`. Installing
     creates two cluster-wide PriorityClasses, three with monitoring, which needs the right to, or
-    `priority.create=false`.
+    `priority.create=false`. With `own` naming the accounts the install owns, the coordinator
+    declares them when it starts with nothing declared, as [Ownership](configuration.md#ownership)
+    describes; without it, they are declared in Settings. Discovery starts from the header either way.
+    Turn on *Resume the crawl when the server starts* in Settings too: a drained node or an upgrade
+    replaces the coordinator, and without it each replacement leaves the crawl paused.
 12. **Monitoring**, if you want it: the chart's own, as [Monitoring](#monitoring) describes, or a
     Prometheus you already run, such as Amazon Managed Service for Prometheus, named in
     `networkPolicy.scrapeFrom`. Where the Prometheus Operator's CRDs exist, the chart's ServiceMonitor

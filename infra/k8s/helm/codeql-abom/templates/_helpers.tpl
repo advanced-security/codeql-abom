@@ -101,6 +101,27 @@ s3.{{ .region }}.{{ include "abom.awsDomain" .region }}
 {{- end -}}
 {{- /* Non-empty when people sign in, by either provider, so every request needs a session. */ -}}
 {{- define "abom.signedIn" -}}{{ if ne .Values.signIn.mode "none" }}true{{ end }}{{- end -}}
+{{- /* Non-empty when own names an account for the coordinator to declare. It refuses, in declare.Accounts'
+   words, what serve would refuse at every start: an include or property scope under no declared account. */ -}}
+{{- define "abom.declares" -}}
+{{- with .Values.own }}
+{{- $orgs := list }}{{ range .orgs }}{{ $orgs = append $orgs (lower .) }}{{ end }}
+{{- $accounts := $orgs }}{{ range .users }}{{ $accounts = append $accounts (lower .) }}{{ end }}
+{{- range .includes }}
+{{- if not (regexMatch "^[^/]+/.+$" .) }}{{ fail (printf "own.includes: %q does not name owner/repo" .) }}{{ end }}
+{{- $owner := splitList "/" . | first }}
+{{- if not (has (lower $owner) $accounts) }}
+{{- fail (printf "own.includes: include %s names %s, which was not declared as an organization or user" . $owner) }}
+{{- end }}
+{{- end }}
+{{- range .properties }}
+{{- if not (has (lower .org) $orgs) }}
+{{- fail (printf "own.properties: a property scope names %s, which was not declared as an organization" .org) }}
+{{- end }}
+{{- end }}
+{{- if $accounts }}true{{ end }}
+{{- end }}
+{{- end -}}
 {{- /* Where a pod runs: the nodeSelector and tolerations one entry of placement names. */ -}}
 {{- define "abom.placement" -}}
 {{- with .nodeSelector }}

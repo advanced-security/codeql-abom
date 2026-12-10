@@ -516,9 +516,9 @@ repository's discovery analysis cost several times a simulated one's CPU. Owed, 
    reads as ready: `/healthz` on the web port answers the ALB without a host check or a session, the
    session cookie is `Secure` because the redirect URL is `https` rather than because the hop is,
    and the interface polls, holding no connection the ALB's idle timeout could cut.
-2. **Declared ownership at install.** A fresh install crawls nothing until someone declares owned
-   accounts in Settings; an install has no way to declare them, so a production install that
-   nobody opens in a browser stays idle.
+2. **Discovery started at install.** `own` declares the owned accounts when the coordinator starts
+   with nothing declared, so nobody opens Settings; install with it on EKS. Discovery still starts
+   from the header, so an install nobody opens in a browser crawls nothing.
 3. **RDS with `sslmode=verify-full`.** `database.caConfigMap` mounts the RDS bundle; run it against
    RDS, which ran with `sslmode=require` until the chart could.
 4. **Entra ID sign-in on EKS.** Built and untested against a real tenant; after GitHub sign-in.

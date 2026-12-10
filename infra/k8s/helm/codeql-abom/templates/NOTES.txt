@@ -9,8 +9,14 @@ Nobody signs in, so the interface listens on the pod's loopback and only a port-
 then open http://127.0.0.1:8080.
 {{- end }}
 
-Analysis runs as Jobs under the worker pools' ServiceAccounts. Nothing is crawled until a
+Analysis runs as Jobs under the worker pools' ServiceAccounts.
+{{- if include "abom.declares" . }} The coordinator declares
+{{ concat .Values.own.orgs .Values.own.users | join ", " }} when it starts with nothing declared; nothing is crawled
+until discovery is started from the interface's header.
+{{- else }} Nothing is crawled until a
 declaration is confirmed in Settings.
+{{- end }}
+Turn on resume-on-start in Settings, or each replacement of the coordinator leaves the crawl paused.
 {{- if .Values.priority.create }}
 
 The chart created the PriorityClasses {{ include "abom.name" . }}-control{{ if .Values.monitoring.enabled }}, {{ include "abom.name" . }}-monitoring{{ end }} and {{ include "abom.name" . }}-worker, which are
