@@ -66,9 +66,11 @@ s3.{{ .region }}.{{ include "abom.awsDomain" .region }}
 {{- end -}}
 {{- /* The image an authoring session's agent runs: the image built with --target authoring. */ -}}
 {{- define "abom.agentImage" -}}
-{{- if .Values.workers.authoring.image }}{{ .Values.workers.authoring.image }}
-{{- else if .Values.image.digest }}{{ fail "image.digest pins ABOM's image; the authoring image is another build, so name it in workers.authoring.image by its own digest" }}
-{{- else }}{{ include "abom.image" . }}-authoring{{ end -}}
+{{- $image := .Values.workers.authoring.image -}}
+{{- if and .Values.image.digest (not (regexMatch "@sha256:[0-9a-f]{64}$" $image)) -}}
+{{- fail "image.digest pins ABOM's image; the authoring image is another build, so name it in workers.authoring.image by its own digest" -}}
+{{- end -}}
+{{- $image | default (printf "%s-authoring" (include "abom.image" .)) -}}
 {{- end -}}
 {{- /* The host:port a simulated GitHub is reached at, from simulation.apiUrl, refusing a simulation
    that names no world, no authority, a base read in the clear, or this release's own namespace; empty
