@@ -262,7 +262,7 @@ deployment abom-egress-proxy | has -F 'serviceAccountName: abom-egress-proxy' ||
 deployment abom-egress-proxy | has -F -- '- name: discovery' || note "without a listener for sessions the other pools lose theirs"
 # An install may name the accounts it owns, so its first start has something to crawl without anyone
 # opening Settings. The coordinator reads them as `own` takes them, from a file only the chart writes.
-render own --set-json 'own.orgs=["octo-org"]' \
+render own --set-json 'own.orgs=["octo-org"]' --set-json 'own.includes=["Octo-Org/payments"]' \
 	--set-json 'own.properties=[{"org":"octo-org","match":[{"name":"team","value":"payments"}]}]'
 grep -qF -- '--declare-file=/etc/abom/declaration/abom.local.json' "$out" ||
 	note "the own profile does not tell the coordinator where its declaration is"
@@ -271,7 +271,7 @@ deployment abom-coordinator | has -F '{name: declaration, mountPath: /etc/abom/d
 deployment abom-coordinator | has -F 'configMap: {name: abom-declaration}' ||
 	note "the own profile mounts a declaration it does not render"
 doc ConfigMap abom-declaration |
-	has -xF '    {"own":{"includes":[],"orgs":["octo-org"],"properties":[{"match":[{"name":"team","value":"payments"}],"org":"octo-org"}],"users":[]}}' ||
+	has -xF '    {"own":{"includes":["Octo-Org/payments"],"orgs":["octo-org"],"properties":[{"match":[{"name":"team","value":"payments"}],"org":"octo-org"}],"users":[]}}' ||
 	note "the own profile does not declare what its values name"
 # Every Job is pulled as the coordinator is, or a tag pushed again runs old code in the Jobs.
 render always --set image.pullPolicy=Always
@@ -508,8 +508,16 @@ refuse "a credit limit that is not a number" "does not match pattern" --set-stri
 refuse "a declaration under a name own does not take" "additional properties 'org' not allowed" --set-json 'own.org=["octo-org"]'
 refuse "a property term under a name own does not take" "additional properties 'values' not allowed" \
 	--set-json 'own.orgs=["octo-org"]' --set-json 'own.properties=[{"org":"octo-org","match":[{"name":"team","values":"payments"}]}]'
-refuse "a declaration narrowing no account" "own.includes and own.properties narrow an account that own.orgs or own.users names" \
+# serve reads the file before it asks whether anything is declared, so one it refuses stops every start.
+refuse "an include under an account own does not name" "include other/payments names other, which was not declared as an organization or user" \
+	--set-json 'own.orgs=["octo-org"]' --set-json 'own.includes=["other/payments"]'
+refuse "an include under no account at all" "include octo-org/payments names octo-org, which was not declared as an organization or user" \
 	--set-json 'own.includes=["octo-org/payments"]'
+refuse "an include naming no repository" '"octo-org" does not name owner/repo' \
+	--set-json 'own.orgs=["octo-org"]' --set-json 'own.includes=["octo-org"]'
+refuse "a property scope on a user" "a property scope names octocat, which was not declared as an organization" \
+	--set-json 'own.orgs=["octo-org"]' --set-json 'own.users=["octocat"]' \
+	--set-json 'own.properties=[{"org":"octocat","match":[{"name":"team","value":"payments"}]}]'
 refuse "a toleration the scheduler would not read" "additional properties 'keys' not allowed" \
 	--set 'placement.workers.tolerations[0].keys=abom.github.com/analysis'
 refuse "a simulation naming no world" "simulation.world is required" "${simulation[@]}" --set simulation.world=
