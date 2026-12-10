@@ -112,8 +112,10 @@ render() {
 receiver() {
 	local entry
 	entry=$(doc Ingress abom-events)
-	[ "$(grep -c -- '- path: ' <<<"$entry")" = 1 ] && grep -qF -- '- path: /api/events/github' <<<"$entry" &&
-		grep -qF 'pathType: Exact' <<<"$entry" || note "the $1 profile's entry for GitHub's deliveries routes more than its receiver"
+	if [ "$(grep -c -- '- path: ' <<<"$entry")" != 1 ] || ! grep -qF -- '- path: /api/events/github' <<<"$entry" ||
+		! grep -qF 'pathType: Exact' <<<"$entry"; then
+		note "the $1 profile's entry for GitHub's deliveries routes more than its receiver"
+	fi
 }
 
 # refuse name want args... — the profile must fail to render, saying want.
