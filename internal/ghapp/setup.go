@@ -96,19 +96,9 @@ func (s *Setup) manifest(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	grants, subscriptions := Permissions, Events
-	if s.Home {
-		grants, subscriptions = homeGrants, HomeEvents
-	}
-	events, permissions := []string{}, requestedFrom(grants, subscriptions)
-	for _, e := range subscriptions {
-		events = append(events, e.Event)
-	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"action": NewAppURL(s.WebURL, s.Owner, s.OwnerKind, state), "manifest": string(manifest),
-		"owner": s.Owner, "webhookUrl": s.WebhookURL,
-		"permissions": permissions, "events": events,
 	})
 }
 
@@ -172,7 +162,8 @@ func (s *Setup) callback(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_ = createdPage.Execute(w, map[string]any{
-		"Slug": creds.Slug, "AppID": creds.AppID, "Dir": s.Dir, "Mismatch": granted(conversion, s.wanted()),
+		"Slug": creds.Slug, "AppID": creds.AppID, "Owner": creds.Owner, "User": creds.OwnerKind == "user",
+		"Home": s.Home, "Dir": s.Dir, "Mismatch": granted(conversion, s.wanted()),
 		"Install": strings.TrimSuffix(creds.HTMLURL, "/") + "/installations/new",
 	})
 	select {
@@ -198,48 +189,82 @@ func granted(c Conversion, want Manifest) string {
 	return strings.Join(diff, "; ")
 }
 
-var createdPage = template.Must(template.New("created").Parse(`<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><title>Created {{.Slug}}</title></head>
-<body style="font-family:system-ui,sans-serif;max-width:52rem;margin:2rem auto;padding:0 1rem">
-<h1>Created {{.Slug}}</h1>
-<p>App {{.AppID}} is saved in {{.Dir}}. Its private key and webhook secret are readable by this account only.</p>
-{{if .Mismatch}}<p><strong>GitHub granted something other than what was requested:</strong> {{.Mismatch}}</p>{{end}}
-<p>Next, install it and choose only the repositories ABOM should read: <a href="{{.Install}}">{{.Install}}</a></p>
+// pageParts are shared by both pages: their style, the account an App is for, and which repositories
+// to choose on GitHub's install page, which starts at all of them.
+var pageParts = template.Must(template.New("parts").Parse(`
+{{define "style"}}<style>
+body{font-family:system-ui,sans-serif;max-width:56rem;margin:2rem auto;padding:0 1rem;color:#1f2328;line-height:1.5}
+h1{font-size:1.6rem}h2{font-size:1.2rem;margin-top:1.75rem}
+dl{display:grid;grid-template-columns:max-content 1fr;gap:.35rem 1rem;margin:1rem 0;padding:.75rem 1rem;
+border:1px solid #d0d7de;border-radius:6px;background:#f6f8fa}dt{font-weight:600}dd{margin:0}
+table{border-collapse:collapse;width:100%}td,th{border:1px solid #d0d7de;padding:.4rem;text-align:left;vertical-align:top}
+td ul{margin:0;padding-left:1.1rem}li{margin:.2rem 0}
+button{font-size:1rem;padding:.5rem 1rem}.problem{color:#cf222e}.owner{white-space:nowrap;font-weight:600}
+</style>{{end}}
+{{define "owner"}}<span class="owner">{{.Owner}}</span>{{end}}
+{{define "account"}}<dt>{{if .User}}Personal account{{else}}Organization{{end}}</dt><dd>{{template "owner" .}}</dd>{{end}}
+{{define "choose"}}{{if .Home}}the home repository alone, where queries are built and released{{else}}only the repositories ABOM should read{{end}}{{end}}
+{{define "refused"}}{{if .Home}} ABOM refuses the home App while it can reach any other repository.{{end}}{{end}}
+`))
+
+var createdPage = template.Must(template.Must(pageParts.Clone()).New("created").Parse(`<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Created {{.Slug}} for {{.Owner}}</title>{{template "style"}}</head>
+<body>
+<h1>Created {{.Slug}} for {{template "owner" .}}</h1>
+<dl>
+{{template "account" .}}
+<dt>App</dt><dd>{{.Slug}}, App {{.AppID}}: ABOM's {{if .Home}}home{{else}}reading{{end}} App</dd>
+<dt>Kept in</dt><dd><code>{{.Dir}}</code>. Only your user on this machine can read its private key and secrets.</dd>
+</dl>
+{{if .Mismatch}}<p class="problem"><strong>GitHub granted something other than what was requested:</strong> {{.Mismatch}}</p>{{end}}
+<h2>Next: install it on {{template "owner" .}}</h2>
+<ol>
+<li>Open <a href="{{.Install}}">{{.Install}}</a>, and check that GitHub's page names {{template "owner" .}}.</li>
+<li>Its page starts at <strong>All repositories</strong> of {{template "owner" .}}. Choose <strong>Only select repositories</strong>,
+then {{template "choose" .}}, and click <strong>Install</strong>.{{template "refused" .}}</li>
+</ol>
 <p>You can close this tab. The command that served it has finished.</p>
 </body></html>
 `))
 
-// setupPage renders the guarded endpoint's JSON through textContent, so nothing becomes markup.
-const setupPage = `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><title>Create the ABOM GitHub App</title>
-<style>
-body{font-family:system-ui,sans-serif;max-width:56rem;margin:2rem auto;padding:0 1rem;color:#1f2328}
-table{border-collapse:collapse;width:100%}td,th{border:1px solid #d0d7de;padding:.4rem;text-align:left;vertical-align:top}
-button{font-size:1rem;padding:.5rem 1rem}#problem{color:#cf222e}
-</style></head>
+// setupPage carries no state: its script fetches that from the guarded endpoint, which a forged page cannot.
+var setupPage = template.Must(template.Must(pageParts.Clone()).New("setup").Parse(`<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Create {{.Name}} for {{.Owner}}</title>{{template "style"}}</head>
 <body>
-<h1>Create the ABOM GitHub App</h1>
-<p id="intro">Reading the manifest…</p>
-<table><thead><tr><th>Permission</th><th>Access</th><th>Needed by</th></tr></thead><tbody id="permissions"></tbody></table>
-<p id="events"></p>
-<p>Nothing is created until you click <strong>Create GitHub App</strong> on GitHub's page. That click is your approval.</p>
-<button id="go" disabled>Continue to GitHub</button>
-<p id="problem" role="alert"></p>
+<h1>Create {{.Name}} for {{template "owner" .}}</h1>
+<dl>
+{{template "account" .}}
+<dt>App</dt><dd>{{.Name}}, ABOM's {{if .Home}}home App. It opens pull requests of query exports in one home
+repository, signs people in to ABOM by {{template "owner" .}}'s teams, and makes Copilot requests for query
+authoring, billed to {{template "owner" .}}.{{else}}reading App. It reads the repositories it is installed on, and
+requests no write access.{{end}} No account but {{template "owner" .}} can install it.</dd>
+<dt>Deliveries go to</dt><dd><code>{{.WebhookURL}}</code></dd>
+{{if .SignInURL}}<dt>Sign-in returns to</dt><dd><code>{{.SignInURL}}</code></dd>{{end}}
+</dl>
+<h2>Steps</h2>
+<ol>
+<li><strong>Continue to GitHub</strong>, below. GitHub's page creates the App for {{template "owner" .}}: check that
+it names {{template "owner" .}}, then click <strong>Create GitHub App</strong>. Nothing is created before that click,
+which is your approval. GitHub then returns you here.</li>
+<li>Install it on {{template "owner" .}}. GitHub's install page starts at <strong>All repositories</strong>: choose
+<strong>Only select repositories</strong>, then {{template "choose" .}}.{{template "refused" .}}</li>
+</ol>
+<h2>Permissions it requests, and nothing else</h2>
+<table><thead><tr><th>Permission</th><th>Access</th><th>Needed by</th></tr></thead><tbody>
+{{range .Permissions}}<tr><td>{{.Permission}}</td><td>{{.Access}}</td><td><ul>
+{{- range .Calls}}<li><code>{{.}}</code></li>{{end}}
+{{- range .Events}}<li><code>{{.}}</code> events</li>{{end -}}
+</ul></td></tr>
+{{end}}</tbody></table>
+<p id="events">Events it receives: {{range $i, $e := .Events}}{{if $i}}, {{end}}<code>{{$e}}</code>{{end}}</p>
+<p><button id="go" disabled>Continue to GitHub</button></p>
+<p id="problem" class="problem" role="alert"></p>
 <script>
 (async () => {
   const problem = document.getElementById("problem");
   const res = await fetch("/manifest", {method: "POST", headers: {"X-Abom-Control": "1"}});
   if (!res.ok) { problem.textContent = await res.text(); return; }
   const m = await res.json();
-  document.getElementById("intro").textContent = "The App is created under " + m.owner +
-    ", installable only on " + m.owner +
-    ". Deliveries go to " + m.webhookUrl + ". It requests these permissions and nothing else:";
-  const rows = document.getElementById("permissions");
-  for (const p of m.permissions) {
-    const row = rows.insertRow();
-    for (const v of [p.permission, p.access, p.why]) row.insertCell().textContent = v;
-  }
-  document.getElementById("events").textContent = "Events: " + m.events.join(", ");
   const go = document.getElementById("go");
   go.disabled = false;
   go.onclick = () => {
@@ -257,9 +282,21 @@ button{font-size:1rem;padding:.5rem 1rem}#problem{color:#cf222e}
 })();
 </script>
 </body></html>
-`
+`))
 
 func (s *Setup) page(w http.ResponseWriter, _ *http.Request) {
+	grants, subscriptions := Permissions, Events
+	if s.Home {
+		grants, subscriptions = homeGrants, HomeEvents
+	}
+	var events []string
+	for _, e := range subscriptions {
+		events = append(events, e.Event)
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_, _ = w.Write([]byte(setupPage))
+	_ = setupPage.Execute(w, map[string]any{
+		"Name": s.Name, "Owner": s.Owner, "User": s.OwnerKind == "user", "Home": s.Home,
+		"WebhookURL": s.WebhookURL, "SignInURL": s.SignInURL,
+		"Permissions": requestedFrom(grants, subscriptions), "Events": events,
+	})
 }

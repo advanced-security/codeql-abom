@@ -6,6 +6,7 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 )
 
@@ -313,22 +314,29 @@ func Convert(ctx context.Context, hc *http.Client, apiURL, code string) (Convers
 	return out, nil
 }
 
-// requestedFrom is what the setup page lists for grants: each permission, and every call and event
-// that needs it.
-func requestedFrom(grants []Grant, events []Subscription) []map[string]string {
-	out := []map[string]string{}
+// requested is one row of the setup page: a permission, and every call and event that needs it.
+type requested struct {
+	Permission, Access string
+	Calls, Events      []string
+}
+
+// requestedFrom is what the setup page lists for grants, naming each call once though several
+// callers make it.
+func requestedFrom(grants []Grant, events []Subscription) []requested {
+	out := []requested{}
 	for _, g := range grants {
-		var calls []string
+		r := requested{Permission: g.Permission, Access: g.Access}
 		for _, u := range g.Uses {
-			calls = append(calls, u.Calls)
+			if !slices.Contains(r.Calls, u.Calls) {
+				r.Calls = append(r.Calls, u.Calls)
+			}
 		}
 		for _, s := range events {
 			if s.Permission == g.Permission || s.Also == g.Permission {
-				calls = append(calls, s.Event+" events")
+				r.Events = append(r.Events, s.Event)
 			}
 		}
-		out = append(out, map[string]string{"permission": g.Permission, "access": g.Access,
-			"why": strings.Join(calls, "; ")})
+		out = append(out, r)
 	}
 	return out
 }
