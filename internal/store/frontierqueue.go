@@ -104,7 +104,7 @@ func (q *Queue) now() time.Time {
 	if q.Now != nil {
 		return q.Now()
 	}
-	return time.Now().UTC()
+	return q.Store.db.now()
 }
 
 func (q *Queue) maxDepth() int {

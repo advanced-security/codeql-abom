@@ -37,7 +37,7 @@ func (s *Store) SetDiscoveryIntent(running bool) error {
 	_, err := s.db.Exec(`
 INSERT INTO abom_discovery_state (id, running, changed_at) VALUES (1, ?, ?)
 ON CONFLICT(id) DO UPDATE SET running = excluded.running, changed_at = excluded.changed_at`,
-		running, time.Now().UTC().Format(time.RFC3339Nano))
+		running, s.db.now().Format(time.RFC3339Nano))
 	return err
 }
 
@@ -46,7 +46,7 @@ func (s *Store) SetDiscoveryResumeOnStart(resume bool) error {
 	_, err := s.db.Exec(`
 INSERT INTO abom_discovery_startup (id, resume, changed_at) VALUES (1, ?, ?)
 ON CONFLICT(id) DO UPDATE SET resume = excluded.resume, changed_at = excluded.changed_at`,
-		resume, time.Now().UTC().Format(time.RFC3339Nano))
+		resume, s.db.now().Format(time.RFC3339Nano))
 	return err
 }
 

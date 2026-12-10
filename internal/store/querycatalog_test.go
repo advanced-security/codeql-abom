@@ -1,6 +1,7 @@
 package store
 
 import (
+	"slices"
 	"testing"
 )
 
@@ -414,5 +415,73 @@ func TestAVersionThatHasNeverRunCarriesItsTestsAndStage(t *testing.T) {
 	})["acme/a@v1"]
 	if !got.Tested || !got.Passing || got.Stage != StageTest || got.StagedBy != "operator" {
 		t.Errorf("a never-run version reads %+v, want its passing test and its stage", got)
+	}
+}
+
+func TestEachQueryOfARunOfSeveralCountsTheRunAgainstItsOwnVersion(t *testing.T) {
+	s := newTestStore(t)
+	for _, repository := range []string{"octo/app", "octo/tool"} {
+		if _, err := s.RecordQueryRun(QueryRun{AnalysisMode: AnalysisModeRegular, RecordedBy: RecordedByRun,
+			QueryID: "acme/one acme/two", QueryVersion: "both", Pack: "acme/custom-queries", CLIVersion: "2.27.6",
+			Repository: repository, DBCommit: "sha-" + repository,
+			Rules: []QueryRunRule{{RuleID: "acme/one", QueryVersion: "v1", Pack: "acme/custom-queries"},
+				{RuleID: "acme/two", QueryVersion: "v2", Pack: "acme/custom-queries"}}}); err != nil {
+			t.Fatalf("RecordQueryRun: %v", err)
+		}
+	}
+	rows, err := s.QueryCatalog(WorkingQuery{QueryID: "acme/one", QueryVersion: "v1", Pack: "acme/custom-queries", Kind: "problem"},
+		WorkingQuery{QueryID: "acme/two", QueryVersion: "v2", Pack: "acme/custom-queries", Kind: "problem"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range rows {
+		if !r.Working {
+			continue
+		}
+		if r.Runs != 2 || r.Repositories != 2 || r.LastRunAt == "" {
+			t.Errorf("%s@%s ran %d times over %d repositories, last at %q; want twice over both", r.QueryID,
+				r.QueryVersion, r.Runs, r.Repositories, r.LastRunAt)
+		}
+	}
+}
+
+// A crawl records the suite it ran with every rule versioned, so a catalog read that fetched those
+// only to discard them would hold the store's one connection across every crawl rule on each read.
+func TestACatalogReadFetchesOnlyTheQueriesARunOfSeveralNamed(t *testing.T) {
+	s := newTestStore(t)
+	suites := "abom-dependency-graph.qls codeql/actions-queries:codeql-suites/actions-code-scanning.qls"
+	for _, run := range []QueryRun{
+		{QueryID: suites, QueryVersion: "crawl", Repository: "octo/app", RecordedBy: RecordedByRun,
+			Rules: []QueryRunRule{{RuleID: "actions/unpinned-tag", QueryVersion: "u1"}, {RuleID: "abom/edges", QueryVersion: "e1"}}},
+		{QueryID: suites, QueryVersion: "crawl", Repository: "octo/tool", RecordedBy: RecordedByRun,
+			Rules: []QueryRunRule{{RuleID: "actions/unpinned-tag", QueryVersion: "u1"}}},
+		{QueryID: "acme/one acme/two_x", QueryVersion: "both", Repository: "octo/app", RecordedBy: RecordedByRun,
+			Rules: []QueryRunRule{{RuleID: "acme/one", QueryVersion: "v1"}, {RuleID: "acme/two_x", QueryVersion: "v2"},
+				{RuleID: "acme/twoXx", QueryVersion: "v3"}, {RuleID: "actions/reported", QueryVersion: "v4"}}},
+	} {
+		run.AnalysisMode = AnalysisModeRegular
+		if _, err := s.RecordQueryRun(run); err != nil {
+			t.Fatalf("RecordQueryRun: %v", err)
+		}
+	}
+	rows, err := s.db.Query(severalRunRules)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	fetched := []string{}
+	for rows.Next() {
+		var rule, version, repository, ranAt, pack, packVersion, cliVersion string
+		if err := rows.Scan(&rule, &version, &repository, &ranAt, &pack, &packVersion, &cliVersion); err != nil {
+			t.Fatal(err)
+		}
+		fetched = append(fetched, rule)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(fetched)
+	if want := []string{"acme/one", "acme/two_x"}; !slices.Equal(fetched, want) {
+		t.Errorf("the catalog fetched %v, want only the queries the run named, %v", fetched, want)
 	}
 }

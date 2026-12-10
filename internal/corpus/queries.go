@@ -465,14 +465,14 @@ func (p *replayer) print(_ context.Context, q authoring.Query, dir string) error
 		return errors.New("a tree in the corpus is kept by the session that printed it")
 	}
 	id, err := p.st.RecordAuthoringAST(store.AuthoringAST{
-		SessionID: p.session, QueryID: q.ID, PrintedAt: time.Now().UTC().Format(time.RFC3339Nano),
+		SessionID: p.session, QueryID: q.ID, PrintedAt: p.now(),
 		Query: "PrintAST", Database: tree.Database, SourceFiles: tree.SourceFiles, TestDigest: digest,
 		Body: tree.Body, Truncated: tree.Truncated, CLIVersion: p.rec.CLIVersion,
 	})
 	if err != nil {
 		return err
 	}
-	_, err = p.st.RecordAuthoringEvent(store.AuthoringEvent{SessionID: p.session, At: now(),
+	_, err = p.st.RecordAuthoringEvent(store.AuthoringEvent{SessionID: p.session, At: p.now(),
 		Hook: harness.HookArtifact, Tool: harness.Server + "-codeql_query_run", Subject: tree.Database,
 		Decision: harness.DecisionNoted, Step: harness.StepAST,
 		Detail: fmt.Sprintf("kept %d bytes of what PrintAST printed, as printout %d", len(tree.Body), id)})
@@ -542,7 +542,7 @@ func (p *replayer) finish(q corpusQuery) error {
 	if p.session == 0 {
 		return nil
 	}
-	if _, err := p.st.RecordAuthoringEvent(store.AuthoringEvent{SessionID: p.session, At: now(),
+	if _, err := p.st.RecordAuthoringEvent(store.AuthoringEvent{SessionID: p.session, At: p.now(),
 		Hook: harness.HookMessage, Tool: "agent", Decision: harness.DecisionNoted, Detail: finished}); err != nil {
 		return err
 	}
@@ -561,7 +561,7 @@ func (p *replayer) call(tool string, args map[string]any, subject, outcome, deta
 	if !verdict.Allowed {
 		decision = harness.DecisionRefused
 	}
-	if _, err := p.st.RecordAuthoringEvent(store.AuthoringEvent{SessionID: p.session, At: now(),
+	if _, err := p.st.RecordAuthoringEvent(store.AuthoringEvent{SessionID: p.session, At: p.now(),
 		Hook: harness.HookPreToolUse, Tool: tool, Subject: subject, Decision: decision,
 		Step: verdict.Step, Reason: verdict.Reason}); err != nil {
 		return err
@@ -569,13 +569,14 @@ func (p *replayer) call(tool string, args map[string]any, subject, outcome, deta
 	if !verdict.Allowed || outcome == "" {
 		return nil
 	}
-	_, err := p.st.RecordAuthoringEvent(store.AuthoringEvent{SessionID: p.session, At: now(),
+	_, err := p.st.RecordAuthoringEvent(store.AuthoringEvent{SessionID: p.session, At: p.now(),
 		Hook: harness.HookPostToolUse, Tool: tool, Subject: subject, Decision: outcome,
 		Step: verdict.Step, Detail: detail})
 	return err
 }
 
-func now() string { return time.Now().UTC().Format(time.RFC3339Nano) }
+// now is the store's clock, so a corpus built as of a time dates its session then.
+func (p *replayer) now() string { return p.st.Now().Format(time.RFC3339Nano) }
 
 // rel names a path in the query directory the way the timeline does.
 func (p *replayer) rel(path string) string {

@@ -95,7 +95,7 @@ func (s *Store) RecordWorkflowRun(r WorkflowRun) (bool, error) {
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(repository, run_id, run_attempt) DO NOTHING`,
 		repository, r.RunID, attempt, r.WorkflowPath, r.HeadBranch, r.HeadSHA, r.Event, r.Conclusion,
-		completed, string(doc), runTime(time.Now()))
+		completed, string(doc), runTime(s.db.now()))
 	if err != nil {
 		return false, fmt.Errorf("recording run %d of %s: %w", r.RunID, repository, err)
 	}

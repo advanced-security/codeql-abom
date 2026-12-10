@@ -24,7 +24,7 @@ func (s *Store) RecordQueryMetadata(mds []QueryMetadata) error {
 	if len(mds) == 0 {
 		return nil
 	}
-	now := time.Now().UTC().Format(time.RFC3339Nano)
+	now := s.db.now().Format(time.RFC3339Nano)
 	tx, err := s.db.Begin()
 	if err != nil {
 		return fmt.Errorf("beginning transaction: %w", err)
