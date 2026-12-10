@@ -525,8 +525,9 @@ repository's discovery analysis cost several times a simulated one's CPU. Owed, 
    through someone else's service. Production receives them at `/api/events/github` behind the
    ingress, or through a relay the operator runs.
 7. **An attempt on a reclaimed spot node.** Jobs now ask autoscalers not to take their node, but a
-   spot reclaim takes it anyway, and an attempt is never retried. Decide between on-demand analysis
-   nodes and retrying an attempt its node took, and show the loss on screen either way.
+   spot reclaim takes it anyway, and an attempt is never retried, so the runbook asks for on-demand
+   groups. Retrying an attempt its node took would let analysis run on Spot; show the loss on screen
+   either way.
 8. **Discovery after a coordinator is replaced.** It stays paused unless resume-on-start is on, so
    an unattended cluster that loses its coordinator stops crawling. Decide whether an install sets
    resume-on-start, and where a reader sees that discovery is paused.
