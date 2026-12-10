@@ -491,13 +491,15 @@ query-kind routing rather than duplicating analysis policy.
    and multiarchitecture manifests. Bind app/CodeQL/commit metadata, use exact semver tags and
    immutable digests, and promote the same bytes tested. Do not deploy a floating `latest`.
    Depends on native image qualification and the separate publication prerequisites.
-4. **Verify every fetched artifact against a pin this repository holds.** The Dockerfile checks the
-   CodeQL archive and Node against checksums fetched from the same release, which catches a broken
-   download and not a replaced one; it installs Debian packages unpinned on a pinned base, so two
-   builds of one commit can differ; and it downloads ql-mcp's tool pack by version, not by digest.
-   Pin each digest beside its version, as `.codeql-version` pins the version, and refuse a mismatch.
-   Until images are built here, the EKS route builds them on an operator's machine, with no
-   provenance beyond the digest the push prints.
+4. **Verify every fetched artifact against a pin this repository holds.** The CodeQL CLI and Node
+   archives are: `infra/docker/codeql.sha256` and `infra/docker/node.sha256` pin each one's SHA-256
+   for both architectures, `scripts/pin-downloads.sh` writes them from the release when a version
+   moves, and `check-versions` refuses pins for another version. Those pins trust the release when
+   they are written; Node's signed SHASUMS256 is not checked against its release keys. Still
+   unpinned: Debian packages, installed unpinned on a pinned base, so two builds of one commit can
+   differ; ql-mcp's tool pack and ABOM's pack dependencies, downloaded by version, not by digest;
+   and the interface's NuGet restore, which has no lock file. Until images are built here, the EKS
+   route builds them on an operator's machine, with no provenance beyond the digest the push prints.
 
 ### Phase 5: Private Helm deployment and operational qualification
 

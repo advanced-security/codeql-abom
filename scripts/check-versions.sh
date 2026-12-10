@@ -111,6 +111,19 @@ tools_pack=$(sed -n 's/^const toolsPackName = "\([^"]*\)".*/\1/p' internal/runne
 if ! grep -F 'pack download' infra/docker/Dockerfile 2>/dev/null | grep -F "${tools_pack:-?}@" | grep -qF .codeql-version; then
 	note "infra/docker/Dockerfile does not download ${tools_pack:-the tool pack} at .codeql-version's release, which PrintAST runs"
 fi
+# The image installs the CodeQL CLI and Node only at bytes pinned here, for each architecture it builds:
+# a checksum fetched beside an archive cannot tell a replaced archive from the real one.
+node=$(tr -d '[:space:]' <.node-version)
+pinned() { awk 'NF == 2 && $1 ~ /^[0-9a-f]+$/ && length($1) == 64 {print $2}' "$1" 2>/dev/null | sort | paste -sd ' ' -; }
+for pins in "infra/docker/codeql.sha256:codeql-cli-binaries/v$cli/codeql-linux-arm64.zip codeql-cli-binaries/v$cli/codeql-linux64.zip" \
+	"infra/docker/node.sha256:node/$node/node-$node-linux-arm64.tar.xz node/$node/node-$node-linux-x64.tar.xz"; do
+	file=${pins%%:*}
+	got=$(pinned "$file")
+	if [ "$got" != "${pins#*:}" ]; then
+		note "$file pins ${got:-nothing}, not ${pins#*:}; run scripts/pin-downloads.sh"
+	fi
+	grep -qF "$file" infra/docker/Dockerfile || note "infra/docker/Dockerfile does not check what it downloads against $file"
+done
 # A stage built from an earlier stage of the file is pinned by that stage's base.
 while read -r base; do
 	case "$base" in

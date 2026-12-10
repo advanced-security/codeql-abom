@@ -226,7 +226,8 @@ placeholders are `<ACCOUNT_ID>`, `<REGION>`, `<CLUSTER>`, `<ECR_REPO>`, `<RDS_EN
    `image.repository`, `image.tag` and `image.digest` to what the push prints, and
    `workers.authoring.image` to the authoring image by its own digest: a tag can be pushed again, and a
    node the cluster adds pulls whatever the tag names then. `image.pullPolicy` applies to every Job
-   as it does to the coordinator.
+   as it does to the coordinator. The build installs the CodeQL CLI and Node only at the SHA-256
+   `infra/docker/codeql.sha256` and `infra/docker/node.sha256` pin, and fails on any other bytes.
 3. **Database.** RDS PostgreSQL 17 at `<RDS_ENDPOINT>`, private, with
    `sslmode=verify-full`. Put its URL in the `abom-database` Secret under `DATABASE_URL`; only the
    coordinator mounts it. No image trusts the authorities RDS signs with: put your region's RDS
