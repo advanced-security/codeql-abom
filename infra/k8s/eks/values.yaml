@@ -3,13 +3,23 @@
 # Replace every <...>; the chart refuses to render one left in. docs/deployment/kubernetes.md says
 # what each needs on the AWS side.
 
-# The image built from infra/docker/Dockerfile and pushed to ECR; none is published.
+# The images built from infra/docker/Dockerfile and pushed to ECR; none is published. Pinned by the
+# digests the pushes print, so a node the cluster adds runs the bytes the others do.
 image:
   repository: <account>.dkr.ecr.<region>.amazonaws.com/codeql-abom
   tag: <version>
+  digest: <sha256 digest of that tag>
+
+workers:
+  authoring:
+    image: <account>.dkr.ecr.<region>.amazonaws.com/codeql-abom:<version>-authoring@<sha256 digest>
 
 # S3 through each ServiceAccount's identity: no access keys. The Secret database.secretName names
-# holds DATABASE_URL for RDS PostgreSQL, with sslmode=verify-full.
+# holds DATABASE_URL for RDS PostgreSQL, with sslmode=verify-full and sslrootcert=/etc/abom/database-ca/ca.crt,
+# the RDS bundle this ConfigMap holds as ca.crt.
+database:
+  caConfigMap: abom-database-ca
+
 objectStore:
   region: <region>
   bucket: <bucket>

@@ -246,6 +246,9 @@ spec:
             - {name: state, mountPath: /var/lib/abom}
             - {name: scratch, mountPath: /tmp}
             - {name: spiffe-roots, mountPath: /etc/abom/spiffe-roots, readOnly: true}
+            {{- if .Values.database.caConfigMap }}
+            - {name: database-ca, mountPath: /etc/abom/database-ca, readOnly: true}
+            {{- end }}
             {{- if include "abom.simulated" . }}
             - {name: authority, mountPath: /etc/abom/authority, readOnly: true}
             {{- end }}
@@ -257,6 +260,10 @@ spec:
           persistentVolumeClaim: {claimName: {{ include "abom.name" . }}-state}
         - name: spiffe-roots
           configMap: {name: {{ .Values.spiffe.rootsConfigMap }}}
+        {{- with .Values.database.caConfigMap }}
+        - name: database-ca
+          configMap: {name: {{ . }}}
+        {{- end }}
         {{- if include "abom.simulated" . }}
         - name: authority
           configMap: {name: {{ .Values.simulation.caConfigMap }}}

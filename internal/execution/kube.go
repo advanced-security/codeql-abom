@@ -313,9 +313,11 @@ func (k *Kubernetes) job(name string, labels map[string]string, l Launch, aliase
 			Suspend:      &yes,
 			BackoffLimit: &backoff, ActiveDeadlineSeconds: &deadline, TTLSecondsAfterFinished: &ttl,
 			Template: corev1.PodTemplateSpec{
-				// A cloud role on the pool's ServiceAccount is injected into every container but these.
+				// A cloud role on the pool's ServiceAccount is injected into every container but these, and
+				// no autoscaler takes the node from under an attempt, which is never retried.
 				ObjectMeta: metav1.ObjectMeta{Labels: labels,
-					Annotations: map[string]string{"eks.amazonaws.com/skip-containers": "worker,agent"}},
+					Annotations: map[string]string{"eks.amazonaws.com/skip-containers": "worker,agent",
+						"cluster-autoscaler.kubernetes.io/safe-to-evict": "false", "karpenter.sh/do-not-disrupt": "true"}},
 				Spec: corev1.PodSpec{
 					RestartPolicy:                corev1.RestartPolicyNever,
 					ServiceAccountName:           k.ServiceAccount,

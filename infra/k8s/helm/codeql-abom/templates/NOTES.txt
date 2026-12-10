@@ -1,6 +1,6 @@
 {{- if include "abom.signedIn" . }}
 ABOM answers at {{ .Values.signIn.redirectUrl | replace "/auth/callback" "" }}, and everyone signs in
-{{- if eq .Values.signIn.mode "github" }} with GitHub through the reading App{{ else }} through {{ .Values.signIn.issuer }}{{ end }}.
+{{- if eq .Values.signIn.mode "github" }} with GitHub through the home App{{ else }} through {{ .Values.signIn.issuer }}{{ end }}.
 {{- else }}
 Nobody signs in, so the interface listens on the pod's loopback and only a port-forward reaches it:
 

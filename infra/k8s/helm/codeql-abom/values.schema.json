@@ -145,6 +145,10 @@
         "tag": {
           "$ref": "#/$defs/required"
         },
+        "digest": {
+          "type": "string",
+          "pattern": "^(sha256:[0-9a-f]{64})?$"
+        },
         "pullPolicy": {
           "enum": [
             "Always",
@@ -166,6 +170,9 @@
         },
         "readPool": {
           "type": "boolean"
+        },
+        "caConfigMap": {
+          "$ref": "#/$defs/named"
         }
       }
     },

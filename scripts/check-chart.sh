@@ -41,6 +41,8 @@ trap 'rm -f "$out" "$simout"' EXIT
 helm lint "$chart" >"$out" 2>&1 || { cat "$out"; note "the chart does not lint with its defaults"; }
 # The EKS overlay as someone has filled it in; left as shipped, its placeholders are refused below.
 filled=(-f "$eks" --set image.repository=111111111111.dkr.ecr.us-east-1.amazonaws.com/codeql-abom --set image.tag=1.0.0
+	--set image.digest=sha256:1111111111111111111111111111111111111111111111111111111111111111
+	--set workers.authoring.image=111111111111.dkr.ecr.us-east-1.amazonaws.com/codeql-abom:1.0.0-authoring@sha256:2222222222222222222222222222222222222222222222222222222222222222
 	--set objectStore.region=us-east-1 --set objectStore.bucket=abom-state
 	--set decisions.kmsKey=arn:aws:kms:eu-west-1:111111111111:key/k
 	--set signIn.issuer=https://login.microsoftonline.com/tenant/v2.0 --set signIn.clientId=abom
@@ -116,6 +118,7 @@ oidc=(--set signIn.mode=oidc --set signIn.issuer=https://issuer.example --set si
 
 render default
 ! grep -qE -- '-cpu-limit=$' "$out" || note "a pool with no CPU limit set renders an empty one"
+! grep -qF 'database-ca' "$out" || note "the default profile mounts a database authority nobody named"
 # The monitoring stack is off unless asked for: nothing of it renders, from its charts or from this one.
 ! grep -qE '^# Source: codeql-abom/(charts/|templates/monitoring-stack.yaml)|name: abom-monitoring$' "$out" ||
 	note "the default profile renders part of the monitoring stack"
@@ -198,6 +201,27 @@ grep -qF -- '--worker-no-proxy=169.254.170.23,fd00:ec2::23' "$out" || note "on E
 # The runbook taints the analysis group, so a Job that does not tolerate it never schedules there.
 grep -qF 'tolerations\":[{\"effect\":\"NoSchedule\",\"key\":\"abom.github.com/analysis\"' "$out" ||
 	note "on EKS no Job tolerates the analysis group's taint"
+# No image trusts the authorities RDS signs with, so sslmode=verify-full needs the bundle mounted where
+# the URL's sslrootcert names it.
+render database-ca "${filled[@]}" --set database.caConfigMap=rds-ca
+for want in '{name: database-ca, mountPath: /etc/abom/database-ca, readOnly: true}' 'configMap: {name: rds-ca}'; do
+	deployment abom-coordinator | has -F -- "$want" || note "with database.caConfigMap the coordinator does not render $want"
+done
+# A tag can be pushed again, and a node an autoscaler adds pulls whatever it names now: pinned by
+# digest, every pod and Job runs the bytes that were tested. The authoring image is another build, so
+# it is named by its own digest rather than derived.
+digest=sha256:$(printf '0%.0s' {1..64})
+render digest "${filled[@]}" --set image.digest="$digest" --set workers.authoring.image="registry.example/agent@$digest"
+for want in "image: 111111111111.dkr.ecr.us-east-1.amazonaws.com/codeql-abom:1.0.0@$digest" \
+	"--worker-image=111111111111.dkr.ecr.us-east-1.amazonaws.com/codeql-abom:1.0.0@$digest" \
+	"--authoring-agent-image=registry.example/agent@$digest"; do
+	grep -qF -- "$want" "$out" || note "pinned by digest, the chart does not render $want"
+done
+refuse "a digest with an authoring image derived from it" "workers.authoring.image" "${filled[@]}" --set image.digest="$digest" \
+	--set workers.authoring.image=
+refuse "a digest beside an authoring image named by tag" "by its own digest" "${filled[@]}" --set image.digest="$digest" \
+	--set workers.authoring.image=registry.example/agent:1
+refuse "a digest that is not one" "digest" "${filled[@]}" --set image.digest=latest
 # Numbers as a values file gives them: 0 lifts a Job's CPU cap, and a priority is written as an integer.
 render numbers --set-json workers.discovery.cpuLimit=0 --set-json priority.control=2000000 \
 	--set workers.attestor.memoryLimit=512Mi
