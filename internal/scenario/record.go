@@ -663,6 +663,12 @@ type tester struct {
 	r *Recorder
 }
 
+func (x tester) Version(ctx context.Context) (string, error) {
+	got, err := x.QueryTester.Version(ctx)
+	x.r.tool(ToolVersion, "", got, err, "")
+	return got, err
+}
+
 func (x tester) ResolveMetadata(ctx context.Context, path string) (runner.Metadata, error) {
 	got, err := x.QueryTester.ResolveMetadata(ctx, path)
 	x.r.tool(ToolResolveMetadata, MetadataKey(path), declaredPairs(got), err, "")

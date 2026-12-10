@@ -115,20 +115,38 @@ func (x *exporter) control(seq int, c Control) (Control, error) {
 
 // replaceWith moves an export's directories and files from staging into out, over what was there.
 func replaceWith(staging, out string) error {
-	for _, dir := range []string{sessionsDir, runsDir, controlsDir} {
-		if err := os.RemoveAll(filepath.Join(out, dir)); err != nil {
-			return err
-		}
-		if err := os.Rename(filepath.Join(staging, dir), filepath.Join(out, dir)); err != nil {
-			return err
-		}
+	backup, err := os.MkdirTemp(filepath.Dir(out), "."+filepath.Base(out)+"-backup-")
+	if err != nil {
+		return err
 	}
-	for _, file := range []string{toolsFile, scenarioFile} {
-		if err := os.Rename(filepath.Join(staging, file), filepath.Join(out, file)); err != nil {
-			return err
+	var saved, installed []string
+	rollback := func(cause error) error {
+		var restore error
+		for _, name := range installed {
+			restore = errors.Join(restore, os.RemoveAll(filepath.Join(out, name)))
 		}
+		for _, name := range saved {
+			restore = errors.Join(restore, os.Rename(filepath.Join(backup, name), filepath.Join(out, name)))
+		}
+		if restore != nil {
+			return errors.Join(cause, fmt.Errorf("restoring scenario from %s: %w", backup, restore))
+		}
+		return errors.Join(cause, os.RemoveAll(backup))
 	}
-	return nil
+	for _, name := range []string{sessionsDir, runsDir, controlsDir, toolsFile, scenarioFile} {
+		if err := os.Rename(filepath.Join(out, name), filepath.Join(backup, name)); err != nil {
+			if !errors.Is(err, os.ErrNotExist) {
+				return rollback(err)
+			}
+		} else {
+			saved = append(saved, name)
+		}
+		if err := os.Rename(filepath.Join(staging, name), filepath.Join(out, name)); err != nil {
+			return rollback(err)
+		}
+		installed = append(installed, name)
+	}
+	return os.RemoveAll(backup)
 }
 
 type exporter struct {

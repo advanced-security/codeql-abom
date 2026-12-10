@@ -241,9 +241,15 @@ func (r *replayer) answer(tool, key string) (ToolCall, error) {
 func (r *replayer) decode(tool, key string, v any) error {
 	call, err := r.answer(tool, key)
 	if err != nil {
-		return err
+		if call.Err != "" {
+			return err
+		}
+		return r.diverged(err)
 	}
-	return json.Unmarshal([]byte(r.setup.timed(string(call.Answer))), v)
+	if err := json.Unmarshal([]byte(r.setup.timed(string(call.Answer))), v); err != nil {
+		return r.diverged(fmt.Errorf("decoding %s answer for %q: %w", tool, key, err))
+	}
+	return nil
 }
 
 // server answers from the record instead of CodeQL, Copilot or GitHub, as each control's persona.
@@ -366,7 +372,12 @@ func (x replayRemote) analysis(call ToolCall, dir string) (expand.RemoteOutput, 
 	if !regular.Plain(call.File) {
 		return expand.RemoteOutput{}, outside(call.File)
 	}
-	body, err := os.ReadFile(filepath.Join(x.r.setup.Dir, filepath.FromSlash(call.File)))
+	root, err := os.OpenRoot(x.r.setup.Dir)
+	if err != nil {
+		return expand.RemoteOutput{}, err
+	}
+	defer func() { _ = root.Close() }()
+	body, err := readScenarioFile(root, call.File)
 	if err != nil {
 		return expand.RemoteOutput{}, err
 	}
@@ -641,7 +652,15 @@ func inDatabase(path string) int {
 // has no directory, since git keeps none that is empty.
 func readTree(dir string) (map[string][]byte, error) {
 	out := map[string][]byte{}
-	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+	root, err := os.OpenRoot(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return out, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = root.Close() }()
+	err = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			if errors.Is(err, fs.ErrNotExist) && path == dir {
 				return filepath.SkipDir
@@ -655,7 +674,7 @@ func readTree(dir string) (map[string][]byte, error) {
 		if err != nil {
 			return err
 		}
-		body, err := os.ReadFile(path)
+		body, err := readScenarioFile(root, filepath.ToSlash(rel))
 		if err != nil {
 			return err
 		}
@@ -663,6 +682,18 @@ func readTree(dir string) (map[string][]byte, error) {
 		return nil
 	})
 	return out, err
+}
+
+func readScenarioFile(root *os.Root, path string) ([]byte, error) {
+	if err := regular.Within(root, path); err != nil {
+		return nil, err
+	}
+	file, err := regular.OpenIn(root, filepath.FromSlash(path))
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = file.Close() }()
+	return io.ReadAll(file)
 }
 
 // readLanding reads a recording's archive of what a control or session left in the pack.
