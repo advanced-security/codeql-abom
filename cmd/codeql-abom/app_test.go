@@ -116,6 +116,28 @@ func TestAppCreateHomeNeedsADeliveryAddressAndSitsBesideTheReader(t *testing.T) 
 	}
 }
 
+// An interface reached privately is no address GitHub can deliver to: the App delivers to the entry
+// GitHub reaches, and the interface stays its homepage, where people return after signing in.
+func TestAppCreateDeliversWhereGitHubReachesAndKeepsTheInterfaceAsHome(t *testing.T) {
+	webhook, homepage, err := deliveryAddress("", "https://abom.internal.example/", "https://events.example/")
+	if err != nil || webhook != "https://events.example/api/events/github" || homepage != "https://abom.internal.example" {
+		t.Errorf("deliveryAddress = %q, %q, %v; want deliveries at the events URL and the interface as home", webhook, homepage, err)
+	}
+	var stdout, stderr strings.Builder
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"--events-relay", "https://smee.io/abc", "--events-url", "https://events.example"}, "--events-relay or --events-url"},
+		{[]string{"--events-url", "events.example"}, "--events-url \"events.example\" is not an absolute"},
+	} {
+		args := append([]string{"app", "create", "--owner", "acme", "--dir", filepath.Join(t.TempDir(), "github-app")}, c.args...)
+		if err := run(context.Background(), args, &stdout, &stderr); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("app create %v = %v; want a refusal saying %q", c.args, err, c.want)
+		}
+	}
+}
+
 // hookServer answers GitHub's webhook configuration with url, or fails where url is empty.
 func hookServer(t *testing.T, url string) string {
 	t.Helper()

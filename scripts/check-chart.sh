@@ -53,7 +53,10 @@ filled=(-f "$eks" --set image.repository=111111111111.dkr.ecr.us-east-1.amazonaw
 	--set signIn.issuer=https://login.microsoftonline.com/tenant/v2.0 --set signIn.clientId=abom
 	--set signIn.redirectUrl=https://abom.example/auth/callback --set ingress.host=abom.example
 	--set 'networkPolicy.webFrom[0].ipBlock.cidr=10.0.0.0/16'
-	--set-string 'ingress.annotations.alb\.ingress\.kubernetes\.io/certificate-arn=arn:aws:acm:us-east-1:111111111111:certificate/c')
+	--set-string 'ingress.annotations.alb\.ingress\.kubernetes\.io/certificate-arn=arn:aws:acm:us-east-1:111111111111:certificate/c'
+	--set ingress.events.host=events.abom.example --set 'networkPolicy.webFrom[1].ipBlock.cidr=10.1.0.0/24'
+	--set-string 'ingress.events.annotations.alb\.ingress\.kubernetes\.io/certificate-arn=arn:aws:acm:us-east-1:111111111111:certificate/c'
+	--set-string 'ingress.events.annotations.alb\.ingress\.kubernetes\.io/inbound-cidrs=192.30.252.0/22\,185.199.108.0/22')
 helm lint "$chart" "${filled[@]}" >"$out" 2>&1 || { cat "$out"; note "the chart does not lint with $eks filled in"; }
 # The monitoring stack's charts are vendored, so the chart lints and renders where nothing can be fetched.
 listed=$(helm dependency list "$chart" 2>&1 | awk 'NR > 1 && NF {print $1, $NF}')
@@ -103,6 +106,14 @@ render() {
 	while read -r account; do
 		grep -qFx -- "$account" <<<"$accounts" || note "the $name profile names the ServiceAccount $account, which it does not render"
 	done < <(grep -oE -- '(serviceAccountName: |--[a-z-]*service-account=)[a-z0-9.-]+' "$out" | sed -E 's/^.*[ =]//' | sort -u)
+}
+
+# receiver name — the profile's entry for GitHub's deliveries routes the receiver alone, by its exact path.
+receiver() {
+	local entry
+	entry=$(doc Ingress abom-events)
+	[ "$(grep -c -- '- path: ' <<<"$entry")" = 1 ] && grep -qF -- '- path: /api/events/github' <<<"$entry" &&
+		grep -qF 'pathType: Exact' <<<"$entry" || note "the $1 profile's entry for GitHub's deliveries routes more than its receiver"
 }
 
 # refuse name want args... — the profile must fail to render, saying want.
@@ -207,6 +218,12 @@ grep -qF -- '--worker-no-proxy=169.254.170.23,fd00:ec2::23' "$out" || note "on E
 # The runbook taints the analysis group, so a Job that does not tolerate it never schedules there.
 grep -qF 'tolerations\":[{\"effect\":\"NoSchedule\",\"key\":\"abom.github.com/analysis\"' "$out" ||
 	note "on EKS no Job tolerates the analysis group's taint"
+# The interface stays inside the VPC, and GitHub, which cannot reach it there, delivers through an entry of its own.
+doc Ingress abom | has -F 'alb.ingress.kubernetes.io/scheme: internal' || note "on EKS the interface is reached from beyond the VPC"
+doc Ingress abom-events | has -F 'alb.ingress.kubernetes.io/scheme: internet-facing' || note "on EKS GitHub has no entry to deliver through"
+doc Ingress abom-events | has -F 'alb.ingress.kubernetes.io/inbound-cidrs: 192.30.252.0/22,185.199.108.0/22' ||
+	note "on EKS the entry for GitHub's deliveries admits addresses other than those named"
+receiver eks
 # No image trusts the authorities RDS signs with, so sslmode=verify-full needs the bundle mounted where
 # the URL's sslrootcert names it.
 render database-ca "${filled[@]}" --set database.caConfigMap=rds-ca
@@ -479,6 +496,17 @@ render oidc "${oidc[@]}" --set ingress.enabled=true --set ingress.host=abom.exam
 	--set homeApp.secretName=abom-home-app --set decisions.kmsKey=arn:aws:kms:us-east-1:111111111111:key/k
 
 web=(--set 'networkPolicy.webFrom[0].ipBlock.cidr=10.0.0.0/16')
+events=(--set ingress.events.enabled=true --set ingress.events.host=events.abom.example)
+render events "${oidc[@]}" "${web[@]}" "${events[@]}" --set ingress.enabled=true --set ingress.host=abom.example \
+	--set ingress.className=alb --set githubApp.secretName=abom-github-app
+receiver events
+doc Ingress abom-events | has -F 'host: events.abom.example' || note "the entry for GitHub's deliveries is not on its own host"
+doc Ingress abom-events | has -F 'ingressClassName: alb' || note "the entry for GitHub's deliveries is not of the interface's class by default"
+doc Ingress abom | has -F 'host: abom.example' || note "the interface's entry is lost beside the one for GitHub's deliveries"
+# GitHub's entry needs none for the interface beside it: people may reach that by a port-forward.
+render events-alone "${oidc[@]}" "${web[@]}" "${events[@]}" --set homeApp.secretName=abom-home-app
+receiver events-alone
+! doc Ingress abom | has . || note "an entry for GitHub's deliveries alone renders one for the interface too"
 refuse "the EKS overlay with its placeholders left in" "does not match pattern '^[^<>]*\$'" -f "$eks"
 refuse "a value the chart has no use for" "additional properties 'image' not allowed" --set workers.qlaasTest.image=agent:1
 refuse "an ingress without sign-in" "set signIn.mode to oidc or github" "${web[@]}" --set ingress.enabled=true --set ingress.host=abom.example
@@ -501,6 +529,17 @@ refuse "an ingress on another host than sign-in returns to" "is not the host of 
 	"${web[@]}" --set ingress.enabled=true --set ingress.host=other.example
 refuse "an ingress the network policy admits nothing to" "needs networkPolicy.webFrom" "${oidc[@]}" \
 	--set ingress.enabled=true --set ingress.host=abom.example
+# Without sign-in the coordinator listens on loopback alone, so an entry would reach nothing.
+refuse "an entry for GitHub's deliveries without sign-in" "ingress.events reaches the coordinator from beyond a port-forward" \
+	"${web[@]}" "${events[@]}" --set githubApp.secretName=abom-github-app
+refuse "an entry for GitHub's deliveries no App can verify" "only an App's webhook secret verifies" "${oidc[@]}" \
+	"${web[@]}" "${events[@]}"
+refuse "an entry for GitHub's deliveries on no host" "ingress.events.host is required" "${oidc[@]}" "${web[@]}" \
+	--set ingress.events.enabled=true --set githubApp.secretName=abom-github-app
+refuse "an entry for GitHub's deliveries the network policy admits nothing to" "needs networkPolicy.webFrom" \
+	"${oidc[@]}" "${events[@]}" --set githubApp.secretName=abom-github-app
+refuse "an entry for GitHub's deliveries routing more than its receiver" "additional properties 'paths' not allowed" \
+	--set-json 'ingress.events.paths=["/"]'
 refuse "a cluster too old for the attestor's native sidecar" "need Kubernetes 1.29 or later" --kube-version 1.28.0
 refuse "a listener admitting a URL rather than a host" "does not match pattern" --set 'egressProxy.allow.discovery[0]=https://github.com'
 refuse "a listener for a pool the chart has not got" "additional properties 'other' not allowed" --set 'egressProxy.allow.other[0]=github.com'

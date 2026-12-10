@@ -102,12 +102,14 @@ represent skipped analysis as a clean result.
 | [allowControl](../../internal/serve/discovery.go) checks Host, fetch-site and a control header. | It is not authentication. A UI proxy must preserve the intended same-origin controls, and workers need their own authenticated protocol. |
 | [Store.Open](../../internal/store/store.go) limits its connection pool and enables WAL. | A process-local pool limit is not interprocess fencing; a volume marked ReadWriteOnce does not prevent two same-node writers either. |
 
-The cluster boundary as built and run on EKS. Sign-in through an ingress has not run there yet:
+The cluster boundary as built and run on EKS. Sign-in through an ingress, and GitHub's deliveries through
+an entry of their own, have not run there yet:
 
 ```mermaid
 flowchart LR
     BROWSER["Browser<br/>WebAssembly UI"] -->|"port-forward"| COORD["Coordinator<br/>API, scheduling and ingestion"]
     BROWSER -. "ingress with GitHub sign-in, not yet run on EKS" .-> COORD
+    GH -. "deliveries through an entry of their own, not yet run on EKS" .-> COORD
     COORD -->|"owns persistence"| DB[("PostgreSQL<br/>RDS")]
     COORD -->|"signs grants, receipts, decisions"| KMS["KMS key"]
     COORD -->|"creates"| JOB["Job<br/>worker and attestor"]
@@ -527,10 +529,12 @@ repository's discovery analysis cost several times a simulated one's CPU. Owed, 
 5. **Pool sizing from real repositories.** The chart's defaults and the runbook's figures come
    from simulated repositories; size `workers.*` and the analysis group from real ones.
 6. **Webhook deliveries without a third party.** A public relay channel carries every payload
-   through someone else's service. The EKS profile's load balancer is internal, which GitHub cannot
-   reach, so production needs a path from GitHub to `/api/events/github` alone: a public listener
-   that forwards that one path, which needs no session because every delivery is HMAC-signed, or a
-   relay the operator runs. Choose one, and keep the rest of the interface internal.
+   through someone else's service. GitHub cannot reach the EKS profile's internal load balancer, so
+   the profile gives its deliveries an entry of their own, `ingress.events`: an internet-facing ALB
+   that routes `/api/events/github` alone, where a delivery needs no session because each is
+   HMAC-signed, and admits only GitHub's hooks ranges, while the rest of the interface stays
+   internal. `app create --events-url` registers that address. Run it on EKS: a delivery GitHub
+   redelivers through it is recorded, and nothing else is found there.
 7. **An attempt on a reclaimed spot node.** Jobs now ask autoscalers not to take their node, but a
    spot reclaim takes it anyway, and an attempt is never retried, so the runbook asks for on-demand
    groups. Retrying an attempt its node took would let analysis run on Spot; show the loss on screen

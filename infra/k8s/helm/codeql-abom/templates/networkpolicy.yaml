@@ -76,8 +76,8 @@ spec:
 # from what scrapes it. A port-forward and the kubelet's probes arrive from the node, which this does
 # not govern.
 {{- $web := and (include "abom.signedIn" .) .Values.networkPolicy.webFrom }}
-{{- if and .Values.ingress.enabled (not .Values.networkPolicy.webFrom) }}
-{{- fail "ingress.enabled with networkPolicy.enabled needs networkPolicy.webFrom, naming where the ingress controller's or load balancer's traffic comes from" }}
+{{- if and (or .Values.ingress.enabled .Values.ingress.events.enabled) (not .Values.networkPolicy.webFrom) }}
+{{- fail "ingress.enabled or ingress.events.enabled with networkPolicy.enabled needs networkPolicy.webFrom, naming where each ingress controller's or load balancer's traffic comes from" }}
 {{- end }}
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

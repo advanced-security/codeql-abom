@@ -206,7 +206,19 @@ ConfigMaps you made for the simulator, nor the CRDs.
 
 Nothing here provisions for you; each step says what must exist, in whichever tool you use. The
 placeholders are `<ACCOUNT_ID>`, `<REGION>`, `<CLUSTER>`, `<ECR_REPO>`, `<RDS_ENDPOINT>`,
-`<BUCKET>`, `<KMS_KEY_ARN>`, `<HOST>` and `<ACM_CERT_ARN>`.
+`<BUCKET>`, `<KMS_KEY_ARN>`, `<HOST>`, `<EVENTS_HOST>` and `<ACM_CERT_ARN>`.
+
+People reach the interface inside the VPC; GitHub, which cannot reach it there, delivers through an
+entry of its own:
+
+```mermaid
+flowchart LR
+    PEOPLE["People<br/>on the VPC's network"] -->|"https, signed in"| UI["Internal ALB<br/>the interface's host"]
+    GITHUB["GitHub"] -->|"from its hooks ranges"| HOOKS["Internet-facing ALB<br/>the events host"]
+    GITHUB -. "cannot reach an internal ALB" .-> UI
+    UI -->|"every path"| COORD["Coordinator"]
+    HOOKS -->|"/api/events/github alone,<br/>each delivery signed"| COORD
+```
 
 1. **Cluster.** Private node groups: a system group for the coordinator and its dependencies,
    labelled `abom.github.com/nodes=system`, and a worker group of the image's architecture,
@@ -287,10 +299,18 @@ placeholders are `<ACCOUNT_ID>`, `<REGION>`, `<CLUSTER>`, `<ECR_REPO>`, `<RDS_EN
    since each writes an event for every Job. Keep the self-signed one: trust-manager's webhook
    certificate is issued by a self-signed Issuer, and without that controller trust-manager never
    starts.
-8. **Load balancer.** The AWS Load Balancer Controller, an ACM certificate `<ACM_CERT_ARN>` for
-   `<HOST>`, and DNS for `<HOST>`. The profile's ingress is an internal ALB terminating TLS and
-   health-checking `/healthz`; name its subnets in `networkPolicy.webFrom`. The chart refuses an
-   ingress without sign-in, and one whose host is not the sign-in redirect's.
+8. **Load balancers.** The AWS Load Balancer Controller, an ACM certificate `<ACM_CERT_ARN>` naming
+   `<HOST>` and `<EVENTS_HOST>`, and DNS for both. The profile makes two ALBs, each terminating TLS
+   and health-checking `/healthz`; name the subnets of both in `networkPolicy.webFrom`.
+   - The interface's, at `<HOST>`, is internal. The chart refuses it without sign-in, and on a host
+     that is not the sign-in redirect's.
+   - GitHub's deliveries', at `<EVENTS_HOST>`, is internet-facing. It routes `/api/events/github`
+     alone, where a delivery needs no session because each is signed, and admits
+     only the `hooks` ranges `https://api.github.com/meta` lists, which GitHub changes. The chart
+     refuses it without sign-in, without which the coordinator listens on loopback alone, and without
+     an App whose webhook secret verifies the deliveries. Delete `ingress.events` to keep ABOM wholly
+     private; its Apps then deliver through a relay channel the coordinator reads, which carries
+     every delivery through the relay's service.
 9. **Sign-in.** Either, as [configuration](configuration.md#sign-in) describes:
    - Entra ID: a web application with redirect URI `https://<HOST>/auth/callback` and the app roles
      configuration lists; its client secret in the `abom-oidc` Secret under `client-secret`;
@@ -304,7 +324,10 @@ placeholders are `<ACCOUNT_ID>`, `<REGION>`, `<CLUSTER>`, `<ECR_REPO>`, `<RDS_EN
     home App, installed on the home repository alone, in `homeApp.secretName`: query exports open
     pull requests there, GitHub sign-in goes through it, and it mints agent sessions' Copilot tokens,
     billed to the home org. An installation that has not approved
-    what the reading App asks for is named by `codeql-abom app installations`.
+    what the reading App asks for is named by `codeql-abom app installations`. Both deliver to
+    `https://<EVENTS_HOST>/api/events/github`: create each with `codeql-abom app create` given
+    `--public-url https://<HOST> --events-url https://<EVENTS_HOST>`, or set an existing App's webhook
+    URL to that in its settings.
 11. **Install.** Copy the EKS profile, fill in every `<...>`, and
     `helm upgrade --install abom infra/k8s/helm/codeql-abom -n abom -f <your copy>`. Installing
     creates two cluster-wide PriorityClasses, three with monitoring, which needs the right to, or
@@ -426,6 +449,8 @@ What the kind cluster is drilled against, on EKS:
 
 - The coordinator is ready and `/healthz` answers through the ALB.
 - Signing in comes back to `https://<HOST>/`, and `/api/me` names you and your role.
+- A delivery redelivered from an App's *Advanced* settings is answered `202` through `<EVENTS_HOST>`,
+  and any other path there is not found.
 - As a viewer, starting analysis is refused with the role it needs, and the refusal is in the log.
 - The coordinator's log names the decision key by its SHA-256 digest, the digest of the public key
   `aws kms get-public-key` returns for `<KMS_KEY_ARN>`; names each pool's identity; and says it
