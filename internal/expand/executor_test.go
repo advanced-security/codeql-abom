@@ -169,6 +169,42 @@ func TestARunRebuildsAHeldDatabaseAnotherCodeQLBuilt(t *testing.T) {
 	}
 }
 
+// A Demo's recording keeps what a run's worker answers and nothing an analysis here does, so a run made
+// while recording sends a member to its worker even where its database is held; a replay holds none.
+func TestARunThatAnalyzesOnlyElsewhereSendsAHeldDatabaseToItsWorker(t *testing.T) {
+	h, e, _, analyzer := executorHarness(t)
+	h.expander.SourcePolicy = policyOf("public")
+	held := filepath.Join(t.TempDir(), "held")
+	if err := os.MkdirAll(held, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(held, "codeql-database.yml"),
+		[]byte("creationMetadata:\n  cliVersion: 2.26.4\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	id := runOver(t, h.store, store.AnalysisModeRegular, []store.ScopedDatabase{{
+		DatabaseIdentity: store.DatabaseIdentity{Repository: "octo/app", Commit: absentCommit,
+			SourceFilter: "f0", Mode: store.AnalysisModeRegular},
+		Status: store.DatabaseRetained, Path: held,
+	}}, nil)
+	var asked []string
+	e.Remote = remoteFunc(func(_ context.Context, task RemoteTask, _ string) (RemoteOutput, error) {
+		asked = append(asked, task.Owner+"/"+task.Repo+"@"+task.Ref)
+		return RemoteOutput{}, errors.New("the worker keeps what it found")
+	})
+	e.RemoteOnly = true
+
+	if err := e.Run(context.Background(), id); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if len(asked) != 1 || asked[0] != "octo/app@"+absentCommit {
+		t.Errorf("the worker was asked for %v, want octo/app at its commit", asked)
+	}
+	if len(analyzer.targets) != 0 {
+		t.Errorf("the held database was analyzed here too: %v", analyzer.targets)
+	}
+}
+
 // A member whose database cannot be built says why and stays uncounted: a completed run must never
 // read as a clean result for a repository nothing ran against.
 func TestAMemberWhoseDatabaseCannotBeBuiltSaysWhy(t *testing.T) {

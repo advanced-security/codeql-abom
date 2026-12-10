@@ -66,7 +66,9 @@ func Replay(ctx context.Context, setup Setup) error {
 		setup.Log = io.Discard
 	}
 	r := &replayer{setup: setup, scenario: s, answers: map[answerKey][]ToolCall{},
-		trees: map[string]string{}, seen: map[string]fileStamp{}}
+		trees: map[string]string{}, seen: map[string]fileStamp{}, canceled: canceledRuns(s.Controls),
+		reached: make(chan struct{}, 1)}
+	markCancels(tools, r.canceled)
 	for _, call := range tools {
 		k := answerKey{control: call.Control, tool: call.Tool, key: setup.timed(call.Key)}
 		r.answers[k] = append(r.answers[k], call)
@@ -89,15 +91,26 @@ func Replay(ctx context.Context, setup Setup) error {
 type replayer struct {
 	setup    Setup
 	scenario Scenario
-	// mu guards answers and fault, which a run's analyses reach from its workers.
+	// mu guards answers, fault and the control under way, which a run's analyses reach from its workers.
 	mu      sync.Mutex
 	answers map[answerKey][]ToolCall
 	// fault is a divergence a run's workers met, which its control reports once the run ends.
 	fault error
 	// seq is the control under way, whose answers alone are read.
 	seq int
+	// runControl is the control that started the run under way, whose answers alone the run reads.
+	runControl int
+	// canceled holds each control whose run the next control canceled while it was under way, and whether
+	// the run answered anything before it was.
+	canceled map[int]bool
+	// reached says a run gave the last answer it gave before the recording canceled it.
+	reached chan struct{}
 	// session is the one the control under way began, in the recording.
 	session *recordedSession
+	// began is the session the last control began, which the control after it may stop.
+	began *recordedSession
+	// stops is the session the control under way stopped in the recording, which the replay already ended.
+	stops *recordedSession
 	// trees names each printed tree by its digest as the instance prints it.
 	trees map[string]string
 	// cli is the CodeQL the instance ran when the control under way arrived.
@@ -134,41 +147,49 @@ func (r *replayer) diverged(err error) error {
 	return err
 }
 
+// takeFault is the divergence a run's workers met since it was last taken.
+func (r *replayer) takeFault() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	fault := r.fault
+	r.fault = nil
+	return fault
+}
+
 func (r *replayer) control(h http.Handler, seq int, c Control) error {
+	r.mu.Lock()
 	r.seq, r.cli = seq, cmp.Or(c.CodeQL, r.scenario.CodeQL)
+	// A canceled run is still under way as the control canceling it arrives.
+	if _, ok := r.canceled[seq-1]; !ok {
+		r.runControl = 0
+	}
+	if idIn(runStart, c.Method, controlPath(c)) != 0 {
+		r.runControl = seq
+	}
+	r.mu.Unlock()
 	r.setup.Clock.Set(c.At.From(r.setup.Anchor))
-	r.session = nil
+	if err := r.lock(seq, c); err != nil {
+		return err
+	}
+	r.stops = nil
+	if c.Stopped {
+		r.stops = r.began
+	}
+	r.session, r.began = nil, nil
 	if c.Session != "" {
 		session, err := loadRecordedSession(r.setup.Dir, c.Session)
 		if err != nil {
 			return err
 		}
-		r.session = &session
+		r.session, r.began = &session, &session
 	}
-	req := httptest.NewRequest(c.Method, r.setup.timed(c.Path),
-		bytes.NewReader([]byte(r.setup.timed(string(c.Body)))))
-	req.Host = "127.0.0.1"
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Sec-Fetch-Site", "same-origin")
-	req.Header.Set("X-Abom-Control", "1")
-	req.Header.Set(PersonaHeader, c.Persona)
-	got := httptest.NewRecorder()
-	h.ServeHTTP(got, req)
-	if got.Code != c.Status {
-		return fmt.Errorf("the instance answered %d where the recording answered %d: %s", got.Code, c.Status,
-			strings.TrimSpace(got.Body.String()))
-	}
-	if r.session != nil {
-		return errors.New("the recording began a session here, and the instance began none")
-	}
-	if err := r.awaitRun(c); err != nil {
+	if err := r.dispatch(h, c); err != nil {
 		return err
 	}
-	r.mu.Lock()
-	fault := r.fault
-	r.fault = nil
-	r.mu.Unlock()
-	if fault != nil {
+	if err := r.await(seq, c); err != nil {
+		return errors.Join(err, r.takeFault())
+	}
+	if fault := r.takeFault(); fault != nil {
 		return fault
 	}
 	if len(c.Landing) > 0 {
@@ -188,6 +209,55 @@ func (r *replayer) control(h http.Handler, seq int, c Control) error {
 	return nil
 }
 
+// dispatch asks the instance for a control, as the recording's persona, and checks it answered as recorded.
+func (r *replayer) dispatch(h http.Handler, c Control) error {
+	req := httptest.NewRequest(c.Method, r.setup.timed(c.Path),
+		bytes.NewReader([]byte(r.setup.timed(string(c.Body)))))
+	req.Host = "127.0.0.1"
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Sec-Fetch-Site", "same-origin")
+	req.Header.Set("X-Abom-Control", "1")
+	req.Header.Set(PersonaHeader, c.Persona)
+	got := httptest.NewRecorder()
+	h.ServeHTTP(got, req)
+	if got.Code != c.Status {
+		return fmt.Errorf("the instance answered %d where the recording answered %d: %s", got.Code, c.Status,
+			strings.TrimSpace(got.Body.String()))
+	}
+	if r.session != nil {
+		return errors.New("the recording began a session here, and the instance began none")
+	}
+	return nil
+}
+
+// await waits for what a control left under way: a run, or one the next control cancels, only as far
+// as the point it was canceled at.
+func (r *replayer) await(seq int, c Control) error {
+	answered, canceled := r.canceled[seq]
+	if !canceled {
+		return r.awaitRun(c)
+	}
+	if !answered {
+		return nil
+	}
+	id := idIn(runStart, c.Method, controlPath(c))
+	for wait := time.Now().Add(5 * time.Minute); time.Now().Before(wait); {
+		select {
+		case <-r.reached:
+			return nil
+		case <-time.After(5 * time.Millisecond):
+		}
+		run, err := r.setup.Store.AnalysisRun(id)
+		if err != nil {
+			return err
+		}
+		if run.State != store.RunPending && run.State != store.RunRunning {
+			return fmt.Errorf("run %d ended %s before where the recording canceled it", id, run.State)
+		}
+	}
+	return fmt.Errorf("run %d never reached where the recording canceled it", id)
+}
+
 func short(digest string) string {
 	if len(digest) > 12 {
 		return digest[:12]
@@ -195,15 +265,67 @@ func short(digest string) string {
 	return digest
 }
 
-var runStart = regexp.MustCompile(`^/api/runs/([0-9]+)/start$`)
+// The controls a recording and a replay treat apart, by the run, request or run drafted from they name.
+var (
+	runStart    = regexp.MustCompile(`^/api/runs/([0-9]+)/start$`)
+	runCancel   = regexp.MustCompile(`^/api/runs/([0-9]+)/cancel$`)
+	sessionStop = regexp.MustCompile(`^/api/query-requests/([0-9]+)/sessions/stop$`)
+	draftStop   = regexp.MustCompile(`^/api/runs/([0-9]+)/drafts/stop$`)
+)
 
-// awaitRun waits for a run the control started, which the server carries out after answering.
-func (r *replayer) awaitRun(c Control) error {
-	m := runStart.FindStringSubmatch(c.Path)
-	if m == nil || c.Method != http.MethodPost || c.Status != http.StatusOK {
-		return nil
+// idIn is the id a POST to path names by pattern, and 0 for any other control.
+func idIn(pattern *regexp.Regexp, method, path string) int64 {
+	m := pattern.FindStringSubmatch(path)
+	if m == nil || method != http.MethodPost {
+		return 0
 	}
 	id, _ := strconv.ParseInt(m[1], 10, 64)
+	return id
+}
+
+// controlPath is the path a control was asked at, without its query.
+func controlPath(c Control) string {
+	path, _, _ := strings.Cut(c.Path, "?")
+	return path
+}
+
+// canceledRuns are the controls whose run the next control canceled while it was under way.
+func canceledRuns(controls []Control) map[int]bool {
+	out := map[int]bool{}
+	for i := 0; i+1 < len(controls); i++ {
+		start, next := controls[i], controls[i+1]
+		if id := idIn(runStart, start.Method, controlPath(start)); id != 0 && start.Status == http.StatusOK &&
+			next.Status == http.StatusOK && idIn(runCancel, next.Method, controlPath(next)) == id {
+			out[i+1] = false
+		}
+	}
+	return out
+}
+
+// markCancels marks the last answer each canceled run gave, where its replay waits for the cancel. A
+// replay reads no recorded version, so none is marked.
+func markCancels(tools []ToolCall, canceled map[int]bool) {
+	last := map[int]int{}
+	for i, call := range tools {
+		if _, ok := canceled[call.Control]; ok && call.Tool != ToolVersion {
+			last[call.Control] = i
+		}
+	}
+	for control, i := range last {
+		tools[i].cancels = true
+		canceled[control] = true
+	}
+}
+
+// awaitRun waits for a run the control started or canceled, which the server carries out after answering.
+func (r *replayer) awaitRun(c Control) error {
+	id := idIn(runStart, c.Method, controlPath(c))
+	if id == 0 {
+		id = idIn(runCancel, c.Method, controlPath(c))
+	}
+	if id == 0 || c.Status != http.StatusOK {
+		return nil
+	}
 	for wait := time.Now().Add(5 * time.Minute); time.Now().Before(wait); {
 		run, err := r.setup.Store.AnalysisRun(id)
 		if err != nil {
@@ -220,7 +342,39 @@ func (r *replayer) awaitRun(c Control) error {
 // answer returns the recorded answer for the current control; repeats reuse the last.
 func (r *replayer) answer(tool, key string) (ToolCall, error) {
 	r.mu.Lock()
-	k := answerKey{control: r.seq, tool: tool, key: key}
+	seq := r.seq
+	r.mu.Unlock()
+	return r.answerAt(seq, tool, key)
+}
+
+// runAnswer is answer for a run, read under the control that started it. At the last answer the run gave
+// before the recording canceled it, it waits for the replay's cancel, so the run stops where it stopped.
+func (r *replayer) runAnswer(ctx context.Context, tool, key string) (ToolCall, error) {
+	r.mu.Lock()
+	control := cmp.Or(r.runControl, r.seq)
+	r.mu.Unlock()
+	call, err := r.answerAt(control, tool, key)
+	if !call.cancels {
+		return call, err
+	}
+	select {
+	case r.reached <- struct{}{}:
+	default:
+	}
+	select {
+	case <-ctx.Done():
+	case <-time.After(5 * time.Minute):
+		return ToolCall{}, errors.New("the run was never canceled where the recording canceled it")
+	}
+	if call.Canceled {
+		return call, ctx.Err()
+	}
+	return call, err
+}
+
+func (r *replayer) answerAt(control int, tool, key string) (ToolCall, error) {
+	r.mu.Lock()
+	k := answerKey{control: control, tool: tool, key: key}
 	calls := r.answers[k]
 	if len(calls) == 0 {
 		r.mu.Unlock()
@@ -240,6 +394,15 @@ func (r *replayer) answer(tool, key string) (ToolCall, error) {
 
 func (r *replayer) decode(tool, key string, v any) error {
 	call, err := r.answer(tool, key)
+	return r.decoded(call, err, tool, key, v)
+}
+
+func (r *replayer) decodeRun(ctx context.Context, tool, key string, v any) error {
+	call, err := r.runAnswer(ctx, tool, key)
+	return r.decoded(call, err, tool, key, v)
+}
+
+func (r *replayer) decoded(call ToolCall, err error, tool, key string, v any) error {
 	if err != nil {
 		if call.Err != "" {
 			return err
@@ -250,6 +413,13 @@ func (r *replayer) decode(tool, key string, v any) error {
 		return r.diverged(fmt.Errorf("decoding %s answer for %q: %w", tool, key, err))
 	}
 	return nil
+}
+
+// codeQL is the CodeQL the instance ran when the control under way arrived.
+func (r *replayer) codeQL() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.cli
 }
 
 // server answers from the record instead of CodeQL, Copilot or GitHub, as each control's persona.
@@ -311,25 +481,26 @@ func (publicSources) CheckScanningAccess(context.Context, string) error { return
 
 type replayResolver struct{ r *replayer }
 
-func (x replayResolver) ResolveQueries(_ context.Context, suite string) ([]string, error) {
+func (x replayResolver) ResolveQueries(ctx context.Context, suite string) ([]string, error) {
 	var paths []string
-	return paths, x.r.decode(ToolResolveQueries, suite, &paths)
+	return paths, x.r.decodeRun(ctx, ToolResolveQueries, suite, &paths)
 }
 
-func (x replayResolver) ResolveMetadata(_ context.Context, path string) (runner.Metadata, error) {
+func (x replayResolver) ResolveMetadata(ctx context.Context, path string) (runner.Metadata, error) {
 	var md runner.Metadata
-	return md, x.r.decode(ToolResolveMetadata, MetadataKey(path), &md)
+	return md, x.r.decodeRun(ctx, ToolResolveMetadata, MetadataKey(path), &md)
 }
 
-func (x replayResolver) Version(context.Context) (string, error) { return x.r.cli, nil }
+func (x replayResolver) Version(context.Context) (string, error) { return x.r.codeQL(), nil }
 
 // replayTester answers tests from the record instead of running CodeQL.
 type replayTester struct{ r *replayer }
 
-func (x replayTester) Version(context.Context) (string, error) { return x.r.cli, nil }
+func (x replayTester) Version(context.Context) (string, error) { return x.r.codeQL(), nil }
 func (replayTester) InstallPack(context.Context) error         { return nil }
-func (x replayTester) ResolveMetadata(ctx context.Context, path string) (runner.Metadata, error) {
-	return replayResolver(x).ResolveMetadata(ctx, path)
+func (x replayTester) ResolveMetadata(_ context.Context, path string) (runner.Metadata, error) {
+	var md runner.Metadata
+	return md, x.r.decode(ToolResolveMetadata, MetadataKey(path), &md)
 }
 
 func (x replayTester) RunTests(_ context.Context, tests []string) (runner.TestResult, error) {
@@ -337,16 +508,18 @@ func (x replayTester) RunTests(_ context.Context, tests []string) (runner.TestRe
 	return got, x.r.decode(ToolRunTests, TestsKey(tests), &got)
 }
 
-func (replayTester) PrintAST(context.Context, string, []string) (runner.PrintedTree, error) {
-	return runner.PrintedTree{}, errors.New("a scenario records trees only as the sessions that printed them")
+func (x replayTester) PrintAST(_ context.Context, database string, sources []string) (runner.PrintedTree, error) {
+	var tree runner.PrintedTree
+	err := x.r.decode(ToolPrintAST, printASTKey(database, sources), &tree)
+	return tree, err
 }
 
 type replayRemote struct{ r *replayer }
 
 // Run answers an analysis as recorded; one the recording cannot answer stops the replay, since the
 // run would otherwise end with a failed member the recorded run never had.
-func (x replayRemote) Run(_ context.Context, t expand.RemoteTask, dir string) (expand.RemoteOutput, error) {
-	call, err := x.r.answer(ToolAnalyze, AnalysisKey(t))
+func (x replayRemote) Run(ctx context.Context, t expand.RemoteTask, dir string) (expand.RemoteOutput, error) {
+	call, err := x.r.runAnswer(ctx, ToolAnalyze, AnalysisKey(t))
 	if err != nil && call.Err != "" {
 		return expand.RemoteOutput{}, err
 	}
@@ -440,11 +613,44 @@ func (x replayAuthoring) Start(request int64, by, _ string) (store.AuthoringSess
 	return sessions[0], nil
 }
 
-func (replayAuthoring) Stop(int64) bool                 { return false }
+// Stop answers for the stop the recording made while the session worked; the replay ran it to its end.
+func (x replayAuthoring) Stop(request int64) bool {
+	if s := x.r.stops; s == nil || s.Run != 0 || s.Request != request {
+		return false
+	}
+	x.r.stops = nil
+	return true
+}
+
 func (replayAuthoring) InFlight(int64) []harness.Flight { return nil }
-func (replayAuthoring) StopDraft(int64) bool            { return false }
-func (x replayAuthoring) Draft(int64, string, []harness.Picked, string, string) (store.AuthoringSession, error) {
-	return store.AuthoringSession{}, errors.New("a scenario holds no drafting session")
+
+// StopDraft is Stop for a session drafting from a run.
+func (x replayAuthoring) StopDraft(run int64) bool {
+	if s := x.r.stops; s == nil || s.Run == 0 || s.Run != run {
+		return false
+	}
+	x.r.stops = nil
+	return true
+}
+
+func (x replayAuthoring) Draft(run int64, query string, _ []harness.Picked, by, _ string) (store.AuthoringSession, error) {
+	recorded := x.r.session
+	if recorded == nil {
+		return store.AuthoringSession{}, errors.New("the recording began no session here")
+	}
+	if recorded.Run != run || recorded.QueryID != query {
+		return store.AuthoringSession{}, fmt.Errorf("the recording drafted for run %d and query %q, not run %d and query %q",
+			recorded.Run, recorded.QueryID, run, query)
+	}
+	x.r.session = nil
+	if err := x.r.keep(recorded, by); err != nil {
+		return store.AuthoringSession{}, err
+	}
+	sessions, err := x.r.setup.Store.DraftSessions(run)
+	if err != nil || len(sessions) == 0 {
+		return store.AuthoringSession{}, errors.Join(err, errors.New("the drafting session kept nothing"))
+	}
+	return sessions[0].AuthoringSession, nil
 }
 
 // recordedSession keeps entries as text, since placeholders name earlier trees.
@@ -510,7 +716,13 @@ func (r *replayer) resolve(text string) (string, error) {
 func (r *replayer) keep(s *recordedSession, by string) error {
 	st := r.setup.Store
 	r.setup.Clock.Set(s.Start.From(r.setup.Anchor))
-	id, err := st.StartAuthoringSession(s.Request, by, s.Model)
+	var id int64
+	var err error
+	if s.Run != 0 {
+		id, err = st.StartDraftSession(s.Run, s.QueryID, by, s.Model)
+	} else {
+		id, err = st.StartAuthoringSession(s.Request, by, s.Model)
+	}
 	if err != nil {
 		return err
 	}
@@ -580,6 +792,40 @@ func (r *replayer) apply(session int64, s *recordedSession, e store.AuthoringEnt
 // land writes a session's pack changes as of at; test databases go last so they are newer than their fixtures.
 func (r *replayer) land(s *recordedSession, at time.Time) error {
 	return r.landFiles(filepath.Join(r.setup.Dir, sessionLanding(s.name)), s.Landing, false, at)
+}
+
+// lock writes the locks provisioning gave the pack before control seq over any it held, as provisioning does.
+func (r *replayer) lock(seq int, c Control) error {
+	if len(c.Locks) == 0 {
+		return nil
+	}
+	for _, l := range c.Locks {
+		if !regular.Plain(l.Path) || !isLock(l.Path) || l.After == "" {
+			return fmt.Errorf("%q names no lock file in the query pack", l.Path)
+		}
+	}
+	bodies, err := readTree(filepath.Join(r.setup.Dir, controlLocks(seq)))
+	if err != nil {
+		return err
+	}
+	at := c.At.From(r.setup.Anchor)
+	for _, l := range c.Locks {
+		body, ok := bodies[l.Path]
+		if !ok || digestOf(body) != l.After {
+			return fmt.Errorf("the scenario does not hold %s as provisioning left it", l.Path)
+		}
+		path := filepath.Join(r.setup.Pack, filepath.FromSlash(l.Path))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(path, body, 0o644); err != nil {
+			return err
+		}
+		if err := os.Chtimes(path, at, at); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // landFiles copies landing's files from the directory from, skipping ones already reproduced, and dates

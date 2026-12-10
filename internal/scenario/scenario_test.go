@@ -4,14 +4,17 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -614,6 +617,79 @@ func TestAReplayMarksUnusableAnswersAsDivergence(t *testing.T) {
 	}
 }
 
+// A drafting session belongs to the run and query it drafted from, and kept as a request's it loses both.
+func TestAReplayedDraftKeepsItsRunQueryAndDraft(t *testing.T) {
+	anchor := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
+	clock := NewClock(anchor)
+	instance := newInstance(t, clock.Now)
+	run, err := instance.st.CreateAnalysisRun(store.AnalysisRequest{
+		RequestedBy: "operator", Queries: []store.AnalysisQuery{{QueryID: "acme/rule"}},
+		Gaps: []store.DatabaseGap{{Repository: "acme/app", Reason: "not analyzed"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	session := &recordedSession{Session: Session{Run: run, QueryID: "acme/rule", Model: "model"}, name: "01"}
+	for _, entry := range []store.AuthoringEntry{
+		{Kind: store.EntryDraft, Draft: &store.RequestDraft{Description: "Detect a runner", Compliant: "good", NonCompliant: "bad"}},
+		{Kind: store.EntryEnd, End: &store.SessionEnd{State: store.SessionFinished, Detail: "drafted"}},
+	} {
+		body, err := json.Marshal(entry)
+		if err != nil {
+			t.Fatal(err)
+		}
+		session.Entries = append(session.Entries, rawEntry{Body: body})
+	}
+	replay := &replayer{setup: Setup{Dir: t.TempDir(), Store: instance.st, Clock: clock, Anchor: anchor, Pack: instance.pack},
+		session: session}
+	got, err := (replayAuthoring{replay}).Draft(run, "acme/rule", nil, "avery", "model")
+	if err != nil {
+		t.Fatal(err)
+	}
+	drafts, err := instance.st.DraftSessions(run)
+	if err != nil || len(drafts) != 1 || drafts[0].RowID != got.RowID || drafts[0].QueryID != "acme/rule" ||
+		drafts[0].State != store.SessionFinished || drafts[0].Draft == nil || drafts[0].Draft.Description != "Detect a runner" {
+		t.Fatalf("drafts = %+v (%v)", drafts, err)
+	}
+}
+
+type scenarioPrinter struct{}
+
+func (scenarioPrinter) Version(context.Context) (string, error) { return testCodeQL, nil }
+func (scenarioPrinter) PrintAST(context.Context, string, []string) (runner.PrintedTree, error) {
+	return runner.PrintedTree{Body: "recorded tree", Truncated: true}, nil
+}
+
+// A tree printed from the query page is CodeQL's answer too, which a replay has no CLI to print again.
+func TestAPrintedTreeOutsideASessionIsRecordedAndReplayed(t *testing.T) {
+	recorded := startRecording(t)
+	printer := recorded.rec.Printer(scenarioPrinter{})
+	want, err := printer.PrintAST(context.Background(), "test/db", []string{"test/ci.yml"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := recorded.rec.Close(); err != nil {
+		t.Fatal(err)
+	}
+	answers := map[answerKey][]ToolCall{}
+	if err := readLines(filepath.Join(recorded.dir, toolsLog), func(body []byte) error {
+		var call ToolCall
+		if err := json.Unmarshal(body, &call); err != nil {
+			return err
+		}
+		key := answerKey{control: call.Control, tool: call.Tool, key: call.Key}
+		answers[key] = append(answers[key], call)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	replay := &replayer{setup: Setup{Clock: NewClock(time.Now())}, answers: answers}
+	got, err := (replayTester{replay}).PrintAST(context.Background(), "test/db", []string{"test/ci.yml"})
+	if err != nil || got != want {
+		t.Errorf("replayed tree = %+v (%v), want %+v", got, err, want)
+	}
+}
+
 // packTester is the CodeQL a recorded server asks what a query declares; it runs nothing.
 type packTester struct{ packResolver }
 
@@ -739,7 +815,13 @@ func reported(t *testing.T, st *store.Store, run int64, repository string) []str
 // acme-corp/payments, whose analyses worker answers; it returns the handler and the run's CodeQL.
 func recordedRun(t *testing.T, worker expand.RemoteRunner) (recording, http.Handler, string) {
 	t.Helper()
-	recorded := startRecording(t, "acme-corp/payments")
+	return recordedRunOver(t, worker, "acme-corp/payments")
+}
+
+// recordedRunOver is recordedRun over repositories.
+func recordedRunOver(t *testing.T, worker expand.RemoteRunner, repositories ...string) (recording, http.Handler, string) {
+	t.Helper()
+	recorded := startRecording(t, repositories...)
 	cli := workerCLI(t)
 	resolver := packResolver{recorded.pack, cli}
 	srv := &serve.Server{Store: recorded.st, Config: serve.Config{Instance: serve.Instance{Mode: serve.ModeDemo},
@@ -763,7 +845,11 @@ func recordedRun(t *testing.T, worker expand.RemoteRunner) (recording, http.Hand
 		t.Fatal(err)
 	}
 	run := fmt.Sprintf(`{"queries":[{"queryId":"acme/self-hosted","queryVersion":%q}],"held":true}`, version)
-	if got := control(t, h, "avery-analyst", http.MethodPost, "/api/runs?repositories=acme-corp%2Fpayments",
+	scope := make([]string, len(repositories))
+	for i, repository := range repositories {
+		scope[i] = url.QueryEscape(repository)
+	}
+	if got := control(t, h, "avery-analyst", http.MethodPost, "/api/runs?repositories="+strings.Join(scope, ","),
 		run); got.Code != http.StatusOK {
 		t.Fatalf("asking for the run: %d %s", got.Code, got.Body)
 	}
@@ -862,6 +948,312 @@ func TestAReplayMissingARecordedAnalysisStops(t *testing.T) {
 	if _, err := replay(t, out, time.Date(2026, 6, 1, 9, 0, 0, 0, time.UTC), "acme-corp/payments"); err == nil ||
 		!strings.Contains(err.Error(), "001.sarif") {
 		t.Fatalf("a replay missing the run's recorded findings answered %v, want it refused naming them", err)
+	}
+}
+
+// heldUntilCanceled is a worker that analyzes first, and holds any other member until its run is canceled.
+type heldUntilCanceled struct {
+	workerAnalysis
+	first   string
+	holding chan struct{}
+}
+
+func (x heldUntilCanceled) Run(ctx context.Context, task expand.RemoteTask, dir string) (expand.RemoteOutput, error) {
+	if task.Owner+"/"+task.Repo == x.first {
+		return x.workerAnalysis.Run(ctx, task, dir)
+	}
+	x.holding <- struct{}{}
+	select {
+	case <-ctx.Done():
+		return expand.RemoteOutput{}, ctx.Err()
+	case <-time.After(time.Minute):
+		return expand.RemoteOutput{}, errors.New("the run was never canceled")
+	}
+}
+
+// A run can only be canceled while it is under way, so a recording that held the cancel until the run
+// ended kept a refusal where a person had stopped the run; a replay stops it where it was stopped.
+func TestARunCanceledWhileRecordingIsCanceledAtTheSamePointInTheReplay(t *testing.T) {
+	holding := make(chan struct{}, 1)
+	recorded, h, cli := recordedRunOver(t, heldUntilCanceled{workerAnalysis{commit: workerCommit}, "acme-corp/payments",
+		holding}, "acme-corp/payments", "acme-corp/web")
+	if got := control(t, h, "avery-analyst", http.MethodPost, "/api/runs/1/start", `{}`); got.Code != http.StatusOK {
+		t.Fatalf("starting the run: %d %s", got.Code, got.Body)
+	}
+	select {
+	case <-holding:
+	case <-time.After(time.Minute):
+		t.Fatal("the run never reached acme-corp/web")
+	}
+	canceled := make(chan *httptest.ResponseRecorder, 1)
+	go func() { canceled <- control(t, h, "avery-analyst", http.MethodPost, "/api/runs/1/cancel", `{}`) }()
+	select {
+	case got := <-canceled:
+		if got.Code != http.StatusOK {
+			t.Fatalf("canceling the run: %d %s", got.Code, got.Body)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("the recording held the cancel until the run it cancels had ended")
+	}
+	was := ended(t, recorded.st, 1)
+	statuses := func(r store.AnalysisRun) []string {
+		var out []string
+		for _, m := range r.Members {
+			out = append(out, m.Repository+" "+m.Status+" "+m.Detail)
+		}
+		return out
+	}
+	if was.State != store.RunCanceled || len(was.Members) != 2 || was.Members[0].Status != store.AnalysisSucceeded ||
+		was.Members[1].Status != store.AnalysisPending {
+		t.Fatalf("the recorded run ended %s with %v, want it canceled after analyzing acme-corp/payments", was.State,
+			statuses(was))
+	}
+
+	anchor := time.Date(2026, 6, 1, 9, 0, 0, 0, time.UTC)
+	built := replayed(t, recorded.export(t, cli), anchor, "acme-corp/payments", "acme-corp/web")
+	sameRun(t, recorded.st, built.st, anchor)
+	if got, err := built.st.AnalysisRun(1); err != nil || !slices.Equal(statuses(got), statuses(was)) {
+		t.Errorf("the replayed run's members are %v (%v); the recorded run's were %v", statuses(got), err, statuses(was))
+	}
+}
+
+// stoppableAgent leaves a query in the pack, then works its request until somebody stops it.
+type stoppableAgent struct {
+	records harness.Records
+	pack    string
+	mu      sync.Mutex
+	working map[int64]chan struct{}
+	wrote   chan struct{}
+	done    chan struct{}
+}
+
+func (a *stoppableAgent) Start(request int64, by, _ string) (store.AuthoringSession, error) {
+	id, err := a.records.StartAuthoringSession(request, by, "a-model")
+	if err != nil {
+		return store.AuthoringSession{}, err
+	}
+	stop := make(chan struct{})
+	a.mu.Lock()
+	a.working[request] = stop
+	a.mu.Unlock()
+	go func() {
+		defer close(a.done)
+		path := filepath.Join(a.pack, "src", "SelfHosted.ql")
+		if err := os.WriteFile(path, []byte(selfHostedQuery), 0o644); err != nil {
+			panic(err)
+		}
+		if _, err := a.records.RecordAuthoringEvent(store.AuthoringEvent{SessionID: id,
+			At: time.Now().UTC().Format(time.RFC3339Nano), Hook: harness.HookPostToolUse, Tool: "create",
+			Decision: harness.DecisionSucceeded, Subject: "src/SelfHosted.ql"}); err != nil {
+			panic(err)
+		}
+		close(a.wrote)
+		<-stop
+		if err := a.records.EndAuthoringSession(id, store.SessionStopped, "stopped by an operator"); err != nil {
+			panic(err)
+		}
+	}()
+	sessions, err := a.records.AuthoringSessions(request)
+	if err != nil {
+		return store.AuthoringSession{}, err
+	}
+	return sessions[0], nil
+}
+
+func (a *stoppableAgent) Stop(request int64) bool {
+	a.mu.Lock()
+	stop, ok := a.working[request]
+	delete(a.working, request)
+	a.mu.Unlock()
+	if ok {
+		close(stop)
+	}
+	return ok
+}
+
+func (*stoppableAgent) InFlight(int64) []harness.Flight { return nil }
+func (*stoppableAgent) StopDraft(int64) bool            { return false }
+func (*stoppableAgent) Draft(int64, string, []harness.Picked, string, string) (store.AuthoringSession, error) {
+	return store.AuthoringSession{}, errors.New("this agent drafts nothing")
+}
+
+// A replay runs a session to its end before the next control, so a control that arrived while one
+// worked would replay over a pack it never saw: the recording refuses it, and keeps the stop.
+func TestARecordingKeepsASessionToItselfUntilItIsStopped(t *testing.T) {
+	recorded := startRecording(t)
+	agent := &stoppableAgent{records: recorded.rec.Records(recorded.st), pack: recorded.pack,
+		working: map[int64]chan struct{}{}, wrote: make(chan struct{}), done: make(chan struct{})}
+	srv := &serve.Server{Store: recorded.st, Config: serve.Config{Instance: serve.Instance{Mode: serve.ModeDemo},
+		WorkDir: recorded.work(), QueryDir: recorded.pack, Authoring: agent}}
+	h := recorded.rec.Handler(srv.Handler())
+	request := `{"description":"Report a self-hosted runner.","compliant":"a","nonCompliant":"b","kind":"missed"}`
+	if got := control(t, h, "avery-analyst", http.MethodPost, "/api/query-requests", request); got.Code != http.StatusOK {
+		t.Fatalf("filing the request: %d %s", got.Code, got.Body)
+	}
+	if got := control(t, h, "avery-analyst", http.MethodPost, "/api/query-requests/1/sessions", `{}`); got.Code != http.StatusOK {
+		t.Fatalf("starting the session: %d %s", got.Code, got.Body)
+	}
+	<-agent.wrote
+	const view = `{"predicate":"flags=findings&scope=owned"}`
+	if got := control(t, h, "avery-analyst", http.MethodPut, "/api/views/actions", view); got.Code != http.StatusConflict {
+		t.Fatalf("saving a view while the session worked answered %d %s, want it refused", got.Code, got.Body)
+	}
+	if _, saved, err := recorded.st.SavedViewNamed("actions"); err != nil || saved {
+		t.Fatalf("the refused view was saved anyway (%v)", err)
+	}
+	if got := control(t, h, "avery-analyst", http.MethodPost, "/api/query-requests/1/sessions/stop", `{}`); got.Code != http.StatusOK {
+		t.Fatalf("stopping the session: %d %s", got.Code, got.Body)
+	}
+	<-agent.done
+	if got := control(t, h, "avery-analyst", http.MethodPut, "/api/views/actions", view); got.Code != http.StatusOK {
+		t.Fatalf("saving a view once the session was stopped: %d %s", got.Code, got.Body)
+	}
+
+	out := recorded.export(t, testCodeQL)
+	s, _, err := Load(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(s.Controls) != 4 || !s.Controls[2].Stopped || s.Controls[3].Method != http.MethodPut {
+		t.Fatalf("the scenario holds %+v, want the request, the session, its stop and the view saved after it",
+			s.Controls)
+	}
+	built := replayed(t, out, time.Date(2026, 6, 1, 9, 0, 0, 0, time.UTC))
+	sessions, err := built.st.AuthoringSessions(1)
+	if err != nil || len(sessions) != 1 || sessions[0].State != store.SessionStopped {
+		t.Fatalf("the replayed sessions are %+v (%v), want the one, stopped", sessions, err)
+	}
+	if _, saved, err := built.st.SavedViewNamed("actions"); err != nil || !saved {
+		t.Errorf("the replay did not save the view saved after the stop (%v)", err)
+	}
+}
+
+// A stop is replayed only where the recording stopped a session, and only for that session's request or run.
+func TestAReplayStopsOnlyTheSessionTheRecordingStopped(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		stopped  Session
+		request  int64
+		draftRun int64
+	}{
+		{name: "request", stopped: Session{Request: 3}, request: 3},
+		{name: "draft", stopped: Session{Run: 3, QueryID: "acme/rule"}, draftRun: 3},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			x := replayAuthoring{&replayer{stops: &recordedSession{Session: test.stopped}}}
+			if x.Stop(4) || x.StopDraft(4) {
+				t.Fatal("a replay stopped a session the recording did not stop")
+			}
+			if test.request != 0 && (x.StopDraft(test.request) || !x.Stop(test.request)) {
+				t.Error("the request's stop was not replayed as the request's")
+			}
+			if test.draftRun != 0 && (x.Stop(test.draftRun) || !x.StopDraft(test.draftRun)) {
+				t.Error("the draft's stop was not replayed as the draft's")
+			}
+			if x.Stop(test.request) || x.StopDraft(test.draftRun) {
+				t.Error("a replay stopped the same session twice")
+			}
+		})
+	}
+}
+
+// writeLocks gives the pack at root the lock files provisioning would.
+func writeLocks(t *testing.T, root string, locks map[string]string) {
+	t.Helper()
+	for rel, body := range locks {
+		path := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// lockedAs checks the pack at root holds the lock files locks names, as they name them.
+func lockedAs(t *testing.T, root string, locks map[string]string) {
+	t.Helper()
+	for rel, body := range locks {
+		if got, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel))); err != nil || string(got) != body {
+			t.Errorf("the replayed pack holds %s as %q (%v), want %q", rel, got, err, body)
+		}
+	}
+}
+
+// provisioned are lock files as `codeql pack install` writes them, resolving codeql/actions-all at version.
+func provisioned(version string) map[string]string {
+	lock := "---\nlockVersion: 1.0.0\ndependencies:\n  codeql/actions-all:\n    version: " + version +
+		"\ncompiled: false\n"
+	return map[string]string{"codeql-pack.lock.yml": lock, "test/codeql-pack.lock.yml": lock}
+}
+
+// Provisioning, not the history, writes a pack's locks, and a run's evaluation identity digests them: a
+// replay that dropped them keys every replayed evaluation apart from what the Demo evaluates once locked.
+func TestAReplayLocksThePackAsTheRecordingWasLocked(t *testing.T) {
+	recorded := recording{instance: newInstance(t, nil), dir: filepath.Join(t.TempDir(), "recording")}
+	practitioner(t, recorded.st)
+	began := provisioned("0.4.21")
+	writeLocks(t, recorded.pack, began)
+	var err error
+	if recorded.rec, err = NewRecorder(recorded.dir, recorded.demo, recorded.pack, recorded.st); err != nil {
+		t.Fatal(err)
+	}
+	recorded.agent = &fakeAgent{records: recorded.rec.Records(recorded.st), pack: recorded.pack, done: make(chan struct{})}
+	srv := &serve.Server{Store: recorded.st, Config: serve.Config{Instance: serve.Instance{Mode: serve.ModeDemo},
+		WorkDir: recorded.work(), QueryDir: recorded.pack, Authoring: recorded.agent}}
+	h := recorded.rec.Handler(srv.Handler())
+	request := `{"description":"Report a self-hosted runner.","compliant":"a","nonCompliant":"b","kind":"missed"}`
+	if got := control(t, h, "avery-analyst", http.MethodPost, "/api/query-requests", request); got.Code != http.StatusOK {
+		t.Fatalf("filing the request: %d %s", got.Code, got.Body)
+	}
+	if got := control(t, h, "avery-analyst", http.MethodPost, "/api/query-requests/1/sessions", `{}`); got.Code != http.StatusOK {
+		t.Fatalf("starting the session: %d %s", got.Code, got.Body)
+	}
+	<-recorded.agent.done
+	out := recorded.export(t, testCodeQL)
+
+	anchor := time.Date(2026, 6, 1, 9, 0, 0, 0, time.UTC)
+	built := replayed(t, out, anchor)
+	lockedAs(t, built.pack, began)
+	samePack(t, recorded.pack, built.pack)
+
+	// A re-test is recorded over a Demo provisioning locked again, for the CodeQL it re-tests under.
+	base := replayed(t, out, anchor)
+	st, err := store.Open(filepath.Join(base.demo, "abom.db"), store.Options{AuthzDir: filepath.Join(base.demo, "authz")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	practitioner(t, st)
+	upgraded := provisioned("0.4.22")
+	writeLocks(t, base.pack, upgraded)
+	dir := filepath.Join(t.TempDir(), "extension")
+	rec, err := NewRecorder(dir, base.demo, base.pack, st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again := &serve.Server{Store: st, Config: serve.Config{Instance: serve.Instance{Mode: serve.ModeDemo},
+		WorkDir: filepath.Join(base.demo, "work"), QueryDir: base.pack}}
+	if got := control(t, rec.Handler(again.Handler()), "avery-analyst", http.MethodPut, "/api/views/actions",
+		`{"predicate":"flags=findings&scope=owned"}`); got.Code != http.StatusOK {
+		t.Fatalf("saving a view: %d %s", got.Code, got.Body)
+	}
+	(extension{base: base, st: st, rec: rec, dir: dir}).appendTo(t, out, testCodeQL)
+	rebuilt := replayed(t, out, anchor)
+	lockedAs(t, rebuilt.pack, upgraded)
+	samePack(t, base.pack, rebuilt.pack)
+}
+
+// samePack checks a replayed pack keys an evaluation as the recorded one did.
+func samePack(t *testing.T, recorded, built string) {
+	t.Helper()
+	want, err := runner.PackDigest(recorded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if have, err := runner.PackDigest(built); err != nil || have != want {
+		t.Errorf("the replayed pack digests as %s (%v), and the recorded one as %s", have, err, want)
 	}
 }
 

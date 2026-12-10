@@ -32,6 +32,7 @@ const (
 	recordingFile = "recording.json"
 	controlsLog   = "controls.jsonl"
 	toolsLog      = "tools.jsonl"
+	locksArchive  = "locks.tar.gz"
 )
 
 // Recording names where a recording was made, which an export puts placeholders in place of.
@@ -41,6 +42,9 @@ type Recording struct {
 	Pack   string `json:"pack"`
 	// ActionsAll is the codeql/actions-all the pack depended on when recording began.
 	ActionsAll string `json:"actionsAll,omitempty"`
+	// Locks are the lock files the pack held when recording began, which provisioning wrote; their
+	// contents are in locks.tar.gz.
+	Locks []Landed `json:"locks,omitempty"`
 	// Start is when recording began; every offset in it is from here.
 	Start time.Time `json:"start"`
 }
@@ -66,6 +70,10 @@ type Recorder struct {
 	analyses int
 	controls *os.File
 	tools    *os.File
+	// runControl is the control that started the run still answering, whose answers they are.
+	runControl int
+	// calls counts a run's CodeQL calls under way and not yet kept, one of which a cancel waits for.
+	calls int
 }
 
 type liveSession struct {
@@ -95,10 +103,19 @@ func NewRecorder(dir, demo, pack string, runs Runs) (*Recorder, error) {
 	if err != nil {
 		return nil, err
 	}
+	locks, err := locksOf(pack)
+	if err != nil {
+		return nil, err
+	}
+	if len(locks) > 0 {
+		if err := writeLanding(filepath.Join(dir, locksArchive), pack, locks); err != nil {
+			return nil, err
+		}
+	}
 	r := &Recorder{dir: dir, pack: pack, runs: runs, now: time.Now, live: map[int64]*liveSession{}}
 	r.start = r.now().UTC()
 	body, err := json.MarshalIndent(Recording{Format: Format, Demo: demo, Pack: pack, ActionsAll: pinned,
-		Start: r.start}, "", "  ")
+		Locks: locks, Start: r.start}, "", "  ")
 	if err != nil {
 		return nil, err
 	}
@@ -112,6 +129,21 @@ func NewRecorder(dir, demo, pack string, runs Runs) (*Recorder, error) {
 		return nil, err
 	}
 	return r, nil
+}
+
+// locksOf lists the lock files the pack at root holds.
+func locksOf(root string) ([]Landed, error) {
+	files, err := PackFiles(root)
+	if err != nil {
+		return nil, err
+	}
+	var locks []Landed
+	for _, path := range sortedKeys(files) {
+		if isLock(path) {
+			locks = append(locks, Landed{Path: path, After: files[path]})
+		}
+	}
+	return locks, nil
 }
 
 // Close writes down every session that ended and closes the logs, once every run has answered.
@@ -147,7 +179,50 @@ func (r *Recorder) settle(ctx context.Context) error {
 		case <-time.After(50 * time.Millisecond):
 		}
 	}
+	r.mu.Lock()
+	r.runControl = 0
+	r.mu.Unlock()
 	return nil
+}
+
+// awaitCall waits until a run is inside a CodeQL call, or none is under way.
+func (r *Recorder) awaitCall(ctx context.Context) error {
+	for {
+		r.mu.Lock()
+		calls := r.calls
+		r.mu.Unlock()
+		if calls > 0 {
+			return nil
+		}
+		under := false
+		for _, id := range r.running {
+			run, err := r.runs.AnalysisRun(id)
+			if err != nil {
+				return err
+			}
+			under = under || run.State == store.RunPending || run.State == store.RunRunning
+		}
+		if !under {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+}
+
+// calling counts a run's CodeQL call as under way until it is kept.
+func (r *Recorder) calling() func() {
+	r.mu.Lock()
+	r.calls++
+	r.mu.Unlock()
+	return func() {
+		r.mu.Lock()
+		r.calls--
+		r.mu.Unlock()
+	}
 }
 
 // recorded is whether a request is a control a scenario keeps: anything but a read, of the API.
@@ -165,58 +240,149 @@ func (r *Recorder) Handler(next http.Handler) http.Handler {
 		}
 		r.control.Lock()
 		defer r.control.Unlock()
-		body, err := io.ReadAll(req.Body)
-		if err == nil {
-			err = r.settle(req.Context())
-		}
-		if err == nil {
-			err = r.flush()
-		}
-		var before map[string]string
-		if err == nil {
-			before, err = PackFiles(r.pack)
-		}
-		if err != nil {
-			http.Error(w, "the recording could not be kept, so nothing was done: "+err.Error(),
-				http.StatusInternalServerError)
+		p, ok := r.admit(w, req)
+		if !ok {
 			return
 		}
-		req.Body = io.NopCloser(bytes.NewReader(body))
-		r.mu.Lock()
-		r.seq++
-		seq, at := r.seq, r.now().UTC()
-		r.before = before
-		r.mu.Unlock()
-
 		answer := &answered{ResponseWriter: w, status: http.StatusOK}
 		next.ServeHTTP(answer, req)
-
-		c := Control{At: OffsetOf(r.start, at), Persona: req.Header.Get(PersonaHeader), Method: req.Method,
-			Path: req.URL.RequestURI(), Status: answer.status}
-		if len(bytes.TrimSpace(body)) > 0 {
-			c.Body = json.RawMessage(compact(body))
-		}
-		r.mu.Lock()
-		for _, l := range r.live {
-			if l.control == seq && c.Session == "" {
-				c.Session = sessionName(l.id)
-			}
-		}
-		r.mu.Unlock()
-		if c.Session == "" {
-			if c.Landing, err = r.landed(seq, before); err != nil {
-				r.fail(err)
-			}
-			if c.Pack, err = PackDigest(r.pack); err != nil {
-				r.fail(err)
-			}
-		}
-		if m := runStart.FindStringSubmatch(req.URL.Path); m != nil && c.Method == http.MethodPost && c.Status == http.StatusOK {
-			id, _ := strconv.ParseInt(m[1], 10, 64)
-			r.running = append(r.running, id)
-		}
-		r.write(r.controls, c)
+		r.keepControl(req, p, answer.status)
 	})
+}
+
+// admitted is a control the recording let through, and what it knew as the control arrived.
+type admitted struct {
+	seq    int
+	at     time.Time
+	body   []byte
+	before map[string]string
+	// stopping is the session the control would stop.
+	stopping *liveSession
+}
+
+// admit lets a control through to the server, answering for it instead where the recording cannot keep it.
+func (r *Recorder) admit(w http.ResponseWriter, req *http.Request) (admitted, bool) {
+	body, err := io.ReadAll(req.Body)
+	if err == nil {
+		err = r.flush()
+	}
+	live, stopping := r.overlap(req)
+	if err == nil && live != nil && !stopping {
+		http.Error(w, fmt.Sprintf("session %d is still working, and a replay runs a session to its end before "+
+			"the next control, so the recording keeps nothing else until it ends: wait for it, or stop it", live.id),
+			http.StatusConflict)
+		return admitted{}, false
+	}
+	// A cancel is for the run under way, which waiting for would leave nothing to cancel. It cuts short a
+	// call the recording keeps, so a replay stops the run where it stopped.
+	if err == nil && idIn(runCancel, req.Method, req.URL.Path) != 0 {
+		err = r.awaitCall(req.Context())
+	} else if err == nil {
+		err = r.settle(req.Context())
+	}
+	var before map[string]string
+	if err == nil {
+		before, err = PackFiles(r.pack)
+	}
+	if err != nil {
+		http.Error(w, "the recording could not be kept, so nothing was done: "+err.Error(),
+			http.StatusInternalServerError)
+		return admitted{}, false
+	}
+	req.Body = io.NopCloser(bytes.NewReader(body))
+	p := admitted{body: body, before: before}
+	if stopping {
+		p.stopping = live
+	}
+	r.mu.Lock()
+	r.seq++
+	p.seq, p.at = r.seq, r.now().UTC()
+	r.before = before
+	if idIn(runStart, req.Method, req.URL.Path) != 0 {
+		r.runControl = p.seq
+	}
+	r.mu.Unlock()
+	return p, true
+}
+
+// keepControl writes down a control the server answered with status.
+func (r *Recorder) keepControl(req *http.Request, p admitted, status int) {
+	c := Control{At: OffsetOf(r.start, p.at), Persona: req.Header.Get(PersonaHeader), Method: req.Method,
+		Path: req.URL.RequestURI(), Status: status}
+	if len(bytes.TrimSpace(p.body)) > 0 {
+		c.Body = json.RawMessage(compact(p.body))
+	}
+	if p.stopping != nil {
+		// A replay runs the session to its end before the stop, so the stop leaves the pack as the session did.
+		if err := r.awaitEnd(p.stopping); err != nil {
+			r.fail(err)
+		}
+		c.Stopped = status == http.StatusOK
+	}
+	if idIn(runCancel, req.Method, req.URL.Path) != 0 && status == http.StatusOK {
+		ctx, cancel := context.WithTimeout(context.Background(), closeWait)
+		err := r.settle(ctx)
+		cancel()
+		if err != nil {
+			r.fail(err)
+		}
+	}
+	r.mu.Lock()
+	for _, l := range r.live {
+		if l.control == p.seq && c.Session == "" {
+			c.Session = sessionName(l.id)
+		}
+	}
+	r.mu.Unlock()
+	if c.Session == "" {
+		r.packAfter(&c, p)
+	}
+	if id := idIn(runStart, req.Method, req.URL.Path); id != 0 && status == http.StatusOK {
+		r.running = append(r.running, id)
+	}
+	r.write(r.controls, c)
+}
+
+// packAfter keeps what a control left in the pack; what a session left before its stop is the session's.
+func (r *Recorder) packAfter(c *Control, p admitted) {
+	var err error
+	if p.stopping == nil {
+		if c.Landing, err = r.landed(p.seq, p.before); err != nil {
+			r.fail(err)
+		}
+	}
+	if c.Pack, err = PackDigest(r.pack); err != nil {
+		r.fail(err)
+	}
+}
+
+// overlap is the session still working as a control arrives, and whether the control stops it.
+func (r *Recorder) overlap(req *http.Request) (*liveSession, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, l := range r.live {
+		if l.ended {
+			continue
+		}
+		if l.Run != 0 {
+			return l, idIn(draftStop, req.Method, req.URL.Path) == l.Run
+		}
+		return l, l.Request != 0 && idIn(sessionStop, req.Method, req.URL.Path) == l.Request
+	}
+	return nil, false
+}
+
+// awaitEnd waits for a stopped session to end.
+func (r *Recorder) awaitEnd(l *liveSession) error {
+	for wait := time.Now().Add(closeWait); time.Now().Before(wait); time.Sleep(20 * time.Millisecond) {
+		r.mu.Lock()
+		ended := l.ended
+		r.mu.Unlock()
+		if ended {
+			return nil
+		}
+	}
+	return fmt.Errorf("session %d did not end once it was stopped", l.id)
 }
 
 // answered keeps the status a handler answered with.
@@ -519,9 +685,19 @@ func (r *Recorder) keepFor(belongs func(*liveSession) bool, e store.AuthoringEnt
 	to[0].Entries = append(to[0].Entries, Entry{At: OffsetOf(r.start, r.now()), AuthoringEntry: e})
 }
 
-// tool keeps one answer CodeQL gave outside a session.
+// tool keeps one answer CodeQL gave outside a session, under the control it was asked during.
 func (r *Recorder) tool(name, key string, answer any, err error, file string) {
-	call := ToolCall{Tool: name, Key: key, File: file}
+	r.keepCall(ToolCall{Tool: name, Key: key, File: file}, answer, err, false)
+}
+
+// runTool keeps one answer CodeQL gave a run, under the control that started the run, which a cancel
+// arriving while the run is under way does not take from it.
+func (r *Recorder) runTool(ctx context.Context, name, key string, answer any, err error, file string) {
+	canceled := err != nil && errors.Is(ctx.Err(), context.Canceled)
+	r.keepCall(ToolCall{Tool: name, Key: key, File: file, Canceled: canceled}, answer, err, true)
+}
+
+func (r *Recorder) keepCall(call ToolCall, answer any, err error, run bool) {
 	if err != nil {
 		call.Err = err.Error()
 	} else if answer != nil {
@@ -534,6 +710,9 @@ func (r *Recorder) tool(name, key string, answer any, err error, file string) {
 	}
 	r.mu.Lock()
 	call.Control, call.At = r.seq, OffsetOf(r.start, r.now())
+	if run && r.runControl != 0 {
+		call.Control = r.runControl
+	}
 	r.mu.Unlock()
 	r.write(r.tools, call)
 }
@@ -547,14 +726,16 @@ type resolver struct {
 }
 
 func (x resolver) ResolveQueries(ctx context.Context, suite string) ([]string, error) {
+	defer x.r.calling()()
 	got, err := x.inner.ResolveQueries(ctx, suite)
-	x.r.tool(ToolResolveQueries, suite, got, err, "")
+	x.r.runTool(ctx, ToolResolveQueries, suite, got, err, "")
 	return got, err
 }
 
 func (x resolver) ResolveMetadata(ctx context.Context, path string) (runner.Metadata, error) {
+	defer x.r.calling()()
 	got, err := x.inner.ResolveMetadata(ctx, path)
-	x.r.tool(ToolResolveMetadata, MetadataKey(path), declaredPairs(got), err, "")
+	x.r.runTool(ctx, ToolResolveMetadata, MetadataKey(path), declaredPairs(got), err, "")
 	return got, err
 }
 
@@ -573,8 +754,9 @@ func declaredPairs(md runner.Metadata) map[string]string {
 }
 
 func (x resolver) Version(ctx context.Context) (string, error) {
+	defer x.r.calling()()
 	got, err := x.inner.Version(ctx)
-	x.r.tool(ToolVersion, "", got, err, "")
+	x.r.runTool(ctx, ToolVersion, "", got, err, "")
 	return got, err
 }
 
@@ -606,6 +788,7 @@ type Analysis struct {
 }
 
 func (x remote) Run(ctx context.Context, t expand.RemoteTask, dir string) (expand.RemoteOutput, error) {
+	defer x.r.calling()()
 	out, err := x.inner.Run(ctx, t, dir)
 	file := ""
 	if err == nil && out.SarifPath != "" {
@@ -617,7 +800,7 @@ func (x remote) Run(ctx context.Context, t expand.RemoteTask, dir string) (expan
 			x.r.fail(cerr)
 		}
 	}
-	x.r.tool(ToolAnalyze, AnalysisKey(t), Analysis{Commit: out.Commit, Ref: out.Ref, Digest: out.Digest}, err, file)
+	x.r.runTool(ctx, ToolAnalyze, AnalysisKey(t), Analysis{Commit: out.Commit, Ref: out.Ref, Digest: out.Digest}, err, file)
 	return out, err
 }
 
@@ -651,6 +834,34 @@ func (x files) CommitFiles(ctx context.Context, repository, commit string, paths
 
 // Tester records CodeQL's metadata and test answers outside sessions.
 func (r *Recorder) Tester(inner serve.QueryTester) serve.QueryTester { return tester{inner, r} }
+
+// Printer records the trees CodeQL printed outside sessions.
+func (r *Recorder) Printer(inner serve.ASTPrinter) serve.ASTPrinter { return printer{inner, r} }
+
+type printer struct {
+	serve.ASTPrinter
+	r *Recorder
+}
+
+func (x printer) Version(ctx context.Context) (string, error) {
+	got, err := x.ASTPrinter.Version(ctx)
+	x.r.tool(ToolVersion, "", got, err, "")
+	return got, err
+}
+
+func (x printer) PrintAST(ctx context.Context, database string, sources []string) (runner.PrintedTree, error) {
+	got, err := x.ASTPrinter.PrintAST(ctx, database, sources)
+	x.r.tool(ToolPrintAST, printASTKey(database, sources), got, err, "")
+	return got, err
+}
+
+func printASTKey(database string, sources []string) string {
+	body, _ := json.Marshal(struct {
+		Database string
+		Sources  []string
+	}{database, sources})
+	return string(body)
+}
 
 func (x tester) RunTests(ctx context.Context, tests []string) (runner.TestResult, error) {
 	got, err := x.QueryTester.RunTests(ctx, tests)

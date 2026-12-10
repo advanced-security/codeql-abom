@@ -60,12 +60,8 @@ func Append(recording, out, codeql string, gap time.Duration) error {
 				return err
 			}
 		}
-		if len(c.Landing) > 0 {
-			if err := os.MkdirAll(filepath.Join(out, controlsDir), 0o755); err != nil {
-				return err
-			}
-			if err := moveLanding(filepath.Join(scratch, controlLanding(i+1)),
-				filepath.Join(out, controlLanding(n.controls+i+1))); err != nil {
+		if len(c.Landing) > 0 || len(c.Locks) > 0 {
+			if err := n.files(scratch, out, i+1, c); err != nil {
 				return err
 			}
 		}
@@ -118,6 +114,23 @@ func numberedAfter(dir string, s Scenario, shift Offset) (numbering, error) {
 	runs, err := filepath.Glob(filepath.Join(dir, runsDir, "*.sarif"))
 	n.runs = len(runs)
 	return n, err
+}
+
+// files moves what the appended control numbered seq left, and was locked with, into out after the history's.
+func (n *numbering) files(scratch, out string, seq int, c Control) error {
+	if err := os.MkdirAll(filepath.Join(out, controlsDir), 0o755); err != nil {
+		return err
+	}
+	if len(c.Landing) > 0 {
+		if err := moveLanding(filepath.Join(scratch, controlLanding(seq)),
+			filepath.Join(out, controlLanding(n.controls+seq))); err != nil {
+			return err
+		}
+	}
+	if len(c.Locks) == 0 {
+		return nil
+	}
+	return moveLanding(filepath.Join(scratch, controlLocks(seq)), filepath.Join(out, controlLocks(n.controls+seq)))
 }
 
 // tool appends an answer, moving its analysis into out under the next number.
