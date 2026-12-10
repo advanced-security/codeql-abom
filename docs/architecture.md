@@ -1829,7 +1829,10 @@ names the plan that builds it rather than reporting zero.
 change the real numbers*, and only exists where somebody has a token and has waited. The shared
 fixture set answers *does this still work where nobody has crawled anything*: `make corpus` replays
 recorded CodeQL output, so it needs no CLI, no network and no token, and it is the only one that
-can gate a pull request. The browser suite gates on both an empty database and the fixture set,
+can gate a pull request. A build can be stamped as of a time rather than by the wall clock. Its
+decision key is the store's, beside the database or in the directory `ABOM_AUTHZ_DIR` or
+`--authz-dir` names, and may sign for other databases there, so a rebuild never replaces it: one
+trusted only from after the build's time is refused before anything is reset. The browser suite gates on both an empty database and the fixture set,
 because a defect visible only when there is data is exactly the class the empty run cannot see.
 
 The fixture set is ABOM's org-level answer to a per-query unit test. Rather than an `.expected`

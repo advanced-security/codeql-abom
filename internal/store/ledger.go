@@ -75,7 +75,7 @@ func (s *Store) BeginUnit(u Unit) error {
 			finished_at = NULL,
 			error      = NULL`,
 		u.Key(), u.Repository, nullable(u.DBCommit), u.QueryID, nullable(u.QueryVersion),
-		nullable(u.ExtractorVersion), StatusRunning, now())
+		nullable(u.ExtractorVersion), StatusRunning, s.db.now().Format(time.RFC3339Nano))
 	if err != nil {
 		return fmt.Errorf("starting unit %s: %w", u.Key(), err)
 	}
@@ -87,7 +87,7 @@ func (s *Store) CompleteUnit(u Unit, rows int) error {
 	_, err := s.db.Exec(`
 		UPDATE abom_ingest_ledger
 		SET status = ?, rows_ingested = ?, finished_at = ?, error = NULL
-		WHERE unit_key = ?`, StatusDone, rows, now(), u.Key())
+		WHERE unit_key = ?`, StatusDone, rows, s.db.now().Format(time.RFC3339Nano), u.Key())
 	if err != nil {
 		return fmt.Errorf("completing unit %s: %w", u.Key(), err)
 	}
@@ -103,7 +103,7 @@ func (s *Store) FailUnit(u Unit, cause error) error {
 	if _, err := s.db.Exec(`
 		UPDATE abom_ingest_ledger
 		SET status = ?, finished_at = ?, error = ?
-		WHERE unit_key = ?`, StatusFailed, now(), nullable(msg), u.Key()); err != nil {
+		WHERE unit_key = ?`, StatusFailed, s.db.now().Format(time.RFC3339Nano), nullable(msg), u.Key()); err != nil {
 		return fmt.Errorf("failing unit %s: %w", u.Key(), err)
 	}
 	return nil
@@ -128,5 +128,3 @@ func (s *Store) LedgerCounts() (map[string]int, error) {
 	}
 	return counts, rows.Err()
 }
-
-func now() string { return time.Now().UTC().Format(time.RFC3339Nano) }

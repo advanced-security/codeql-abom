@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/advanced-security/codeql-abom/internal/authoring"
 	"github.com/advanced-security/codeql-abom/internal/store"
@@ -41,6 +42,34 @@ func builtWithQueries(t *testing.T) (*store.Store, string) {
 	}
 	t.Cleanup(func() { s.Close() })
 	return s, queries
+}
+
+// A corpus built as of a time holds a history dated then: what the seeded session did and printed is
+// stamped by the store's clock, never by when the build happened to run.
+func TestASeededSessionIsDatedByTheBuildsClock(t *testing.T) {
+	dir := t.TempDir()
+	path, queries := filepath.Join(dir, "abom.db"), filepath.Join(dir, "ql")
+	made := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	if err := Build(Options{Database: path, Fixtures: corpusFixtures, Queries: queries, Now: made}); err != nil {
+		t.Fatalf("build: %v", err)
+	}
+	s, err := store.Open(path, store.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	at := made.Format(time.RFC3339Nano)
+	for _, c := range []struct{ what, table, column string }{
+		{"an event", "abom_authoring_event", "at"},
+		{"a printout", "abom_authoring_ast", "printed_at"},
+	} {
+		if count(t, s, `SELECT COUNT(*) FROM `+c.table) == 0 {
+			t.Fatalf("the corpus holds no %s to date", c.what)
+		}
+		if n := count(t, s, `SELECT COUNT(*) FROM `+c.table+` WHERE `+c.column+` <> ?`, at); n != 0 {
+			t.Errorf("%d of the seeded session's rows in %s are dated other than the build's %s", n, c.table, at)
+		}
+	}
 }
 
 // stepsOf is what the catalog would show for each query, under the CodeQL the recording names.

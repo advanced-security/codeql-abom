@@ -210,7 +210,7 @@ func (s *Store) recordGraphGeneration(r GraphRebuild, bumpEpoch, measured bool) 
 		INSERT INTO abom_graph_generation
 			(generation, node_watermark, edge_watermark, containment_watermark, created_at,
 			 reach_rebuilt, epoch, commit_watermark`
-	args := []any{sequence, nodeMark.Int64, edgeMark.Int64, containMark.Int64, now(), r.ReachRebuilt, epoch, sequence}
+	args := []any{sequence, nodeMark.Int64, edgeMark.Int64, containMark.Int64, s.db.now().Format(time.RFC3339Nano), r.ReachRebuilt, epoch, sequence}
 	if measured {
 		query += `, rebuild_ms, rebuilt_nodes, rebuilt_edges, reach_incremental`
 		args = append(args, ms, r.Nodes, r.Edges, r.ReachRebuilt && r.Incremental)

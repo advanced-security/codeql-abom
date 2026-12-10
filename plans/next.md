@@ -103,10 +103,12 @@ ownership by repository property, which the operator ranked ahead of them, is bu
    now serves fictional repositories from a loopback-only simulated GitHub, builds real CodeQL
    databases and results from them, and enables Copilot authoring only behind an egress allowlist;
    [the repository's default dev container](../.devcontainer/devcontainer.json) is its ephemeral
-   Codespace. Next: observe a session finish and calibrate the Codespace's credit limit from it,
-   finish qualifying that Codespace (a session's hosts, token type, the prebuild, zero retention),
-   admit the Demo's user to its own loopback services only, then comparison provenance, linked
-   examples, practice for the remaining lessons, and the scripted offline profile.
+   Codespace. Next: land the recorded scenario from the closed #90 in reviewable pieces, since other
+   work is validated against the demo data it produces; then observe a session finish and calibrate
+   the Codespace's credit limit from it, finish qualifying that Codespace (a session's hosts, token
+   type, the prebuild, zero retention), admit the Demo's user to its own loopback services only, then
+   comparison provenance, linked examples, practice for the remaining lessons, and the scripted
+   offline profile.
 4. **[Hiding something is a decision somebody signs](db/exclusions-and-exceptions.md)** — every
    organization carries things it has decided not to look at and things it has decided not to act on
    yet. `abom_policy_waiver` already models both, with a required reason, an author, and an expiry

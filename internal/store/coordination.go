@@ -204,7 +204,7 @@ func (s *Store) renewalTx() (*transaction, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &transaction{Tx: tx, postgres: true}, nil
+	return &transaction{Tx: tx, postgres: true, clock: s.db.clock}, nil
 }
 
 func (s *Store) ReleaseLease(lease Lease) error {
@@ -288,7 +288,7 @@ func (s *Store) finishReceipt(id, digest string, lease Lease, committed bool) er
 	}
 	state, finished := "pending", ""
 	if committed {
-		state, finished = "committed", now()
+		state, finished = "committed", s.db.now().Format(time.RFC3339Nano)
 	}
 	result, err := tx.Exec(`UPDATE abom_ingest_receipt SET status = ?, finished_at = ?
 		WHERE attempt_id = ? AND resource = ? AND owner = ? AND fence = ? AND status = 'running'

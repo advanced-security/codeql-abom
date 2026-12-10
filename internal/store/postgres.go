@@ -24,7 +24,7 @@ func openPostgres(dsn string, opts Options) (*Store, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("connecting to PostgreSQL: %w", err)
 	}
-	s := &Store{db: &database{raw: db, postgres: true, readOnly: opts.ReadOnly}, bulkMode: opts.BulkLoad, dsn: dsn,
+	s := &Store{db: &database{raw: db, postgres: true, readOnly: opts.ReadOnly, clock: opts.Now}, bulkMode: opts.BulkLoad, dsn: dsn,
 		decisions: &decisionKeys{dir: cmp.Or(opts.AuthzDir, DefaultAuthzDir(dsn))}, closure: newClosureMirror()}
 	if err := s.refuseDemo(opts); err != nil {
 		_ = db.Close()

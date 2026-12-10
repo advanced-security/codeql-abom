@@ -45,7 +45,7 @@ Built (see [Demo](../../docs/demo.md)): `codeql-abom demo init --dir <root> [--r
 [--pack-locks <dir>]` and `codeql-abom demo serve --dir <root>`, a subcommand rather than a
 `serve --demo` flag so an ordinary server's flags are refused by construction. `demo egress` is the
 allowlisting proxy. `--replace` acts only on a directory holding a demo manifest; nothing yet proves
-the server is stopped first (pending 5). Copilot authoring is selected by `--copilot-cli`, an
+the server is stopped first (pending 6). Copilot authoring is selected by `--copilot-cli`, an
 installed `--ql-mcp` and `--egress-proxy` together; without the proxy it is unavailable. The ql-mcp
 must come from the CodeQL release `.codeql-version` names: 2.25.2's PrintAST writes an extension for
 a predicate its own query pack lacks, so it starts and then fails inside a session. A Codespace
@@ -248,11 +248,39 @@ It never publishes, enables code scanning, creates alerts or implies offline dis
 
 ## Pending
 
-0. **Observe a session finish, and calibrate the Codespace's credit limit from it.** A Codespace
+0. **Land the recorded scenario from #90 in pieces a reviewer can read.** The work exists on
+   `abom/demo-recorded-sessions/1`: `internal/scenario` records a Demo's controls, sessions and runs
+   and replays them; `demo check`, `demo export` and `demo serve --record`; eleven recorded QLaaS
+   sessions and their runs under `testdata/corpus/scenario`, replacing `authoring.json`; and the CodeQL
+   upgrade workflow re-tests the recording under each new CLI. #90 was closed unmerged as too large to
+   review: 333 files, about 6,700 lines of code, tests and docs beside about 140,000 lines of recorded
+   data. It goes first because other planned and in-progress work is validated against the demo data
+   it produces. Land it as, each depending on the one before:
+   1. Built: what the recorder relies on in the store and corpus, with no data change. The store
+      stamps every row and decision by its own clock (`store.Options.Now`, nil the wall clock), which
+      a replay will move; a catalog read counts each query of a run of several against its own
+      version, fetching only the queries the run named; `abom-corpus --authz-dir` names the key
+      directory, and a corpus built as of a time (`corpus.Options.Now`) is dated by it throughout and
+      refuses a key too new for it before touching anything, never replacing a key another database
+      may sign with; and a directory
+      holding a recorded `scenario.json` is kept out of the synthetic pool.
+   2. `internal/scenario` (record, replay, export, append), tested against a recording the test builds.
+   3. `demo check`, `demo export`, `demo serve --record`, and the `internal/demo` workspace checks.
+   4. The recording itself, made by 3 and marked generated in `.gitattributes`, replacing
+      `authoring.json`. It is reviewed by its generator and `demo check`, not line by line.
+   5. The interface: tutorial evidence, a linked request opening in the requests grid, a run opening
+      its own query version, unreadable examples reported as such.
+   6. The re-test in `update-codeql.yml`, `scripts/record-demo-scenario.py`, `docs/demo.md` and the
+      fixture skill.
+
+   Rebuild each piece on main rather than cherry-picking the branch: it predates #91 and #92 and
+   conflicts with main in `internal/customql/customql.go`. Re-record 4 rather than carry it over: 22
+   lines of the recording name the five web-frontend files #95 replaces with original ones.
+1. **Observe a session finish, and calibrate the Codespace's credit limit from it.** A Codespace
    limits a session to 150 AI credits by estimate: with the default model the sessions measured spent
    2.4 to 3.9 credits a model call, and none has yet been seen to write and test a query. Observe
    one, read the egress log for any host refused, and set the default from what it spent.
-1. **Qualify the Codespaces profile in a real Codespace.** Needs the operator: merge, configure the
+2. **Qualify the Codespaces profile in a real Codespace.** Needs the operator: merge, configure the
    prebuild for `.devcontainer/devcontainer.json`, and create Codespaces from it. A Codespace of
    this configuration already builds in about seven minutes without a prebuild, confines the Demo's
    user on the VM's kernel, refuses its lookups and connections, starts the Demo, and serves its
@@ -263,26 +291,29 @@ It never publishes, enables code scanning, creates alerts or implies offline dis
    other host in the egress log; a fine-grained token with Copilot Requests authors as gh's own
    sign-in does; a Codespace made from the prebuild starts the Demo without running the setup;
    zero retention reads back on the created Codespace; and two users' Codespaces share nothing.
-2. **Admit the Demo's user to its own loopback services only.** In a Codespace the VM's loopback
+3. **Admit the Demo's user to its own loopback services only.** In a Codespace the VM's loopback
    also holds the Codespaces agent on 16634–16636, a service on port 2000 of every interface, five
    VS Code ports and the resolver, and the firewall admits the Demo's user to all of them but the
    resolver. Either admit only the ports the Demo serves and dials, which needs fixed ports for the
    simulated GitHub and for anything the SDK listens on, and conntrack for the replies to the
    forwarded port; or run the Demo in a network namespace of its own, with relays for its port and
    the egress proxy.
-3. **Comparison provenance, test-first.** Fictional repositories are never scanned, so Demo wires no
+4. **Comparison provenance, test-first.** Fictional repositories are never scanned, so Demo wires no
    comparer and review is unreachable. Add `demo-simulated` provenance through store, API, model and
    UI, admitted only in a marked store, before any simulated alert can satisfy a gate.
-4. **Linked examples.** The catalog reads them through dynamically built GraphQL; serve them in Demo
+5. **Linked examples.** The catalog reads them through dynamically built GraphQL; serve them in Demo
    with a local file reader over the bare repositories rather than a GraphQL simulator.
-5. **Practice and reset.** Practice adapters for the remaining four lessons; Repeat that starts a
+6. **Practice and reset.** Practice adapters for the remaining four lessons; Repeat that starts a
    fresh exercise; a held lock so `demo init --replace` refuses a running server; a Playwright
    harness that starts `demo serve` so Demo specs run in CI.
-6. **Scripted profile and scenario qualification.** The workstation profile without Copilot: the
+7. **Scripted profile and scenario qualification.** The workstation profile without Copilot: the
    deterministic agent, a scenario manifest naming exact rows, FP/FN starting states, the obsolete
-   `layAccept` sequence in [`queries.go`](../../internal/corpus/queries.go), and licensing review of
-   corpus material. The Demo currently serves the whole development corpus.
-7. **Release bundle.** `demo init` reads `testdata/corpus` from a checkout; bundle qualified sources
+   `layAccept` sequence in [`queries.go`](../../internal/corpus/queries.go), and the demo corpus's
+   license. By the operator's decision demo data is MIT, so nothing limits what a Demo user does with
+   it beyond ABOM's own Terms: #95's five original web-frontend files are, but `testdata/corpus/LICENSE`
+   is still the CodeQL Terms and Conditions. It becomes MIT, with `NOTICE` saying which material is
+   whose. The Demo currently serves the whole development corpus.
+8. **Release bundle.** `demo init` reads `testdata/corpus` from a checkout; bundle qualified sources
    so an installed release initializes a Demo without one.
 
 ## The constraints that must not be broken

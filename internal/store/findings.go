@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 )
 
 // QueryRun identifies one evaluation of one query against one repository's database.
@@ -128,7 +129,7 @@ func (s *Store) RecordQueryRun(q QueryRun) (int64, error) {
 		key, q.QueryID, nullable(q.QueryVersion), nullable(q.Pack), nullable(q.PackVersion),
 		nullable(q.PackDigest), nullable(q.CLIVersion),
 		q.Repository, nullable(q.DBCommit), nullable(q.SourceFilter),
-		q.AnalysisMode, nullable(q.RecordedBy), q.Held, nullable(q.Closure), now()); err != nil {
+		q.AnalysisMode, nullable(q.RecordedBy), q.Held, nullable(q.Closure), s.db.now().Format(time.RFC3339Nano)); err != nil {
 		return 0, fmt.Errorf("recording query run for %s: %w", q.QueryID, err)
 	}
 
