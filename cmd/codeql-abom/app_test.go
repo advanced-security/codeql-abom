@@ -214,3 +214,41 @@ func TestAppCreateSaysHowItsRelayIsRead(t *testing.T) {
 		}
 	}
 }
+
+// app create names the App and the account it creates it for as it starts, and its install step names
+// that account and which repositories to choose: GitHub's install page starts at all of them.
+func TestAppCreateNamesTheAccountAndWhichRepositoriesToInstallOn(t *testing.T) {
+	namesTheAccount := func(s string) bool { return strings.Contains(strings.ReplaceAll(s, "abom-has-ghas", ""), "has-ghas") }
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	var stdout, stderr strings.Builder
+	_ = run(ctx, []string{"app", "create", "--owner", "has-ghas", "--events-relay", "https://smee.io/abc",
+		"--dir", filepath.Join(t.TempDir(), "github-app")}, &stdout, &stderr)
+	if first, _, _ := strings.Cut(stdout.String(), "\n"); !strings.Contains(first, "abom-has-ghas") || !namesTheAccount(first) {
+		t.Errorf("app create starts with %q, which does not name both the App and its account", first)
+	}
+
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	creds := ghapp.Credentials{AppID: 7, Slug: "abom-has-ghas", Owner: "has-ghas", OwnerKind: "organization",
+		HTMLURL: "https://github.com/apps/abom-has-ghas", Key: key}
+	for home, choose := range map[bool]string{false: "only the repositories ABOM should read", true: "the home repository alone"} {
+		var out strings.Builder
+		if home {
+			printHomeCreated(&out, creds, t.TempDir(), "https://abom.example/auth/callback")
+		} else {
+			printCreated(&out, creds, t.TempDir())
+		}
+		var install string
+		for _, line := range strings.Split(out.String(), "\n") {
+			if strings.Contains(line, "/installations/new") {
+				install = line
+			}
+		}
+		if !namesTheAccount(install) || !strings.Contains(install, "Only select repositories") || !strings.Contains(install, choose) {
+			t.Errorf("home=%t: the install step %q does not name has-ghas, Only select repositories and %q", home, install, choose)
+		}
+	}
+}
