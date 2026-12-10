@@ -50,7 +50,7 @@ func Export(recording, out string) error {
 		return err
 	}
 	x := &exporter{rec: rec, recording: recording, first: controls[0].At,
-		home: homeDir(), user: os.Getenv("USER")}
+		home: cmp.Or(rec.Home, homeDir()), user: cmp.Or(rec.User, os.Getenv("USER"))}
 	x.start = x.first.From(rec.Start)
 	// Written beside out and moved in only once every check has passed, so a refusal leaves the scenario whole.
 	staging, err := os.MkdirTemp(filepath.Dir(out), "."+filepath.Base(out)+"-export-")
@@ -91,6 +91,9 @@ func Export(recording, out string) error {
 // control is the seq-th recorded control with placeholders, and what it changed in the pack exported.
 func (x *exporter) control(seq int, c Control) (Control, error) {
 	c.At -= x.first
+	for i := range c.Landing {
+		c.Landing[i].At -= x.first
+	}
 	var err error
 	if c.Body != nil {
 		body, err := x.sanitize(string(c.Body))
@@ -195,6 +198,9 @@ func (x *exporter) session(recorded string) (string, string, error) {
 	name := fmt.Sprintf("%02d", x.sessions)
 	s := raw.Session
 	s.Start -= x.first
+	for i := range s.Landing {
+		s.Landing[i].At -= x.first
+	}
 	entries := make([]json.RawMessage, 0, len(raw.Entries))
 	for i, e := range raw.Entries {
 		entry, err := x.entry(e)
@@ -261,7 +267,7 @@ func (x *exporter) tools(calls []ToolCall, codeql string) ([]ToolCall, error) {
 		if t.Control == 0 || x.outside(t) {
 			continue
 		}
-		if t.Tool == ToolVersion {
+		if t.Tool == ToolVersion || t.Tool == ToolTesterVersion || t.Tool == ToolPrinterVersion {
 			var v string
 			if err := json.Unmarshal(t.Answer, &v); err == nil && v != codeql {
 				return nil, fmt.Errorf("the recording ran CodeQL %s, and the scenario names %s", v, codeql)
@@ -274,6 +280,13 @@ func (x *exporter) tools(calls []ToolCall, codeql string) ([]ToolCall, error) {
 		}
 		if t.Err, err = x.sanitize(t.Err); err != nil {
 			return nil, fmt.Errorf("the %s error for %s: %w", t.Tool, t.Key, err)
+		}
+		if t.ErrData != nil {
+			data, err := x.sanitize(string(t.ErrData))
+			if err != nil {
+				return nil, fmt.Errorf("the %s error details for %s: %w", t.Tool, t.Key, err)
+			}
+			t.ErrData = json.RawMessage(data)
 		}
 		if t.Answer != nil {
 			answer, err := x.sanitize(string(t.Answer))

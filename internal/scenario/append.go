@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/advanced-security/codeql-abom/internal/store"
@@ -24,60 +25,137 @@ func Append(recording, out, codeql string, gap time.Duration) error {
 	if err != nil {
 		return err
 	}
-	// Beside out, so moving what it holds into out is a rename on one filesystem.
-	scratch, err := os.MkdirTemp(filepath.Dir(out), "."+filepath.Base(out)+"-append-")
+	addedDir, err := os.MkdirTemp(filepath.Dir(out), "."+filepath.Base(out)+"-append-")
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(scratch)
-	if err := writeJSON(filepath.Join(scratch, scenarioFile), Scenario{Format: Format, CodeQL: codeql,
+	defer os.RemoveAll(addedDir)
+	if err := writeJSON(filepath.Join(addedDir, scenarioFile), Scenario{Format: Format, CodeQL: codeql,
 		Personas: was.Personas}); err != nil {
 		return err
 	}
-	if err := Export(recording, scratch); err != nil {
+	if err := Export(recording, addedDir); err != nil {
 		return err
 	}
-	added, addedTools, err := Load(scratch)
+	added, addedTools, err := Load(addedDir)
 	if err != nil {
 		return err
 	}
-	n, err := numberedAfter(out, was, span+Offset(gap.Milliseconds()))
+	return mergeAppend(addedDir, out, codeql, was, wasTools, added, addedTools,
+		span+Offset(gap.Milliseconds()))
+}
+
+func mergeAppend(addedDir, out, codeql string, was Scenario, wasTools []ToolCall, added Scenario,
+	addedTools []ToolCall, shift Offset,
+) error {
+	staging, err := os.MkdirTemp(filepath.Dir(out), "."+filepath.Base(out)+"-append-stage-")
 	if err != nil {
 		return err
 	}
-	// A control names its CodeQL only where it is not the release the history ends under.
-	for i := range was.Controls {
-		if codeql != was.CodeQL {
-			was.Controls[i].CodeQL = cmp.Or(was.Controls[i].CodeQL, was.CodeQL)
-		}
+	defer os.RemoveAll(staging)
+	if err := copyScenario(out, staging); err != nil {
+		return err
 	}
-	for i, c := range added.Controls {
-		c.At += n.shift
-		c.Body = json.RawMessage(n.text(string(c.Body)))
-		c.Path = n.text(c.Path)
-		if c.Session != "" {
-			if c.Session, err = n.session(scratch, out, c.Session); err != nil {
-				return err
-			}
-		}
-		if len(c.Landing) > 0 || len(c.Locks) > 0 {
-			if err := n.files(scratch, out, i+1, c); err != nil {
-				return err
-			}
-		}
-		was.Controls = append(was.Controls, c)
+	n, err := numberedAfter(staging, was, shift)
+	if err != nil {
+		return err
 	}
-	for _, t := range addedTools {
-		if t, err = n.tool(scratch, out, t); err != nil {
-			return err
-		}
-		wasTools = append(wasTools, t)
+	preserveControlVersions(&was, codeql)
+	if err := appendControls(addedDir, staging, &n, &was, added.Controls); err != nil {
+		return err
+	}
+	wasTools, err = appendTools(addedDir, staging, &n, wasTools, addedTools)
+	if err != nil {
+		return err
 	}
 	was.CodeQL = codeql
-	if err := writeJSON(filepath.Join(out, toolsFile), wasTools); err != nil {
+	if err := writeJSON(filepath.Join(staging, toolsFile), wasTools); err != nil {
 		return err
 	}
-	return writeJSON(filepath.Join(out, scenarioFile), was)
+	if err := writeJSON(filepath.Join(staging, scenarioFile), was); err != nil {
+		return err
+	}
+	return replaceWith(staging, out)
+}
+
+func preserveControlVersions(was *Scenario, codeql string) {
+	if codeql == was.CodeQL {
+		return
+	}
+	for i := range was.Controls {
+		was.Controls[i].CodeQL = cmp.Or(was.Controls[i].CodeQL, was.CodeQL)
+	}
+}
+
+func appendControls(addedDir, staging string, n *numbering, was *Scenario, controls []Control) error {
+	for i, control := range controls {
+		appended, err := n.control(addedDir, staging, i+1, control)
+		if err != nil {
+			return err
+		}
+		was.Controls = append(was.Controls, appended)
+	}
+	return nil
+}
+
+func (n *numbering) control(addedDir, staging string, seq int, c Control) (Control, error) {
+	c.At += n.shift
+	for i := range c.Landing {
+		c.Landing[i].At += n.shift
+	}
+	c.Body = json.RawMessage(n.text(string(c.Body)))
+	c.Path = n.text(c.Path)
+	var err error
+	if c.Session != "" {
+		c.Session, err = n.session(addedDir, staging, c.Session)
+		if err != nil {
+			return c, err
+		}
+	}
+	if len(c.Landing) > 0 || len(c.Locks) > 0 {
+		if err := n.files(addedDir, staging, seq, c); err != nil {
+			return c, err
+		}
+	}
+	return c, nil
+}
+
+func appendTools(addedDir, staging string, n *numbering, was, added []ToolCall) ([]ToolCall, error) {
+	for _, tool := range added {
+		moved, err := n.tool(addedDir, staging, tool)
+		if err != nil {
+			return nil, err
+		}
+		was = append(was, moved)
+	}
+	return was, nil
+}
+
+// copyScenario copies only managed scenario files, refusing symlinks and special files.
+func copyScenario(from, to string) error {
+	files, err := readTree(from)
+	if err != nil {
+		return err
+	}
+	for _, dir := range []string{sessionsDir, runsDir, controlsDir} {
+		if err := os.MkdirAll(filepath.Join(to, dir), 0o755); err != nil {
+			return err
+		}
+	}
+	for rel, body := range files {
+		root := strings.SplitN(rel, "/", 2)[0]
+		if root != sessionsDir && root != runsDir && root != controlsDir && rel != toolsFile && rel != scenarioFile {
+			continue
+		}
+		path := filepath.Join(to, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(path, body, 0o644); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // numbering places appended steps, sessions, runs and trees after the scenario's.
@@ -190,6 +268,9 @@ func (n *numbering) session(scratch, out, name string) (string, error) {
 		return "", err
 	}
 	s.Start += n.shift
+	for i := range s.Landing {
+		s.Landing[i].At += n.shift
+	}
 	for i, raw := range s.Entries {
 		var at struct {
 			At Offset `json:"at"`

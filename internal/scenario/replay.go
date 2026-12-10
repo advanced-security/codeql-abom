@@ -70,6 +70,15 @@ func Replay(ctx context.Context, setup Setup) error {
 		reached: make(chan struct{}, 1)}
 	markCancels(tools, r.canceled)
 	for _, call := range tools {
+		if call.Tool == ToolResolveRefs || call.Tool == ToolCommitFiles {
+			r.hasFiles = true
+		}
+		if call.Tool == ToolTesterVersion || call.Tool == ToolRunTests || call.Tool == ToolInstallPack {
+			r.hasTester = true
+		}
+		if call.Tool == ToolPrinterVersion || call.Tool == ToolPrintAST {
+			r.hasPrinter = true
+		}
 		k := answerKey{control: call.Control, tool: call.Tool, key: setup.timed(call.Key)}
 		r.answers[k] = append(r.answers[k], call)
 	}
@@ -105,6 +114,10 @@ type replayer struct {
 	canceled map[int]bool
 	// reached says a run gave the last answer it gave before the recording canceled it.
 	reached chan struct{}
+	// hasFiles reports whether the recording server had an example-file reader.
+	hasFiles   bool
+	hasTester  bool
+	hasPrinter bool
 	// session is the one the control under way began, in the recording.
 	session *recordedSession
 	// began is the session the last control began, which the control after it may stop.
@@ -114,7 +127,6 @@ type replayer struct {
 	// trees names each printed tree by its digest as the instance prints it.
 	trees map[string]string
 	// cli is the CodeQL the instance ran when the control under way arrived.
-	cli string
 	// seen is what each file of the pack was when it was last digested.
 	seen map[string]fileStamp
 }
@@ -158,7 +170,7 @@ func (r *replayer) takeFault() error {
 
 func (r *replayer) control(h http.Handler, seq int, c Control) error {
 	r.mu.Lock()
-	r.seq, r.cli = seq, cmp.Or(c.CodeQL, r.scenario.CodeQL)
+	r.seq = seq
 	// A canceled run is still under way as the control canceling it arrives.
 	if _, ok := r.canceled[seq-1]; !ok {
 		r.runControl = 0
@@ -302,12 +314,12 @@ func canceledRuns(controls []Control) map[int]bool {
 	return out
 }
 
-// markCancels marks the last answer each canceled run gave, where its replay waits for the cancel. A
-// replay reads no recorded version, so none is marked.
+// markCancels marks the last answer each canceled run gave, including the resolver's version answer,
+// which its replay also reads before it can dispatch the next resolver call.
 func markCancels(tools []ToolCall, canceled map[int]bool) {
 	last := map[int]int{}
 	for i, call := range tools {
-		if _, ok := canceled[call.Control]; ok && call.Tool != ToolVersion {
+		if _, ok := canceled[call.Control]; ok && call.Tool != ToolTesterVersion && call.Tool != ToolPrinterVersion {
 			last[call.Control] = i
 		}
 	}
@@ -387,6 +399,13 @@ func (r *replayer) answerAt(control int, tool, key string) (ToolCall, error) {
 	r.mu.Unlock()
 	r.setup.Clock.Set(call.At.From(r.setup.Anchor))
 	if call.Err != "" {
+		if call.ErrKind == "nothing-to-analyze" {
+			var details recordedNothing
+			if err := json.Unmarshal([]byte(r.setup.timed(string(call.ErrData))), &details); err != nil {
+				return ToolCall{}, r.diverged(fmt.Errorf("decoding structured %s error: %w", tool, err))
+			}
+			return call, &expand.NothingToAnalyze{Tree: expand.Tree{Ref: details.Ref, SHA: details.SHA}, Why: details.Why}
+		}
 		return call, errors.New(r.setup.timed(call.Err))
 	}
 	return call, nil
@@ -415,13 +434,6 @@ func (r *replayer) decoded(call ToolCall, err error, tool, key string, v any) er
 	return nil
 }
 
-// codeQL is the CodeQL the instance ran when the control under way arrived.
-func (r *replayer) codeQL() string {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.cli
-}
-
 // server answers from the record instead of CodeQL, Copilot or GitHub, as each control's persona.
 func (r *replayer) server() *serve.Server {
 	st := r.setup.Store
@@ -434,6 +446,18 @@ func (r *replayer) server() *serve.Server {
 	for _, p := range r.scenario.Personas {
 		users[p.Username] = p.User()
 	}
+	var tester serve.QueryTester
+	if r.hasTester {
+		tester = replayTester{r}
+	}
+	var printer serve.ASTPrinter
+	if r.hasPrinter {
+		printer = replayPrinter{r}
+	}
+	var files serve.ExampleFiles
+	if r.hasFiles {
+		files = replayFiles{r}
+	}
 	refuse := errors.New("a replayed instance reads no GitHub identity")
 	return &serve.Server{Store: st, Config: serve.Config{
 		Log: r.setup.Log, WorkDir: r.setup.Work, Instance: r.setup.Instance, Served: r.setup.Served,
@@ -444,8 +468,8 @@ func (r *replayer) server() *serve.Server {
 		ReadProperties: func(context.Context, string) ([]ghauth.PropertyDefinition, []ghauth.RepositoryProperties, error) {
 			return nil, nil, refuse
 		},
-		Executor: executor, Tester: replayTester{r}, QueryDir: r.setup.Pack, Printer: replayTester{r},
-		Authoring: replayAuthoring{r}, Access: personas(users), Files: replayFiles{r},
+		Executor: executor, Tester: tester, QueryDir: r.setup.Pack, Printer: printer,
+		Authoring: replayAuthoring{r}, Access: personas(users), Files: files,
 	}}
 }
 
@@ -491,13 +515,22 @@ func (x replayResolver) ResolveMetadata(ctx context.Context, path string) (runne
 	return md, x.r.decodeRun(ctx, ToolResolveMetadata, MetadataKey(path), &md)
 }
 
-func (x replayResolver) Version(context.Context) (string, error) { return x.r.codeQL(), nil }
+func (x replayResolver) Version(ctx context.Context) (string, error) {
+	var version string
+	return version, x.r.decodeRun(ctx, ToolVersion, "", &version)
+}
 
 // replayTester answers tests from the record instead of running CodeQL.
 type replayTester struct{ r *replayer }
 
-func (x replayTester) Version(context.Context) (string, error) { return x.r.codeQL(), nil }
-func (replayTester) InstallPack(context.Context) error         { return nil }
+func (x replayTester) Version(_ context.Context) (string, error) {
+	var version string
+	return version, x.r.decode(ToolTesterVersion, "", &version)
+}
+func (x replayTester) InstallPack(_ context.Context) error {
+	var installed bool
+	return x.r.decode(ToolInstallPack, "", &installed)
+}
 func (x replayTester) ResolveMetadata(_ context.Context, path string) (runner.Metadata, error) {
 	var md runner.Metadata
 	return md, x.r.decode(ToolResolveMetadata, MetadataKey(path), &md)
@@ -508,7 +541,14 @@ func (x replayTester) RunTests(_ context.Context, tests []string) (runner.TestRe
 	return got, x.r.decode(ToolRunTests, TestsKey(tests), &got)
 }
 
-func (x replayTester) PrintAST(_ context.Context, database string, sources []string) (runner.PrintedTree, error) {
+type replayPrinter struct{ r *replayer }
+
+func (x replayPrinter) Version(_ context.Context) (string, error) {
+	var version string
+	return version, x.r.decode(ToolPrinterVersion, "", &version)
+}
+
+func (x replayPrinter) PrintAST(_ context.Context, database string, sources []string) (runner.PrintedTree, error) {
 	var tree runner.PrintedTree
 	err := x.r.decode(ToolPrintAST, printASTKey(database, sources), &tree)
 	return tree, err
@@ -678,10 +718,7 @@ func (e *rawEntry) UnmarshalJSON(b []byte) error {
 
 func loadRecordedSession(dir, name string) (recordedSession, error) {
 	var s recordedSession
-	if !filepath.IsLocal(name) {
-		return s, outside(name)
-	}
-	body, err := os.ReadFile(filepath.Join(dir, sessionsDir, name+".json"))
+	body, err := readSessionFile(dir, name)
 	if err != nil {
 		return s, err
 	}
@@ -856,9 +893,13 @@ func (r *replayer) landFiles(from string, landing []Landed, reproduced bool, at 
 	})
 	for _, l := range landing {
 		path := filepath.Join(r.setup.Pack, filepath.FromSlash(l.Path))
+		fileAt := at
+		if l.At != 0 {
+			fileAt = l.At.From(r.setup.Anchor)
+		}
 		if reproduced && have[l.Path] == l.After {
 			if l.After != "" {
-				if err := os.Chtimes(path, at, at); err != nil {
+				if err := os.Chtimes(path, fileAt, fileAt); err != nil {
 					return err
 				}
 			}
@@ -883,7 +924,7 @@ func (r *replayer) landFiles(from string, landing []Landed, reproduced bool, at 
 		if err := os.WriteFile(path, body, 0o644); err != nil {
 			return err
 		}
-		if err := os.Chtimes(path, at, at); err != nil {
+		if err := os.Chtimes(path, fileAt, fileAt); err != nil {
 			return err
 		}
 	}
