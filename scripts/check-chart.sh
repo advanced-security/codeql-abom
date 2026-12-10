@@ -28,6 +28,11 @@ has() {
 	text=$(cat)
 	grep -q "$@" <<<"$text"
 }
+# doc kind name [file] — the object of that kind and name the profile renders, or the file holds.
+doc() {
+	awk -v kind="$1" -v name="$2" 'function flush() { if (k == kind && n == name) printf "%s", text; text = k = n = "" }
+		/^---/ {flush(); next} {text = text $0 "\n"} /^kind: / {k = $2} /^  name: / && n == "" {n = $2} END {flush()}' "${3:-$out}"
+}
 
 command -v helm >/dev/null || {
 	echo "check-chart: helm is not installed; run scripts/setup-helm.sh"
@@ -185,6 +190,7 @@ policy abom-egress-proxy | grep -A1 -F 'app.kubernetes.io/component: coordinator
 grep -A1 -F 'resources: ["endpointslices"]' "$out" | has -F 'verbs: ["list", "watch"]' ||
 	note "the coordinator may not watch which listeners for sessions are ready"
 ! grep -qF 'kind: PodDisruptionBudget' "$out" || note "a single egress proxy replica is given a disruption budget"
+! grep -qE -- '--declare-file=|^  name: abom-declaration$' "$out" || note "the default profile declares accounts nobody named"
 ! grep -qE -- 'nodeSelector:|tolerations:|--worker-placement' "$out" || note "pods are placed with nothing asking"
 # The coordinator watches the Jobs and pods it waits on: asking for each Job in turn spends the client's
 # whole budget of requests at a hundred attempts, and a coordinator refused the watch will not start.
@@ -252,6 +258,19 @@ deployment abom-egress-proxy | has -F 'serviceAccountName: abom-egress-proxy' ||
 ! policy abom-worker-svid | has -F 'name: abom-egress-proxy' ||
 	note "without a listener for sessions the egress proxy may still ask for an identity"
 deployment abom-egress-proxy | has -F -- '- name: discovery' || note "without a listener for sessions the other pools lose theirs"
+# An install may name the accounts it owns, so its first start has something to crawl without anyone
+# opening Settings. The coordinator reads them as `own` takes them, from a file only the chart writes.
+render own --set-json 'own.orgs=["octo-org"]' \
+	--set-json 'own.properties=[{"org":"octo-org","match":[{"name":"team","value":"payments"}]}]'
+grep -qF -- '--declare-file=/etc/abom/declaration/abom.local.json' "$out" ||
+	note "the own profile does not tell the coordinator where its declaration is"
+deployment abom-coordinator | has -F '{name: declaration, mountPath: /etc/abom/declaration, readOnly: true}' ||
+	note "the own profile does not mount its declaration read-only"
+deployment abom-coordinator | has -F 'configMap: {name: abom-declaration}' ||
+	note "the own profile mounts a declaration it does not render"
+doc ConfigMap abom-declaration |
+	has -xF '    {"own":{"includes":[],"orgs":["octo-org"],"properties":[{"match":[{"name":"team","value":"payments"}],"org":"octo-org"}],"users":[]}}' ||
+	note "the own profile does not declare what its values name"
 # Every Job is pulled as the coordinator is, or a tag pushed again runs old code in the Jobs.
 render always --set image.pullPolicy=Always
 grep -qF -- '--worker-image-pull-policy=Always' "$out" || note "Jobs are not pulled as the coordinator is"
@@ -358,11 +377,6 @@ unscoped=$(grep -oE 'abom[_:][a-z0-9_:]+(\{[^}]*\})?' <<<"$rules" | grep -vF '{n
 stack=(--api-versions monitoring.coreos.com/v1 --set monitoring.enabled=true
 	--set kube-prometheus-stack.grafana.admin.existingSecret=abom-grafana-admin --set prometheus-postgres-exporter.enabled=true
 	--set prometheus-postgres-exporter.config.datasourceSecret.name=abom-postgres-exporter)
-# doc kind name [file] — the object of that kind and name the profile renders, or the file holds.
-doc() {
-	awk -v kind="$1" -v name="$2" 'function flush() { if (k == kind && n == name) printf "%s", text; text = k = n = "" }
-		/^---/ {flush(); next} {text = text $0 "\n"} /^kind: / {k = $2} /^  name: / && n == "" {n = $2} END {flush()}' "${3:-$out}"
-}
 # monitored name — the profile runs the release's stack, wired to ABOM as above.
 monitored() {
 	local name=$1 unpinned unranked readers dashboard dashboards wide grafana
@@ -489,6 +503,11 @@ refuse "a cluster too old for the attestor's native sidecar" "need Kubernetes 1.
 refuse "a listener admitting a URL rather than a host" "does not match pattern" --set 'egressProxy.allow.discovery[0]=https://github.com'
 refuse "a listener for a pool the chart has not got" "additional properties 'other' not allowed" --set 'egressProxy.allow.other[0]=github.com'
 refuse "a credit limit that is not a number" "does not match pattern" --set-string workers.authoring.credits=lots
+refuse "a declaration under a name own does not take" "additional properties 'org' not allowed" --set-json 'own.org=["octo-org"]'
+refuse "a property term under a name own does not take" "additional properties 'values' not allowed" \
+	--set-json 'own.orgs=["octo-org"]' --set-json 'own.properties=[{"org":"octo-org","match":[{"name":"team","values":"payments"}]}]'
+refuse "a declaration narrowing no account" "own.includes and own.properties narrow an account that own.orgs or own.users names" \
+	--set-json 'own.includes=["octo-org/payments"]'
 refuse "a toleration the scheduler would not read" "additional properties 'keys' not allowed" \
 	--set 'placement.workers.tolerations[0].keys=abom.github.com/analysis'
 refuse "a simulation naming no world" "simulation.world is required" "${simulation[@]}" --set simulation.world=

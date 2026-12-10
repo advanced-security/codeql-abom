@@ -99,6 +99,16 @@ s3.{{ .region }}.{{ include "abom.awsDomain" .region }}
 {{- end -}}
 {{- /* Non-empty when people sign in, by either provider, so every request needs a session. */ -}}
 {{- define "abom.signedIn" -}}{{ if ne .Values.signIn.mode "none" }}true{{ end }}{{- end -}}
+{{- /* Non-empty when own names an account for the coordinator to declare, refusing includes or property
+   scopes that narrow none. */ -}}
+{{- define "abom.declares" -}}
+{{- with .Values.own }}
+{{- if or .orgs .users }}true
+{{- else if or .includes .properties }}
+{{- fail "own.includes and own.properties narrow an account that own.orgs or own.users names" }}
+{{- end }}
+{{- end }}
+{{- end -}}
 {{- /* Where a pod runs: the nodeSelector and tolerations one entry of placement names. */ -}}
 {{- define "abom.placement" -}}
 {{- with .nodeSelector }}

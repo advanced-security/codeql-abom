@@ -513,9 +513,9 @@ repository's discovery analysis cost several times a simulated one's CPU. Owed, 
    with the home App's callback at that host, and webhook deliveries by relay or a reachable
    receiver. Check every "Check it" item in [the runbook](../../docs/deployment/kubernetes.md#check-it)
    that a port-forward could not: the redirect, `/api/me`, a viewer refused.
-2. **Declared ownership at install.** A fresh install crawls nothing until someone declares owned
-   accounts in Settings; an install has no way to declare them, so a production install that
-   nobody opens in a browser stays idle.
+2. **Discovery started at install.** `own` declares the owned accounts when the coordinator starts
+   with nothing declared, so nobody opens Settings; install with it on EKS. Discovery still starts
+   from the header, so an install nobody opens in a browser crawls nothing.
 3. **RDS with `sslmode=verify-full`.** `database.caConfigMap` mounts the RDS bundle; run it against
    RDS, which ran with `sslmode=require` until the chart could.
 4. **Entra ID sign-in on EKS.** Built and untested against a real tenant; after GitHub sign-in.

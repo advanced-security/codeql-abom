@@ -55,6 +55,16 @@ ingress:
 githubApp:
   secretName: ""
 
+# The accounts this install owns, as `codeql-abom own` and abom.local.json take them; a property scope is
+# {org, match: [{name, value}]}. The coordinator declares them when it starts with nothing declared, judged
+# as Settings judges a declaration. One made in Settings is never replaced, but one cleared there is
+# declared again at the next start while this names it. Empty declares nothing.
+own:
+  orgs: []
+  users: []
+  includes: []
+  properties: []
+
 # Your own query pack, kept on the coordinator's volume; empty offers no custom queries.
 customQueries:
   dir: /var/lib/abom/custom-queries
