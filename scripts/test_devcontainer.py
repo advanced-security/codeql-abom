@@ -286,6 +286,42 @@ class ConfigurationTests(unittest.TestCase):
         self.assertRegex(wait.group(1), r"curl [^\n]*--max-time \d", "one request can outlast the whole wait")
 
 
+class ImageTests(unittest.TestCase):
+    """The image a prebuild builds, whose packages come from Ubuntu's mirrors."""
+
+    def install(self, failures):
+        """Runs the Dockerfile's package step as /bin/sh would, against an apt-get that fails its first installs."""
+        dockerfile = DEVCONTAINER / "Dockerfile"
+        steps = [line[len("RUN "):] for line in commands(dockerfile) if line.startswith("RUN ") and "apt-get install" in line]
+        self.assertEqual(len(steps), 1, steps)
+        copied = re.search(r"(?m)^COPY lib\.sh (\S+)$", dockerfile.read_text())
+        self.assertIsNotNone(copied, "the image build has no retry to use")
+        step = steps[0].replace(copied.group(1), str(DEVCONTAINER / "lib.sh"))
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        shims = Path(scratch.name)
+        calls = shims / "calls"
+        tool(shims / "apt-get", f"""#!/bin/sh
+echo "$1" >> {shlex.quote(str(calls))}
+[ "$1" != install ] || [ "$(grep -c '^install$' {shlex.quote(str(calls))})" -gt {failures} ] || exit 100
+""")
+        tool(shims / "rm", "#!/bin/sh\n")
+        result = subprocess.run(["sh", "-c", step], capture_output=True, text=True, timeout=30, check=False,
+                                env=dict(os.environ, PATH=f"{shims}:{os.environ['PATH']}", ABOM_RETRY_DELAY="0"))
+        return result, calls.read_text().split()
+
+    # While a mirror syncs, its index can name a package it does not serve yet, and only a fresh index finds one it does.
+    def test_a_package_install_that_fails_refreshes_the_index_and_tries_again(self):
+        result, calls = self.install(failures=1)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(calls, ["update", "install", "update", "install"])
+
+    def test_a_package_install_that_keeps_failing_fails_the_build(self):
+        result, calls = self.install(failures=10)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(calls.count("install"), 4)
+
+
 class CopilotLoginTests(unittest.TestCase):
     """copilot-login.sh hands the Demo the user's own GitHub sign-in, never the Codespace's token."""
 
