@@ -6,12 +6,14 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"html/template"
 	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -311,6 +313,105 @@ func theReceiverAcceptsTheAppsSecret(t *testing.T, s *store.Store, dir string) {
 	}
 }
 
+// Every page of the setup names the App and the account it is for, and so does every step it asks
+// for, saying which repositories to choose: GitHub's install page starts at all of them, and an
+// operator who cannot see whose App this is cannot tell what they approve, or where.
+func TestEverySetupPageAndStepNamesTheAccountAndWhichRepositoriesToChoose(t *testing.T) {
+	for _, home := range []bool{false, true} {
+		var calls atomic.Int32
+		gh := fakeConversion(t, &calls)
+		setup := newSetup(filepath.Join(t.TempDir(), "github-app"), gh.URL, gh.Client())
+		setup.Home = home
+		h := setup.Handler()
+		pages := map[string]*httptest.ResponseRecorder{"setup": browse(h, "/")}
+		pages["created"] = browse(h, "/callback?code="+manifestCode+"&state="+issueState(t, h))
+		choose, never := "only the repositories ABOM should read", "home repository"
+		if home {
+			choose, never = "the home repository alone", "repositories ABOM should read"
+		}
+		for page, rec := range pages {
+			body := rec.Body.String()
+			if rec.Code != http.StatusOK {
+				t.Fatalf("home=%t: the %s page = %d: %s", home, page, rec.Code, body)
+			}
+			for _, title := range append(submatches(body, `(?s)<title>(.*?)</title>`), submatches(body, `(?s)<h1>(.*?)</h1>`)...) {
+				if !strings.Contains(title, "abom-has-ghas") || !namesTheAccount(title) {
+					t.Errorf("home=%t: the %s page's title %q does not name both the App and its account", home, page, title)
+				}
+			}
+			steps := submatches(strings.Join(submatches(body, `(?s)<ol>(.*?)</ol>`), ""), `(?s)<li>(.*?)</li>`)
+			creating, installing := 0, 0
+			for _, step := range steps {
+				if !namesTheAccount(step) {
+					t.Errorf("home=%t: a step on the %s page does not name the account: %q", home, page, step)
+				}
+				if strings.Contains(step, "Create GitHub App") {
+					creating++
+				}
+				if strings.Contains(step, "Only select repositories") {
+					installing++
+					if !strings.Contains(step, choose) {
+						t.Errorf("home=%t: the %s page's install step %q does not say to choose %q", home, page, step, choose)
+					}
+				}
+			}
+			if wantCreating := map[string]int{"setup": 1}[page]; creating != wantCreating || installing != 1 {
+				t.Errorf("home=%t: the %s page has %d creating and %d install steps in %q, want %d and 1",
+					home, page, creating, installing, steps, wantCreating)
+			}
+			if strings.Contains(body, never) {
+				t.Errorf("home=%t: the %s page says %q, which is the other App's", home, page, never)
+			}
+		}
+	}
+}
+
+// Each call and event a permission is needed by is listed on its own, once: run together, a reviewer
+// could not tell where one ends, and a call named twice read as two.
+func TestTheSetupPageListsEachCallAndEventAPermissionIsNeededByOnce(t *testing.T) {
+	body := browse(newSetup(filepath.Join(t.TempDir(), "github-app"), "", nil).Handler(), "/").Body.String()
+	rows := map[string]string{}
+	for _, row := range submatches(body, `(?s)<tr>(.*?)</tr>`) {
+		if cells := submatches(row, `<td>([a-z_]+)</td>`); len(cells) > 0 {
+			rows[cells[0]] = row
+		}
+	}
+	for _, g := range ghapp.Permissions {
+		row, ok := rows[g.Permission]
+		if !ok {
+			t.Errorf("the page has no row for %s", g.Permission)
+			continue
+		}
+		for _, u := range g.Uses {
+			if n := strings.Count(row, "<li><code>"+template.HTMLEscapeString(u.Calls)+"</code></li>"); n != 1 {
+				t.Errorf("%s lists %q %d times, want once on its own", g.Permission, u.Calls, n)
+			}
+		}
+	}
+	for _, s := range ghapp.Events {
+		for _, p := range []string{s.Permission, s.Also} {
+			if row, ok := rows[p]; ok {
+				if n := strings.Count(row, "<li><code>"+s.Event+"</code> events</li>"); n != 1 {
+					t.Errorf("%s lists %s events %d times, want once on its own", p, s.Event, n)
+				}
+			}
+		}
+	}
+}
+
+// namesTheAccount reports whether s names has-ghas apart from the App's name, abom-has-ghas.
+func namesTheAccount(s string) bool {
+	return strings.Contains(strings.ReplaceAll(s, "abom-has-ghas", ""), "has-ghas")
+}
+
+func submatches(s, pattern string) []string {
+	var out []string
+	for _, m := range regexp.MustCompile(pattern).FindAllStringSubmatch(s, -1) {
+		out = append(out, m[1])
+	}
+	return out
+}
+
 // A forged or spent state is refused before the code is exchanged, or a forged redirect would adopt somebody else's App.
 func TestACallbackWithAStateThisProcessDidNotIssueIsRefused(t *testing.T) {
 	var calls atomic.Int32
@@ -348,10 +449,7 @@ func TestTheHomeAppsManifestAsksForWhatItWritesReadsAndBills(t *testing.T) {
 	s.Home = true
 	s.SignInURL = "https://abom.example.com/auth/callback"
 	rec := guarded(s.Handler(), http.MethodPost, "/manifest", nil)
-	var got struct {
-		manifestAnswer
-		Events []string `json:"events"`
-	}
+	var got manifestAnswer
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); rec.Code != http.StatusOK || err != nil {
 		t.Fatalf("POST /manifest = %d %s", rec.Code, rec.Body.String())
 	}
@@ -365,8 +463,10 @@ func TestTheHomeAppsManifestAsksForWhatItWritesReadsAndBills(t *testing.T) {
 		t.Errorf("manifest = %+v; want exactly %v, delivered to %s", m, want, s.WebhookURL)
 	}
 	events := []string{"membership", "organization", "pull_request", "release", "team", "workflow_run"}
-	if !slices.Equal(slices.Sorted(slices.Values(m.DefaultEvents)), events) || !slices.Equal(slices.Sorted(slices.Values(got.Events)), events) {
-		t.Errorf("events: manifest %v, page %v; want %v", m.DefaultEvents, got.Events, events)
+	listed := submatches(strings.Join(submatches(browse(s.Handler(), "/").Body.String(), `(?s)<p id="events">(.*?)</p>`), ""),
+		`<code>(.*?)</code>`)
+	if !slices.Equal(slices.Sorted(slices.Values(m.DefaultEvents)), events) || !slices.Equal(slices.Sorted(slices.Values(listed)), events) {
+		t.Errorf("events: manifest %v, page %v; want %v", m.DefaultEvents, listed, events)
 	}
 	if !slices.Equal(m.CallbackURLs, []string{s.SignInURL}) {
 		t.Errorf("callback URLs = %v; want this deployment's sign-in callback", m.CallbackURLs)
