@@ -143,7 +143,9 @@ func recordAControl(t *testing.T, root, dir string) {
 		t.Fatal(err)
 	}
 	defer ws.Close()
-	cfg, err := parseDemoServeArgs([]string{"--dir", root, "--record", dir}, &bytes.Buffer{})
+	// A CodeQL that is not there names no release, so a machine with one installed records what CI does.
+	cfg, err := parseDemoServeArgs([]string{"--dir", root, "--record", dir,
+		"--codeql", filepath.Join(t.TempDir(), "codeql")}, &bytes.Buffer{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,7 +156,7 @@ func recordAControl(t *testing.T, root, dir string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if executor, ok := srv.Executor.(*expand.Executor); !ok || executor.Remote == nil {
+	if executor, ok := srv.Executor.(*expand.Executor); !ok || executor.Remote == nil || !executor.RemoteOnly {
 		t.Errorf("a recording Demo runs analyses through %#v, which keeps none of what they answer", srv.Executor)
 	}
 	req := httptest.NewRequest(http.MethodPost, "/api/query-requests", strings.NewReader(

@@ -89,18 +89,32 @@ type Control struct {
 	Status int `json:"status"`
 	// Session names the session this control began, which ran to its end before the next control.
 	Session string `json:"session,omitempty"`
+	// Stopped is whether this control stopped the session the control before it began, while it worked.
+	Stopped bool `json:"stopped,omitempty"`
 	// Pack is the digest of the query pack once the control, and any session it began, was done.
 	Pack string `json:"pack"`
 	// CodeQL is the release in use when the control arrived, where it differs from the scenario's.
 	CodeQL string `json:"codeql,omitempty"`
 	// Landing lists pack files the control changed outside a session; contents are under controls/NNN.
 	Landing []Landed `json:"landing,omitempty"`
+	// Locks are the lock files provisioning gave the pack before the control arrived, which a history never
+	// writes; contents are under controls/NNN-locks.
+	Locks []Landed `json:"locks,omitempty"`
 }
 
 // controlLanding names the directory holding what the control numbered seq left in the pack.
 func controlLanding(seq int) string {
 	return filepath.Join(controlsDir, fmt.Sprintf("%03d", seq))
 }
+
+// controlLocks names the directory holding the locks the pack was given before the control numbered seq.
+func controlLocks(seq int) string { return controlLanding(seq) + "-locks" }
+
+// lockFile is what `codeql pack install` names the lock it writes beside a pack's qlpack.yml.
+const lockFile = "codeql-pack.lock.yml"
+
+// isLock reports whether a pack path names a lock file.
+func isLock(path string) bool { return path == lockFile || strings.HasSuffix(path, "/"+lockFile) }
 
 // recordedLanding names a recording's archive of what the control numbered seq left in the pack.
 func recordedLanding(seq int) string { return controlLanding(seq) + ".tar.gz" }
@@ -158,6 +172,10 @@ type ToolCall struct {
 	Err    string          `json:"err,omitempty"`
 	// File names what an analysis wrote, beside the scenario.
 	File string `json:"file,omitempty"`
+	// Canceled is whether the cancel of the run it answered cut the call short.
+	Canceled bool `json:"canceled,omitempty"`
+	// cancels marks a run's last answer before the recording canceled it, where a replay cancels it too.
+	cancels bool
 }
 
 // The tools whose answers a scenario keeps.
@@ -167,6 +185,7 @@ const (
 	ToolResolveMetadata = "resolve-metadata"
 	ToolAnalyze         = "analyze"
 	ToolRunTests        = "run-tests"
+	ToolPrintAST        = "print-ast"
 )
 
 // TestsKey is what a test run is looked up by: the tests it was asked to run.
@@ -397,9 +416,10 @@ func digestOf(body []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// rebuilt reports whether a pack path is rebuilt on each machine rather than carried: CodeQL's cache
-// and lock, and a test database's contents, which the CLI extracts again from its fixtures. Of a test
-// database only codeql-database.yml is carried, which says it was extracted and when.
+// rebuilt reports whether a pack path is rebuilt on each machine rather than carried: CodeQL's cache, and
+// a test database's contents, which the CLI extracts again from its fixtures. Of a test database only
+// codeql-database.yml is carried, which says it was extracted and when. Locks are carried, since an
+// evaluation's identity digests them.
 func rebuilt(rel string, dir bool) bool {
 	parts := strings.Split(rel, "/")
 	for _, part := range parts[:len(parts)-1] {
@@ -407,8 +427,7 @@ func rebuilt(rel string, dir bool) bool {
 			return dir || parts[len(parts)-1] != "codeql-database.yml"
 		}
 	}
-	base := parts[len(parts)-1]
-	return (dir && base == ".codeql") || (!dir && base == "codeql-pack.lock.yml")
+	return dir && parts[len(parts)-1] == ".codeql"
 }
 
 func sortedKeys[V any](m map[string]V) []string {

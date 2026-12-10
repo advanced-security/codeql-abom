@@ -271,6 +271,13 @@ own handlers instead of laying out the recorded query tests, so the history ends
 the build, over a corpus built a day before it began. A replay refuses a scenario naming a file
 outside its query pack.
 
+A replay runs each session to its end before the next control, so while a session works the
+recording refuses every other control except that session's stop. A run can be canceled while it is
+under way; the replay cancels it at the same CodeQL call. A recording Demo sends every analysis to
+its recorded worker, even over a database it holds, and keeps the lock files provisioning gave the
+query pack, which a replay writes back before the first control so its evaluations are keyed as the
+recorded ones were.
+
 ```mermaid
 flowchart LR
   serve["demo serve --record"] -->|"controls, sessions,<br/>runs, CodeQL answers"| rec["recording"]

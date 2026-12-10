@@ -285,6 +285,9 @@ func newDemoServer(cfg demoServeConfig, ws demo.Workspace, provider string, stde
 	}
 	if cfg.recorder != nil {
 		srv.Tester = cfg.recorder.Tester(srv.Tester)
+		if srv.Printer != nil {
+			srv.Printer = cfg.recorder.Printer(srv.Printer)
+		}
 	}
 	token := func(context.Context) (string, error) { return readCopilotToken(cfg.tokenFile) }
 	cfg.authoring.token = token
@@ -339,6 +342,7 @@ func demoRunExecutor(s store.Backend, x *expand.Expander, work string, stderr io
 	if rec != nil {
 		e.Suites = []string{customql.Suite}
 		e.Resolver, e.Remote = rec.Resolver(e.Resolver), rec.Remote(analyzeHere{x})
+		e.RemoteOnly = true
 	}
 	return e
 }

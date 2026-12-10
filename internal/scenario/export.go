@@ -108,7 +108,15 @@ func (x *exporter) control(seq int, c Control) (Control, error) {
 		}
 	}
 	if len(c.Landing) > 0 {
-		err = x.landing(filepath.Join(x.recording, recordedLanding(seq)), filepath.Join(x.out, controlLanding(seq)))
+		from, to := filepath.Join(x.recording, recordedLanding(seq)), filepath.Join(x.out, controlLanding(seq))
+		if err = x.landing(from, to); err != nil {
+			return c, err
+		}
+	}
+	// Provisioning locked the pack before the first control; a replay locks it there too.
+	if seq == 1 && len(x.rec.Locks) > 0 {
+		c.Locks = x.rec.Locks
+		err = x.landing(filepath.Join(x.recording, locksArchive), filepath.Join(x.out, controlLocks(seq)))
 	}
 	return c, err
 }

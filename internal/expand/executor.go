@@ -29,6 +29,9 @@ type Executor struct {
 	Crawl *Expander
 	// Remote analyzes a member with no database here in a worker of the run pool; nil builds here.
 	Remote RemoteRunner
+	// RemoteOnly sends every member to Remote, even one whose database is held here: a Demo's
+	// recording keeps what Remote answers, and nothing an analysis here does.
+	RemoteOnly bool
 	// Suites are where a query id is resolved to a path. A run names ids because that is what a
 	// catalog holds; only the CLI can say which file an id came from.
 	Suites []string
@@ -147,7 +150,7 @@ func (e *Executor) carryOut(
 	ctx context.Context, runID int64, dir string, member store.AnalysisMember,
 	want []store.AnalysisQuery, planned tierPlan, hold bool,
 ) error {
-	held := onDisk(member.DatabasePath)
+	held := onDisk(member.DatabasePath) && !e.RemoteOnly
 	building := "building its database"
 	// A result names the CodeQL that ran it, extraction included.
 	if by := BuiltBy(member.DatabasePath); held && by != planned.cliVersion {
