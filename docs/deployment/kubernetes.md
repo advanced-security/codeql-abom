@@ -212,8 +212,10 @@ placeholders are `<ACCOUNT_ID>`, `<REGION>`, `<CLUSTER>`, `<ECR_REPO>`, `<RDS_EN
    labelled `abom.github.com/nodes=system`, and a worker group of the image's architecture,
    labelled `abom.github.com/nodes=analysis` and tainted `abom.github.com/analysis=true:NoSchedule`,
    as the profile's `placement` expects. Every Job tolerates that taint; nothing else does. The
-   cluster's API endpoint private, or public only to the addresses that administer it: whoever reaches
-   it with a role in the namespace reaches the Secrets ABOM keeps there. The VPC CNI with network
+   cluster's API endpoint private, or private and public with the public side open only to the
+   addresses that administer it: private nodes reach a public-only endpoint from their NAT's address,
+   which that list refuses. Whoever reaches the endpoint with a role in the namespace reaches the
+   Secrets ABOM keeps there. The VPC CNI with network
    policy enabled, so the chart's NetworkPolicies are enforced. IMDSv2 with a hop limit of 1, so a
    pod cannot borrow its node's role. The EBS CSI driver add-on, with a role of its own, and a
    StorageClass it provisions marked default: EKS marks none default, and the coordinator's volume
