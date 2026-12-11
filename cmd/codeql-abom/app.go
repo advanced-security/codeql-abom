@@ -76,6 +76,7 @@ func runAppCreate(ctx context.Context, args []string, stdout, stderr io.Writer) 
 	user := fs.Bool("user", false, "create it under your personal account rather than an organization")
 	relay := fs.String("events-relay", "", "relay channel GitHub delivers to, such as https://smee.io/<channel>")
 	public := fs.String("public-url", "", "address GitHub reaches this ABOM at; deliveries go to its /api/events/github")
+	events := fs.String("events-url", "", "address GitHub delivers to where it cannot reach --public-url; deliveries go to its /api/events/github")
 	name := fs.String("name", "", "the App's name on GitHub (default: abom-<owner>, or abom-home-<owner>)")
 	webURL := fs.String("web-url", "https://github.com", "GitHub web address")
 	apiURL := fs.String("api-url", defaultAPIURL(), "GitHub API base URL")
@@ -87,7 +88,7 @@ func runAppCreate(ctx context.Context, args []string, stdout, stderr io.Writer) 
 	if err != nil {
 		return fmt.Errorf("app create: %w", err)
 	}
-	webhook, homepage, err := deliveryAddress(*relay, *public)
+	webhook, homepage, err := deliveryAddress(*relay, *public, *events)
 	if err != nil {
 		return fmt.Errorf("app create: %w", err)
 	}
@@ -152,8 +153,9 @@ func runAppCreate(ctx context.Context, args []string, stdout, stderr io.Writer) 
 	}
 }
 
-// deliveryAddress is the relay when one is named, otherwise this ABOM's public receiver.
-func deliveryAddress(relay, public string) (webhook, homepage string, err error) {
+// deliveryAddress is the relay when one is named, otherwise this ABOM's receiver at the events URL, or
+// at its public one.
+func deliveryAddress(relay, public, events string) (webhook, homepage string, err error) {
 	homepage = projectURL
 	if public != "" {
 		if err := absoluteURL("--public-url", public); err != nil {
@@ -162,16 +164,23 @@ func deliveryAddress(relay, public string) (webhook, homepage string, err error)
 		homepage = strings.TrimSuffix(public, "/")
 	}
 	switch {
+	case relay != "" && events != "":
+		return "", "", errors.New("name one place GitHub delivers events: --events-relay or --events-url")
 	case relay != "":
 		if err := absoluteURL("--events-relay", relay); err != nil {
 			return "", "", err
 		}
 		return relay, homepage, nil
+	case events != "":
+		if err := absoluteURL("--events-url", events); err != nil {
+			return "", "", err
+		}
+		return strings.TrimSuffix(events, "/") + receiverPath, homepage, nil
 	case public != "":
-		return homepage + "/api/events/github", homepage, nil
+		return homepage + receiverPath, homepage, nil
 	}
 	return "", "", errors.New("name where GitHub delivers events: --events-relay for a relay channel, " +
-		"or --public-url for an address GitHub can reach")
+		"or --public-url or --events-url for an address GitHub can reach")
 }
 
 // receiverPath is where an ABOM receives GitHub's deliveries; an App delivering anywhere else delivers

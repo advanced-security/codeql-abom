@@ -8,6 +8,11 @@ Nobody signs in, so the interface listens on the pod's loopback and only a port-
 
 then open http://127.0.0.1:8080.
 {{- end }}
+{{- if .Values.ingress.events.enabled }}
+
+GitHub delivers to https://{{ .Values.ingress.events.host }}/api/events/github, and only that reaches the
+coordinator through it: set each App's webhook URL there, as app create --events-url does.
+{{- end }}
 
 Analysis runs as Jobs under the worker pools' ServiceAccounts.
 {{- if include "abom.declares" . }} The coordinator declares

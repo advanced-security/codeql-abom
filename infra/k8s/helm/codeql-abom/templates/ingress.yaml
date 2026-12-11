@@ -26,3 +26,33 @@ spec:
             pathType: Prefix
             backend: {service: {name: {{ include "abom.name" . }}, port: {name: http}}}
 {{- end }}
+{{- with .Values.ingress.events }}
+{{- if .enabled }}
+{{- if not (include "abom.signedIn" $) }}
+{{- fail "ingress.events reaches the coordinator from beyond a port-forward; set signIn.mode to oidc or github, without which it listens on loopback alone" }}
+{{- end }}
+{{- if not (or $.Values.githubApp.secretName $.Values.homeApp.secretName) }}
+{{- fail "ingress.events receives GitHub's deliveries, which only an App's webhook secret verifies; set githubApp.secretName or homeApp.secretName" }}
+{{- end }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "abom.name" $ }}-events
+  labels: {{- include "abom.labels" $ | nindent 4 }}
+  {{- with .annotations }}
+  annotations: {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with .className | default $.Values.ingress.className }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  rules:
+    - host: {{ required "ingress.events.host is required" .host }}
+      http:
+        paths:
+          - path: /api/events/github
+            pathType: Exact
+            backend: {service: {name: {{ include "abom.name" $ }}, port: {name: http}}}
+{{- end }}
+{{- end }}

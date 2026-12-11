@@ -50,6 +50,14 @@ ingress:
   className: ""
   host: ""
   annotations: {}
+  # An Ingress of its own for GitHub's deliveries, routing /api/events/github alone, where a delivery needs no
+  # session since each is signed: GitHub can reach it where the interface's is private. An empty className is
+  # the interface's.
+  events:
+    enabled: false
+    className: ""
+    host: ""
+    annotations: {}
 
 # A Secret holding the GitHub App directory ABOM reads as; empty reads public repositories only.
 githubApp:

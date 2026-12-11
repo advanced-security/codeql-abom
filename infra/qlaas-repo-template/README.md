@@ -38,6 +38,9 @@ run of that query version.
    codeql-abom app status --home --db <abom.db>
    ```
 
+   Where GitHub reaches ABOM's deliveries at another host than people reach ABOM, as on EKS, add
+   `--events-url https://<events-host>`: the App delivers there, and returns people to `--public-url`.
+
    The App asks for contents and pull requests write and actions and metadata read on this
    repository, and members read and Copilot requests on the organization, with `membership`,
    `organization`, `team`, `pull_request`, `workflow_run` and `release` events. Agent sessions'

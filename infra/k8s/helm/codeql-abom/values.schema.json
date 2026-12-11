@@ -270,6 +270,27 @@
           "additionalProperties": {
             "$ref": "#/$defs/named"
           }
+        },
+        "events": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "className": {
+              "type": "string"
+            },
+            "host": {
+              "$ref": "#/$defs/named"
+            },
+            "annotations": {
+              "type": "object",
+              "additionalProperties": {
+                "$ref": "#/$defs/named"
+              }
+            }
+          }
         }
       }
     },
