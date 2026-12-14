@@ -62,6 +62,7 @@ type Capabilities struct {
 	Printer      bool `json:"printer"`
 	Files        bool `json:"files"`
 	RunInstaller bool `json:"runInstaller"`
+	Authoring    bool `json:"authoring"`
 }
 
 // Persona is a fictional person who signed in to the instance the scenario was recorded on.

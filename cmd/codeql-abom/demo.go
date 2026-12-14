@@ -348,7 +348,7 @@ func demoHandler(srv *serve.Server, rec *scenario.Recorder) http.Handler {
 		return srv.Handler()
 	}
 	rec.SetCapabilities(scenario.Capabilities{Tester: srv.Tester != nil, Printer: srv.Printer != nil,
-		Files: srv.Files != nil})
+		Files: srv.Files != nil, Authoring: srv.Authoring != nil})
 	rec.SetSentAsControl(srv.SentAsControl)
 	return rec.Handler(srv.Handler())
 }

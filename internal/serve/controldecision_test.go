@@ -236,6 +236,34 @@ func TestRefusalsOnePersonKeepsAskingForAreNotAllSigned(t *testing.T) {
 	}
 }
 
+// Refusals are limited on the clock their decisions are dated by, so a history replayed on a clock it
+// moves is limited as it was when it happened, not by how quickly it is replayed.
+func TestRefusalsAreLimitedOnTheClockTheyAreDatedBy(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "abom.db")
+	at := time.Unix(1_000_000, 0)
+	st, err := store.Open(path, store.Options{BulkLoad: true, AuthzDir: store.DefaultAuthzDir(path),
+		Now: func() time.Time { return at }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	if err := st.Migrate(); err != nil {
+		t.Fatal(err)
+	}
+	verifiedAs(t, st, "operator")
+	s := &Server{Store: st, coverage: coverageCache{settled: make(chan struct{}, 64)}}
+	s.Access = signedIn
+	for i := range refusalBurst + 5 {
+		at = at.Add(refusalEvery + time.Second)
+		r := localRequest(http.MethodPost, "/api/discovery/start", nil)
+		r.Header.Set(controlHeader, "1")
+		if w := serveAs(s, "viewer", r); w.Code != http.StatusForbidden {
+			t.Fatalf("refusal %d, %s after the one before it, answered %d: %.200s", i+1, refusalEvery+time.Second,
+				w.Code, w.Body.String())
+		}
+	}
+}
+
 // neverEnding is an endless body of one byte.
 type neverEnding byte
 

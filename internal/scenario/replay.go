@@ -67,7 +67,7 @@ func Replay(ctx context.Context, setup Setup) error {
 	}
 	r := &replayer{setup: setup, scenario: s, answers: map[answerKey][]ToolCall{},
 		trees: map[string]string{}, seen: map[string]fileStamp{}, canceled: canceledRuns(s.Controls),
-		reached: make(chan struct{}, 1)}
+		reached: make(chan struct{}, 1), hasAuthoring: true}
 	markCancels(tools, r.canceled)
 	for _, call := range tools {
 		if call.Tool == ToolResolveRefs || call.Tool == ToolCommitFiles {
@@ -88,6 +88,7 @@ func Replay(ctx context.Context, setup Setup) error {
 	if s.Capabilities != nil {
 		r.hasTester, r.hasPrinter = s.Capabilities.Tester, s.Capabilities.Printer
 		r.hasFiles, r.hasRunInstaller = s.Capabilities.Files, s.Capabilities.RunInstaller
+		r.hasAuthoring = s.Capabilities.Authoring
 	}
 	previous := runner.CustomPackRoot()
 	runner.SetCustomPackRoot(setup.Pack)
@@ -128,7 +129,9 @@ type replayer struct {
 	hasTester       bool
 	hasPrinter      bool
 	hasRunInstaller bool
-	runActive       func(int64) bool
+	// hasAuthoring leaves no answer to infer it from, so a recording naming no capabilities is taken to have had it.
+	hasAuthoring bool
+	runActive    func(int64) bool
 	// session is the one the control under way began, in the recording.
 	session *recordedSession
 	// began is the session the last control began, which the control after it may stop.
@@ -475,6 +478,7 @@ func (r *replayer) server() *serve.Server {
 	if capabilities := r.scenario.Capabilities; capabilities != nil {
 		r.hasTester, r.hasPrinter = capabilities.Tester, capabilities.Printer
 		r.hasFiles, r.hasRunInstaller = capabilities.Files, capabilities.RunInstaller
+		r.hasAuthoring = capabilities.Authoring
 	}
 	st := r.setup.Store
 	crawl := &expand.Expander{Store: st, Fetcher: &expand.Checkout{BaseURL: "https://github.demo.invalid"},
@@ -501,6 +505,10 @@ func (r *replayer) server() *serve.Server {
 	if r.hasFiles {
 		files = replayFiles{r}
 	}
+	var authoring serve.Authoring
+	if r.hasAuthoring {
+		authoring = replayAuthoring{r}
+	}
 	refuse := errors.New("a replayed instance reads no GitHub identity")
 	return &serve.Server{Store: st, Config: serve.Config{
 		Log: r.setup.Log, WorkDir: r.setup.Work, Instance: r.setup.Instance, Served: r.setup.Served,
@@ -512,7 +520,7 @@ func (r *replayer) server() *serve.Server {
 			return nil, nil, refuse
 		},
 		Executor: executor, Tester: tester, QueryDir: r.setup.Pack, Printer: printer,
-		Authoring: replayAuthoring{r}, Access: newPersonas(r.scenario.Personas), Files: files,
+		Authoring: authoring, Access: newPersonas(r.scenario.Personas), Files: files,
 	}}
 }
 
@@ -966,19 +974,25 @@ func (r *replayer) landFiles(from string, landing []Landed, reproduced bool, at 
 	if err != nil {
 		return err
 	}
+	// Through the pack's root, so a link in the pack cannot carry a landing out of it.
+	pack, err := os.OpenRoot(r.setup.Pack)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = pack.Close() }()
 	landing = slices.Clone(landing)
 	slices.SortStableFunc(landing, func(a, b Landed) int {
 		return cmp.Compare(inDatabase(a.Path), inDatabase(b.Path))
 	})
 	for _, l := range landing {
-		path := filepath.Join(r.setup.Pack, filepath.FromSlash(l.Path))
+		path := filepath.FromSlash(l.Path)
 		fileAt := at
 		if l.At != nil {
 			fileAt = l.At.From(r.setup.Anchor)
 		}
 		if reproduced && have[l.Path] == l.After {
 			if l.After != "" {
-				if err := os.Chtimes(path, fileAt, fileAt); err != nil {
+				if err := pack.Chtimes(path, fileAt, fileAt); err != nil {
 					return err
 				}
 			}
@@ -990,7 +1004,7 @@ func (r *replayer) landFiles(from string, landing []Landed, reproduced bool, at 
 		// Dated to the millisecond, a rewrite of the same size can keep the stamp the digest was cached under.
 		delete(r.seen, l.Path)
 		if l.After == "" {
-			if err := os.Remove(path); err != nil {
+			if err := pack.Remove(path); err != nil {
 				return err
 			}
 			continue
@@ -999,13 +1013,13 @@ func (r *replayer) landFiles(from string, landing []Landed, reproduced bool, at 
 		if !ok || digestOf(body) != l.After {
 			return fmt.Errorf("the scenario does not hold %s as the recording left it", l.Path)
 		}
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		if err := pack.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			return err
 		}
-		if err := os.WriteFile(path, body, 0o644); err != nil {
+		if err := pack.WriteFile(path, body, 0o644); err != nil {
 			return err
 		}
-		if err := os.Chtimes(path, fileAt, fileAt); err != nil {
+		if err := pack.Chtimes(path, fileAt, fileAt); err != nil {
 			return err
 		}
 	}

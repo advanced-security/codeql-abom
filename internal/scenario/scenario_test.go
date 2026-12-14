@@ -2545,3 +2545,48 @@ func TestAControlRefusedForHowItWasSentIsNotKept(t *testing.T) {
 	}
 	replayed(t, out, time.Date(2026, 6, 1, 9, 0, 0, 0, time.UTC))
 }
+
+// A landing names a path inside the pack, and a link inside the pack must not carry the write out of it.
+func TestALandingThroughALinkInThePackIsRefused(t *testing.T) {
+	dir, pack, outside := t.TempDir(), t.TempDir(), t.TempDir()
+	if err := os.WriteFile(filepath.Join(outside, "query.ql"), []byte("theirs"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(pack, "src")); err != nil {
+		t.Fatal(err)
+	}
+	landed := []byte("landed")
+	path := filepath.Join(dir, controlLanding(1), "src", "query.ql")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, landed, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	anchor := time.Date(2026, 6, 1, 9, 0, 0, 0, time.UTC)
+	r := &replayer{setup: Setup{Dir: dir, Pack: pack, Anchor: anchor}, seen: map[string]fileStamp{}}
+	err := r.landFiles(controlLanding(1), []Landed{{Path: "src/query.ql", After: digestOf(landed)}}, false, anchor)
+	if body, _ := os.ReadFile(filepath.Join(outside, "query.ql")); string(body) != "theirs" {
+		t.Fatalf("the landing wrote %q outside the pack", body)
+	}
+	if err == nil {
+		t.Error("a landing through a link out of the pack was not refused")
+	}
+}
+
+// A recording Demo without Copilot offers no sessions, so its server refuses a start before asking whether
+// the request exists; its replay must offer none either, or it answers a start the recording never could.
+func TestAReplayOffersNoSessionsWhereTheRecordingOfferedNone(t *testing.T) {
+	recorded := startRecording(t)
+	srv := &serve.Server{Store: recorded.st, Config: serve.Config{Instance: serve.Instance{Mode: serve.ModeDemo},
+		WorkDir: recorded.work(), QueryDir: recorded.pack}}
+	recorded.rec.SetCapabilities(Capabilities{})
+	h := recorded.rec.Handler(srv.Handler())
+	if got := control(t, h, "avery-analyst", http.MethodPost, "/api/query-requests/9/sessions", `{}`); got.Code != http.StatusBadRequest {
+		t.Fatalf("starting a session with no authoring: %d %s", got.Code, got.Body)
+	}
+	out := recorded.export(t, testCodeQL)
+	if _, err := replay(t, out, time.Date(2026, 6, 1, 9, 0, 0, 0, time.UTC)); err != nil {
+		t.Fatalf("Replay: %v", err)
+	}
+}

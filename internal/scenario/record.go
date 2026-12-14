@@ -201,6 +201,7 @@ func (r *Recorder) SetCapabilities(capabilities Capabilities) {
 	r.recording.Capabilities.Printer = r.recording.Capabilities.Printer || capabilities.Printer
 	r.recording.Capabilities.Files = r.recording.Capabilities.Files || capabilities.Files
 	r.recording.Capabilities.RunInstaller = r.recording.Capabilities.RunInstaller || capabilities.RunInstaller
+	r.recording.Capabilities.Authoring = r.recording.Capabilities.Authoring || capabilities.Authoring
 }
 
 // SetRunActive tracks the server's in-memory execution rather than a run row's previous terminal state.

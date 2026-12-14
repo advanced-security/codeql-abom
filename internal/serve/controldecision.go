@@ -70,7 +70,13 @@ const (
 
 // mayRefuse reports whether one more of p's refusals may be signed.
 func (s *Server) mayRefuse(p authz.Principal) bool {
-	s.refusalsOnce.Do(func() { s.refusals.Every, s.refusals.Burst = refusalEvery, refusalBurst })
+	s.refusalsOnce.Do(func() {
+		s.refusals.Every, s.refusals.Burst = refusalEvery, refusalBurst
+		// On the clock each refusal is dated by, so a replayed history is limited as it happened.
+		if s.refusals.Now == nil {
+			s.refusals.Now = s.Store.Now
+		}
+	})
 	return s.refusals.Allow(p)
 }
 
