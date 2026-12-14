@@ -140,6 +140,8 @@ type replayer struct {
 	runActive    func(int64) bool
 	// session is the one the control under way began, in the recording.
 	session *recordedSession
+	// status is how the recording answered the control under way.
+	status int
 	// began is the session the last control began, which the control after it may stop.
 	began *recordedSession
 	// stops is the session the control under way stopped in the recording, which the replay already ended.
@@ -208,6 +210,7 @@ func (r *replayer) control(h http.Handler, seq int, c Control) error {
 		r.stops = r.began
 	}
 	r.session, r.began = nil, nil
+	r.status = c.Status
 	if c.Session != "" {
 		session, err := loadRecordedSession(r.setup.Dir, c.Session)
 		if err != nil {
@@ -727,11 +730,23 @@ func (x replayAuthoring) Start(request int64, by, _ string) (store.AuthoringSess
 	if err := x.r.keep(recorded, by); err != nil {
 		return store.AuthoringSession{}, err
 	}
+	if err := x.r.failedToStart(recorded); err != nil {
+		return store.AuthoringSession{}, err
+	}
 	sessions, err := x.r.setup.Store.AuthoringSessions(request)
 	if err != nil || len(sessions) == 0 {
 		return store.AuthoringSession{}, errors.Join(err, errors.New("the session kept nothing"))
 	}
 	return sessions[0], nil
+}
+
+// failedToStart is why a session the recording kept was refused as it started: the harness ends one it cannot
+// get under way, and the server answers its start with the error.
+func (r *replayer) failedToStart(s *recordedSession) error {
+	if r.status == http.StatusOK {
+		return nil
+	}
+	return fmt.Errorf("session %s failed as it started", s.name)
 }
 
 // unstarted is why a start the recording began no session for was refused, as far as the instance can say
@@ -778,6 +793,9 @@ func (x replayAuthoring) Draft(run int64, query string, _ []harness.Picked, by, 
 	}
 	x.r.session = nil
 	if err := x.r.keep(recorded, by); err != nil {
+		return store.AuthoringSession{}, err
+	}
+	if err := x.r.failedToStart(recorded); err != nil {
 		return store.AuthoringSession{}, err
 	}
 	sessions, err := x.r.setup.Store.DraftSessions(run)

@@ -933,7 +933,7 @@ func TestAReplayedDraftKeepsItsRunQueryAndDraft(t *testing.T) {
 		session.Entries = append(session.Entries, rawEntry{Body: body})
 	}
 	replay := &replayer{setup: Setup{Dir: t.TempDir(), Store: instance.st, Clock: clock, Anchor: anchor, Pack: instance.pack},
-		session: session}
+		session: session, status: http.StatusOK}
 	got, err := (replayAuthoring{replay}).Draft(run, "acme/rule", nil, "avery", "model")
 	if err != nil {
 		t.Fatal(err)
@@ -2728,5 +2728,41 @@ func TestAnAppendedRecordingReplaysOnTheServerItWasMadeOn(t *testing.T) {
 	built := replayed(t, out, anchor)
 	if sessions, err := built.st.AuthoringSessions(1); err != nil || len(sessions) != 1 {
 		t.Fatalf("the replay holds %d sessions on the re-test's request (%v), want its one", len(sessions), err)
+	}
+}
+
+// failingAgent begins a session and fails it before it is under way, as the harness does when it cannot
+// prepare the session's directory.
+type failingAgent struct{ *fakeAgent }
+
+func (a failingAgent) Start(request int64, by, _ string) (store.AuthoringSession, error) {
+	id, err := a.records.StartAuthoringSession(request, by, "a-model")
+	if err != nil {
+		return store.AuthoringSession{}, err
+	}
+	if err := a.records.EndAuthoringSession(id, store.SessionFailed, "preparing the session's directory"); err != nil {
+		return store.AuthoringSession{}, err
+	}
+	return store.AuthoringSession{}, errors.New("preparing the session's directory")
+}
+
+// A session that failed as it started is kept, and its start refused: a replay keeps the session and
+// refuses the start too, rather than answering it as one under way.
+func TestASessionThatFailedAsItStartedReplaysAsRefused(t *testing.T) {
+	recorded := startRecording(t)
+	srv := &serve.Server{Store: recorded.st, Config: serve.Config{Instance: serve.Instance{Mode: serve.ModeDemo},
+		WorkDir: recorded.work(), QueryDir: recorded.pack, Authoring: failingAgent{recorded.agent}}}
+	h := recorded.rec.Handler(srv.Handler())
+	request := `{"description":"Report a self-hosted runner.","compliant":"a","nonCompliant":"b","kind":"missed"}`
+	if got := control(t, h, "avery-analyst", http.MethodPost, "/api/query-requests", request); got.Code != http.StatusOK {
+		t.Fatalf("filing the request: %d %s", got.Code, got.Body)
+	}
+	if got := control(t, h, "avery-analyst", http.MethodPost, "/api/query-requests/1/sessions", `{}`); got.Code != http.StatusBadRequest {
+		t.Fatalf("starting the session: %d %s", got.Code, got.Body)
+	}
+	out := recorded.export(t, testCodeQL)
+	built := replayed(t, out, time.Date(2026, 6, 1, 9, 0, 0, 0, time.UTC))
+	if sessions, err := built.st.AuthoringSessions(1); err != nil || len(sessions) != 1 || sessions[0].State != store.SessionFailed {
+		t.Fatalf("the replayed sessions are %+v (%v), want the one, failed", sessions, err)
 	}
 }
