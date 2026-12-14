@@ -2766,3 +2766,28 @@ func TestASessionThatFailedAsItStartedReplaysAsRefused(t *testing.T) {
 		t.Fatalf("the replayed sessions are %+v (%v), want the one, failed", sessions, err)
 	}
 }
+
+// A scenario naming a request no client could send is malformed: a replay refuses it, rather than panicking
+// out of the corpus build that called it.
+func TestAReplayRefusesAControlNoClientCouldSend(t *testing.T) {
+	recorded := startRecording(t)
+	srv := &serve.Server{Store: recorded.st, Config: serve.Config{Instance: serve.Instance{Mode: serve.ModeDemo},
+		WorkDir: recorded.work(), QueryDir: recorded.pack}}
+	h := recorded.rec.Handler(srv.Handler())
+	if got := control(t, h, "avery-analyst", http.MethodPut, "/api/views/actions",
+		`{"predicate":"flags=findings&scope=owned"}`); got.Code != http.StatusOK {
+		t.Fatalf("saving a view: %d %s", got.Code, got.Body)
+	}
+	out := recorded.export(t, testCodeQL)
+	s, _, err := Load(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Controls[0].Path = "/api/%zz"
+	if err := writeJSON(filepath.Join(out, scenarioFile), s); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := replay(t, out, time.Date(2026, 6, 1, 9, 0, 0, 0, time.UTC)); err == nil {
+		t.Fatal("a control at /api/%zz was replayed")
+	}
+}

@@ -246,8 +246,10 @@ func (r *replayer) control(h http.Handler, seq int, c Control) error {
 
 // dispatch asks the instance for a control, as the recording's persona, and checks it answered as recorded.
 func (r *replayer) dispatch(h http.Handler, c Control) error {
-	req := httptest.NewRequest(c.Method, r.setup.timed(c.Path),
-		bytes.NewReader([]byte(r.setup.timed(string(c.Body)))))
+	req, err := http.NewRequest(c.Method, r.setup.timed(c.Path), bytes.NewReader([]byte(r.setup.timed(string(c.Body)))))
+	if err != nil {
+		return fmt.Errorf("the scenario holds a control no client could send: %w", err)
+	}
 	req.Host = "127.0.0.1"
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Sec-Fetch-Site", "same-origin")
