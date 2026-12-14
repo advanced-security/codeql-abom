@@ -67,8 +67,15 @@ func Export(recording, out string) error {
 	s := Scenario{Format: Format, CodeQL: authored.CodeQL, ActionsAll: cmp.Or(rec.ActionsAll, authored.Scaffolded()),
 		Capabilities: rec.Capabilities, Personas: authored.Personas}
 	for i, c := range controls {
-		if _, ok := authored.Persona(c.Persona); !ok {
+		p, ok := authored.Persona(c.Persona)
+		if !ok {
 			return fmt.Errorf("control %d was made as %q, who is not one of the scenario's personas", i+1, c.Persona)
+		}
+		// A replay decides each control by the scenario's roles, so one decided by another role would replay otherwise.
+		if j := slices.IndexFunc(rec.Personas, func(q Persona) bool { return q.Username == p.Username }); j < 0 ||
+			rec.Personas[j].Role != p.Role {
+			return fmt.Errorf("control %d was made as %q, whom the recording did not decide as the scenario's %s",
+				i+1, c.Persona, p.Role)
 		}
 		if c, err = x.control(i+1, c); err != nil {
 			return fmt.Errorf("control %d: %w", i+1, err)

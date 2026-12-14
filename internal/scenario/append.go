@@ -239,6 +239,10 @@ func (n *numbering) tool(scratch, out string, t ToolCall) (ToolCall, error) {
 	if t.Answer != nil {
 		t.Answer = json.RawMessage(n.text(string(t.Answer)))
 	}
+	t.Err = n.text(t.Err)
+	if t.ErrData != nil {
+		t.ErrData = json.RawMessage(n.text(string(t.ErrData)))
+	}
 	if t.File == "" {
 		return t, nil
 	}

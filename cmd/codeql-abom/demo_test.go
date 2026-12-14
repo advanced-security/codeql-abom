@@ -135,8 +135,9 @@ func TestDemoServerIsComposedOnlyFromLocalBackends(t *testing.T) {
 	}
 }
 
-// recordAControl serves the workspace at root recording into dir, and files one request as avery-analyst.
-func recordAControl(t *testing.T, root, dir string) {
+// recordAControl serves the workspace at root recording into dir as the personas of the scenario at out, and
+// files one request as avery-analyst.
+func recordAControl(t *testing.T, root, dir, out string) {
 	t.Helper()
 	ws, err := demo.Open(root)
 	if err != nil {
@@ -145,12 +146,12 @@ func recordAControl(t *testing.T, root, dir string) {
 	defer ws.Close()
 	// A CodeQL on no PATH names no release, so a machine with one installed records what CI does; a bare
 	// name, since an absolute one would put the test's temporary directory in the recorded error.
-	cfg, err := parseDemoServeArgs([]string{"--dir", root, "--record", dir,
+	cfg, err := parseDemoServeArgs([]string{"--dir", root, "--record", dir, "--scenario", out,
 		"--codeql", "codeql-abom-test-absent-codeql"}, &bytes.Buffer{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.recorder, err = scenario.NewRecorder(cfg.record, ws.Layout.Root, ws.Layout.Pack(), ws.Store); err != nil {
+	if cfg.recorder, err = startDemoRecording(cfg, ws); err != nil {
 		t.Fatal(err)
 	}
 	srv, err := newDemoServer(cfg, ws, "http://127.0.0.1:1", &bytes.Buffer{})
@@ -160,15 +161,28 @@ func recordAControl(t *testing.T, root, dir string) {
 	if executor, ok := srv.Executor.(*expand.Executor); !ok || executor.Remote == nil || !executor.RemoteOnly {
 		t.Errorf("a recording Demo runs analyses through %#v, which keeps none of what they answer", srv.Executor)
 	}
-	req := httptest.NewRequest(http.MethodPost, "/api/query-requests", strings.NewReader(
-		`{"description":"Report a self-hosted runner.","compliant":"a","nonCompliant":"b","kind":"missed"}`))
-	req.Host = "127.0.0.1"
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-Abom-Control", "1")
-	req.Header.Set(scenario.PersonaHeader, "avery-analyst")
-	got := httptest.NewRecorder()
-	demoHandler(srv, cfg.recorder).ServeHTTP(got, req)
-	if got.Code != http.StatusOK {
+	// A replay decides each control as its persona's role, which it could not if the recording decided none.
+	if srv.Access == nil {
+		t.Error("a recording Demo decides its controls as nobody")
+	}
+	file := func(control bool) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/api/query-requests", strings.NewReader(
+			`{"description":"Report a self-hosted runner.","compliant":"a","nonCompliant":"b","kind":"missed"}`))
+		req.Host = "127.0.0.1"
+		req.Header.Set("Content-Type", "application/json")
+		if control {
+			req.Header.Set("X-Abom-Control", "1")
+		}
+		req.Header.Set(scenario.PersonaHeader, "avery-analyst")
+		got := httptest.NewRecorder()
+		demoHandler(srv, cfg.recorder).ServeHTTP(got, req)
+		return got
+	}
+	// Refused for how it was sent, it changes nothing, and is not kept: a replay would send it as a control.
+	if got := file(false); got.Code != http.StatusForbidden {
+		t.Fatalf("filing the request without the control header: %d %s", got.Code, got.Body)
+	}
+	if got := file(true); got.Code != http.StatusOK {
 		t.Fatalf("filing the request: %d %s", got.Code, got.Body)
 	}
 	if err := cfg.recorder.Close(); err != nil {
@@ -190,7 +204,7 @@ func TestDemoExportTurnsWhatDemoServeRecordedIntoAScenario(t *testing.T) {
 		t.Fatal(err)
 	}
 	first := filepath.Join(t.TempDir(), "first")
-	recordAControl(t, root, first)
+	recordAControl(t, root, first, out)
 	var said bytes.Buffer
 	if err := run(t.Context(), []string{"demo", "export", "--recording", first, "--out", out}, &said, &said); err != nil {
 		t.Fatalf("demo export: %v\n%s", err, said.String())
@@ -207,7 +221,7 @@ func TestDemoExportTurnsWhatDemoServeRecordedIntoAScenario(t *testing.T) {
 	}
 
 	again := filepath.Join(t.TempDir(), "again")
-	recordAControl(t, root, again)
+	recordAControl(t, root, again, out)
 	if err := run(t.Context(), []string{"demo", "export", "--recording", again, "--out", out, "--append", "2.27.7"},
 		&said, &said); err != nil {
 		t.Fatalf("demo export --append: %v\n%s", err, said.String())

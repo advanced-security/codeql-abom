@@ -263,7 +263,10 @@ is stopped and says what it spent.
 
 `codeql-abom demo serve --record <dir>` keeps every change made through the API, in order: each
 control, as the persona its `X-Abom-Demo-Persona` header names, what each session and run kept, and
-every answer CodeQL gave. `codeql-abom demo export --recording <dir>` turns that into a scenario in
+every answer CodeQL gave. The personas are those of the scenario `--scenario` names (by default
+`testdata/corpus/scenario`), and each control is decided by its persona's role, as a replay decides
+it; a control made as nobody on that roster, or refused for how it was sent, is not kept.
+`codeql-abom demo export --recording <dir>` turns that into a scenario in
 `testdata/corpus/scenario`, with directories and times replaced and any file naming the machine
 refused; `--append <release>` adds a re-test recorded under a newer CodeQL after the history it
 re-tests. Where a scenario is present, `make corpus` and `demo init` replay it through the server's

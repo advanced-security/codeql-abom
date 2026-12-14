@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/advanced-security/codeql-abom/internal/authz"
 	"github.com/advanced-security/codeql-abom/internal/catalog"
 	"github.com/advanced-security/codeql-abom/internal/customql"
 	"github.com/advanced-security/codeql-abom/internal/expand"
@@ -48,6 +49,8 @@ type Recording struct {
 	// Locks are the lock files the pack held when recording began, which provisioning wrote; their
 	// contents are in locks.tar.gz.
 	Locks []Landed `json:"locks,omitempty"`
+	// Personas are who a control could be made as, each with the role the recording decided it by.
+	Personas []Persona `json:"personas,omitempty"`
 	// Start is when recording began; every offset in it is from here.
 	Start time.Time `json:"start"`
 }
@@ -59,6 +62,9 @@ type Recorder struct {
 	runs      Runs
 	now       func() time.Time
 	recording Recording
+	access    personas
+	// sent is whether the server lets a control reach a handler as it was sent; nil keeps every control.
+	sent func(*http.Request) bool
 
 	// control holds one control at a time, so a session's changes to the pack are its own.
 	control sync.Mutex
@@ -94,8 +100,14 @@ type Runs interface {
 	AnalysisRun(id int64) (store.AnalysisRun, error)
 }
 
-// NewRecorder starts a recording in dir, which must not hold one.
-func NewRecorder(dir, demo, pack string, runs Runs) (*Recorder, error) {
+// NewRecorder starts a recording in dir, which must not hold one, of controls made as one of roster.
+func NewRecorder(dir, demo, pack string, runs Runs, roster []Persona) (*Recorder, error) {
+	if len(roster) == 0 {
+		return nil, errors.New("a recording keeps each control as one of the scenario's personas, and it names none")
+	}
+	if err := checkPersonas(roster); err != nil {
+		return nil, err
+	}
 	if entries, err := os.ReadDir(dir); err == nil && len(entries) > 0 {
 		return nil, fmt.Errorf("%s already holds a recording; record into an empty directory", dir)
 	}
@@ -117,11 +129,13 @@ func NewRecorder(dir, demo, pack string, runs Runs) (*Recorder, error) {
 			return nil, err
 		}
 	}
-	r := &Recorder{dir: dir, pack: pack, runs: runs, now: time.Now, live: map[int64]*liveSession{}}
+	r := &Recorder{dir: dir, pack: pack, runs: runs, now: time.Now, live: map[int64]*liveSession{},
+		access: newPersonas(roster)}
+	r.access.reader = &reader
 	r.start = r.now().UTC()
 	home, _ := os.UserHomeDir()
 	r.recording = Recording{Format: Format, Demo: demo, Pack: pack, ActionsAll: pinned,
-		Home: home, User: os.Getenv("USER"), Locks: locks, Start: r.start}
+		Home: home, User: os.Getenv("USER"), Locks: locks, Personas: roster, Start: r.start}
 	body, err := json.MarshalIndent(r.recording, "", "  ")
 	if err != nil {
 		return nil, err
@@ -191,6 +205,22 @@ func (r *Recorder) SetCapabilities(capabilities Capabilities) {
 
 // SetRunActive tracks the server's in-memory execution rather than a run row's previous terminal state.
 func (r *Recorder) SetRunActive(active func(int64) bool) { r.runActive = active }
+
+// reader is who a recording's interface reads as, since its reads name no persona: the least role that reads.
+var reader = Persona{Username: "recording-reader", Name: "Recording", Role: authz.RoleViewer}.User()
+
+// Access signs each control in as the persona it names, as a replay does, so the recording decides it by
+// the same role.
+func (r *Recorder) Access() serve.Access { return r.access }
+
+func (r *Recorder) onRoster(persona string) bool {
+	_, ok := r.access.users[persona]
+	return ok
+}
+
+// SetSentAsControl names the server's check that a control was sent so as to reach a handler, as a replay
+// sends every control.
+func (r *Recorder) SetSentAsControl(sent func(*http.Request) bool) { r.sent = sent }
 
 // closeWait is how long closing waits for a run still answering, whose later answers it would lose.
 const closeWait = 5 * time.Minute
@@ -284,8 +314,14 @@ func recorded(req *http.Request) bool {
 // Handler writes down every control the server is asked for, one at a time, with how it answered.
 func (r *Recorder) Handler(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		if !recorded(req) {
+		// One refused for how it was sent decides and changes nothing, and a replay would send it as a control.
+		if !recorded(req) || r.sent != nil && !r.sent(req) {
 			next.ServeHTTP(w, req)
+			return
+		}
+		if persona := req.Header.Get(PersonaHeader); !r.onRoster(persona) {
+			http.Error(w, fmt.Sprintf("a recording keeps each control as one of the scenario's personas, named by "+
+				"%s, and %q is not one", PersonaHeader, persona), http.StatusBadRequest)
 			return
 		}
 		r.control.Lock()

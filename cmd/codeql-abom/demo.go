@@ -106,7 +106,9 @@ type demoServeConfig struct {
 	egressCA  string
 	authoring authoringOptions
 	// record is where the Demo records its controls, sessions and runs; empty records nothing.
-	record   string
+	record string
+	// scenario names the personas a recording's controls are made as.
+	scenario string
 	recorder *scenario.Recorder
 }
 
@@ -136,6 +138,8 @@ func parseDemoServeArgs(args []string, stderr io.Writer) (demoServeConfig, error
 		"AI credits one authoring session may spend (0: no limit)")
 	fs.StringVar(&cfg.record, "record", "",
 		"empty directory to record a scenario into: every control, and what each session and run kept")
+	fs.StringVar(&cfg.scenario, "scenario", filepath.Join("testdata", "corpus", "scenario"),
+		"with --record, the scenario whose personas each control is made and decided as")
 	if err := fs.Parse(args); err != nil {
 		return cfg, err
 	}
@@ -204,7 +208,7 @@ func runDemoServe(ctx context.Context, args []string, stdout, stderr io.Writer) 
 	}
 	openCustomQueries(ws.Layout.Pack(), cfg.codeql, stdout, stderr)
 	if cfg.record != "" {
-		if cfg.recorder, err = scenario.NewRecorder(cfg.record, ws.Layout.Root, ws.Layout.Pack(), ws.Store); err != nil {
+		if cfg.recorder, err = startDemoRecording(cfg, ws); err != nil {
 			return fmt.Errorf("demo serve: %w", err)
 		}
 		defer func() {
@@ -234,6 +238,15 @@ func runDemoServe(ctx context.Context, args []string, stdout, stderr io.Writer) 
 // errDemoIdentity answers every read of a real GitHub identity in a Demo.
 var errDemoIdentity = errors.New("a Demo instance reads no GitHub identity, account or property: " +
 	"its ownership is a demo declaration")
+
+// startDemoRecording begins recording the workspace, each control as one of the scenario's personas.
+func startDemoRecording(cfg demoServeConfig, ws demo.Workspace) (*scenario.Recorder, error) {
+	authored, _, err := scenario.Load(cfg.scenario)
+	if err != nil {
+		return nil, fmt.Errorf("reading the personas a recording is made as: %w", err)
+	}
+	return scenario.NewRecorder(cfg.record, ws.Layout.Root, ws.Layout.Pack(), ws.Store, authored.Personas)
+}
 
 // newDemoServer composes a Demo from local backends only: the marked store, the local CodeQL
 // runner, runs fetched from the loopback provider, and Copilot sessions over the demo's own pack.
@@ -284,6 +297,8 @@ func newDemoServer(cfg demoServeConfig, ws demo.Workspace, provider string, stde
 		srv.Printer = r
 	}
 	if cfg.recorder != nil {
+		// A replay decides each control as its persona's role, so the recording does too.
+		srv.Access = cfg.recorder.Access()
 		cfg.recorder.SetRunActive(srv.RunUnderWay)
 		srv.Tester = cfg.recorder.Tester(srv.Tester)
 		if srv.Printer != nil {
@@ -334,6 +349,7 @@ func demoHandler(srv *serve.Server, rec *scenario.Recorder) http.Handler {
 	}
 	rec.SetCapabilities(scenario.Capabilities{Tester: srv.Tester != nil, Printer: srv.Printer != nil,
 		Files: srv.Files != nil})
+	rec.SetSentAsControl(srv.SentAsControl)
 	return rec.Handler(srv.Handler())
 }
 

@@ -209,7 +209,7 @@ func (in *ingest) apply(e AuthoringEntry) error {
 	if in.run != 0 && (e.Kind == EntryTarget || e.Kind == EntryTree || e.Kind == EntryTest) {
 		return fmt.Errorf("a %s, which a session drafting from a run does not make", e.Kind)
 	}
-	if !e.carriesItsKind() {
+	if !e.CarriesItsKind() {
 		return fmt.Errorf("an entry of kind %q carries nothing it can keep", e.Kind)
 	}
 	switch e.Kind {
@@ -250,8 +250,8 @@ func (in *ingest) apply(e AuthoringEntry) error {
 	return nil
 }
 
-// carriesItsKind is whether the entry holds the field its kind names.
-func (e AuthoringEntry) carriesItsKind() bool {
+// CarriesItsKind is whether the entry holds the field its kind names.
+func (e AuthoringEntry) CarriesItsKind() bool {
 	return map[string]bool{EntryEvent: e.Event != nil, EntryTree: e.Tree != nil, EntrySpend: e.Spend != nil,
 		EntryModel: e.Model != "", EntryTarget: e.Target != nil, EntryTest: e.Test != nil,
 		EntryDraft: e.Draft != nil, EntryEnd: true}[e.Kind]

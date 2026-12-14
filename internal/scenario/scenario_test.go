@@ -34,6 +34,7 @@ const testCodeQL = "2.27.6"
 var testPersonas = []Persona{
 	{Username: "avery-analyst", Name: "Avery", Role: authz.RoleAnalyst},
 	{Username: "omar-operator", Name: "Omar", Role: authz.RoleOperator},
+	{Username: "val-viewer", Name: "Val", Role: authz.RoleViewer},
 }
 
 // instance is a Demo-shaped instance: a workspace, the query pack in it, and its store.
@@ -208,7 +209,7 @@ func startRecording(t *testing.T, repositories ...string) recording {
 	track(t, r.st, repositories)
 	practitioner(t, r.st)
 	var err error
-	if r.rec, err = NewRecorder(r.dir, r.demo, r.pack, r.st); err != nil {
+	if r.rec, err = NewRecorder(r.dir, r.demo, r.pack, r.st, testPersonas); err != nil {
 		t.Fatal(err)
 	}
 	r.agent = &fakeAgent{records: r.rec.Records(r.st), pack: r.pack, done: make(chan struct{})}
@@ -345,7 +346,7 @@ func TestAScenarioKeepsThePinItsPackWasScaffoldedWith(t *testing.T) {
 	}
 	practitioner(t, recorded.st)
 	dir := filepath.Join(t.TempDir(), "recording")
-	rec, err := NewRecorder(dir, recorded.demo, recorded.pack, recorded.st)
+	rec, err := NewRecorder(dir, recorded.demo, recorded.pack, recorded.st, testPersonas)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1589,7 +1590,7 @@ func TestAReplayLocksThePackAsTheRecordingWasLocked(t *testing.T) {
 	began := provisioned("0.4.21")
 	writeLocks(t, recorded.pack, began)
 	var err error
-	if recorded.rec, err = NewRecorder(recorded.dir, recorded.demo, recorded.pack, recorded.st); err != nil {
+	if recorded.rec, err = NewRecorder(recorded.dir, recorded.demo, recorded.pack, recorded.st, testPersonas); err != nil {
 		t.Fatal(err)
 	}
 	recorded.agent = &fakeAgent{records: recorded.rec.Records(recorded.st), pack: recorded.pack, done: make(chan struct{})}
@@ -1622,7 +1623,7 @@ func TestAReplayLocksThePackAsTheRecordingWasLocked(t *testing.T) {
 	upgraded := provisioned("0.4.22")
 	writeLocks(t, base.pack, upgraded)
 	dir := filepath.Join(t.TempDir(), "extension")
-	rec, err := NewRecorder(dir, base.demo, base.pack, st)
+	rec, err := NewRecorder(dir, base.demo, base.pack, st, testPersonas)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2113,7 +2114,7 @@ func extend(t *testing.T, scenario string, anchor time.Time) extension {
 	t.Cleanup(func() { _ = st.Close() })
 	practitioner(t, st)
 	dir := filepath.Join(t.TempDir(), "extension")
-	rec, err := NewRecorder(dir, base.demo, base.pack, st)
+	rec, err := NewRecorder(dir, base.demo, base.pack, st, testPersonas)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2355,4 +2356,192 @@ func TestAppendedTreesAreNumberedPastEveryPrintedTree(t *testing.T) {
 	if got := n.text("{{abom:tree:1}}"); got != "{{abom:tree:3}}" {
 		t.Errorf("the first appended tree is %s, want {{abom:tree:3}} after the two printed", got)
 	}
+}
+
+// A session entry without what its kind names is a malformed scenario: a replay refuses it, rather than
+// panicking out of the corpus build that called it.
+func TestAReplayRefusesAnEntryMissingWhatItsKindNames(t *testing.T) {
+	built := newInstance(t, nil)
+	r := &replayer{setup: Setup{Store: built.st}, trees: map[string]string{}}
+	for _, kind := range []string{store.EntryEvent, store.EntryTree, store.EntrySpend, store.EntryModel,
+		store.EntryTarget, store.EntryTest, store.EntryDraft, store.EntryEnd} {
+		t.Run(kind, func(t *testing.T) {
+			if err := r.apply(1, &recordedSession{name: "01"}, store.AuthoringEntry{Kind: kind}); err == nil {
+				t.Errorf("an empty %s entry was applied", kind)
+			}
+		})
+	}
+}
+
+// An appended failure is dated on the re-test's timeline, as its answer is, so its replay never says it
+// happened before the re-test began.
+func TestAnAppendedFailureIsDatedOnTheReTestsTimeline(t *testing.T) {
+	n := numbering{shift: Offset(24 * time.Hour / time.Millisecond)}
+	got, err := n.tool("", "", ToolCall{Err: "stale since {{abom:at:5:s}}",
+		ErrData: json.RawMessage(`{"why":"read at {{abom:at:5:n}}"}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	moved := fmt.Sprint(int64(24*time.Hour) + 5)
+	if want := "stale since {{abom:at:" + moved + ":s}}"; got.Err != want {
+		t.Errorf("the appended error reads %q, want %q", got.Err, want)
+	}
+	if want := `{"why":"read at {{abom:at:` + moved + `:n}}"}`; string(got.ErrData) != want {
+		t.Errorf("the appended error's details read %s, want %s", got.ErrData, want)
+	}
+}
+
+// absentRequests answers every start as the harness answers one on a request nobody filed.
+type absentRequests struct{ *fakeAgent }
+
+func (absentRequests) Start(request int64, _, _ string) (store.AuthoringSession, error) {
+	return store.AuthoringSession{}, fmt.Errorf("request %d: %w", request, store.ErrNoQueryRequest)
+}
+
+// A session asked for on a request nobody filed is not found, and its replay, which begins no session
+// there either, must answer not found too rather than refuse the history.
+func TestASessionOnARequestNobodyFiledReplaysAsNotFound(t *testing.T) {
+	recorded := startRecording(t)
+	srv := &serve.Server{Store: recorded.st, Config: serve.Config{Instance: serve.Instance{Mode: serve.ModeDemo},
+		WorkDir: recorded.work(), QueryDir: recorded.pack, Authoring: absentRequests{recorded.agent}}}
+	h := recorded.rec.Handler(srv.Handler())
+	if got := control(t, h, "avery-analyst", http.MethodPost, "/api/query-requests/9/sessions", `{}`); got.Code != http.StatusNotFound {
+		t.Fatalf("starting a session on request 9: %d %s", got.Code, got.Body)
+	}
+	out := recorded.export(t, testCodeQL)
+	if _, err := replay(t, out, time.Date(2026, 6, 1, 9, 0, 0, 0, time.UTC)); err != nil {
+		t.Fatalf("Replay: %v", err)
+	}
+}
+
+// Landings date a file to the millisecond, and a pack digest reuses what it read while a file keeps its size
+// and time; one rewritten to the same size within that millisecond must still be read again.
+func TestAFileLandedTwiceInOneMillisecondIsDigestedAsLanded(t *testing.T) {
+	dir, pack := t.TempDir(), t.TempDir()
+	first, second := []byte("aaaa"), []byte("bbbb")
+	for seq, body := range map[int][]byte{1: first, 2: second} {
+		path := filepath.Join(dir, controlLanding(seq), "q.ql")
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, body, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	anchor := time.Date(2026, 6, 1, 9, 0, 0, 0, time.UTC)
+	r := &replayer{setup: Setup{Dir: dir, Pack: pack, Anchor: anchor}, seen: map[string]fileStamp{}}
+	at := Offset(5)
+	if err := r.landFiles(controlLanding(1), []Landed{{Path: "q.ql", After: digestOf(first), At: &at}},
+		false, anchor); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.landFiles(controlLanding(2), []Landed{{Path: "q.ql", Before: digestOf(first),
+		After: digestOf(second), At: &at}}, false, anchor); err != nil {
+		t.Fatal(err)
+	}
+	got, err := packDigest(pack, r.seen)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want, err := PackDigest(pack); err != nil || got != want {
+		t.Fatalf("the pack digests as %s, want %s as landed (%v)", short(got), short(want), err)
+	}
+}
+
+// A replay decides each control as its persona's role, so a recording does too: a viewer's request is refused
+// in both, a control by nobody on the roster is not kept, and a read, which names no persona, is answered.
+func TestARecordingDecidesEachControlAsItsPersona(t *testing.T) {
+	recorded := startRecording(t)
+	srv := &serve.Server{Store: recorded.st, Config: serve.Config{Instance: serve.Instance{Mode: serve.ModeDemo},
+		WorkDir: recorded.work(), QueryDir: recorded.pack, Access: recorded.rec.Access()}}
+	h := recorded.rec.Handler(srv.Handler())
+	request := `{"description":"Report a self-hosted runner.","compliant":"a","nonCompliant":"b","kind":"missed"}`
+	for persona, want := range map[string]int{"val-viewer": http.StatusForbidden, "nobody": http.StatusBadRequest} {
+		if got := control(t, h, persona, http.MethodPost, "/api/query-requests", request); got.Code != want {
+			t.Fatalf("filing the request as %s: %d %s, want %d", persona, got.Code, got.Body, want)
+		}
+	}
+	if got := control(t, h, "avery-analyst", http.MethodPost, "/api/query-requests", request); got.Code != http.StatusOK {
+		t.Fatalf("filing the request as avery-analyst: %d %s", got.Code, got.Body)
+	}
+	read := httptest.NewRequest(http.MethodGet, "/api/query-requests", nil)
+	read.Host = "127.0.0.1"
+	got := httptest.NewRecorder()
+	h.ServeHTTP(got, read)
+	if got.Code != http.StatusOK {
+		t.Fatalf("reading the requests as no persona: %d %s", got.Code, got.Body)
+	}
+
+	out := recorded.export(t, testCodeQL)
+	s, _, err := Load(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var kept []string
+	for _, c := range s.Controls {
+		kept = append(kept, fmt.Sprintf("%s %d", c.Persona, c.Status))
+	}
+	if want := []string{"val-viewer 403", "avery-analyst 200"}; !slices.Equal(kept, want) {
+		t.Fatalf("the scenario keeps %v, want %v", kept, want)
+	}
+	built := replayed(t, out, time.Date(2026, 6, 1, 9, 0, 0, 0, time.UTC))
+	if requests, err := built.st.QueryRequests(); err != nil || len(requests) != 1 {
+		t.Fatalf("the replay holds %d requests (%v), want avery-analyst's alone", len(requests), err)
+	}
+
+	// Exported for a roster giving val-viewer another role, the refusal would replay as an acceptance.
+	other := t.TempDir()
+	roster := slices.Clone(testPersonas)
+	roster[2].Role = authz.RoleAnalyst
+	if err := writeJSON(filepath.Join(other, scenarioFile), Scenario{Format: Format, CodeQL: testCodeQL,
+		Personas: roster}); err != nil {
+		t.Fatal(err)
+	}
+	if err := Export(recorded.dir, other); err == nil {
+		t.Error("a recording was exported for a roster that decides its controls by other roles")
+	}
+}
+
+// A control the server refuses for how it was sent decides and changes nothing, and a replay sends every
+// control as a control, from loopback: kept, it would replay as one the server acted on.
+func TestAControlRefusedForHowItWasSentIsNotKept(t *testing.T) {
+	recorded := startRecording(t)
+	srv := &serve.Server{Store: recorded.st, Config: serve.Config{Instance: serve.Instance{Mode: serve.ModeDemo},
+		WorkDir: recorded.work(), QueryDir: recorded.pack}}
+	recorded.rec.SetSentAsControl(srv.SentAsControl)
+	h := recorded.rec.Handler(srv.Handler())
+	save := func(sent func(*http.Request)) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPut, "/api/views/actions",
+			strings.NewReader(`{"predicate":"flags=findings&scope=owned"}`))
+		req.Host = "127.0.0.1"
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Abom-Control", "1")
+		req.Header.Set(PersonaHeader, "avery-analyst")
+		sent(req)
+		got := httptest.NewRecorder()
+		h.ServeHTTP(got, req)
+		return got
+	}
+	for how, sent := range map[string]func(*http.Request){
+		"without the control header":   func(r *http.Request) { r.Header.Del("X-Abom-Control") },
+		"from another site":            func(r *http.Request) { r.Header.Set("Sec-Fetch-Site", "cross-site") },
+		"at a host it does not answer": func(r *http.Request) { r.Host = "elsewhere.example" },
+	} {
+		if got := save(sent); got.Code != http.StatusForbidden {
+			t.Errorf("saving a view %s: %d %s", how, got.Code, got.Body)
+		}
+	}
+	if got := save(func(*http.Request) {}); got.Code != http.StatusOK {
+		t.Fatalf("saving a view: %d %s", got.Code, got.Body)
+	}
+
+	out := recorded.export(t, testCodeQL)
+	s, _, err := Load(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(s.Controls) != 1 || s.Controls[0].Status != http.StatusOK {
+		t.Fatalf("the scenario keeps %+v, want the one view saved", s.Controls)
+	}
+	replayed(t, out, time.Date(2026, 6, 1, 9, 0, 0, 0, time.UTC))
 }

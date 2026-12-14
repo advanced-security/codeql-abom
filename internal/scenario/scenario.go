@@ -251,10 +251,10 @@ func (s Scenario) check() error {
 		return errors.New("a scenario with a history names the codeql/actions-all its pack began with")
 	}
 	named := map[string]bool{}
+	if err := checkPersonas(s.Personas); err != nil {
+		return err
+	}
 	for _, p := range s.Personas {
-		if p.Username == "" || authz.Rank(p.Role) == 0 {
-			return fmt.Errorf("persona %q needs a username and one of ABOM's roles, not %q", p.Username, p.Role)
-		}
 		named[p.Username] = true
 	}
 	for i, c := range s.Controls {
@@ -263,6 +263,16 @@ func (s Scenario) check() error {
 		}
 		if i > 0 && c.At < s.Controls[i-1].At {
 			return fmt.Errorf("control %d arrives before the one ahead of it", i+1)
+		}
+	}
+	return nil
+}
+
+// checkPersonas refuses a persona without a username or one of ABOM's roles.
+func checkPersonas(roster []Persona) error {
+	for _, p := range roster {
+		if p.Username == "" || authz.Rank(p.Role) == 0 {
+			return fmt.Errorf("persona %q needs a username and one of ABOM's roles, not %q", p.Username, p.Role)
 		}
 	}
 	return nil

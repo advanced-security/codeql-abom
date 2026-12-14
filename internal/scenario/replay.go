@@ -489,10 +489,6 @@ func (r *replayer) server() *serve.Server {
 	executor := &expand.Executor{Store: st, Resolver: replayResolver{r}, Ingester: ingest.New(st, st.NewWriter(0)),
 		Crawl: crawl, Remote: replayRemote{r}, Suites: []string{customql.Suite},
 		WorkDir: filepath.Join(r.setup.Work, "runs"), Install: install}
-	users := map[string]access.User{}
-	for _, p := range r.scenario.Personas {
-		users[p.Username] = p.User()
-	}
 	var tester serve.QueryTester
 	if r.hasTester {
 		tester = replayTester{r}
@@ -516,16 +512,34 @@ func (r *replayer) server() *serve.Server {
 			return nil, nil, refuse
 		},
 		Executor: executor, Tester: tester, QueryDir: r.setup.Pack, Printer: printer,
-		Authoring: replayAuthoring{r}, Access: personas(users), Files: files,
+		Authoring: replayAuthoring{r}, Access: newPersonas(r.scenario.Personas), Files: files,
 	}}
 }
 
-// personas signs each control in as the persona the recording made it as, in process alone.
-type personas map[string]access.User
+// personas signs each control in as the persona its PersonaHeader names, in process alone; reader, where
+// given, signs in a read that names none.
+type personas struct {
+	users  map[string]access.User
+	reader *access.User
+}
+
+func newPersonas(roster []Persona) personas {
+	users := map[string]access.User{}
+	for _, p := range roster {
+		users[p.Username] = p.User()
+	}
+	return personas{users: users}
+}
 
 func (p personas) User(req *http.Request) (access.User, bool) {
-	u, ok := p[req.Header.Get(PersonaHeader)]
-	return u, ok
+	name := req.Header.Get(PersonaHeader)
+	if u, ok := p.users[name]; ok {
+		return u, true
+	}
+	if name == "" && p.reader != nil && (req.Method == http.MethodGet || req.Method == http.MethodHead) {
+		return *p.reader, true
+	}
+	return access.User{}, false
 }
 func (personas) Page(w http.ResponseWriter, _ *http.Request)     { w.WriteHeader(http.StatusNotFound) }
 func (personas) Login(w http.ResponseWriter, _ *http.Request)    { w.WriteHeader(http.StatusNotFound) }
@@ -683,7 +697,7 @@ type replayAuthoring struct{ r *replayer }
 func (x replayAuthoring) Start(request int64, by, _ string) (store.AuthoringSession, error) {
 	recorded := x.r.session
 	if recorded == nil {
-		return store.AuthoringSession{}, errors.New("the recording began no session here")
+		return store.AuthoringSession{}, x.r.unstarted(request)
 	}
 	x.r.session = nil
 	if recorded.Request != request {
@@ -698,6 +712,19 @@ func (x replayAuthoring) Start(request int64, by, _ string) (store.AuthoringSess
 		return store.AuthoringSession{}, errors.Join(err, errors.New("the session kept nothing"))
 	}
 	return sessions[0], nil
+}
+
+// unstarted is why a start the recording began no session for was refused, as far as the instance can say
+// without an agent: a request nobody filed is not found, as the harness answers.
+func (r *replayer) unstarted(request int64) error {
+	requests, err := r.setup.Store.QueryRequests()
+	if err != nil {
+		return err
+	}
+	if !slices.ContainsFunc(requests, func(q store.QueryRequest) bool { return q.RowID == request }) {
+		return fmt.Errorf("request %d: %w", request, store.ErrNoQueryRequest)
+	}
+	return errors.New("the recording began no session here")
 }
 
 // Stop answers for the stop the recording made while the session worked; the replay ran it to its end.
@@ -839,6 +866,10 @@ func (r *replayer) keep(s *recordedSession, by string) error {
 
 // apply keeps one entry through the call that kept it in the recording.
 func (r *replayer) apply(session int64, s *recordedSession, e store.AuthoringEntry) error {
+	// An end the journal hands back may carry nothing; a replay ends the session by what it carries.
+	if !e.CarriesItsKind() || e.Kind == store.EntryEnd && e.End == nil {
+		return fmt.Errorf("an entry of kind %q carries nothing it can keep", e.Kind)
+	}
 	st := r.setup.Store
 	switch e.Kind {
 	case store.EntryEvent:
@@ -914,6 +945,7 @@ func (r *replayer) lock(seq int, c Control) error {
 		if err := pack.Chtimes(file, at, at); err != nil {
 			return err
 		}
+		delete(r.seen, l.Path)
 	}
 	return nil
 }
@@ -955,6 +987,8 @@ func (r *replayer) landFiles(from string, landing []Landed, reproduced bool, at 
 		if have[l.Path] != l.Before {
 			return fmt.Errorf("the instance found %s otherwise than the recording's did", l.Path)
 		}
+		// Dated to the millisecond, a rewrite of the same size can keep the stamp the digest was cached under.
+		delete(r.seen, l.Path)
 		if l.After == "" {
 			if err := os.Remove(path); err != nil {
 				return err

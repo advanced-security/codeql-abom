@@ -69,7 +69,11 @@ func recordARequest(t *testing.T, fixtures, recorded string) {
 		t.Fatal(err)
 	}
 	dir := filepath.Join(t.TempDir(), "recording")
-	rec, err := scenario.NewRecorder(dir, demo, pack, st)
+	authored, _, err := scenario.Load(recorded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec, err := scenario.NewRecorder(dir, demo, pack, st, authored.Personas)
 	if err != nil {
 		t.Fatal(err)
 	}
