@@ -1904,7 +1904,7 @@ func TestALandedDatabaseIsNewerThanEveryFixtureItWasExtractedFrom(t *testing.T) 
 
 func TestRecorderKeepsTheMtimeOffsetOfALandedFile(t *testing.T) {
 	recorded := startRecording(t)
-	before, err := PackFiles(recorded.pack)
+	before, err := snapshot(recorded.pack)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2789,5 +2789,82 @@ func TestAReplayRefusesAControlNoClientCouldSend(t *testing.T) {
 	}
 	if _, err := replay(t, out, time.Date(2026, 6, 1, 9, 0, 0, 0, time.UTC)); err == nil {
 		t.Fatal("a control at /api/%zz was replayed")
+	}
+}
+
+// busyAgent finds CodeQL held elsewhere on the machine, as the harness does when a run or test holds its lock.
+type busyAgent struct{ *fakeAgent }
+
+func (busyAgent) Start(int64, string, string) (store.AuthoringSession, error) {
+	return store.AuthoringSession{}, harness.ErrBusy
+}
+
+// Whether CodeQL was held elsewhere is the recording machine's, and no state a replay holds says so: a start
+// the recording found CodeQL busy for replays as busy, rather than refusing the history.
+func TestAStartTheRecordingFoundCodeQLBusyForReplaysAsBusy(t *testing.T) {
+	recorded := startRecording(t)
+	srv := &serve.Server{Store: recorded.st, Config: serve.Config{Instance: serve.Instance{Mode: serve.ModeDemo},
+		WorkDir: recorded.work(), QueryDir: recorded.pack, Authoring: busyAgent{recorded.agent}}}
+	h := recorded.rec.Handler(srv.Handler())
+	request := `{"description":"Report a self-hosted runner.","compliant":"a","nonCompliant":"b","kind":"missed"}`
+	if got := control(t, h, "avery-analyst", http.MethodPost, "/api/query-requests", request); got.Code != http.StatusOK {
+		t.Fatalf("filing the request: %d %s", got.Code, got.Body)
+	}
+	if got := control(t, h, "avery-analyst", http.MethodPost, "/api/query-requests/1/sessions", `{}`); got.Code != http.StatusConflict {
+		t.Fatalf("starting the session: %d %s", got.Code, got.Body)
+	}
+	if _, err := replay(t, recorded.export(t, testCodeQL), time.Date(2026, 6, 1, 9, 0, 0, 0, time.UTC)); err != nil {
+		t.Fatalf("Replay: %v", err)
+	}
+}
+
+// A test database older than its fixtures is stale, which is read from when each was written, not what each
+// holds: a fixture written again unchanged after extraction leaves the replayed database stale too.
+func TestAFixtureWrittenAgainUnchangedLeavesItsDatabaseStaleInReplay(t *testing.T) {
+	recorded := startRecording(t)
+	srv := &serve.Server{Store: recorded.st, Config: serve.Config{Instance: serve.Instance{Mode: serve.ModeDemo},
+		WorkDir: recorded.work(), QueryDir: recorded.pack}}
+	const fixture, database = "test/Query/.github/workflows/ci.yml", "test/Query/Query.testproj/codeql-database.yml"
+	now := time.Now()
+	write := func(rel, body string, at time.Time) {
+		path := filepath.Join(recorded.pack, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(path, at, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	steps := []func(){
+		func() {
+			write(fixture, "on: push\n", now)
+			write(database, "primaryLanguage: actions\n", now.Add(time.Second))
+		},
+		func() { write(fixture, "on: push\n", now.Add(2*time.Second)) },
+	}
+	for i, step := range steps {
+		h := recorded.rec.Handler(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			step()
+			srv.Handler().ServeHTTP(w, req)
+		}))
+		if got := control(t, h, "avery-analyst", http.MethodPut, "/api/views/actions",
+			`{"predicate":"flags=findings&scope=owned"}`); got.Code != http.StatusOK {
+			t.Fatalf("control %d: %d %s", i+1, got.Code, got.Body)
+		}
+	}
+	built := replayed(t, recorded.export(t, testCodeQL), time.Date(2026, 6, 1, 9, 0, 0, 0, time.UTC))
+	modified := func(rel string) time.Time {
+		info, err := os.Stat(filepath.Join(built.pack, filepath.FromSlash(rel)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return info.ModTime()
+	}
+	if !modified(fixture).After(modified(database)) {
+		t.Errorf("the replayed fixture was written %s, before its database at %s, which the recording's was not",
+			modified(fixture), modified(database))
 	}
 }

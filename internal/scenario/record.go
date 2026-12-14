@@ -76,7 +76,7 @@ type Recorder struct {
 	mu        sync.Mutex
 	start     time.Time
 	seq       int
-	before    map[string]string
+	before    map[string]fileStamp
 	live      map[int64]*liveSession
 	ended     []*liveSession
 	analyses  int
@@ -96,7 +96,7 @@ type Recorder struct {
 type liveSession struct {
 	id      int64
 	control int
-	base    map[string]string
+	base    map[string]fileStamp
 	ended   bool
 	Session
 }
@@ -348,7 +348,7 @@ type admitted struct {
 	seq    int
 	at     time.Time
 	body   []byte
-	before map[string]string
+	before map[string]fileStamp
 	// stopping is the session the control would stop.
 	stopping *liveSession
 }
@@ -374,9 +374,9 @@ func (r *Recorder) admit(w http.ResponseWriter, req *http.Request) (admitted, bo
 	} else if err == nil {
 		err = r.settle(req.Context())
 	}
-	var before map[string]string
+	var before map[string]fileStamp
 	if err == nil {
-		before, err = PackFiles(r.pack)
+		before, err = snapshot(r.pack)
 	}
 	if err != nil {
 		var tooLarge *http.MaxBytesError
@@ -596,19 +596,9 @@ func (r *Recorder) flush() error {
 }
 
 func (r *Recorder) writeSession(l *liveSession) error {
-	after, err := PackFiles(r.pack)
+	landed, err := r.changedSince(l.base)
 	if err != nil {
 		return err
-	}
-	var landed []Landed
-	for _, path := range sortedKeys(union(l.base, after)) {
-		if l.base[path] != after[path] {
-			at, err := r.landedAt(path, after[path])
-			if err != nil {
-				return err
-			}
-			landed = append(landed, Landed{Path: path, Before: l.base[path], After: after[path], At: offsetPointer(at)})
-		}
 	}
 	l.Landing = landed
 	if err := writeLanding(filepath.Join(r.dir, sessionsDir, sessionName(l.id)+".tar.gz"), r.pack, landed); err != nil {
@@ -630,20 +620,10 @@ func (r *Recorder) writeSession(l *liveSession) error {
 }
 
 // landed returns the pack files control seq changed outside a session.
-func (r *Recorder) landed(seq int, before map[string]string) ([]Landed, error) {
-	after, err := PackFiles(r.pack)
+func (r *Recorder) landed(seq int, before map[string]fileStamp) ([]Landed, error) {
+	landed, err := r.changedSince(before)
 	if err != nil {
 		return nil, err
-	}
-	var landed []Landed
-	for _, path := range sortedKeys(union(before, after)) {
-		if before[path] != after[path] {
-			at, err := r.landedAt(path, after[path])
-			if err != nil {
-				return nil, err
-			}
-			landed = append(landed, Landed{Path: path, Before: before[path], After: after[path], At: offsetPointer(at)})
-		}
 	}
 	if len(landed) == 0 {
 		return nil, nil
@@ -660,21 +640,39 @@ func (r *Recorder) landed(seq int, before map[string]string) ([]Landed, error) {
 	return landed, writeLanding(filepath.Join(r.dir, recordedLanding(seq)), r.pack, landed)
 }
 
-func (r *Recorder) landedAt(path, after string) (Offset, error) {
-	if after == "" {
-		return 0, nil
-	}
-	info, err := os.Stat(filepath.Join(r.pack, filepath.FromSlash(path)))
+// snapshot is each pack file's digest and when it was written.
+func snapshot(root string) (map[string]fileStamp, error) {
+	stamps := map[string]fileStamp{}
+	_, err := packFiles(root, stamps)
+	return stamps, err
+}
+
+// changedSince lists the pack files that differ from before, in what they hold or in when they were written,
+// since a test database is stale where a fixture was written after it, whatever the fixture holds.
+func (r *Recorder) changedSince(before map[string]fileStamp) ([]Landed, error) {
+	after, err := snapshot(r.pack)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	return OffsetOf(r.start, info.ModTime()), nil
+	var landed []Landed
+	for _, path := range sortedKeys(union(before, after)) {
+		b, a := before[path], after[path]
+		if b.digest == a.digest && b.modified == a.modified {
+			continue
+		}
+		var at Offset
+		if a.digest != "" {
+			at = OffsetOf(r.start, time.Unix(0, a.modified))
+		}
+		landed = append(landed, Landed{Path: path, Before: b.digest, After: a.digest, At: offsetPointer(at)})
+	}
+	return landed, nil
 }
 
 func offsetPointer(offset Offset) *Offset { return &offset }
 
-func union(a, b map[string]string) map[string]string {
-	out := make(map[string]string, len(a)+len(b))
+func union[V any](a, b map[string]V) map[string]V {
+	out := make(map[string]V, len(a)+len(b))
 	for k, v := range a {
 		out[k] = v
 	}

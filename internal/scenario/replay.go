@@ -752,7 +752,8 @@ func (r *replayer) failedToStart(s *recordedSession) error {
 }
 
 // unstarted is why a start the recording began no session for was refused, as far as the instance can say
-// without an agent: a request nobody filed is not found, as the harness answers.
+// without an agent: a request nobody filed is not found, as the harness answers, and CodeQL the recording
+// found in use elsewhere on its machine, which no state a replay holds can show, is busy.
 func (r *replayer) unstarted(request int64) error {
 	requests, err := r.setup.Store.QueryRequests()
 	if err != nil {
@@ -760,6 +761,9 @@ func (r *replayer) unstarted(request int64) error {
 	}
 	if !slices.ContainsFunc(requests, func(q store.QueryRequest) bool { return q.RowID == request }) {
 		return fmt.Errorf("request %d: %w", request, store.ErrNoQueryRequest)
+	}
+	if r.status == http.StatusConflict {
+		return harness.ErrBusy
 	}
 	return errors.New("the recording began no session here")
 }
