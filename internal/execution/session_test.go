@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -1326,6 +1327,26 @@ func TestOnlyADraftsPodIsSealed(t *testing.T) {
 		if len(launched.seen) != 1 || launched.seen[0].Sealed != draft {
 			t.Errorf("a session drafting %v was launched %+v", draft, launched.seen)
 		}
+	}
+}
+
+// A session's pod is launched through the listener the coordinator pinned it to, trusting what that
+// listener published: the pod is told where to reach out by the launch, never by its pool.
+func TestASessionIsLaunchedThroughTheListenerItWasPinnedTo(t *testing.T) {
+	f := sessionFixture(t, func(_ context.Context, _ SessionTask, _ SessionRead, report func([]byte) error) (SessionOutcome, error) {
+		return SessionOutcome{}, report([]byte(`{}`))
+	})
+	launched := &launches{Launcher: f.runner.Launch}
+	f.runner.Launch = launched
+	pin := Egress{Proxy: "http://10.244.1.7:3128", Authorities: []byte("-----BEGIN CERTIFICATE-----")}
+	if err := f.runner.RunSession(context.Background(), pack(t), SessionTask{Session: 7, Request: 3, By: "operator",
+		Model: "claude-opus-5", Workspace: filepath.Join(t.TempDir(), "custom-queries")},
+		SessionInputs{Snapshot: []byte(`{"session":7}`), Egress: pin}, nil,
+		SessionCalls{Land: func(SessionLanding) error { return nil }}); err != nil {
+		t.Fatal(err)
+	}
+	if len(launched.seen) != 1 || !reflect.DeepEqual(launched.seen[0].Egress, pin) {
+		t.Errorf("the session was launched %+v; want it pinned to %+v", launched.seen, pin)
 	}
 }
 

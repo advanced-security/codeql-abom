@@ -179,7 +179,7 @@ func validatedAnalysisRequest(req AnalysisRequest) (string, error) {
 }
 
 func insertAnalysisRun(tx *transaction, req AnalysisRequest, mode string) (int64, error) {
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := tx.now().Format(time.RFC3339)
 	res, err := tx.Exec(`
 		INSERT INTO abom_analysis_run
 			(predicate, analysis_mode, requested_by, state, created_at, held, scope_name)
@@ -398,7 +398,7 @@ func (s *Store) setMember(runID int64, id DatabaseIdentity, r MemberResult) erro
 }
 
 func updateMember(tx *transaction, runID int64, id DatabaseIdentity, r MemberResult) error {
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := tx.now().Format(time.RFC3339)
 	started, finished := nullable(""), nullable("")
 	if r.Status == AnalysisRunning {
 		started = now
@@ -475,7 +475,7 @@ func (s *Store) SetAnalysisRunCodeQL(runID int64, cli string) error {
 func (s *Store) RefuseAnalysisRun(runID int64, reason string) error {
 	_, err := s.db.Exec(`
 		UPDATE abom_analysis_run SET state = ?, refusal = ?, finished_at = ? WHERE row_id = ?`,
-		RunRefused, reason, time.Now().UTC().Format(time.RFC3339), runID)
+		RunRefused, reason, s.db.now().Format(time.RFC3339), runID)
 	if err != nil {
 		return fmt.Errorf("refusing run %d: %w", runID, err)
 	}
@@ -485,7 +485,7 @@ func (s *Store) RefuseAnalysisRun(runID int64, reason string) error {
 // SetAnalysisRunState moves the run as a whole, stamping when a start began and when it finished.
 // A refusal describes the state it was recorded with, so moving on clears it.
 func (s *Store) SetAnalysisRunState(runID int64, state string) error {
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := s.db.now().Format(time.RFC3339)
 	started, finished := nullable(""), nullable("")
 	if state == RunRunning {
 		started = now

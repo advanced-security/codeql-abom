@@ -129,7 +129,7 @@ func repositoryRowID(tx *transaction, repositories map[string]int64, repository 
 
 func recordHeldConversions(tx *transaction, runID int64, written []int64, by string) (Conversion, error) {
 	var out Conversion
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := tx.now().Format(time.RFC3339)
 	for _, finding := range written {
 		res, err := tx.Exec(`
 			INSERT INTO abom_held_conversion (run_id, finding_row_id, converted_by, converted_at)

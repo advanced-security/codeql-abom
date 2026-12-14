@@ -54,6 +54,8 @@ const (
 	ReasonRunRecorded          = "workflow run recorded"
 	ReasonNotCompleted         = "run not completed"
 	ReasonAppDeleted           = "App deleted"
+	ReasonSignInChanged        = "who may sign in changed"
+	ReasonExportChanged        = "an export's status may have changed"
 	ReasonPing                 = "ping"
 	ReasonUnhandled            = "event not handled"
 	ReasonAnalysisRunning      = "analysis running"
@@ -91,6 +93,9 @@ type Processor struct {
 	Forget func(repository string)
 	// Installations re-reads the App's installations. Nil leaves them to their period.
 	Installations func()
+	// Exports reads the status of a repository's export pull requests again, where it is the home
+	// repository. Nil leaves them to their period.
+	Exports func(repository string)
 	// Wake starts a discovery cycle once a delivery queued work. Nil leaves it to the next cycle.
 	Wake func()
 	// Dependencies asks dependency review what moved between two commits of an owned repository,
@@ -220,7 +225,10 @@ var handlers = map[string]handler{
 	"custom_property_values": (*Processor).propertyValues, "custom_property": (*Processor).propertyDefinition,
 	"installation_target": (*Processor).accountRenamed, "security_advisory": (*Processor).advisory,
 	"security_and_analysis": (*Processor).securityAndAnalysis, "workflow_run": (*Processor).workflowRun,
-	"meta": (*Processor).appDeleted,
+	"meta":       (*Processor).appDeleted,
+	"membership": (*Processor).signInChanged, "organization": (*Processor).signInChanged,
+	"team":         (*Processor).signInChanged,
+	"pull_request": (*Processor).exportChanged, "release": (*Processor).exportChanged,
 	"ping": func(*Processor, context.Context, store.EventDelivery) (outcome, error) {
 		return settle(store.EventIgnored, ReasonPing, "ping: the hook reaches this receiver"), nil
 	},
@@ -685,6 +693,10 @@ func (p *Processor) workflowRun(ctx context.Context, d store.EventDelivery) (out
 	}
 	run, repo := e.WorkflowRun, e.Repository.FullName
 	what := fmt.Sprintf("run %d of %s in %s", run.ID, run.Path, repo)
+	// The home repository's test runs are an export's tests, owned or not, and one starting changes them.
+	if p.Exports != nil {
+		p.Exports(repo)
+	}
 	switch {
 	case e.Action != "completed":
 		return settle(store.EventIgnored, ReasonNotCompleted, "%s is %s", what, e.Action), nil
@@ -743,6 +755,44 @@ func (p *Processor) appDeleted(_ context.Context, d store.EventDelivery) (outcom
 	p.rereadInstallations()
 	return settle(store.EventDone, ReasonAppDeleted,
 		"the App and its webhook %d were deleted; no event follows, and its tokens stop working", e.HookID), nil
+}
+
+// signInChanged marks every role read before now stale: a membership, organization or team change in
+// the home organization can take a person's grant away, and their next request reads it again.
+func (p *Processor) signInChanged(_ context.Context, d store.EventDelivery) (outcome, error) {
+	if err := p.Store.MarkSessionRolesStale(time.Now()); err != nil {
+		return outcome{}, err
+	}
+	return settle(store.EventDone, ReasonSignInChanged,
+		"%s: each signed-in person's grant is read again before their next request", d.Event), nil
+}
+
+// exportChanged has the status of the repository's export pull requests read again: a pull request
+// opened, merged or closed, or a release published, says what became of an export. One reopened was
+// settled as closed, so it is unsettled first.
+func (p *Processor) exportChanged(_ context.Context, d store.EventDelivery) (outcome, error) {
+	var e struct {
+		Action     string `json:"action"`
+		Number     int    `json:"number"`
+		Repository struct {
+			FullName string `json:"full_name"`
+		} `json:"repository"`
+	}
+	if o, ok := decode(d, &e); !ok {
+		return o, nil
+	}
+	if p.Exports == nil {
+		return settle(store.EventIgnored, ReasonExportChanged, "%s in %s: no export status is read here",
+			d.Event, e.Repository.FullName), nil
+	}
+	if d.Event == "pull_request" && e.Action == "reopened" {
+		if _, err := p.Store.ReopenExport(e.Repository.FullName, e.Number); err != nil {
+			return outcome{}, err
+		}
+	}
+	p.Exports(e.Repository.FullName)
+	return settle(store.EventDone, ReasonExportChanged, "%s in %s: its exports' status is read again",
+		d.Event, e.Repository.FullName), nil
 }
 
 func (p *Processor) push(ctx context.Context, d store.EventDelivery) (outcome, error) {

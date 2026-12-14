@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/advanced-security/codeql-abom/internal/authz"
 	"github.com/advanced-security/codeql-abom/internal/corpus"
 )
 
@@ -24,6 +25,8 @@ func main() {
 	queries := flag.String("queries", "", "directory to lay the corpus query pack out in, replacing it")
 	record := flag.String("record-queries", "",
 		"run the corpus query pack's tests with the CodeQL CLI and write what it said to this file")
+	authzDir := flag.String("authz-dir", os.Getenv(authz.KeyDirEnv),
+		"decision key directory (defaults to "+authz.KeyDirEnv+"; empty keeps it beside the database, which a rebuild starts over)")
 	flag.Parse()
 	if *record != "" {
 		if err := corpus.RecordQueries(*record); err != nil {
@@ -38,7 +41,7 @@ func main() {
 	}
 	if err := corpus.Build(corpus.Options{
 		Database: *dbPath, Fixtures: *fixtures, Queries: *queries,
-		Without: corpus.Omitted(*without), Out: os.Stdout,
+		Without: corpus.Omitted(*without), AuthzDir: *authzDir, Out: os.Stdout,
 	}); err != nil {
 		fmt.Fprintf(os.Stderr, "abom-corpus: %v\n", err)
 		os.Exit(1)

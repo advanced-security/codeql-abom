@@ -1,0 +1,12 @@
+dependencies:
+- name: kube-prometheus-stack
+  repository: https://prometheus-community.github.io/helm-charts
+  version: 94.2.0
+- name: tempo
+  repository: https://grafana.github.io/helm-charts
+  version: 1.24.4
+- name: prometheus-postgres-exporter
+  repository: https://prometheus-community.github.io/helm-charts
+  version: 8.3.0
+digest: sha256:0093724bff12b694d94f4df5fa0b47430ca44ef6130972180efa1b1f5585e6af
+generated: "2026-12-01T11:06:30.428369-07:00"

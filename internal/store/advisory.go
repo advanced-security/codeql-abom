@@ -48,7 +48,7 @@ func (s *Store) AddAdvisories(advisories []Advisory) (int, error) {
 	if len(advisories) == 0 {
 		return 0, nil
 	}
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := s.db.now().Format(time.RFC3339)
 
 	tx, err := s.db.Begin()
 	if err != nil {

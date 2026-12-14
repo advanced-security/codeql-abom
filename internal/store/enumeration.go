@@ -80,7 +80,7 @@ func (s *Store) RecordRepositoryListing(owner string, seen []string, full bool) 
 	}
 	defer tx.Rollback()
 	missing := 0
-	at := now()
+	at := s.db.now().Format(time.RFC3339Nano)
 	for _, name := range held {
 		if present[strings.ToLower(name)] {
 			_, err = tx.Exec(`DELETE FROM abom_repository_absence WHERE repository = ?`, name)
@@ -131,7 +131,7 @@ func (s *Store) RecordPropertyJudgement(owner string, unjudged int) error {
 	_, err := s.db.Exec(`
 INSERT INTO abom_enumeration_state (owner, properties_judged_at, properties_unjudged) VALUES (?, ?, ?)
 ON CONFLICT(owner) DO UPDATE SET properties_judged_at = excluded.properties_judged_at,
-  properties_unjudged = excluded.properties_unjudged`, owner, now(), unjudged)
+  properties_unjudged = excluded.properties_unjudged`, owner, s.db.now().Format(time.RFC3339Nano), unjudged)
 	if err != nil {
 		return fmt.Errorf("recording how %s's property scopes were judged: %w", owner, err)
 	}
@@ -251,7 +251,7 @@ func (s *Store) RecordSweep(owner, route string, highCreated, highPushed time.Ti
 // a full walk. String comparison is correct here because RFC 3339 in UTC sorts chronologically,
 // and every value written by parseMark's counterpart below is in that form.
 func (s *Store) recordEnumeration(owner, route, stamp string, highCreated, highPushed time.Time) error {
-	now := time.Now().UTC().Format(time.RFC3339Nano)
+	now := s.db.now().Format(time.RFC3339Nano)
 	_, err := s.db.Exec(`
 INSERT INTO abom_enumeration_state (owner, route, `+stamp+`, high_created, high_pushed)
 VALUES (?, ?, ?, ?, ?)

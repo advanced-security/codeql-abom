@@ -7,9 +7,12 @@ kind: ServiceMonitor
 metadata:
   name: {{ include "abom.name" . }}
   labels: {{- include "abom.labels" . | nindent 4 }}
+    # The label kube-prometheus-stack's Prometheus selects monitors by, this release's own among them.
+    release: {{ .Release.Name }}
 spec:
+  # This release's own Services: the monitoring stack's in the namespace share its instance label.
   selector:
-    matchLabels: {app.kubernetes.io/instance: {{ .Release.Name }}}
+    matchLabels: {app.kubernetes.io/name: codeql-abom, app.kubernetes.io/instance: {{ .Release.Name }}}
   endpoints:
     - {port: probes, path: /metrics, interval: {{ .Values.metrics.interval }}}
     {{- range $pool := fromYamlArray (include "abom.pools" .) }}
@@ -24,6 +27,7 @@ kind: PrometheusRule
 metadata:
   name: {{ include "abom.name" . }}-coverage
   labels: {{- include "abom.labels" . | nindent 4 }}
+    release: {{ .Release.Name }}
 spec:
   groups:
     - name: abom-coverage

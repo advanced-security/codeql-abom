@@ -4,6 +4,7 @@
 @inject AbomApi Api
 @inject RoleService Roles
 @inject NavigationManager Navigation
+@inject IJSRuntime JS
 
 @* Shown only when people sign in; at this machine without sign-in there is nobody to be. The bar
    names the account and its role without opening anything; the menu says what the role lets you
@@ -44,6 +45,7 @@
             <MudMenuItem Icon="@Icons.Material.Outlined.Logout" OnClick="SignOut" title="End this session with ABOM." data-abom-sign-out>Sign out</MudMenuItem>
         </ChildContent>
     </MudMenu>
+    <IdleWarning />
 }
 
 @code {
@@ -54,12 +56,22 @@
     {
         Roles.Changed += Reread;
         _me = await Roles.MeAsync();
+        // A session ends once nobody uses it, and only what the person does is use: polling is not.
+        if (_me is { Mode: "signed-in" })
+        {
+            await JS.InvokeVoidAsync("abomActivity.start");
+        }
     }
 
-    // A read that fails keeps who you were last read as: the page says it could not read you again.
+    // A read that fails keeps who you were last read as: the page says it could not read you again. One
+    // that finds a session after a failure starts reporting use, or the session would end as idle.
     private void Reread() => _ = InvokeAsync(async () =>
     {
         _me = await Roles.MeAsync() ?? _me;
+        if (_me is { Mode: "signed-in" })
+        {
+            await JS.InvokeVoidAsync("abomActivity.start");
+        }
         StateHasChanged();
     });
 

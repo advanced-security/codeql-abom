@@ -224,8 +224,9 @@ public sealed class RoleRefusalTests : AbomTestContext
     // Sent only straight after the control named here, which is the act a role is offered.
     private static readonly Dictionary<string, string> Follows = new() { ["EnumerateOwnedScopeAsync"] = "SetOwnedScopeAsync" };
 
-    // Writes the server decides nothing about: ending your own session, and asking what a declaration would change.
-    private static readonly string[] Ungoverned = ["SignOutAsync", "PreviewOwnedScopeAsync"];
+    // Writes the server decides nothing about: ending or keeping your own session, and asking what a
+    // declaration would change.
+    private static readonly string[] Ungoverned = ["SignOutAsync", "KeepSessionAsync", "PreviewOwnedScopeAsync"];
 
     // Every call that changes something is in the table above, so a control added later is not left out.
     [Fact]

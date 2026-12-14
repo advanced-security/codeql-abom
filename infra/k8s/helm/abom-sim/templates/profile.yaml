@@ -1,0 +1,11 @@
+{{- with .Values.world.profile }}
+# The profile the world is drawn from, which the simulator reads as it starts.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "abomsim.name" $ }}-profile
+  labels: {{- include "abomsim.labels" $ | nindent 4 }}
+data:
+  profile.json: |-
+    {{- . | nindent 4 }}
+{{- end }}

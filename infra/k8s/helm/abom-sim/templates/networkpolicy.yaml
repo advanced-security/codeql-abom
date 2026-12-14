@@ -1,0 +1,21 @@
+# GitHub's surface is reached by what reads GitHub: ABOM's coordinator and the egress proxy every worker goes
+# through. The controls move the world's clock and read what it holds, so only the coordinator, for the relay,
+# and ABOM's Prometheus reach them; a port-forward arrives from the node, which this does not govern.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "abomsim.name" . }}
+  labels: {{- include "abomsim.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{ include "abomsim.selector" . }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - {{ include "abomsim.peer" (dict "role" "coordinator" "root" .) }}
+        - {{ include "abomsim.peer" (dict "role" "egress-proxy" "root" .) }}
+      ports: [{port: 8443, protocol: TCP}]
+    - from:
+        - {{ include "abomsim.peer" (dict "role" "coordinator" "root" .) }}
+        - {{ include "abomsim.peer" (dict "role" "prometheus" "root" .) }}
+      ports: [{port: 9443, protocol: TCP}]

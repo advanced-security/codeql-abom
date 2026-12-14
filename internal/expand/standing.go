@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/advanced-security/codeql-abom/internal/store"
 	"github.com/advanced-security/codeql-abom/internal/telemetry"
 	"github.com/advanced-security/codeql-abom/internal/work"
 )
@@ -169,16 +170,16 @@ func (e *Expander) feed(ctx context.Context, s *standing, jobs chan<- work.Job) 
 		}
 		free := hold - s.r.holding()
 		found := 0
-		if free > 0 && !e.claimingPaused.Load() && !(once && claimedOnce) {
-			claiming := time.Now()
-			claimed, err := e.Queue.Claim(free)
-			telemetry.Since(ctx, work.PoolAnalysis, telemetry.StageClaim, claiming)
+		if free > 0 && !(once && claimedOnce) {
+			claimed, asked, err := e.claimUnlessPaused(ctx, free)
 			if err != nil {
 				return err
 			}
-			claimedOnce, found = true, len(claimed)
-			if err := e.dispatch(ctx, s.r, claimed, jobs); err != nil {
-				return err
+			if asked {
+				claimedOnce, found = true, len(claimed)
+				if err := e.dispatch(ctx, s.r, claimed, jobs); err != nil {
+					return err
+				}
 			}
 		}
 		if found == 0 && s.r.holding() == 0 {
@@ -193,6 +194,21 @@ func (e *Expander) feed(ctx context.Context, s *standing, jobs chan<- work.Job) 
 			return nil
 		}
 	}
+}
+
+// claimUnlessPaused claims up to free unless claiming is paused, answering whether it asked. The look
+// and the claim are one step under the lock a pause takes: a claim that had looked before a pause would
+// otherwise take what is queued after it.
+func (e *Expander) claimUnlessPaused(ctx context.Context, free int) ([]store.Item, bool, error) {
+	e.claimM.Lock()
+	defer e.claimM.Unlock()
+	if e.claimingPaused.Load() {
+		return nil, false, nil
+	}
+	claiming := time.Now()
+	claimed, err := e.Queue.Claim(free)
+	telemetry.Since(ctx, work.PoolAnalysis, telemetry.StageClaim, claiming)
+	return claimed, true, err
 }
 
 // retire stops a pool that ran out standing, answering what it settled last and why.
@@ -253,8 +269,13 @@ func (e *Expander) Holding() int {
 	return s.r.holding()
 }
 
-// PauseClaiming has every round claim nothing more until ResumeClaiming, while what it holds runs on.
-func (e *Expander) PauseClaiming() { e.claimingPaused.Store(true) }
+// PauseClaiming has every round claim nothing more until ResumeClaiming, while what it holds runs on. It
+// returns once a claim already under way is done, so nothing queued after it is claimed.
+func (e *Expander) PauseClaiming() {
+	e.claimM.Lock()
+	defer e.claimM.Unlock()
+	e.claimingPaused.Store(true)
+}
 
 // ResumeClaiming has rounds claim again, a standing pool at once.
 func (e *Expander) ResumeClaiming() {

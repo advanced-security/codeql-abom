@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: MIT
+name: Globex repository formatter
+author: Globex Industries
+description: Checks contribution formatting and updates the pull request branch.
+
+inputs:
+  token:
+    description: Token used to fetch the contribution.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Fetch the proposed revision
+      if: github.event.action != 'closed'
+      uses: actions/checkout@v4
+      with:
+        repository: ${{ github.repository }}
+        token: ${{ inputs.token }}
+        ref: ${{ github.head_ref || github.ref }}
+        fetch-depth: 0
+    - name: Run checks from the proposed revision
+      shell: bash
+      run: npm install && npm test
+    - name: Refresh the proposed branch after validation
+      shell: bash
+      run: git pull origin ${{ github.head_ref || github.ref }}
+    - name: Check formatting
+      uses: globex-industries/format-check@v2
+    - name: Publish the check summary
+      uses: contoso/check-summary@v1

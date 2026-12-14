@@ -384,7 +384,7 @@ func (s *Store) SaveQueryRequest(r QueryRequest) (int64, error) {
 	if err := r.check(); err != nil {
 		return 0, err
 	}
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := s.db.now().Format(time.RFC3339)
 
 	if r.RowID == 0 {
 		if strings.TrimSpace(r.RequestedBy) == "" {

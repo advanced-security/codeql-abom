@@ -120,6 +120,7 @@ func TestHTTPBoundaryRefusesEveryWriteFromAnotherSite(t *testing.T) {
 		{http.MethodPost, "/api/owned-scope/preview"},
 		{http.MethodPost, "/api/repositories/octo/app/snapshot/preview"},
 		{http.MethodPost, "/auth/logout"},
+		{http.MethodPost, "/auth/activity"},
 		{http.MethodPost, "/api/discovery/start"},
 		{http.MethodPut, "/api/views/mine"},
 	} {

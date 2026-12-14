@@ -350,7 +350,7 @@ func insertComparison(tx *transaction, runID int64, by, cliVersion string) (int6
 	res, err := tx.Exec(`
 		INSERT INTO abom_comparison (run_id, requested_by, state, created_at, cli_version)
 		VALUES (?, ?, ?, ?, ?)`,
-		runID, by, ComparisonRunning, time.Now().UTC().Format(time.RFC3339), cliVersion)
+		runID, by, ComparisonRunning, tx.now().Format(time.RFC3339), cliVersion)
 	if err != nil {
 		return 0, fmt.Errorf("recording the comparison of run %d: %w", runID, err)
 	}
@@ -510,7 +510,7 @@ func (s *Store) RecordComparisonMember(id int64, r ComparisonRecord) error {
 		  AND status = ?`,
 		r.Status, r.Reason, r.Detail, results, nullable(r.AlertedCommit), nullable(r.AlertedAt),
 		nullable(r.AlertedCLI), nullable(r.HeadCommit), r.Staleness, nullableInt(r.BehindBy),
-		time.Now().UTC().Format(time.RFC3339),
+		s.db.now().Format(time.RFC3339),
 		id, r.Repository, r.Commit, r.SourceFilter, ComparisonPending)
 	if err != nil {
 		return fmt.Errorf("recording %s in comparison %d: %w", r.Repository, id, err)
@@ -576,7 +576,7 @@ func (s *Store) FinishComparison(id int64) error {
 func (s *Store) setComparisonState(id int64, state string) error {
 	if _, err := s.db.Exec(`
 		UPDATE abom_comparison SET state = ?, finished_at = ? WHERE row_id = ?`,
-		state, time.Now().UTC().Format(time.RFC3339), id); err != nil {
+		state, s.db.now().Format(time.RFC3339), id); err != nil {
 		return fmt.Errorf("moving comparison %d to %s: %w", id, state, err)
 	}
 	return nil
@@ -587,7 +587,7 @@ func (s *Store) setComparisonState(id int64, state string) error {
 func (s *Store) InterruptAbandonedComparisons() (int, error) {
 	res, err := s.db.Exec(`
 		UPDATE abom_comparison SET state = ?, finished_at = ? WHERE state = ?`,
-		ComparisonInterrupted, time.Now().UTC().Format(time.RFC3339), ComparisonRunning)
+		ComparisonInterrupted, s.db.now().Format(time.RFC3339), ComparisonRunning)
 	if err != nil {
 		return 0, fmt.Errorf("interrupting abandoned comparisons: %w", err)
 	}

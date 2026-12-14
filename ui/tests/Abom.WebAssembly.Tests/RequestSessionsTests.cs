@@ -206,6 +206,31 @@ public class RequestSessionsTests : AbomTestContext
             && r.Url.EndsWith("api/query-requests/7/sessions/stop", StringComparison.Ordinal)));
     }
 
+    /// <summary>
+    /// A session waiting while no session can reach Copilot says why it cannot begin, in the server's
+    /// words, beside where it stands; one waiting only its turn says nothing of the kind.
+    /// </summary>
+    [Theory]
+    [InlineData("no session can reach Copilot: no listener of the egress proxy for authoring sessions is ready")]
+    [InlineData("")]
+    public void AWaitingSessionSaysWhyItCannotBeginWhileSessionsAreRefused(string held)
+    {
+        var cut = Render(held.Length > 0 ? Waiting.Replace("\"ahead\":2", $"\"ahead\":2,\"held\":\"{held}\"") : Waiting);
+
+        cut.WaitForAssertion(() => cut.Find("[data-abom-session-waiting]"));
+        var waiting = cut.Find("[data-abom-session-waiting]").TextContent;
+        Assert.Contains("2 sessions ahead", waiting);
+        if (held.Length > 0)
+        {
+            Assert.Contains($"It cannot begin yet: {held}.", cut.Find("[data-abom-session-held]").TextContent);
+        }
+        else
+        {
+            Assert.Empty(cut.FindAll("[data-abom-session-held]"));
+            Assert.DoesNotContain("cannot begin", waiting);
+        }
+    }
+
     /// <summary>The next session to begin says it is next rather than that none waits ahead of it.</summary>
     [Fact]
     public void TheNextSessionToBeginSaysSo()

@@ -519,11 +519,22 @@ const controlHeader = "X-Abom-Control"
 
 func (s *Server) allowHost(w http.ResponseWriter, r *http.Request) bool {
 	// The Host header, not the socket: a rebound name reaches loopback without naming it.
-	if !s.AllowRemoteControl && !loopback.Is(r.Host) && !s.allowedHost(r.Host) {
+	if !s.answersHost(r.Host) {
 		writeProblem(w, problemHostNotAllowed,
 			"ABOM answers only at a loopback address and at the hosts it was started with --allow-host for; "+
 				"open it at one of those")
 		return false
 	}
 	return true
+}
+
+func (s *Server) answersHost(host string) bool {
+	return s.AllowRemoteControl || loopback.Is(host) || s.allowedHost(host)
+}
+
+// SentAsControl reports whether r carries what a control needs to reach its handler: a host this server
+// answers at, its own site, and the control header. A control sent without one is refused before anybody
+// is asked who sent it, and decides nothing.
+func (s *Server) SentAsControl(r *http.Request) bool {
+	return s.answersHost(r.Host) && !crossSite(r) && r.Header.Get(controlHeader) != ""
 }

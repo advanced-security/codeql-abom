@@ -1,0 +1,66 @@
+# The image infra/docker/Dockerfile builds with --target simulator, which carries the template pool: stress.sh
+# builds it where it runs and names its tag.
+image:
+  repository: abom-sim
+  tag: dev
+  pullPolicy: IfNotPresent
+
+# The world abom-sim draws and serves, as serve's flags name it: the same seed, size, profile and pool draw the
+# same world.
+world:
+  seed: 1
+  repos: 200
+  # A profile JSON, given with --set-file world.profile=<file>; empty draws from the built-in one.
+  profile: ""
+  # world@time an earlier run's clock stood at, as abom-sim clock --resume prints it: the clock starts there for
+  # that world, and at its anchor for any other or when empty.
+  startAt: ""
+  # Directories of templates in the image, comma-separated, each laid out owner/repo/path.
+  pool: /opt/abom-sim/pool
+
+# Where a push is published for each commit as the clock reaches it, signed with the App's webhook secret, for
+# ABOM's coordinator to read as it reads a smee.io channel; empty publishes none.
+relay:
+  channel: ""
+
+# Added before every answer, as a distant GitHub would add it.
+latency: 0s
+# Rate limits: enterprise, as an enterprise organization's installation has them, or off.
+limits: enterprise
+# Deliveries on relay.channel that GitHub would lose or hold back, the same ones each run of a world.
+deliveries:
+  # Share never sent, from 0 to 1.
+  lost: 0
+  # Longest one waits to be sent.
+  delayedUpTo: 0s
+
+# What abom-sim app and abom-sim tls write, which you keep and put in this namespace: the chart reads them and
+# makes none. A Secret holding app-key.pem and webhook-secret:
+appSecret: abom-sim-app
+# A kubernetes.io/tls Secret holding the certificate the simulator serves:
+tlsSecret: abom-sim-tls
+# A ConfigMap holding ca.crt, the authority that certificate chains to, which Prometheus verifies the controls by:
+caConfigMap: abom-sim-ca
+# The certificate's SHA-256: a new certificate rolls the simulator.
+tlsDigest: ""
+
+# ABOM's release, which reads the simulator and is never in its namespace: its coordinator and egress proxy reach
+# the GitHub surface, the coordinator reads the relay on the controls, and its Prometheus scrapes them.
+abom:
+  namespace: abom
+  release: abom
+
+# How often ABOM's Prometheus reads the controls' metrics.
+metrics:
+  interval: 15s
+
+# The nodeSelector and tolerations of the simulator's pod.
+placement: {nodeSelector: {}, tolerations: []}
+resources:
+  requests: {cpu: "1", memory: 4Gi}
+  limits: {memory: 24Gi}
+# The simulator stands in for GitHub, which no analysis Job can push off a node: it ranks with ABOM's coordinator.
+# Turn off only where your administrators assign PriorityClasses.
+priority:
+  create: true
+  value: 100000

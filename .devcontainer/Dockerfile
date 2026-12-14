@@ -6,10 +6,17 @@ FROM golang:1.26.0-bookworm@sha256:2a0ba12e116687098780d3ce700f9ce3cb34078377964
 FROM mcr.microsoft.com/devcontainers/base:ubuntu-24.04@sha256:d94c97dd9cacf183d0a6fd12a8e87b526e9e928307674ae9c94139139c0c6eae
 
 COPY --from=go-toolchain /usr/local/go /usr/local/go
+COPY lib.sh /usr/local/lib/abom/lib.sh
 
-RUN apt-get update \
-    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-        graphviz iptables sqlite3 unzip \
+# A mirror mid-sync can index a package it does not serve yet, so a failed install fetches the index again.
+RUN . /usr/local/lib/abom/lib.sh \
+    && export ABOM_RETRY_DELAY="${ABOM_RETRY_DELAY:-30}" \
+    && packages() { \
+        apt-get update -o Acquire::Retries=3 \
+        && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends -o Acquire::Retries=3 \
+            graphviz iptables sqlite3 unzip; \
+    } \
+    && retry packages \
     && rm -rf /var/lib/apt/lists/*
 
 # Demo runs as its own user, so the firewall can confine it to loopback without confining the

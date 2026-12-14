@@ -4,3 +4,18 @@ description: ABOM's coordinator and its independently scalable CodeQL analysis w
 type: application
 version: 0.1.0
 appVersion: "dev"
+# The monitoring stack, vendored under charts/ so the chart renders offline; each is off unless monitoring.enabled,
+# or its own enabled, turns it on.
+dependencies:
+  - name: kube-prometheus-stack
+    version: 94.2.0
+    repository: https://prometheus-community.github.io/helm-charts
+    condition: kube-prometheus-stack.enabled,monitoring.enabled
+  - name: tempo
+    version: 1.24.4
+    repository: https://grafana.github.io/helm-charts
+    condition: tempo.enabled,monitoring.enabled
+  - name: prometheus-postgres-exporter
+    version: 8.3.0
+    repository: https://prometheus-community.github.io/helm-charts
+    condition: prometheus-postgres-exporter.enabled,monitoring.enabled

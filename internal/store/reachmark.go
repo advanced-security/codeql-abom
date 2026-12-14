@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"time"
 )
 
 // reachMarkDDL records what stored reach was derived from, so the next derivation can name changes.
@@ -87,7 +88,7 @@ func markReach(tx *transaction, version string, inputs map[int64]ReachInput, who
 	}
 	if _, err := tx.Exec(`INSERT INTO abom_reach_mark (singleton, version, marked_at) VALUES (1, ?, ?)
 		ON CONFLICT(singleton) DO UPDATE SET version = excluded.version, marked_at = excluded.marked_at`,
-		version, now()); err != nil {
+		version, tx.now().Format(time.RFC3339Nano)); err != nil {
 		return fmt.Errorf("recording the reach mark: %w", err)
 	}
 	return nil

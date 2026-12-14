@@ -1,0 +1,18 @@
+abom-sim serves a synthetic world in GitHub's place, for tests alone: nothing it serves is real. ABOM's release
+{{ .Values.abom.release }} in namespace {{ .Values.abom.namespace }} reads it with these values of its own chart:
+
+  simulation.enabled: true
+  simulation.apiUrl: https://{{ include "abomsim.name" . }}.{{ .Release.Namespace }}.svc/api/v3
+  simulation.namespace: {{ .Release.Namespace }}
+  simulation.world: the world /_sim/identity names
+  simulation.caConfigMap: a ConfigMap in {{ .Values.abom.namespace }} holding the ca.crt that {{ .Values.caConfigMap }} holds here
+
+Only ABOM's coordinator and Prometheus reach the controls in the cluster; you read them through a port-forward:
+
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "abomsim.name" . }} 9443
+  curl --cacert ca.crt --connect-to ::127.0.0.1:9443 https://{{ include "abomsim.name" . }}.{{ .Release.Namespace }}.svc:9443/_sim/identity
+{{- if not (.Capabilities.APIVersions.Has "monitoring.coreos.com/v1") }}
+
+No ServiceMonitor was made: the Prometheus Operator's CRDs are not installed. Apply the ones ABOM's chart carries
+with helm show crds, then upgrade this release.
+{{- end }}

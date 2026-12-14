@@ -46,9 +46,14 @@ UNCHECKED_UNDER = ("docs/", "plans/", ".github/skills/", ".github/instructions/"
 
 # Files Go tests read without importing them: a change to one runs the tests of each package named.
 READ_BY_TESTS = {
-    "infra/k8s/dashboards/": ("internal/telemetry", "cmd/abom-sim"),
+    "infra/k8s/helm/codeql-abom/dashboards/": ("internal/telemetry", "cmd/abom-sim"),
     "infra/k8s/helm/codeql-abom/templates/monitoring.yaml": ("internal/telemetry", "cmd/abom-sim"),
-    "infra/k8s/helm/codeql-abom/values.yaml": ("internal/egress",),
+    "infra/k8s/helm/codeql-abom/values.yaml": ("internal/egress", "internal/telemetry"),
+    "infra/k8s/eks/values.yaml": ("internal/telemetry",),
+    "infra/k8s/helm/abom-sim/values.yaml": ("internal/telemetry",),
+    "infra/tests/kind/values.yaml": ("internal/telemetry",),
+    "infra/tests/kind/simulator/values.yaml": ("internal/telemetry",),
+    "infra/tests/kind/monitoring/values.yaml": ("internal/telemetry",),
     "infra/tests/kind/stress.sh": ("internal/telemetry",),
     "infra/tests/kind/profiles/": ("internal/synthetic",),
 }
@@ -58,9 +63,9 @@ SERIES_GUARD = "internal/telemetry"
 SERIES_SOURCE = ("internal/", "cmd/")
 # The scripts shellcheck reads.
 SHELL_SCRIPTS = ("scripts/", ".github/actions/", "infra/tests/kind/")
-# The values files check-chart renders the chart with.
+# The values files check-chart renders the charts with, and the profile it gives the simulator's.
 CHART_VALUES = ("infra/tests/kind/values.yaml", "infra/tests/kind/simulator/values.yaml",
-                "infra/tests/kind/monitoring/values.yaml")
+                "infra/tests/kind/monitoring/values.yaml", "infra/tests/kind/profiles/ten-organizations.json")
 
 STORE = "/internal/store"
 

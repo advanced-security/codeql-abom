@@ -47,6 +47,10 @@
         {
             <div class="abom-session-who" data-abom-session-waiting>
                 Waiting its turn since @TimeText.DayAndTime(QueuedAt)@WaitingPlace.
+                @if (Held.Length > 0)
+                {
+                    <span data-abom-session-held>It cannot begin yet: @Held.</span>
+                }
                 Asked for by @StartedBy@(Model.Length > 0 ? $" · {Model}" : "")
             </div>
         }
@@ -192,6 +196,9 @@
     // Past the limit of sessions at once, a session waits its turn and has not begun.
     private bool Waiting => State == "queued";
     private string QueuedAt => Summary?.QueuedAt ?? _meta?.QueuedAt ?? "";
+
+    // What holds a waiting session back beyond its turn, as the server said when it was read.
+    private string Held => Summary?.Held ?? _meta?.Held ?? "";
 
     // A session is given its start as it begins, so one that ended with none ended while it waited:
     // that it ran for no time is known, not unrecorded.

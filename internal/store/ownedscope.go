@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/advanced-security/codeql-abom/internal/authz"
 )
@@ -353,7 +354,7 @@ func (s *Store) DeclareOwnedScope(ctx context.Context, accounts []DeclaredAccoun
 	if err := clearOwnedScope(tx); err != nil {
 		return err
 	}
-	if err := insertOwnedScope(tx, accounts, by, now(), decision.Digest()); err != nil {
+	if err := insertOwnedScope(tx, accounts, by, s.db.now().Format(time.RFC3339Nano), decision.Digest()); err != nil {
 		return err
 	}
 	return tx.Commit()

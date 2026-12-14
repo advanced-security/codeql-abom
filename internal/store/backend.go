@@ -31,6 +31,7 @@ type Backend interface {
 	TraversalStore
 	CoordinationStore
 	SessionStore
+	ExportStore
 }
 
 // OpenBackend opens the supported SQLite backend without exposing its connection.
@@ -72,6 +73,8 @@ type LifecycleStore interface {
 	ResponseCache() ResponseCache
 	MarkDemo(DemoDataset) error
 	DemoDataset() (DemoDataset, bool, error)
+	// Now is the time this store stamps what it writes with, which a layer above stamps its own with.
+	Now() time.Time
 }
 
 // GraphWriter buffers ingestion through the backend, retaining local/shared node cache semantics.

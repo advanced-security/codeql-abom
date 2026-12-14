@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 )
 
 // ClosureManifest is what one closure database was built from.
@@ -43,7 +44,7 @@ func (s *Store) RecordClosure(m ClosureManifest) error {
 	defer tx.Rollback()
 	if _, err := tx.Exec(`INSERT INTO abom_closure (digest, root, root_commit, anchored, recorded_at)
 		VALUES (?, ?, ?, ?, ?) ON CONFLICT(digest) DO NOTHING`,
-		m.Digest, m.Root, m.RootCommit, m.Anchored, now()); err != nil {
+		m.Digest, m.Root, m.RootCommit, m.Anchored, s.db.now().Format(time.RFC3339Nano)); err != nil {
 		return fmt.Errorf("recording closure %s: %w", m.Digest, err)
 	}
 	for _, member := range m.Members {

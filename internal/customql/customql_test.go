@@ -48,9 +48,10 @@ func TestTheTestPackDeclaresItsExtractor(t *testing.T) {
 	}
 }
 
-// Two packs, because a test pack declares an extractor and a query pack must not: one manifest
-// cannot be both, and the CLI reads them differently.
-func TestTheTestsAreTheirOwnPack(t *testing.T) {
+// Code scanning runs a query pack's queries for the language its manifest names. One that names
+// none depends, through codeql/actions-all, on two languages' libraries, and a configuration's
+// `packs:` then runs none of its queries, without saying so.
+func TestTheQueryPackDeclaresItsExtractor(t *testing.T) {
 	if TestPack == Pack {
 		t.Fatal("the tests share the query pack's name, which the CLI refuses")
 	}
@@ -63,8 +64,8 @@ func TestTheTestsAreTheirOwnPack(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(queries), "extractor:") {
-		t.Errorf("the query pack declares an extractor:\n%s", queries)
+	if !strings.Contains(string(queries), "extractor: actions\n") {
+		t.Errorf("the query pack declares no extractor:\n%s", queries)
 	}
 }
 
@@ -107,6 +108,60 @@ func TestBothPacksPinTheActionsLibraryABOMsOwnQueriesRun(t *testing.T) {
 		if !strings.Contains(string(body), "codeql/actions-all: "+ActionsAll+"\n") {
 			t.Errorf("%s does not pin codeql/actions-all %s:\n%s", manifest, ActionsAll, body)
 		}
+	}
+}
+
+// A pack scaffolded under an earlier ABOM keeps the library it was scaffolded with, so what it pins
+// is read from its manifest, never assumed to be the one this ABOM scaffolds.
+func TestThePinnedActionsLibraryIsReadFromThePacksManifest(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "custom")
+	if _, err := Scaffold(dir, "2.27.1"); err != nil {
+		t.Fatalf("Scaffold: %v", err)
+	}
+	if got, err := PinnedActionsAll(dir); err != nil || got != ActionsAll {
+		t.Errorf("a freshly scaffolded pack pins %q (%v), want %s", got, err, ActionsAll)
+	}
+	manifest := filepath.Join(dir, "qlpack.yml")
+	body, err := os.ReadFile(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	older := strings.Replace(string(body), "codeql/actions-all: "+ActionsAll, "codeql/actions-all: 0.0.9", 1)
+	if err := os.WriteFile(manifest, []byte(older), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := PinnedActionsAll(dir); err != nil || got != "0.0.9" {
+		t.Errorf("a pack pinning 0.0.9 reads as %q (%v)", got, err)
+	}
+	unpinned := strings.Replace(older, "  codeql/actions-all: 0.0.9\n", "", 1)
+	if err := os.WriteFile(manifest, []byte(unpinned), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := PinnedActionsAll(dir); err == nil {
+		t.Errorf("a pack depending on no codeql/actions-all reads as %q, want an error", got)
+	}
+	if got, err := PinnedActionsAll(t.TempDir()); err == nil {
+		t.Errorf("a directory holding no pack reads as %q, want an error", got)
+	}
+}
+
+// A replayed history's pack begins on the library it was recorded with, in both of its manifests.
+func TestAPackScaffoldedPinnedDependsOnTheLibraryNamed(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "custom")
+	if _, err := ScaffoldPinned(dir, "2.27.1", "0.0.9"); err != nil {
+		t.Fatalf("ScaffoldPinned: %v", err)
+	}
+	for _, manifest := range []string{"qlpack.yml", "test/qlpack.yml"} {
+		body, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(manifest)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(body), "codeql/actions-all: 0.0.9\n") || !strings.Contains(string(body), "extractor: actions\n") {
+			t.Errorf("%s does not pin codeql/actions-all 0.0.9 for the actions extractor:\n%s", manifest, body)
+		}
+	}
+	if got, err := PinnedActionsAll(dir); err != nil || got != "0.0.9" {
+		t.Errorf("the pack reads as pinning %q (%v), want 0.0.9", got, err)
 	}
 }
 

@@ -3,20 +3,23 @@ package serve
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"net/http"
+	"time"
 
 	"github.com/advanced-security/codeql-abom/internal/authoring"
 	"github.com/advanced-security/codeql-abom/internal/authz"
 	"github.com/advanced-security/codeql-abom/internal/publish"
 	"github.com/advanced-security/codeql-abom/internal/querypack"
 	"github.com/advanced-security/codeql-abom/internal/regular"
+	"github.com/advanced-security/codeql-abom/internal/store"
 )
 
 // Publisher is the one writer ABOM holds: *publish.Publisher in production.
 type Publisher interface {
 	Target(context.Context) (publish.Target, error)
-	Open(context.Context, publish.Target, publish.Export) (url string, reused bool, err error)
+	Open(context.Context, publish.Target, publish.Export) (publish.Opened, error)
 }
 
 type exportAnswer struct {
@@ -28,13 +31,13 @@ type exportAnswer struct {
 	Reused bool `json:"reused"`
 }
 
-// exportQuery opens a pull request of one query version in the publisher's repository: every file
+// exportQuery opens a pull request of one query version in the home repository: every file
 // that makes it run and be tested, exactly the bundle you reviewed, and a record of the decision to
 // send it. ABOM opens it; you merge it there, and that repository's own workflow tests and publishes.
 func (s *Server) exportQuery(w http.ResponseWriter, r *http.Request) {
 	if s.Publisher == nil {
-		writeProblem(w, problemNoPublisher,
-			"no publisher App is configured; create one with `codeql-abom app create --publisher`")
+		writeProblem(w, problemNoHomeApp, "no home App is configured; create one with `codeql-abom app create --home`, "+
+			"and install it on the home repository")
 		return
 	}
 	reviewed := r.URL.Query().Get("bundle")
@@ -55,10 +58,10 @@ func (s *Server) exportQuery(w http.ResponseWriter, r *http.Request) {
 	var misinstalled *publish.Misinstalled
 	switch {
 	case errors.As(err, &misinstalled):
-		writeProblem(w, problemPublisherMisinstall, err.Error())
+		writeProblem(w, problemHomeAppMisinstall, err.Error())
 		return
 	case err != nil:
-		writeProblem(w, problemUpstream, "the publisher App's installation could not be read", withUpstream(err.Error()))
+		writeProblem(w, problemUpstream, "the home App's installation could not be read", withUpstream(err.Error()))
 		return
 	}
 	// The tests as they are before the files are read back: reading those back refuses any that
@@ -82,13 +85,21 @@ func (s *Server) exportQuery(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, nil, err)
 		return
 	}
-	url, reused, err := s.Publisher.Open(r.Context(), target, export)
+	opened, err := s.Publisher.Open(r.Context(), target, export)
 	if err != nil {
 		writeProblem(w, problemUpstream, "the pull request could not be opened", withUpstream(err.Error()))
 		return
 	}
-	writeJSON(w, exportAnswer{URL: url, Target: target.String(), Decision: d.Digest(), Bundle: m.BundleSHA256,
-		Reused: reused}, nil)
+	// Kept so the components can say what became of it; exporting the same bundle again keeps it.
+	if err := s.Store.RecordExport(store.QueryExport{Query: m.Query, Version: m.Version, Bundle: m.BundleSHA256,
+		Repository: target.String(), Number: opened.Number, URL: opened.URL, Branch: opened.Branch,
+		Decision: d.Digest(), OpenedAt: time.Now()}); err != nil {
+		writeJSON(w, nil, fmt.Errorf("%s is open, and could not be kept to follow: export it again to keep it: %w",
+			opened.URL, err))
+		return
+	}
+	writeJSON(w, exportAnswer{URL: opened.URL, Target: target.String(), Decision: d.Digest(), Bundle: m.BundleSHA256,
+		Reused: opened.Reused}, nil)
 }
 
 // exportedFiles reads back what m bundles, answering why it cannot when a file is no longer the one

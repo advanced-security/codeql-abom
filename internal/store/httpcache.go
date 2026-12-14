@@ -45,5 +45,5 @@ func (c *HTTPCache) Save(url, etag string, body []byte) {
 INSERT INTO abom_http_cache (url, etag, body, stored_at) VALUES (?, ?, ?, ?)
 ON CONFLICT(url) DO UPDATE SET
   etag = excluded.etag, body = excluded.body, stored_at = excluded.stored_at`,
-		url, etag, body, time.Now().UTC().Format(time.RFC3339Nano))
+		url, etag, body, c.s.db.now().Format(time.RFC3339Nano))
 }

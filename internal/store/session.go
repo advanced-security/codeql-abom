@@ -13,6 +13,10 @@ CREATE TABLE IF NOT EXISTS abom_session (
   digest TEXT PRIMARY KEY,
   record TEXT NOT NULL,
   expires_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS abom_session_roles_stale (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  since TEXT NOT NULL
 );`
 
 // SessionStore keeps signed-in sessions, each an opaque record the access package writes.
@@ -26,6 +30,10 @@ type SessionStore interface {
 	// Session is the record kept for a live session, or false when there is none by now.
 	Session(digest string, now time.Time) ([]byte, bool, error)
 	DeleteSession(digest string) error
+	// MarkSessionRolesStale says who may sign in changed at, so every role read before it is read again.
+	MarkSessionRolesStale(at time.Time) error
+	// SessionRolesStaleSince is the latest such change, and false when there has been none.
+	SessionRolesStaleSince() (time.Time, bool, error)
 }
 
 func (s *Store) PutSession(digest string, record []byte, now, expires time.Time) error {
@@ -64,6 +72,26 @@ func (s *Store) Session(digest string, now time.Time) ([]byte, bool, error) {
 func (s *Store) DeleteSession(digest string) error {
 	_, err := s.db.Exec(`DELETE FROM abom_session WHERE digest = ?`, digest)
 	return err
+}
+
+func (s *Store) MarkSessionRolesStale(at time.Time) error {
+	_, err := s.db.Exec(`INSERT INTO abom_session_roles_stale (id, since) VALUES (1, ?)
+		ON CONFLICT (id) DO UPDATE SET since = excluded.since WHERE excluded.since > abom_session_roles_stale.since`,
+		sessionTime(at))
+	return err
+}
+
+func (s *Store) SessionRolesStaleSince() (time.Time, bool, error) {
+	var since string
+	err := s.db.QueryRow(`SELECT since FROM abom_session_roles_stale WHERE id = 1`).Scan(&since)
+	if errors.Is(err, sql.ErrNoRows) {
+		return time.Time{}, false, nil
+	}
+	if err != nil {
+		return time.Time{}, false, err
+	}
+	at, err := time.Parse(time.RFC3339Nano, since)
+	return at, err == nil, err
 }
 
 // sessionTime writes a time so that text order is time order: UTC, at a fixed width.

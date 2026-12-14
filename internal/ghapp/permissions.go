@@ -75,6 +75,19 @@ func Unapproved(granted map[string]string) []string {
 	return readerPermissions.missingFrom(granted)
 }
 
+// Unrequested is what an installation holds that the reader does not ask for, or holds at more access
+// than it asks, as "name: access", sorted.
+func Unrequested(granted map[string]string) []string {
+	var extra []string
+	for name, access := range granted {
+		if accessLevel[access] > accessLevel[readerPermissions[name]] {
+			extra = append(extra, name+": "+access)
+		}
+	}
+	slices.Sort(extra)
+	return extra
+}
+
 // Diff names each permission granted holds short of p, beyond it or at another access, sorted.
 func (p PermissionSet) Diff(granted map[string]string) []string {
 	var diff []string
@@ -125,7 +138,7 @@ func (a *App) Revoke(ctx context.Context, token string) error {
 	return nil
 }
 
-// RepositoryTokenWith is TokenWith reaching only repo of owner's installation, as the publisher's
+// RepositoryTokenWith is TokenWith reaching only repo of owner's installation, as the home App's
 // write to its one repository is.
 func (a *App) RepositoryTokenWith(ctx context.Context, owner, repo string, perms PermissionSet) (string, error) {
 	token, _, err := a.tokenWith(ctx, owner, repo, perms, false)

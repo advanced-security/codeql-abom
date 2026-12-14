@@ -10,7 +10,7 @@ public sealed class RoleService
     public RoleService(AbomApi api, ControlAnswers answers)
     {
         _me = new(() => api.ReadMeAsync());
-        answers.Answered += () => _ = RereadAsync();
+        answers.Answered += () => _ = RefreshAsync();
     }
 
     /// <summary>
@@ -25,12 +25,16 @@ public sealed class RoleService
     /// <summary>Who is asking, or null when it could not be read, which says nothing either way.</summary>
     public async Task<Me?> MeAsync() => Settle(await _me.ReadAsync(), changed: false);
 
-    // A control may have read your role again; asked now, ABOM answers with the role it decided under.
-    private async Task RereadAsync()
+    /// <summary>
+    /// Reads who you are again, telling whatever shows it where that changed. A control may have read
+    /// your role again, and so may any read since reads re-check a role: asked now, ABOM answers with
+    /// the role it decides under. Null when it could not be read.
+    /// </summary>
+    public async Task<Me?> RefreshAsync()
     {
         var before = _me.Value;
         var after = await _me.RefreshAsync();
-        Settle(after, changed: after is not null && !Same(before, after));
+        return Settle(after, changed: after is not null && !Same(before, after));
     }
 
     // Raised once whichever caller sees it first: who you are lost after it was known, or read again

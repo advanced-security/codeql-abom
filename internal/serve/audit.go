@@ -128,6 +128,7 @@ func (s *Server) auditSession(w http.ResponseWriter, r *http.Request) {
 		auditError(w, err)
 		return
 	}
+	hold(&meta.AuthoringSession, s.held())
 	writeJSON(w, meta, nil)
 }
 
@@ -141,6 +142,10 @@ func (s *Server) auditSessions(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		auditError(w, err)
 		return
+	}
+	why := s.held()
+	for i := range items {
+		hold(&items[i].AuthoringSession, why)
 	}
 	writeJSON(w, map[string]any{"items": items, "total": len(items)}, nil)
 }

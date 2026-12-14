@@ -585,7 +585,7 @@ func opened[T any](r *Runner, signed []byte, predicateType string, own *ecdsa.Pu
 	if err != nil {
 		return none, "", err
 	}
-	id, key, err := verifyChain(chain.Chain, r.Roots, time.Now())
+	id, key, err := VerifyChain(chain.Chain, r.Roots, time.Now())
 	if err != nil {
 		return none, "", err
 	}

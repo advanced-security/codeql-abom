@@ -220,3 +220,31 @@ func TestTheRelayRetriesAReceiverThatIsNotListeningYet(t *testing.T) {
 		t.Fatalf("a delivery was lost to a receiver that was briefly not listening:\n%s", log.String())
 	}
 }
+
+// An address that answers with no event stream is not a relay channel: an App delivering to some
+// other service, or a typo. The relay says so once and stops, rather than reading a web page as a
+// dropped stream every few seconds for as long as the server runs, and never names the address.
+func TestAnAddressThatIsNotAnEventStreamIsGivenUpOnce(t *testing.T) {
+	page := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "<html>a web page</html>", http.StatusOK)
+	}))
+	t.Cleanup(page.Close)
+	var log syncBuffer
+	done := make(chan error, 1)
+	go func() {
+		done <- (&ghapp.Relay{Source: page.URL + "/s3cret-channel", Target: "http://127.0.0.1:1/api/events/github",
+			Log: &log, Retry: time.Millisecond}).Run(t.Context())
+	}()
+
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatalf("the relay kept reading something that is not a channel: %s", log.String())
+	}
+	if n := strings.Count(log.String(), "not a relay channel"); n != 1 {
+		t.Errorf("the relay said %d times that it is not a channel: %s", n, log.String())
+	}
+	if strings.Contains(log.String(), "s3cret-channel") {
+		t.Errorf("the relay named the address: %s", log.String())
+	}
+}

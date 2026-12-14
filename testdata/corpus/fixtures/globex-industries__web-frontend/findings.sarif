@@ -307,7 +307,7 @@
     {
      "location": {
       "index": 43,
-      "uri": ".github/actions/external/ultralytics/actions/action.yaml",
+      "uri": ".github/actions/external/contoso/nada-action/action.yaml",
       "uriBaseId": "%SRCROOT%"
      }
     },
@@ -2074,25 +2074,25 @@
          "uriBaseId": "%SRCROOT%"
         },
         "region": {
-         "endColumn": 37,
-         "startColumn": 15,
-         "startLine": 77
+         "endColumn": 57,
+         "startColumn": 35,
+         "startLine": 24
         }
        }
       }
      ],
      "message": {
-      "text": "Potential code injection in [${{ inputs.spelling }}](1), which may be controlled by an external user."
+      "text": "Potential code injection in [${{ github.head_ref }}](1), which may be controlled by an external user."
      },
      "partialFingerprints": {
-      "primaryLocationLineHash": "65b66efc105ff703:1",
-      "primaryLocationStartColumnFingerprint": "6"
+      "primaryLocationLineHash": "980971e77c77e114:1",
+      "primaryLocationStartColumnFingerprint": "28"
      },
      "relatedLocations": [
       {
        "id": 1,
        "message": {
-        "text": "${{{{ inputs.spelling }}}}"
+        "text": "${{{{ github.head_ref }}}}"
        },
        "physicalLocation": {
         "artifactLocation": {
@@ -2101,9 +2101,9 @@
          "uriBaseId": "%SRCROOT%"
         },
         "region": {
-         "endColumn": 37,
-         "startColumn": 15,
-         "startLine": 77
+         "endColumn": 57,
+         "startColumn": 35,
+         "startLine": 24
         }
        }
       }
@@ -2125,25 +2125,25 @@
          "uriBaseId": "%SRCROOT%"
         },
         "region": {
-         "endColumn": 61,
-         "startColumn": 25,
-         "startLine": 217
+         "endColumn": 57,
+         "startColumn": 19,
+         "startLine": 27
         }
        }
       }
      ],
      "message": {
-      "text": "Potential code injection in [${{ github.head_ref || github.ref }}](1), which may be controlled by an external user."
+      "text": "Potential code injection in [${{ github.event.pull_request.title }}](1), which may be controlled by an external user."
      },
      "partialFingerprints": {
-      "primaryLocationLineHash": "e0f008465478fa54:1",
-      "primaryLocationStartColumnFingerprint": "16"
+      "primaryLocationLineHash": "c1a424526e47b0f0:1",
+      "primaryLocationStartColumnFingerprint": "12"
      },
      "relatedLocations": [
       {
        "id": 1,
        "message": {
-        "text": "${{{{ github.head_ref || github.ref }}}}"
+        "text": "${{{{ github.event.pull_request.title }}}}"
        },
        "physicalLocation": {
         "artifactLocation": {
@@ -2152,9 +2152,9 @@
          "uriBaseId": "%SRCROOT%"
         },
         "region": {
-         "endColumn": 61,
-         "startColumn": 25,
-         "startLine": 217
+         "endColumn": 57,
+         "startColumn": 19,
+         "startLine": 27
         }
        }
       }
@@ -2176,25 +2176,25 @@
          "uriBaseId": "%SRCROOT%"
         },
         "region": {
-         "endColumn": 70,
-         "startColumn": 41,
-         "startLine": 214
+         "endColumn": 52,
+         "startColumn": 30,
+         "startLine": 30
         }
        }
       }
      ],
      "message": {
-      "text": "Potential code injection in [${{ inputs.github_username }}](1), which may be controlled by an external user."
+      "text": "Potential code injection in [${{ github.head_ref }}](1), which may be controlled by an external user."
      },
      "partialFingerprints": {
-      "primaryLocationLineHash": "6c92ab06de1ec86e:1",
-      "primaryLocationStartColumnFingerprint": "32"
+      "primaryLocationLineHash": "ed1fc5758bc6b1a4:1",
+      "primaryLocationStartColumnFingerprint": "23"
      },
      "relatedLocations": [
       {
        "id": 1,
        "message": {
-        "text": "${{{{ inputs.github_username }}}}"
+        "text": "${{{{ github.head_ref }}}}"
        },
        "physicalLocation": {
         "artifactLocation": {
@@ -2203,9 +2203,9 @@
          "uriBaseId": "%SRCROOT%"
         },
         "region": {
-         "endColumn": 70,
-         "startColumn": 41,
-         "startLine": 214
+         "endColumn": 52,
+         "startColumn": 30,
+         "startLine": 30
         }
        }
       }
@@ -2227,25 +2227,25 @@
          "uriBaseId": "%SRCROOT%"
         },
         "region": {
-         "endColumn": 67,
-         "startColumn": 41,
-         "startLine": 215
+         "endColumn": 50,
+         "startColumn": 28,
+         "startLine": 33
         }
        }
       }
      ],
      "message": {
-      "text": "Potential code injection in [${{ inputs.github_email }}](1), which may be controlled by an external user."
+      "text": "Potential code injection in [${{ github.head_ref }}](1), which may be controlled by an external user."
      },
      "partialFingerprints": {
-      "primaryLocationLineHash": "c05ba01b8a0a8df1:1",
-      "primaryLocationStartColumnFingerprint": "32"
+      "primaryLocationLineHash": "99e6ea14cc2e0208:1",
+      "primaryLocationStartColumnFingerprint": "21"
      },
      "relatedLocations": [
       {
        "id": 1,
        "message": {
-        "text": "${{{{ inputs.github_email }}}}"
+        "text": "${{{{ github.head_ref }}}}"
        },
        "physicalLocation": {
         "artifactLocation": {
@@ -2254,9 +2254,9 @@
          "uriBaseId": "%SRCROOT%"
         },
         "region": {
-         "endColumn": 67,
-         "startColumn": 41,
-         "startLine": 215
+         "endColumn": 50,
+         "startColumn": 28,
+         "startLine": 33
         }
        }
       }
@@ -6792,9 +6792,9 @@
          "uriBaseId": "%SRCROOT%"
         },
         "region": {
-         "endColumn": 61,
-         "startColumn": 25,
-         "startLine": 216
+         "endColumn": 65,
+         "startColumn": 29,
+         "startLine": 27
         }
        }
       }
@@ -6803,8 +6803,8 @@
       "text": "Potential code injection in [${{ github.head_ref || github.ref }}](1), which may be controlled by an external user ([pull_request_target](2))."
      },
      "partialFingerprints": {
-      "primaryLocationLineHash": "e0f008465478fa54:1",
-      "primaryLocationStartColumnFingerprint": "16"
+      "primaryLocationLineHash": "bbf2ecee9ab25320:1",
+      "primaryLocationStartColumnFingerprint": "22"
      },
      "relatedLocations": [
       {
@@ -6819,9 +6819,9 @@
          "uriBaseId": "%SRCROOT%"
         },
         "region": {
-         "endColumn": 61,
-         "startColumn": 25,
-         "startLine": 216
+         "endColumn": 65,
+         "startColumn": 29,
+         "startLine": 27
         }
        }
       },
@@ -6839,7 +6839,7 @@
         "region": {
          "endColumn": 22,
          "startColumn": 3,
-         "startLine": 12
+         "startLine": 9
         }
        }
       }
@@ -7019,9 +7019,9 @@
               "uriBaseId": "%SRCROOT%"
              },
              "region": {
-              "endColumn": 55,
-              "startColumn": 18,
-              "startLine": 35
+              "endColumn": 62,
+              "startColumn": 25,
+              "startLine": 23
              }
             }
            }
@@ -7029,18 +7029,18 @@
           {
            "location": {
             "message": {
-             "text": "input body"
+             "text": "input change-note"
             },
             "physicalLocation": {
              "artifactLocation": {
               "index": 43,
-              "uri": ".github/actions/external/ultralytics/actions/action.yaml",
+              "uri": ".github/actions/external/contoso/nada-action/action.yaml",
               "uriBaseId": "%SRCROOT%"
              },
              "region": {
-              "endColumn": 7,
+              "endColumn": 14,
               "startColumn": 3,
-              "startLine": 66
+              "startLine": 10
              }
             }
            }
@@ -7048,18 +7048,18 @@
           {
            "location": {
             "message": {
-             "text": "inputs.body"
+             "text": "inputs.change-note"
             },
             "physicalLocation": {
              "artifactLocation": {
               "index": 43,
-              "uri": ".github/actions/external/ultralytics/actions/action.yaml",
+              "uri": ".github/actions/external/contoso/nada-action/action.yaml",
               "uriBaseId": "%SRCROOT%"
              },
              "region": {
-              "endColumn": 34,
-              "startColumn": 16,
-              "startLine": 96
+              "endColumn": 53,
+              "startColumn": 28,
+              "startLine": 20
              }
             }
            }
@@ -7074,40 +7074,40 @@
        "physicalLocation": {
         "artifactLocation": {
          "index": 43,
-         "uri": ".github/actions/external/ultralytics/actions/action.yaml",
+         "uri": ".github/actions/external/contoso/nada-action/action.yaml",
          "uriBaseId": "%SRCROOT%"
         },
         "region": {
-         "endColumn": 34,
-         "startColumn": 16,
-         "startLine": 96
+         "endColumn": 53,
+         "startColumn": 28,
+         "startLine": 20
         }
        }
       }
      ],
      "message": {
-      "text": "Potential code injection in [${{ inputs.body }}](1), which may be controlled by an external user ([pull_request_target](2))."
+      "text": "Potential code injection in [${{ inputs.change-note }}](1), which may be controlled by an external user ([pull_request_target](2))."
      },
      "partialFingerprints": {
-      "primaryLocationLineHash": "8fcf387cd912b138:1",
-      "primaryLocationStartColumnFingerprint": "7"
+      "primaryLocationLineHash": "87504ad0819ca546:1",
+      "primaryLocationStartColumnFingerprint": "21"
      },
      "relatedLocations": [
       {
        "id": 1,
        "message": {
-        "text": "${{{{ inputs.body }}}}"
+        "text": "${{{{ inputs.change-note }}}}"
        },
        "physicalLocation": {
         "artifactLocation": {
          "index": 43,
-         "uri": ".github/actions/external/ultralytics/actions/action.yaml",
+         "uri": ".github/actions/external/contoso/nada-action/action.yaml",
          "uriBaseId": "%SRCROOT%"
         },
         "region": {
-         "endColumn": 34,
-         "startColumn": 16,
-         "startLine": 96
+         "endColumn": 53,
+         "startColumn": 28,
+         "startLine": 20
         }
        }
       },
@@ -7125,7 +7125,7 @@
         "region": {
          "endColumn": 22,
          "startColumn": 3,
-         "startLine": 12
+         "startLine": 9
         }
        }
       },
@@ -7137,9 +7137,9 @@
          "uriBaseId": "%SRCROOT%"
         },
         "region": {
-         "endColumn": 55,
-         "startColumn": 18,
-         "startLine": 35
+         "endColumn": 62,
+         "startColumn": 25,
+         "startLine": 23
         }
        }
       }
@@ -7157,13 +7157,13 @@
        "physicalLocation": {
         "artifactLocation": {
          "index": 43,
-         "uri": ".github/actions/external/ultralytics/actions/action.yaml",
+         "uri": ".github/actions/external/contoso/nada-action/action.yaml",
          "uriBaseId": "%SRCROOT%"
         },
         "region": {
-         "endColumn": 61,
-         "startColumn": 25,
-         "startLine": 223
+         "endColumn": 65,
+         "startColumn": 29,
+         "startLine": 34
         }
        }
       }
@@ -7172,8 +7172,8 @@
       "text": "Potential code injection in [${{ github.head_ref || github.ref }}](1), which may be controlled by an external user ([pull_request_target](2))."
      },
      "partialFingerprints": {
-      "primaryLocationLineHash": "e0f008465478fa54:1",
-      "primaryLocationStartColumnFingerprint": "16"
+      "primaryLocationLineHash": "5ecdf2ab433206fe:1",
+      "primaryLocationStartColumnFingerprint": "22"
      },
      "relatedLocations": [
       {
@@ -7184,13 +7184,13 @@
        "physicalLocation": {
         "artifactLocation": {
          "index": 43,
-         "uri": ".github/actions/external/ultralytics/actions/action.yaml",
+         "uri": ".github/actions/external/contoso/nada-action/action.yaml",
          "uriBaseId": "%SRCROOT%"
         },
         "region": {
-         "endColumn": 61,
-         "startColumn": 25,
-         "startLine": 223
+         "endColumn": 65,
+         "startColumn": 29,
+         "startLine": 34
         }
        }
       },
@@ -7208,7 +7208,7 @@
         "region": {
          "endColumn": 22,
          "startColumn": 3,
-         "startLine": 12
+         "startLine": 9
         }
        }
       }
@@ -30869,7 +30869,7 @@
              "region": {
               "endColumn": 51,
               "startColumn": 15,
-              "startLine": 98
+              "startLine": 20
              }
             }
            }
@@ -30887,9 +30887,9 @@
              },
              "region": {
               "endColumn": 5,
-              "endLine": 102,
+              "endLine": 22,
               "startColumn": 7,
-              "startLine": 92
+              "startLine": 14
              }
             }
            }
@@ -30907,49 +30907,9 @@
              },
              "region": {
               "endColumn": 5,
-              "endLine": 126,
+              "endLine": 25,
               "startColumn": 7,
-              "startLine": 102
-             }
-            }
-           }
-          },
-          {
-           "location": {
-            "message": {
-             "text": "Run Step"
-            },
-            "physicalLocation": {
-             "artifactLocation": {
-              "index": 39,
-              "uri": ".github/actions/action6/action.yml",
-              "uriBaseId": "%SRCROOT%"
-             },
-             "region": {
-              "endColumn": 5,
-              "endLine": 151,
-              "startColumn": 7,
-              "startLine": 126
-             }
-            }
-           }
-          },
-          {
-           "location": {
-            "message": {
-             "text": "Run Step"
-            },
-            "physicalLocation": {
-             "artifactLocation": {
-              "index": 39,
-              "uri": ".github/actions/action6/action.yml",
-              "uriBaseId": "%SRCROOT%"
-             },
-             "region": {
-              "endColumn": 5,
-              "endLine": 177,
-              "startColumn": 7,
-              "startLine": 151
+              "startLine": 22
              }
             }
            }
@@ -30969,9 +30929,9 @@
         },
         "region": {
          "endColumn": 5,
-         "endLine": 102,
+         "endLine": 22,
          "startColumn": 7,
-         "startLine": 92
+         "startLine": 14
         }
        }
       }
@@ -30980,7 +30940,7 @@
       "text": "Checkout of untrusted code from [github.head_ref || github.ref](1) in a privileged workflow with later potential execution (event trigger: [pull_request_target](2))."
      },
      "partialFingerprints": {
-      "primaryLocationLineHash": "1e7f80d767b687ce:1",
+      "primaryLocationLineHash": "ca6971c9ff0822d1:1",
       "primaryLocationStartColumnFingerprint": "2"
      },
      "relatedLocations": [
@@ -30998,7 +30958,7 @@
         "region": {
          "endColumn": 51,
          "startColumn": 15,
-         "startLine": 98
+         "startLine": 20
         }
        }
       },
@@ -31016,7 +30976,7 @@
         "region": {
          "endColumn": 22,
          "startColumn": 3,
-         "startLine": 12
+         "startLine": 9
         }
        }
       },
@@ -31030,7 +30990,7 @@
         "region": {
          "endColumn": 51,
          "startColumn": 15,
-         "startLine": 98
+         "startLine": 20
         }
        }
       },
@@ -31043,9 +31003,9 @@
         },
         "region": {
          "endColumn": 5,
-         "endLine": 177,
+         "endLine": 25,
          "startColumn": 7,
-         "startLine": 151
+         "startLine": 22
         }
        }
       }
@@ -31071,13 +31031,13 @@
             "physicalLocation": {
              "artifactLocation": {
               "index": 43,
-              "uri": ".github/actions/external/ultralytics/actions/action.yaml",
+              "uri": ".github/actions/external/contoso/nada-action/action.yaml",
               "uriBaseId": "%SRCROOT%"
              },
              "region": {
               "endColumn": 51,
               "startColumn": 15,
-              "startLine": 105
+              "startLine": 27
              }
             }
            }
@@ -31090,14 +31050,14 @@
             "physicalLocation": {
              "artifactLocation": {
               "index": 43,
-              "uri": ".github/actions/external/ultralytics/actions/action.yaml",
+              "uri": ".github/actions/external/contoso/nada-action/action.yaml",
               "uriBaseId": "%SRCROOT%"
              },
              "region": {
               "endColumn": 5,
-              "endLine": 109,
+              "endLine": 29,
               "startColumn": 7,
-              "startLine": 99
+              "startLine": 21
              }
             }
            }
@@ -31110,54 +31070,14 @@
             "physicalLocation": {
              "artifactLocation": {
               "index": 43,
-              "uri": ".github/actions/external/ultralytics/actions/action.yaml",
+              "uri": ".github/actions/external/contoso/nada-action/action.yaml",
               "uriBaseId": "%SRCROOT%"
              },
              "region": {
               "endColumn": 5,
-              "endLine": 133,
+              "endLine": 32,
               "startColumn": 7,
-              "startLine": 109
-             }
-            }
-           }
-          },
-          {
-           "location": {
-            "message": {
-             "text": "Run Step"
-            },
-            "physicalLocation": {
-             "artifactLocation": {
-              "index": 43,
-              "uri": ".github/actions/external/ultralytics/actions/action.yaml",
-              "uriBaseId": "%SRCROOT%"
-             },
-             "region": {
-              "endColumn": 5,
-              "endLine": 158,
-              "startColumn": 7,
-              "startLine": 133
-             }
-            }
-           }
-          },
-          {
-           "location": {
-            "message": {
-             "text": "Run Step"
-            },
-            "physicalLocation": {
-             "artifactLocation": {
-              "index": 43,
-              "uri": ".github/actions/external/ultralytics/actions/action.yaml",
-              "uriBaseId": "%SRCROOT%"
-             },
-             "region": {
-              "endColumn": 5,
-              "endLine": 184,
-              "startColumn": 7,
-              "startLine": 158
+              "startLine": 29
              }
             }
            }
@@ -31172,14 +31092,14 @@
        "physicalLocation": {
         "artifactLocation": {
          "index": 43,
-         "uri": ".github/actions/external/ultralytics/actions/action.yaml",
+         "uri": ".github/actions/external/contoso/nada-action/action.yaml",
          "uriBaseId": "%SRCROOT%"
         },
         "region": {
          "endColumn": 5,
-         "endLine": 109,
+         "endLine": 29,
          "startColumn": 7,
-         "startLine": 99
+         "startLine": 21
         }
        }
       }
@@ -31188,7 +31108,7 @@
       "text": "Checkout of untrusted code from [github.head_ref || github.ref](1) in a privileged workflow with later potential execution (event trigger: [pull_request_target](2))."
      },
      "partialFingerprints": {
-      "primaryLocationLineHash": "1e7f80d767b687ce:1",
+      "primaryLocationLineHash": "ca6971c9ff0822d1:1",
       "primaryLocationStartColumnFingerprint": "2"
      },
      "relatedLocations": [
@@ -31200,13 +31120,13 @@
        "physicalLocation": {
         "artifactLocation": {
          "index": 43,
-         "uri": ".github/actions/external/ultralytics/actions/action.yaml",
+         "uri": ".github/actions/external/contoso/nada-action/action.yaml",
          "uriBaseId": "%SRCROOT%"
         },
         "region": {
          "endColumn": 51,
          "startColumn": 15,
-         "startLine": 105
+         "startLine": 27
         }
        }
       },
@@ -31224,7 +31144,7 @@
         "region": {
          "endColumn": 22,
          "startColumn": 3,
-         "startLine": 12
+         "startLine": 9
         }
        }
       },
@@ -31232,13 +31152,13 @@
        "physicalLocation": {
         "artifactLocation": {
          "index": 43,
-         "uri": ".github/actions/external/ultralytics/actions/action.yaml",
+         "uri": ".github/actions/external/contoso/nada-action/action.yaml",
          "uriBaseId": "%SRCROOT%"
         },
         "region": {
          "endColumn": 51,
          "startColumn": 15,
-         "startLine": 105
+         "startLine": 27
         }
        }
       },
@@ -31246,14 +31166,14 @@
        "physicalLocation": {
         "artifactLocation": {
          "index": 43,
-         "uri": ".github/actions/external/ultralytics/actions/action.yaml",
+         "uri": ".github/actions/external/contoso/nada-action/action.yaml",
          "uriBaseId": "%SRCROOT%"
         },
         "region": {
          "endColumn": 5,
-         "endLine": 184,
+         "endLine": 32,
          "startColumn": 7,
-         "startLine": 158
+         "startLine": 29
         }
        }
       }
@@ -33180,9 +33100,9 @@
         },
         "region": {
          "endColumn": 5,
-         "endLine": 229,
+         "endLine": 28,
          "startColumn": 7,
-         "startLine": 211
+         "startLine": 25
         }
        }
       }
@@ -33191,7 +33111,7 @@
       "text": "Checkout of untrusted code in a privileged workflow with later potential execution (event trigger: [pull_request_target](1))."
      },
      "partialFingerprints": {
-      "primaryLocationLineHash": "b5ea194f6c57a478:1",
+      "primaryLocationLineHash": "a5bb9da368e9884b:1",
       "primaryLocationStartColumnFingerprint": "2"
      },
      "relatedLocations": [
@@ -33209,7 +33129,7 @@
         "region": {
          "endColumn": 22,
          "startColumn": 3,
-         "startLine": 12
+         "startLine": 9
         }
        }
       }
@@ -33279,14 +33199,14 @@
        "physicalLocation": {
         "artifactLocation": {
          "index": 43,
-         "uri": ".github/actions/external/ultralytics/actions/action.yaml",
+         "uri": ".github/actions/external/contoso/nada-action/action.yaml",
          "uriBaseId": "%SRCROOT%"
         },
         "region": {
          "endColumn": 5,
-         "endLine": 236,
+         "endLine": 35,
          "startColumn": 7,
-         "startLine": 218
+         "startLine": 32
         }
        }
       }
@@ -33295,7 +33215,7 @@
       "text": "Checkout of untrusted code in a privileged workflow with later potential execution (event trigger: [pull_request_target](1))."
      },
      "partialFingerprints": {
-      "primaryLocationLineHash": "b5ea194f6c57a478:1",
+      "primaryLocationLineHash": "d4b486d264d17cc6:1",
       "primaryLocationStartColumnFingerprint": "2"
      },
      "relatedLocations": [
@@ -33313,7 +33233,7 @@
         "region": {
          "endColumn": 22,
          "startColumn": 3,
-         "startLine": 12
+         "startLine": 9
         }
        }
       }
@@ -33752,9 +33672,9 @@
         },
         "region": {
          "endColumn": 5,
-         "endLine": 102,
+         "endLine": 22,
          "startColumn": 7,
-         "startLine": 92
+         "startLine": 14
         }
        }
       }
@@ -33763,7 +33683,7 @@
       "text": "Potential unsafe checkout of untrusted pull request on non-privileged workflow."
      },
      "partialFingerprints": {
-      "primaryLocationLineHash": "1e7f80d767b687ce:1",
+      "primaryLocationLineHash": "ca6971c9ff0822d1:1",
       "primaryLocationStartColumnFingerprint": "2"
      },
      "rule": {
@@ -33784,9 +33704,9 @@
         },
         "region": {
          "endColumn": 5,
-         "endLine": 230,
+         "endLine": 31,
          "startColumn": 7,
-         "startLine": 211
+         "startLine": 28
         }
        }
       }
@@ -33795,7 +33715,7 @@
       "text": "Potential unsafe checkout of untrusted pull request on non-privileged workflow."
      },
      "partialFingerprints": {
-      "primaryLocationLineHash": "b5ea194f6c57a478:1",
+      "primaryLocationLineHash": "93d60c1baf29ef78:1",
       "primaryLocationStartColumnFingerprint": "2"
      },
      "rule": {
@@ -33847,70 +33767,18 @@
          "uriBaseId": "%SRCROOT%"
         },
         "region": {
-         "endColumn": 34,
+         "endColumn": 46,
          "startColumn": 13,
-         "startLine": 69
+         "startLine": 29
         }
        }
       }
      ],
      "message": {
-      "text": "Unpinned 3rd party Action 'action.yml' step [Uses Step](1) uses 'astral-sh/setup-uv' with ref 'v3', not a pinned commit hash"
+      "text": "Unpinned 3rd party Action 'action.yml' step [Uses Step](1) uses 'globex-industries/format-check' with ref 'v2', not a pinned commit hash"
      },
      "partialFingerprints": {
-      "primaryLocationLineHash": "78f77d27011916cb:1",
-      "primaryLocationStartColumnFingerprint": "8"
-     },
-     "relatedLocations": [
-      {
-       "id": 1,
-       "message": {
-        "text": "Uses Step"
-       },
-       "physicalLocation": {
-        "artifactLocation": {
-         "index": 39,
-         "uri": ".github/actions/action6/action.yml",
-         "uriBaseId": "%SRCROOT%"
-        },
-        "region": {
-         "endColumn": 5,
-         "endLine": 70,
-         "startColumn": 7,
-         "startLine": 69
-        }
-       }
-      }
-     ],
-     "rule": {
-      "id": "actions/unpinned-tag",
-      "index": 29
-     },
-     "ruleId": "actions/unpinned-tag",
-     "ruleIndex": 29
-    },
-    {
-     "locations": [
-      {
-       "physicalLocation": {
-        "artifactLocation": {
-         "index": 39,
-         "uri": ".github/actions/action6/action.yml",
-         "uriBaseId": "%SRCROOT%"
-        },
-        "region": {
-         "endColumn": 45,
-         "startColumn": 13,
-         "startLine": 231
-        }
-       }
-      }
-     ],
-     "message": {
-      "text": "Unpinned 3rd party Action 'action.yml' step [Uses Step](1) uses 'lycheeverse/lychee-action' with ref 'v2.0.2', not a pinned commit hash"
-     },
-     "partialFingerprints": {
-      "primaryLocationLineHash": "496e769f4cda12d0:1",
+      "primaryLocationLineHash": "e560b65a2eb11130:1",
       "primaryLocationStartColumnFingerprint": "6"
      },
      "relatedLocations": [
@@ -33926,10 +33794,10 @@
          "uriBaseId": "%SRCROOT%"
         },
         "region": {
-         "endColumn": 32,
-         "endLine": 251,
+         "endColumn": 5,
+         "endLine": 30,
          "startColumn": 7,
-         "startLine": 229
+         "startLine": 28
         }
        }
       }
@@ -33946,24 +33814,24 @@
       {
        "physicalLocation": {
         "artifactLocation": {
-         "index": 10,
-         "uri": ".github/actions/action7/action.yml",
+         "index": 39,
+         "uri": ".github/actions/action6/action.yml",
          "uriBaseId": "%SRCROOT%"
         },
         "region": {
-         "endColumn": 34,
+         "endColumn": 37,
          "startColumn": 13,
-         "startLine": 69
+         "startLine": 31
         }
        }
       }
      ],
      "message": {
-      "text": "Unpinned 3rd party Action 'action.yml' step [Uses Step](1) uses 'astral-sh/setup-uv' with ref 'v3', not a pinned commit hash"
+      "text": "Unpinned 3rd party Action 'action.yml' step [Uses Step](1) uses 'contoso/check-summary' with ref 'v1', not a pinned commit hash"
      },
      "partialFingerprints": {
-      "primaryLocationLineHash": "78f77d27011916cb:1",
-      "primaryLocationStartColumnFingerprint": "8"
+      "primaryLocationLineHash": "a6e54ec2960dd1fb:1",
+      "primaryLocationStartColumnFingerprint": "6"
      },
      "relatedLocations": [
       {
@@ -33973,15 +33841,15 @@
        },
        "physicalLocation": {
         "artifactLocation": {
-         "index": 10,
-         "uri": ".github/actions/action7/action.yml",
+         "index": 39,
+         "uri": ".github/actions/action6/action.yml",
          "uriBaseId": "%SRCROOT%"
         },
         "region": {
-         "endColumn": 5,
-         "endLine": 70,
+         "endColumn": 38,
+         "endLine": 31,
          "startColumn": 7,
-         "startLine": 69
+         "startLine": 30
         }
        }
       }
@@ -34003,18 +33871,18 @@
          "uriBaseId": "%SRCROOT%"
         },
         "region": {
-         "endColumn": 45,
+         "endColumn": 46,
          "startColumn": 13,
-         "startLine": 232
+         "startLine": 35
         }
        }
       }
      ],
      "message": {
-      "text": "Unpinned 3rd party Action 'action.yml' step [Uses Step](1) uses 'lycheeverse/lychee-action' with ref 'v2.0.2', not a pinned commit hash"
+      "text": "Unpinned 3rd party Action 'action.yml' step [Uses Step](1) uses 'globex-industries/format-check' with ref 'v2', not a pinned commit hash"
      },
      "partialFingerprints": {
-      "primaryLocationLineHash": "496e769f4cda12d0:1",
+      "primaryLocationLineHash": "dc0de616c94f5be2:1",
       "primaryLocationStartColumnFingerprint": "6"
      },
      "relatedLocations": [
@@ -34030,10 +33898,62 @@
          "uriBaseId": "%SRCROOT%"
         },
         "region": {
-         "endColumn": 32,
-         "endLine": 252,
+         "endColumn": 5,
+         "endLine": 36,
          "startColumn": 7,
-         "startLine": 230
+         "startLine": 34
+        }
+       }
+      }
+     ],
+     "rule": {
+      "id": "actions/unpinned-tag",
+      "index": 29
+     },
+     "ruleId": "actions/unpinned-tag",
+     "ruleIndex": 29
+    },
+    {
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "index": 10,
+         "uri": ".github/actions/action7/action.yml",
+         "uriBaseId": "%SRCROOT%"
+        },
+        "region": {
+         "endColumn": 37,
+         "startColumn": 13,
+         "startLine": 37
+        }
+       }
+      }
+     ],
+     "message": {
+      "text": "Unpinned 3rd party Action 'action.yml' step [Uses Step](1) uses 'contoso/check-summary' with ref 'v1', not a pinned commit hash"
+     },
+     "partialFingerprints": {
+      "primaryLocationLineHash": "a6e54ec2960dd1fb:1",
+      "primaryLocationStartColumnFingerprint": "6"
+     },
+     "relatedLocations": [
+      {
+       "id": 1,
+       "message": {
+        "text": "Uses Step"
+       },
+       "physicalLocation": {
+        "artifactLocation": {
+         "index": 10,
+         "uri": ".github/actions/action7/action.yml",
+         "uriBaseId": "%SRCROOT%"
+        },
+        "region": {
+         "endColumn": 38,
+         "endLine": 37,
+         "startColumn": 7,
+         "startLine": 36
         }
        }
       }
@@ -34103,23 +34023,23 @@
        "physicalLocation": {
         "artifactLocation": {
          "index": 43,
-         "uri": ".github/actions/external/ultralytics/actions/action.yaml",
+         "uri": ".github/actions/external/contoso/nada-action/action.yaml",
          "uriBaseId": "%SRCROOT%"
         },
         "region": {
-         "endColumn": 34,
+         "endColumn": 46,
          "startColumn": 13,
-         "startLine": 73
+         "startLine": 36
         }
        }
       }
      ],
      "message": {
-      "text": "Unpinned 3rd party Action 'action.yaml' step [Uses Step](1) uses 'astral-sh/setup-uv' with ref 'v3', not a pinned commit hash"
+      "text": "Unpinned 3rd party Action 'action.yaml' step [Uses Step](1) uses 'globex-industries/format-check' with ref 'v2', not a pinned commit hash"
      },
      "partialFingerprints": {
-      "primaryLocationLineHash": "78f77d27011916cb:1",
-      "primaryLocationStartColumnFingerprint": "8"
+      "primaryLocationLineHash": "1676a75920779e3d:1",
+      "primaryLocationStartColumnFingerprint": "6"
      },
      "relatedLocations": [
       {
@@ -34130,14 +34050,14 @@
        "physicalLocation": {
         "artifactLocation": {
          "index": 43,
-         "uri": ".github/actions/external/ultralytics/actions/action.yaml",
+         "uri": ".github/actions/external/contoso/nada-action/action.yaml",
          "uriBaseId": "%SRCROOT%"
         },
         "region": {
          "endColumn": 5,
-         "endLine": 74,
+         "endLine": 37,
          "startColumn": 7,
-         "startLine": 73
+         "startLine": 35
         }
        }
       }
@@ -34155,22 +34075,22 @@
        "physicalLocation": {
         "artifactLocation": {
          "index": 43,
-         "uri": ".github/actions/external/ultralytics/actions/action.yaml",
+         "uri": ".github/actions/external/contoso/nada-action/action.yaml",
          "uriBaseId": "%SRCROOT%"
         },
         "region": {
-         "endColumn": 45,
+         "endColumn": 37,
          "startColumn": 13,
-         "startLine": 238
+         "startLine": 38
         }
        }
       }
      ],
      "message": {
-      "text": "Unpinned 3rd party Action 'action.yaml' step [Uses Step](1) uses 'lycheeverse/lychee-action' with ref 'v2.0.2', not a pinned commit hash"
+      "text": "Unpinned 3rd party Action 'action.yaml' step [Uses Step](1) uses 'contoso/check-summary' with ref 'v1', not a pinned commit hash"
      },
      "partialFingerprints": {
-      "primaryLocationLineHash": "496e769f4cda12d0:1",
+      "primaryLocationLineHash": "a6e54ec2960dd1fb:1",
       "primaryLocationStartColumnFingerprint": "6"
      },
      "relatedLocations": [
@@ -34182,14 +34102,14 @@
        "physicalLocation": {
         "artifactLocation": {
          "index": 43,
-         "uri": ".github/actions/external/ultralytics/actions/action.yaml",
+         "uri": ".github/actions/external/contoso/nada-action/action.yaml",
          "uriBaseId": "%SRCROOT%"
         },
         "region": {
-         "endColumn": 32,
-         "endLine": 258,
+         "endColumn": 38,
+         "endLine": 38,
          "startColumn": 7,
-         "startLine": 236
+         "startLine": 37
         }
        }
       }
@@ -38009,16 +37929,16 @@
         "region": {
          "endColumn": 39,
          "startColumn": 15,
-         "startLine": 24
+         "startLine": 21
         }
        }
       }
      ],
      "message": {
-      "text": "Unpinned 3rd party Action 'Ultralytics Actions' step [Uses Step](1) uses 'ultralytics/actions' with ref 'main', not a pinned commit hash"
+      "text": "Unpinned 3rd party Action 'Globex release metadata' step [Uses Step](1) uses 'contoso/nada-action' with ref 'main', not a pinned commit hash"
      },
      "partialFingerprints": {
-      "primaryLocationLineHash": "54fb8d3a49dfdab2:1",
+      "primaryLocationLineHash": "8fa74ed6b36b71aa:1",
       "primaryLocationStartColumnFingerprint": "6"
      },
      "relatedLocations": [
@@ -38034,10 +37954,10 @@
          "uriBaseId": "%SRCROOT%"
         },
         "region": {
-         "endColumn": 55,
-         "endLine": 35,
+         "endColumn": 62,
+         "endLine": 23,
          "startColumn": 9,
-         "startLine": 23
+         "startLine": 20
         }
        }
       }
@@ -39054,9 +38974,9 @@
          "uriBaseId": "%SRCROOT%"
         },
         "region": {
-         "endColumn": 32,
-         "endLine": 251,
-         "startLine": 3
+         "endColumn": 38,
+         "endLine": 31,
+         "startLine": 2
         }
        }
       }
@@ -39065,7 +38985,7 @@
       "text": "ABOM experimental marker for a composite action."
      },
      "partialFingerprints": {
-      "primaryLocationLineHash": "77c2899ae0720660:1",
+      "primaryLocationLineHash": "6edefd71f030ff62:1",
       "primaryLocationStartColumnFingerprint": "0"
      },
      "rule": {
@@ -39085,9 +39005,9 @@
          "uriBaseId": "%SRCROOT%"
         },
         "region": {
-         "endColumn": 32,
-         "endLine": 252,
-         "startLine": 3
+         "endColumn": 38,
+         "endLine": 37,
+         "startLine": 2
         }
        }
       }
@@ -39096,7 +39016,7 @@
       "text": "ABOM experimental marker for a composite action."
      },
      "partialFingerprints": {
-      "primaryLocationLineHash": "77c2899ae0720660:1",
+      "primaryLocationLineHash": "68a1a31bd62f2ac5:1",
       "primaryLocationStartColumnFingerprint": "0"
      },
      "rule": {
@@ -39143,13 +39063,13 @@
        "physicalLocation": {
         "artifactLocation": {
          "index": 43,
-         "uri": ".github/actions/external/ultralytics/actions/action.yaml",
+         "uri": ".github/actions/external/contoso/nada-action/action.yaml",
          "uriBaseId": "%SRCROOT%"
         },
         "region": {
-         "endColumn": 32,
-         "endLine": 258,
-         "startLine": 3
+         "endColumn": 38,
+         "endLine": 38,
+         "startLine": 2
         }
        }
       }
@@ -39158,7 +39078,7 @@
       "text": "ABOM experimental marker for a composite action."
      },
      "partialFingerprints": {
-      "primaryLocationLineHash": "77c2899ae0720660:1",
+      "primaryLocationLineHash": "51af4010d0069c8d:1",
       "primaryLocationStartColumnFingerprint": "0"
      },
      "rule": {
@@ -43434,19 +43354,19 @@
          "uriBaseId": "%SRCROOT%"
         },
         "region": {
-         "endColumn": 39,
-         "endLine": 34,
+         "endColumn": 30,
+         "endLine": 26,
          "startColumn": 5,
-         "startLine": 21
+         "startLine": 18
         }
        }
       }
      ],
      "message": {
-      "text": "ABOM experimental marker for job 'format'."
+      "text": "ABOM experimental marker for job 'contribution-checks'."
      },
      "partialFingerprints": {
-      "primaryLocationLineHash": "2edde431f4bcf28f:1",
+      "primaryLocationLineHash": "effd0663d4f649e6:1",
       "primaryLocationStartColumnFingerprint": "0"
      },
      "rule": {
@@ -43466,19 +43386,19 @@
          "uriBaseId": "%SRCROOT%"
         },
         "region": {
-         "endColumn": 55,
-         "endLine": 35,
+         "endColumn": 62,
+         "endLine": 23,
          "startColumn": 5,
-         "startLine": 21
+         "startLine": 18
         }
        }
       }
      ],
      "message": {
-      "text": "ABOM experimental marker for job 'format'."
+      "text": "ABOM experimental marker for job 'metadata-check'."
      },
      "partialFingerprints": {
-      "primaryLocationLineHash": "7d13dc7b6b8b4108:1",
+      "primaryLocationLineHash": "e5e58e86198ae585:1",
       "primaryLocationStartColumnFingerprint": "0"
      },
      "rule": {
@@ -45257,7 +45177,7 @@
        }
       }
      ],
-     "semanticVersion": "2.27.2"
+     "semanticVersion": "2.27.6"
     },
     "extensions": [
      {
@@ -45271,7 +45191,7 @@
           "CodeQL/LocalPackRoot"
          ]
         },
-        "uri": "file:///codeql/packages/codeql/actions-queries/0.6.37/"
+        "uri": "file:///codeql/packages/codeql/actions-queries/0.6.41/"
        },
        {
         "description": {
@@ -45282,11 +45202,11 @@
           "CodeQL/LocalPackDefinitionFile"
          ]
         },
-        "uri": "file:///codeql/packages/codeql/actions-queries/0.6.37/qlpack.yml"
+        "uri": "file:///codeql/packages/codeql/actions-queries/0.6.41/qlpack.yml"
        }
       ],
       "name": "codeql/actions-queries",
-      "semanticVersion": "0.6.37+a7057b836bf29767461026718b14d20790b9085f"
+      "semanticVersion": "0.6.41+ddc0325ff08acb437bfaf503904ab96360fb169a"
      },
      {
       "locations": [
@@ -45299,7 +45219,7 @@
           "CodeQL/LocalPackRoot"
          ]
         },
-        "uri": "file:///codeql/packages/codeql/actions-queries/0.6.37/.codeql/libraries/codeql/actions-all/0.6.3/"
+        "uri": "file:///codeql/packages/codeql/actions-queries/0.6.41/.codeql/libraries/codeql/actions-all/0.7.3/"
        },
        {
         "description": {
@@ -45310,11 +45230,11 @@
           "CodeQL/LocalPackDefinitionFile"
          ]
         },
-        "uri": "file:///codeql/packages/codeql/actions-queries/0.6.37/.codeql/libraries/codeql/actions-all/0.6.3/qlpack.yml"
+        "uri": "file:///codeql/packages/codeql/actions-queries/0.6.41/.codeql/libraries/codeql/actions-all/0.7.3/qlpack.yml"
        }
       ],
       "name": "codeql/actions-all",
-      "semanticVersion": "0.6.3+a7057b836bf29767461026718b14d20790b9085f"
+      "semanticVersion": "0.7.3+ddc0325ff08acb437bfaf503904ab96360fb169a"
      },
      {
       "locations": [
@@ -45327,7 +45247,7 @@
           "CodeQL/LocalPackRoot"
          ]
         },
-        "uri": "file:///codeql/packages/codeql/actions-queries/0.6.37/.codeql/libraries/codeql/javascript-all/2.10.3/"
+        "uri": "file:///codeql/packages/codeql/actions-queries/0.6.41/.codeql/libraries/codeql/javascript-all/3.0.2/"
        },
        {
         "description": {
@@ -45338,11 +45258,11 @@
           "CodeQL/LocalPackDefinitionFile"
          ]
         },
-        "uri": "file:///codeql/packages/codeql/actions-queries/0.6.37/.codeql/libraries/codeql/javascript-all/2.10.3/qlpack.yml"
+        "uri": "file:///codeql/packages/codeql/actions-queries/0.6.41/.codeql/libraries/codeql/javascript-all/3.0.2/qlpack.yml"
        }
       ],
       "name": "codeql/javascript-all",
-      "semanticVersion": "2.10.3+a7057b836bf29767461026718b14d20790b9085f"
+      "semanticVersion": "3.0.2+ddc0325ff08acb437bfaf503904ab96360fb169a"
      },
      {
       "locations": [
@@ -45355,7 +45275,7 @@
           "CodeQL/LocalPackRoot"
          ]
         },
-        "uri": "file:///codeql/packages/codeql/actions-queries/0.6.37/.codeql/libraries/codeql/threat-models/1.0.59/"
+        "uri": "file:///codeql/packages/codeql/actions-queries/0.6.41/.codeql/libraries/codeql/threat-models/1.1.3/"
        },
        {
         "description": {
@@ -45366,11 +45286,11 @@
           "CodeQL/LocalPackDefinitionFile"
          ]
         },
-        "uri": "file:///codeql/packages/codeql/actions-queries/0.6.37/.codeql/libraries/codeql/threat-models/1.0.59/qlpack.yml"
+        "uri": "file:///codeql/packages/codeql/actions-queries/0.6.41/.codeql/libraries/codeql/threat-models/1.1.3/qlpack.yml"
        }
       ],
       "name": "codeql/threat-models",
-      "semanticVersion": "1.0.59+a7057b836bf29767461026718b14d20790b9085f"
+      "semanticVersion": "1.1.3+ddc0325ff08acb437bfaf503904ab96360fb169a"
      },
      {
       "locations": [
@@ -45398,7 +45318,7 @@
        }
       ],
       "name": "advanced-security/abom-actions-findings-src",
-      "semanticVersion": "2.27.2+562d98cceb0338fa8eb5f095aa266ecb30676c05"
+      "semanticVersion": "2.27.6+9f15098a3286523eef0fc10f604110025782697f"
      },
      {
       "locations": [
@@ -45411,7 +45331,7 @@
           "CodeQL/LocalPackRoot"
          ]
         },
-        "uri": "file:///codeql/packages/codeql/actions-all/0.6.3/"
+        "uri": "file:///codeql/packages/codeql/actions-all/0.7.3/"
        },
        {
         "description": {
@@ -45422,11 +45342,11 @@
           "CodeQL/LocalPackDefinitionFile"
          ]
         },
-        "uri": "file:///codeql/packages/codeql/actions-all/0.6.3/qlpack.yml"
+        "uri": "file:///codeql/packages/codeql/actions-all/0.7.3/qlpack.yml"
        }
       ],
       "name": "codeql/actions-all",
-      "semanticVersion": "0.6.3+a7057b836bf29767461026718b14d20790b9085f"
+      "semanticVersion": "0.7.3+ddc0325ff08acb437bfaf503904ab96360fb169a"
      },
      {
       "locations": [
@@ -45439,7 +45359,7 @@
           "CodeQL/LocalPackRoot"
          ]
         },
-        "uri": "file:///codeql/packages/codeql/javascript-all/2.10.3/"
+        "uri": "file:///codeql/packages/codeql/javascript-all/3.0.2/"
        },
        {
         "description": {
@@ -45450,11 +45370,11 @@
           "CodeQL/LocalPackDefinitionFile"
          ]
         },
-        "uri": "file:///codeql/packages/codeql/javascript-all/2.10.3/qlpack.yml"
+        "uri": "file:///codeql/packages/codeql/javascript-all/3.0.2/qlpack.yml"
        }
       ],
       "name": "codeql/javascript-all",
-      "semanticVersion": "2.10.3+a7057b836bf29767461026718b14d20790b9085f"
+      "semanticVersion": "3.0.2+ddc0325ff08acb437bfaf503904ab96360fb169a"
      },
      {
       "locations": [
@@ -45467,7 +45387,7 @@
           "CodeQL/LocalPackRoot"
          ]
         },
-        "uri": "file:///codeql/packages/codeql/threat-models/1.0.59/"
+        "uri": "file:///codeql/packages/codeql/threat-models/1.1.3/"
        },
        {
         "description": {
@@ -45478,11 +45398,11 @@
           "CodeQL/LocalPackDefinitionFile"
          ]
         },
-        "uri": "file:///codeql/packages/codeql/threat-models/1.0.59/qlpack.yml"
+        "uri": "file:///codeql/packages/codeql/threat-models/1.1.3/qlpack.yml"
        }
       ],
       "name": "codeql/threat-models",
-      "semanticVersion": "1.0.59+a7057b836bf29767461026718b14d20790b9085f"
+      "semanticVersion": "1.1.3+ddc0325ff08acb437bfaf503904ab96360fb169a"
      }
     ]
    }

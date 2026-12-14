@@ -104,7 +104,7 @@ func (s *Server) app(w http.ResponseWriter, _ *http.Request, c caller) {
 // crawlGrant is every permission ABOM's App asks for, granted.
 var crawlGrant = map[string]string{"metadata": "read", "contents": "read", "security_events": "read",
 	"organization_custom_properties": "read", "actions": "read", "organization_administration": "read",
-	"administration": "read", "members": "read", "organization_copilot_requests": "read"}
+	"administration": "read"}
 
 func (s *Server) installations(w http.ResponseWriter, r *http.Request, c caller) {
 	if !c.app {

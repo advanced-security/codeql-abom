@@ -94,6 +94,10 @@ func (s *Server) runDrafts(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, nil, err)
 		return
 	}
+	why := s.held()
+	for i := range drafts {
+		hold(&drafts[i].AuthoringSession, why)
+	}
 	writeJSON(w, map[string]any{"drafts": drafts}, nil)
 }
 

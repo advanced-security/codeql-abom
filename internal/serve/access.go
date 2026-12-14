@@ -3,6 +3,7 @@ package serve
 import (
 	"context"
 	"net/http"
+	"time"
 
 	"github.com/advanced-security/codeql-abom/internal/access"
 	"github.com/advanced-security/codeql-abom/internal/authz"
@@ -16,6 +17,12 @@ type Access interface {
 	Login(http.ResponseWriter, *http.Request)
 	Callback(http.ResponseWriter, *http.Request)
 	Logout(http.ResponseWriter, *http.Request)
+	// Activity records that the person did something, which is what keeps a session from ending idle.
+	Activity(http.ResponseWriter, *http.Request)
+	// Ended says why the session a refused request presents ended; empty when it presents none.
+	Ended(*http.Request) string
+	// Idle is how long the request's session has before it ends unused, and the whole of that limit.
+	Idle(*http.Request) (left, limit time.Duration)
 }
 
 type userKey struct{}
@@ -55,6 +62,15 @@ type meView struct {
 	// keeps no copy of the registry.
 	Words map[string]string `json:"words"`
 	Ranks map[string]int    `json:"ranks"`
+	// Idle is how long the session has before it ends unused, so the interface can ask whether
+	// anybody is still there first; absent without a session.
+	Idle *idleView `json:"idle,omitempty"`
+}
+
+// idleView is a session's time before it ends unused, and the whole of the idle limit, in seconds.
+type idleView struct {
+	LeftSeconds  int `json:"leftSeconds"`
+	LimitSeconds int `json:"limitSeconds"`
 }
 
 // me says who is asking and what they may do, so a control the role does not allow is explained
@@ -68,6 +84,9 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 	u, signed := userOf(r.Context())
 	if signed {
 		out.Mode, out.User = "signed-in", &u
+		if left, limit := s.Access.Idle(r); limit > 0 {
+			out.Idle = &idleView{LeftSeconds: int(left / time.Second), LimitSeconds: int(limit / time.Second)}
+		}
 	}
 	for _, op := range authz.Operations() {
 		out.Needs[op.Name], out.Words[op.Name] = op.Role, op.Words

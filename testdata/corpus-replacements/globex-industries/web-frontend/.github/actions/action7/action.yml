@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: MIT
+name: Globex release note preview
+author: Globex Industries
+description: Previews release-note changes for maintainers.
+
+inputs:
+  token:
+    description: Token used to fetch the contribution.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Fetch the proposed revision
+      if: github.event.action != 'closed'
+      uses: actions/checkout@v4
+      with:
+        repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+        token: ${{ inputs.token }}
+        ref: ${{ github.head_ref || github.ref }}
+        fetch-depth: 0
+    - name: Print the proposed branch
+      shell: bash
+      run: printf 'branch=%s\n' "${{ github.head_ref }}"
+    - name: Print the proposed title
+      shell: bash
+      run: echo "${{ github.event.pull_request.title }}"
+    - name: Fetch branch notes
+      shell: bash
+      run: git fetch origin ${{ github.head_ref }}
+    - name: Print the branch again
+      shell: bash
+      run: printf '%s\n' "${{ github.head_ref }}"
+    - name: Check release notes
+      uses: globex-industries/format-check@v2
+    - name: Publish the preview
+      uses: contoso/check-summary@v1

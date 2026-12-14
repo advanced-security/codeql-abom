@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: MIT
+name: Globex release metadata
+
+on:
+  issues:
+    types: [opened, edited]
+  discussion:
+    types: [created]
+  pull_request_target:
+    branches: [main]
+    types: [opened, closed, synchronize, review_requested]
+
+permissions:
+  contents: write
+
+jobs:
+  metadata-check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate release metadata
+        uses: contoso/nada-action@main
+        with:
+          change-note: ${{ github.event.pull_request.body }}

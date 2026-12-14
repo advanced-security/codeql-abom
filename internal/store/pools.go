@@ -94,7 +94,7 @@ func (s *Store) SetPoolRate(r PoolRate) error {
 		INSERT INTO abom_pool_rate (pool, unit, per_hour, burst, set_at) VALUES (?, ?, ?, ?, ?)
 		ON CONFLICT(pool, unit) DO UPDATE SET
 			per_hour = excluded.per_hour, burst = excluded.burst, set_at = excluded.set_at`,
-		r.Pool, r.Unit, r.PerHour, r.Burst, now())
+		r.Pool, r.Unit, r.PerHour, r.Burst, s.db.now().Format(time.RFC3339Nano))
 	if err != nil {
 		return fmt.Errorf("setting the rate of %s in %s: %w", r.Pool, r.Unit, err)
 	}

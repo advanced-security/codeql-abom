@@ -1211,9 +1211,19 @@ public sealed record Me
     /// <summary>How the server orders the roles; a role it does not rank is below them all.</summary>
     public IReadOnlyDictionary<string, int> Ranks { get; init; } = new Dictionary<string, int>();
 
+    /// <summary>How long the session has before it ends unused; absent without a session.</summary>
+    public SessionIdle? Idle { get; init; }
+
     public string WordsFor(string operation) => Words.TryGetValue(operation, out var words) ? words : operation;
 
     public int RankOf(string role) => Ranks.TryGetValue(role, out var rank) ? rank : 0;
+}
+
+/// <summary>A session's time before it ends unused, and the whole of the idle limit, in seconds.</summary>
+public sealed record SessionIdle
+{
+    public int LeftSeconds { get; init; }
+    public int LimitSeconds { get; init; }
 }
 
 public sealed record GrantedRole
@@ -2758,6 +2768,9 @@ public sealed record AuthoringSession
         ? Abom.WebAssembly.Services.CountText.Of(Ahead, "session ahead", "sessions ahead")
         : "next to begin";
 
+    /// <summary>Why a waiting session cannot begin now, whatever its turn, in the server's words; empty where nothing but its turn holds it back.</summary>
+    public string Held { get; init; } = string.Empty;
+
     /// <summary>How it ended, in words: the agent's last message, or why it stopped.</summary>
     public string Detail { get; init; } = string.Empty;
     public int Events { get; init; }
@@ -2935,14 +2948,42 @@ public sealed record QueryComponentsShown
     /// <summary>The newest test run of any version, under any CodeQL; null when nothing has tested it.</summary>
     public ComponentTestRun? NewestTest { get; init; }
 
-    /// <summary>Whether a publisher App is configured; whether GitHub agrees is asked on export.</summary>
+    /// <summary>Whether the home App is configured; whether GitHub agrees is asked on export.</summary>
     public bool Exportable { get; init; }
 
     /// <summary>The one repository an export would open its pull request in; empty when not known.</summary>
     public string ExportTarget { get; init; } = string.Empty;
 
-    /// <summary>Why an export cannot be opened now, as the publisher's installation says; empty when it can.</summary>
+    /// <summary>Why an export cannot be opened now, as the home App's installation says; empty when it can.</summary>
     public string ExportBlocked { get; init; } = string.Empty;
+
+    /// <summary>The pull requests the query's exports opened, newest first, with what became of each.</summary>
+    public IReadOnlyList<QueryExportStatus> Exports { get; init; } = [];
+}
+
+/// <summary>
+/// One export's pull request as last read from GitHub: open, merged or closed (unmerged), its tests'
+/// conclusion or pending, and the first release holding its merge. Each is empty, and CheckedAt null,
+/// until GitHub has been asked.
+/// </summary>
+public sealed record QueryExportStatus
+{
+    public string Version { get; init; } = string.Empty;
+    public string Repository { get; init; } = string.Empty;
+    public int Number { get; init; }
+    public string Url { get; init; } = string.Empty;
+    public DateTimeOffset OpenedAt { get; init; }
+    public string State { get; init; } = string.Empty;
+    public string Tests { get; init; } = string.Empty;
+    public string TestsUrl { get; init; } = string.Empty;
+    public string Release { get; init; } = string.Empty;
+    public string ReleaseUrl { get; init; } = string.Empty;
+    public DateTimeOffset? CheckedAt { get; init; }
+}
+
+public sealed record QueryExportList
+{
+    public IReadOnlyList<QueryExportStatus> Exports { get; init; } = [];
 }
 
 /// <summary>The pull request an export opened, where, and the decision that sent it.</summary>
@@ -3021,6 +3062,9 @@ public sealed record DraftSession
     public string WaitingText => Ahead > 0
         ? Abom.WebAssembly.Services.CountText.Of(Ahead, "session ahead", "sessions ahead")
         : "next to begin";
+
+    /// <summary>Why a waiting draft cannot begin now, whatever its turn, in the server's words; empty where nothing but its turn holds it back.</summary>
+    public string Held { get; init; } = string.Empty;
     public string Detail { get; init; } = string.Empty;
     public int Events { get; init; }
     public AgentDraft? Draft { get; init; }

@@ -87,6 +87,9 @@ public sealed record AuditSession
     /// <summary>How many sessions wait ahead of it; null where the answer did not say, which is not none.</summary>
     public int? Ahead { get; init; }
 
+    /// <summary>Why it cannot begin now, whatever its turn, in the server's words; empty where nothing but its turn holds it back.</summary>
+    public string Held { get; init; } = "";
+
     /// <summary>What it spent, each null until the CLI reported it, which is not zero.</summary>
     public long? ModelCalls { get; init; }
     public long? InputTokens { get; init; }

@@ -72,10 +72,14 @@ func (s *Store) AppendAssertion(predicateType, digest string, envelope []byte, a
 		return authz.Entry{}, fmt.Errorf("logging an assertion: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	prev, seq := authz.Genesis, int64(0)
-	err = tx.QueryRow(`SELECT seq, chain FROM abom_authz_log WHERE `+authzHead).Scan(&seq, &prev)
+	prev, seq, prevAt := authz.Genesis, int64(0), ""
+	err = tx.QueryRow(`SELECT seq, chain, recorded_at FROM abom_authz_log WHERE `+authzHead).Scan(&seq, &prev, &prevAt)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return authz.Entry{}, fmt.Errorf("reading the authorization log's head: %w", err)
+	}
+	// Decisions signed at once can arrive after a later one, and the log is read in time order.
+	if head, err := time.Parse(time.RFC3339Nano, prevAt); err == nil && at.Before(head) {
+		at = head
 	}
 	e := authz.Entry{Seq: seq + 1, PredicateType: predicateType, Digest: digest,
 		Chain: authz.NextChain(prev, digest), Envelope: envelope, RecordedAt: at.UTC().Format(time.RFC3339Nano)}

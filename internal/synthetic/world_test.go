@@ -462,7 +462,7 @@ func TestAReferenceGitHubCouldNotNameMakesNoPublisher(t *testing.T) {
 // generator that changes what a world holds bumps Generation, so a store marked with a world is
 // never read against a different one under the same name; then the new digest is recorded here.
 var worlds = map[string]string{
-	"w-7da7db2c3be3": "b18e4b72f4edb8c7",
+	"w-2e9c7ed645d9": "69053e6eff674aef",
 }
 
 func TestAWorldsNameChangesWithWhatItHolds(t *testing.T) {
@@ -609,5 +609,32 @@ jobs:
 	}
 	if len(p.Workflows) != 1 {
 		t.Errorf("the pool holds %d workflows; want the one without a merge key", len(p.Workflows))
+	}
+}
+
+// A recorded Demo history sits inside the corpus the pool is read from, and re-recording it must not
+// change the synthetic worlds: its query test fixtures are no owner's repositories.
+func TestARecordedScenarioIsNotInThePool(t *testing.T) {
+	ci := "on: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n"
+	alone, err := poolOf(t, map[string]string{"acme/app/.github/workflows/ci.yml": ci})
+	if err != nil {
+		t.Fatal(err)
+	}
+	beside, err := poolOf(t, map[string]string{
+		"acme/app/.github/workflows/ci.yml": ci,
+		"scenario/scenario.json":            "{}",
+		"scenario/sessions/06/test/InsecureCommandsEnabled/action.yml": "name: fixture\nruns:\n  using: composite\n" +
+			"  steps:\n    - uses: actions/cache@v4\n",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tmpl := range slices.Concat(beside.Workflows, beside.Reusable, beside.Composite) {
+		if strings.HasPrefix(tmpl.Origin, "scenario/") {
+			t.Errorf("the pool holds %s, from a recorded scenario", tmpl.Origin)
+		}
+	}
+	if beside.Digest != alone.Digest {
+		t.Errorf("a recorded scenario beside the corpus changes the pool from %s to %s", alone.Digest, beside.Digest)
 	}
 }

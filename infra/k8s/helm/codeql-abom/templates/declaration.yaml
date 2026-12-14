@@ -1,0 +1,12 @@
+{{- if include "abom.declares" . }}
+# What own names, as abom.local.json holds it. The coordinator reads it only when it starts with
+# nothing declared, so changing it later changes nothing until the declaration is cleared.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "abom.name" . }}-declaration
+  labels: {{- include "abom.labels" . | nindent 4 }}
+data:
+  abom.local.json: |
+    {{- dict "own" .Values.own | toJson | nindent 4 }}
+{{- end }}

@@ -145,6 +145,10 @@
         "tag": {
           "$ref": "#/$defs/required"
         },
+        "digest": {
+          "type": "string",
+          "pattern": "^(sha256:[0-9a-f]{64})?$"
+        },
         "pullPolicy": {
           "enum": [
             "Always",
@@ -166,6 +170,9 @@
         },
         "readPool": {
           "type": "boolean"
+        },
+        "caConfigMap": {
+          "$ref": "#/$defs/named"
         }
       }
     },
@@ -263,13 +270,95 @@
           "additionalProperties": {
             "$ref": "#/$defs/named"
           }
+        },
+        "events": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "className": {
+              "type": "string"
+            },
+            "host": {
+              "$ref": "#/$defs/named"
+            },
+            "annotations": {
+              "type": "object",
+              "additionalProperties": {
+                "$ref": "#/$defs/named"
+              }
+            }
+          }
         }
       }
     },
     "githubApp": {
       "$ref": "#/$defs/secret"
     },
-    "publisherApp": {
+    "own": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "orgs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/required"
+          }
+        },
+        "users": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/required"
+          }
+        },
+        "includes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/required"
+          }
+        },
+        "properties": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "org",
+              "match"
+            ],
+            "properties": {
+              "org": {
+                "$ref": "#/$defs/required"
+              },
+              "match": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "name",
+                    "value"
+                  ],
+                  "properties": {
+                    "name": {
+                      "$ref": "#/$defs/required"
+                    },
+                    "value": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "homeApp": {
       "$ref": "#/$defs/secret"
     },
     "customQueries": {
@@ -310,6 +399,10 @@
         },
         "roleRefresh": {
           "type": "string",
+          "pattern": "^$|^0*[1-9][0-9]*(s|m|h)$"
+        },
+        "idle": {
+          "type": "string",
           "pattern": "^$|^[0-9]+(s|m|h)$"
         },
         "clientSecretName": {
@@ -340,6 +433,9 @@
           "type": "integer"
         },
         "worker": {
+          "type": "integer"
+        },
+        "monitoring": {
           "type": "integer"
         }
       }
@@ -404,6 +500,27 @@
           "minimum": 60
         }
       }
+    },
+    "monitoring": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        }
+      }
+    },
+    "global": {
+      "type": "object"
+    },
+    "kube-prometheus-stack": {
+      "type": "object"
+    },
+    "tempo": {
+      "type": "object"
+    },
+    "prometheus-postgres-exporter": {
+      "type": "object"
     },
     "tracing": {
       "type": "object",
@@ -549,6 +666,10 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "replicas": {
+          "type": "integer",
+          "minimum": 1
+        },
         "allow": {
           "type": "object",
           "additionalProperties": false,

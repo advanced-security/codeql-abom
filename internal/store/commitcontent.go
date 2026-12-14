@@ -3,6 +3,7 @@ package store
 import (
 	"database/sql"
 	"fmt"
+	"time"
 )
 
 // commitContentDDL records what the extractor would read at one commit.
@@ -33,7 +34,7 @@ func (s *Store) RecordCommitContent(repository, commit, digest string) error {
 		VALUES (?, ?, ?, ?)
 		ON CONFLICT(repository, commit_sha) DO UPDATE SET
 		    indexed_digest = excluded.indexed_digest, seen_at = excluded.seen_at`,
-		repository, commit, digest, now())
+		repository, commit, digest, s.db.now().Format(time.RFC3339Nano))
 	if err != nil {
 		return fmt.Errorf("recording content of %s at %s: %w", repository, commit, err)
 	}

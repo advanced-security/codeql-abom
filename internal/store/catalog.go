@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"time"
 )
 
 // CatalogEntry records what discovery found for one repository.
@@ -33,7 +34,7 @@ func (s *Store) UpsertCatalogEntry(e CatalogEntry) error {
 			has_database = excluded.has_database,
 			checked_at   = excluded.checked_at`,
 		e.Repository, e.Language, nullable(e.CommitOID), e.SizeBytes,
-		nullable(e.CreatedAt), nullable(e.UpdatedAt), e.HasDatabase, now())
+		nullable(e.CreatedAt), nullable(e.UpdatedAt), e.HasDatabase, s.db.now().Format(time.RFC3339Nano))
 	if err != nil {
 		return fmt.Errorf("recording catalog entry for %s: %w", e.Repository, err)
 	}

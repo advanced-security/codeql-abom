@@ -73,7 +73,7 @@ func (s *Store) RecordAuthoringReview(r AuthoringReview) (int64, error) {
 		  (request_id, query_id, query_version, test_digest, actual, verdict, reason, reviewed_by, reviewed_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		r.RequestID, r.QueryID, r.QueryVersion, r.TestDigest, r.Actual, r.Verdict, r.Reason, r.ReviewedBy,
-		time.Now().UTC().Format(time.RFC3339))
+		s.db.now().Format(time.RFC3339))
 	if err != nil {
 		return 0, fmt.Errorf("recording a review of request %d: %w", r.RequestID, err)
 	}

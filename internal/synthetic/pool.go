@@ -108,6 +108,12 @@ func yamlFiles(root string) ([]string, error) {
 		if err != nil {
 			return err
 		}
+		// A recorded Demo history is not an owner's repositories: its query test fixtures are no template.
+		if d.IsDir() && path != root {
+			if _, err := os.Stat(filepath.Join(path, "scenario.json")); err == nil {
+				return filepath.SkipDir
+			}
+		}
 		if name := d.Name(); d.Type().IsRegular() && (strings.HasSuffix(name, ".yml") || strings.HasSuffix(name, ".yaml")) {
 			files = append(files, path)
 		}

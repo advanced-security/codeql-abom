@@ -57,7 +57,7 @@ const beginSpell = `pending_since = CASE WHEN status IN ('pending', 'running') T
 func putBack(db execer, cause Cause, set, where string, args ...any) (int, error) {
 	res, err := db.Exec(`UPDATE abom_frontier SET `+beginSpell+`, status = 'pending', attempts = 0,
 		next_attempt_at = NULL, claimed_at = NULL`+set+`
-		WHERE `+where, append(cause.args(time.Now()), args...)...)
+		WHERE `+where, append(cause.args(db.now()), args...)...)
 	if err != nil {
 		return 0, err
 	}

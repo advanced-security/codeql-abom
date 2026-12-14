@@ -2,6 +2,7 @@ package store
 
 import (
 	"fmt"
+	"time"
 
 	"github.com/advanced-security/codeql-abom/internal/lockfile"
 )
@@ -197,7 +198,7 @@ func (s *Store) RecordLockReading(
 		}
 	}
 
-	seen := now()
+	seen := s.db.now().Format(time.RFC3339Nano)
 	for _, row := range rows {
 		if _, err := tx.Exec(`
 			INSERT INTO abom_lock_coverage

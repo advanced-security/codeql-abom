@@ -77,6 +77,26 @@ valid "$sim/channel" "$channel" '^[0-9a-f]{32}$' "a channel name"
 [ "$fresh" != 1 ] || rm -f "$sim/clock"
 
 "$here/up.sh" cluster
+# An earlier stress.sh installed the monitoring in a namespace of its own, under names the chart's stack takes.
+# Uninstalling its releases removes their ClusterRoles, ClusterRoleBindings and webhook configurations, which
+# deleting the namespace alone would leave; the PriorityClass it applied by hand, which Helm would refuse to
+# adopt, goes by name.
+if k get namespace monitoring >/dev/null 2>&1 ||
+  [ -n "$(k get priorityclass --field-selector metadata.name=abom-monitoring -l '!app.kubernetes.io/managed-by' -o name)" ]; then
+  die "the $cluster cluster holds the monitoring an earlier stress.sh installed, whose names the chart's stack takes; remove it with:
+  helm --kube-context $context -n monitoring uninstall monitoring tempo --ignore-not-found
+  helm --kube-context $context -n abom-deps uninstall postgres-exporter --ignore-not-found
+  kubectl --context $context delete namespace monitoring --ignore-not-found
+  kubectl --context $context delete priorityclass abom-monitoring --ignore-not-found"
+fi
+# An earlier stress.sh applied the simulator with kubectl, under the names its chart takes, which Helm refuses to
+# adopt. Its namespace holds nothing the harness does not make again on each run.
+if [ -n "$(k get priorityclass --field-selector metadata.name=abom-sim -l '!app.kubernetes.io/managed-by' -o name)" ] ||
+  [ -n "$(k -n abom-sim get deployment --field-selector metadata.name=abom-sim -l '!app.kubernetes.io/managed-by' -o name)" ]; then
+  die "the $cluster cluster holds the simulator an earlier stress.sh applied, whose names its chart takes; remove it with:
+  kubectl --context $context delete namespace abom-sim --ignore-not-found
+  kubectl --context $context delete priorityclass abom-sim --ignore-not-found"
+fi
 
 # The simulator's App key, webhook secret and certificate are made once and kept, so the coordinator's
 # App and the simulator's agree across reruns. The certificate names the loopback address too, which
@@ -89,11 +109,16 @@ if ! openssl x509 -in "$sim/tls/tls.crt" -noout -text 2>/dev/null | grep -q 'IP 
   .abom/bin/abom-sim tls --out "$sim/tls" --hosts abom-sim.abom-sim.svc,abom-sim.abom-sim.svc.cluster.local,abom-sim,127.0.0.1
 fi
 start_at=$(.abom/bin/abom-sim clock --resume "$sim/clock")
-image_flags=(--seed "$seed" --repos "$repos" --pool /opt/abom-sim/pool --relay-channel "$channel" --latency "$latency"
-  --limits "$limits" --deliveries-lost "$delivery_loss" --deliveries-delayed-up-to "$delivery_delay")
-[ -z "$start_at" ] || image_flags+=(--start-at "$start_at")
-[ -z "$profile" ] || image_flags+=(--profile /etc/abom-sim/profile/profile.json)
 
+# ABOM's chart runs Prometheus, Grafana and Tempo beside ABOM, as monitoring/values.yaml turns on, and carries the
+# Prometheus Operator's CRDs. Helm installs CRDs only with a release's first install and never upgrades them, so
+# they are applied first, as before any upgrade of the chart: the simulator's ServiceMonitor, and ABOM's monitors
+# and alerts, then render in their releases' first installs, once the API server serves them.
+helm show crds infra/k8s/helm/codeql-abom | k apply --server-side --force-conflicts -o name -f - |
+  xargs kubectl --context "$context" wait --for=condition=Established --timeout=120s >/dev/null
+
+# The simulator is a release of its own, in a namespace of its own. Its chart reads the Secrets and the authority
+# made here, and makes none of them.
 built abom-sim simulator
 sim_tag=$tag
 k create namespace abom-sim --dry-run=client -o yaml | apply
@@ -101,17 +126,16 @@ k -n abom-sim create secret generic abom-sim-app --dry-run=client -o yaml \
   --from-file="$sim/app-key.pem" --from-file="$sim/webhook-secret" | apply
 k -n abom-sim create secret tls abom-sim-tls --cert="$sim/tls/tls.crt" --key="$sim/tls/tls.key" --dry-run=client -o yaml | apply
 k -n abom-sim create configmap abom-sim-ca --from-file=ca.crt="$sim/tls/ca.crt" --dry-run=client -o yaml | apply
-if [ -n "$profile" ]; then
-  k -n abom-sim create configmap abom-sim-profile --from-file=profile.json="$profile" --dry-run=client -o yaml | apply
-fi
-# shellcheck disable=SC2016 # a jq program, whose $names jq binds
-rendered "$here/simulator/abom-sim.yaml" 'if .kind == "Deployment" then
-    .spec.template.metadata.annotations["abom.github.com/tls"] = $tls
-    | .spec.template.spec.initContainers[0].image = $image
-    | .spec.template.spec.containers[0].image = $image
-    | .spec.template.spec.containers[0].args += $flags
-  else . end' --arg image "abom-sim:$sim_tag" --arg tls "$(openssl dgst -sha256 "$sim/tls/tls.crt" | awk '{print $NF}')" \
-  --argjson flags "$(jq -cn '$ARGS.positional' --args -- "${image_flags[@]}")"
+# The seed is given as a string, which no float rounds, and a profile as the text of its file.
+sim_profile=(--arg profile "")
+[ -z "$profile" ] || sim_profile=(--rawfile profile "$profile")
+jq -n --arg tag "$sim_tag" --arg seed "$seed" --argjson repos "$repos" --arg start "$start_at" "${sim_profile[@]}" \
+  --arg channel "$channel" --arg latency "$latency" --arg limits "$limits" --argjson lost "$delivery_loss" \
+  --arg delay "$delivery_delay" --arg tls "$(openssl dgst -sha256 "$sim/tls/tls.crt" | awk '{print $NF}')" \
+  '{image: {tag: $tag}, world: {seed: $seed, repos: $repos, profile: $profile, startAt: $start},
+    relay: {channel: $channel}, latency: $latency, limits: $limits, deliveries: {lost: $lost, delayedUpTo: $delay},
+    tlsDigest: $tls, placement: {nodeSelector: {"abom.github.com/nodes": "system"}}}' >"$out/abom-sim.json"
+h upgrade --install abom-sim infra/k8s/helm/abom-sim -n abom-sim -f "$out/abom-sim.json" >/dev/null
 k -n abom-sim rollout status deploy/abom-sim --timeout=300s
 
 # forward keeps a port-forward open for as long as the run lasts: one ends with the pod it reached, and
@@ -169,18 +193,19 @@ if { [ "$fresh" = 1 ] || [ "$(cat "$sim/world" 2>/dev/null)" != "$world" ]; } &&
 fi
 echo "$world" >"$sim/world"
 
-# Prometheus, Grafana and Tempo come before the chart, which renders its ServiceMonitor and alerts only
-# where the Prometheus Operator's CRDs exist.
-helm repo add prometheus-community https://prometheus-community.github.io/helm-charts --force-update >/dev/null
-helm repo add grafana https://grafana.github.io/helm-charts --force-update >/dev/null
-k create namespace monitoring --dry-run=client -o yaml | apply
-k apply -f "$here/monitoring/monitoring.yaml" >/dev/null
-h upgrade --install monitoring prometheus-community/kube-prometheus-stack -n monitoring --version 94.2.0 \
-  -f "$here/monitoring/kube-prometheus-stack.yaml" --wait --timeout 15m
-h upgrade --install tempo grafana/tempo -n monitoring --version 1.24.4 -f "$here/monitoring/tempo.yaml" --wait --timeout 10m
-k apply -f "$here/simulator/servicemonitor.yaml" >/dev/null
-k -n monitoring create configmap abom-dashboards --from-file=infra/k8s/dashboards --dry-run=client -o yaml |
-  k label --local -f - grafana_dashboard=1 -o yaml | apply
+# Grafana's admin password and the store exporter's are made on the first run and kept only in the cluster, as
+# up.sh keeps its own; the exporter reads the store as a role of its own, never as ABOM.
+kept() { k -n abom get secret "$1" -o "jsonpath={.data.$2}" 2>/dev/null | openssl base64 -d -A || true; }
+grafana_password=$(kept abom-grafana-admin admin-password)
+[ -n "$grafana_password" ] || grafana_password=$(openssl rand -hex 24)
+exporter_password=$(kept abom-postgres-exporter DATA_SOURCE_NAME | sed -n 's#^postgresql://exporter:\([0-9a-f]*\)@.*#\1#p')
+[ -n "$exporter_password" ] || exporter_password=$(openssl rand -hex 24)
+k -n abom create secret generic abom-grafana-admin --dry-run=client -o yaml \
+  --from-env-file=<(printf 'admin-user=admin\nadmin-password=%s\n' "$grafana_password") | apply
+# Put together from parts, as up.sh puts the store's URL together.
+login="exporter:$exporter_password"
+k -n abom create secret generic abom-postgres-exporter --dry-run=client -o yaml \
+  --from-env-file=<(printf 'DATA_SOURCE_NAME=postgresql://%s@postgres.abom-deps.svc:5432/abom?sslmode=disable\n' "$login") | apply
 
 # The simulator builds no code scanning database and runs no code scanning, so a push held for code
 # scanning's analysis would wait out the hold for nothing, and every hold would read as change lag.
@@ -191,8 +216,22 @@ jq -n --arg world "$world" '{simulation: {world: $world}, coordinator: {extraArg
 ABOM_APP_DIR="$sim/github-app" ABOM_KIND_VALUES="$here/simulator/values.yaml $here/monitoring/values.yaml $out/values.json" \
   "$here/up.sh"
 
-h upgrade --install postgres-exporter prometheus-community/prometheus-postgres-exporter -n abom-deps --version 8.3.0 \
-  -f "$here/monitoring/postgres-exporter.yaml" --wait --timeout 5m
+# The exporter's role reads the statistics views pg_monitor grants and none of ABOM's tables. Its password
+# leaves pg_stat_statements with the reset below.
+k -n abom-deps exec -i deploy/postgres -- psql -U abom -d abom -q -v ON_ERROR_STOP=1 >/dev/null <<SQL
+SET client_min_messages = warning;
+DO \$\$ BEGIN
+  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'exporter') THEN CREATE ROLE exporter; END IF;
+END \$\$;
+ALTER ROLE exporter WITH LOGIN PASSWORD '$exporter_password';
+GRANT pg_monitor TO exporter;
+SQL
+# What measures the run answers before it starts.
+for workload in deploy/monitoring-operator deploy/monitoring-kube-state-metrics deploy/monitoring-grafana \
+  statefulset/monitoring-tempo deploy/monitoring-postgres-exporter; do
+  k -n abom rollout status "$workload" --timeout=15m
+done
+k -n abom wait --for=condition=Available prometheus/monitoring-prometheus --timeout=15m >/dev/null
 k -n abom rollout restart deploy/abom-coordinator >/dev/null
 k -n abom rollout status deploy/abom-coordinator --timeout=300s
 declare_flags=()
@@ -218,7 +257,7 @@ workdir=$(curl -fsS -m 60 "$base/api/discovery/status" | jq -r .status.workDir)
 [ "$workdir" = /var/lib/abom/work ] || die "$base is not the cluster's coordinator (work dir $workdir)"
 control() { curl -fsS -m 60 -X POST -H 'X-Abom-Control: 1' "$base/api/discovery/$1" >/dev/null; }
 
-forward prometheus monitoring svc/prometheus-operated 9090
+forward prometheus abom svc/prometheus-operated 9090
 prom=http://127.0.0.1:$port
 clock() { .abom/bin/abom-sim clock "${sim_flags[@]}" "$@"; }
 # Each repository's analyzed commit, as the store records it: the commit its graph came from, which
@@ -257,13 +296,14 @@ report() {
 
   # Every series of the run, kept beside the samples: open it with promtool or a Prometheus pointed at it.
   snapshot=$(curl -fsS -m 600 -X POST "$prom/api/v1/admin/tsdb/snapshot" | jq -r '.data.name // ""' || true)
-  holder=$(k -n monitoring get pods -l app.kubernetes.io/name=prometheus -o jsonpath='{.items[0].metadata.name}')
+  holder=$(k -n abom get pods -l app.kubernetes.io/name=prometheus,operator.prometheus.io/name=monitoring-prometheus \
+    -o jsonpath='{.items[0].metadata.name}')
   # The Prometheus image has no tar or shell to copy with, so the snapshot is read from the kind
   # node holding its volume, an emptyDir under the kubelet's directory.
-  node=$(k -n monitoring get pod "$holder" -o jsonpath='{.spec.nodeName}')
-  volume=$(k -n monitoring get pod "$holder" \
+  node=$(k -n abom get pod "$holder" -o jsonpath='{.spec.nodeName}')
+  volume=$(k -n abom get pod "$holder" \
     -o jsonpath='{.spec.containers[?(@.name=="prometheus")].volumeMounts[?(@.mountPath=="/prometheus")].name}')
-  held=/var/lib/kubelet/pods/$(k -n monitoring get pod "$holder" -o jsonpath='{.metadata.uid}')/volumes/kubernetes.io~empty-dir/$volume/snapshots
+  held=/var/lib/kubelet/pods/$(k -n abom get pod "$holder" -o jsonpath='{.metadata.uid}')/volumes/kubernetes.io~empty-dir/$volume/snapshots
   # Each name is used in a path on the node, and one is removed there, so each must be only a name.
   if [[ "$snapshot" =~ ^[0-9]{8}T[0-9]{6}Z-[0-9a-f]+$ && "$node" =~ ^[a-z0-9.-]+$ && "$held" =~ ^[a-zA-Z0-9/_.~-]+$ ]] &&
     mkdir -p "$out/tsdb" && docker exec "$node" tar -C "$held/$snapshot" -cf - . | tar -C "$out/tsdb" -xf -; then
@@ -279,7 +319,7 @@ report() {
   .abom/bin/abom-sim report steps --prom "$prom" --steps "$out/steps.csv" --samples "$out/samples.csv" \
     --out "$out/steps.json" | tee -a "$out/summary.txt"
   echo "Samples, top, freshness, statements, events, the oracle's report and the steps are in $out."
-  echo "Dashboards: kubectl --context $context -n monitoring port-forward svc/monitoring-grafana 3000:80, then open"
+  echo "Dashboards: kubectl --context $context -n abom port-forward svc/monitoring-grafana 3000:80, then open"
   echo "http://127.0.0.1:3000/dashboards?tag=abom"
 }
 # However the run ends, the crawl it started stops with it, the world stops changing, and what it ran
@@ -367,7 +407,7 @@ sample() {
   {
     echo "== $now"
     k top nodes --no-headers 2>/dev/null
-    for ns in abom abom-deps abom-sim monitoring; do k top pods -n "$ns" --containers --no-headers 2>/dev/null; done
+    for ns in abom abom-deps abom-sim; do k top pods -n "$ns" --containers --no-headers 2>/dev/null; done
   } >>"$out/top.txt"
   # Where ABOM's analysis stands against the commits made during the run.
   analyzed | .abom/bin/abom-sim lag "${sim_flags[@]}" --analyzed - --out "$out/freshness.csv" >>"$out/freshness.txt" 2>&1

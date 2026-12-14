@@ -1,6 +1,9 @@
 image:
   repository: codeql-abom
   tag: dev
+  # sha256:<digest> of the tag, so every pod and Job, on any node, runs the bytes that were tested;
+  # with it, workers.authoring.image names the authoring image by its own digest.
+  digest: ""
   # When nodes pull the image: for the coordinator, the egress proxy and every Job alike.
   pullPolicy: IfNotPresent
 
@@ -9,6 +12,9 @@ database:
   secretName: abom-database
   # The interface reads through a connection of its own, so no write holds a read back.
   readPool: true
+  # A ConfigMap holding ca.crt, the authority the database's certificate chains to, mounted at
+  # /etc/abom/database-ca/ca.crt for DATABASE_URL to name as its sslrootcert; empty mounts none.
+  caConfigMap: ""
 
 # Where each analysis attempt's outputs go: S3 on EKS, an S3-compatible store beside kind.
 objectStore:
@@ -44,34 +50,59 @@ ingress:
   className: ""
   host: ""
   annotations: {}
+  # An Ingress of its own for GitHub's deliveries, routing /api/events/github alone, where a delivery needs no
+  # session since each is signed: GitHub can reach it where the interface's is private. An empty className is
+  # the interface's.
+  events:
+    enabled: false
+    className: ""
+    host: ""
+    annotations: {}
 
 # A Secret holding the GitHub App directory ABOM reads as; empty reads public repositories only.
 githubApp:
   secretName: ""
 
+# The accounts this install owns, as `codeql-abom own` and abom.local.json take them; a property scope is
+# {org, match: [{name, value}]}. The coordinator declares them when it starts with nothing declared, judged
+# as Settings judges a declaration. One made in Settings is never replaced, but one cleared there is
+# declared again at the next start while this names it. Empty declares nothing.
+own:
+  orgs: []
+  users: []
+  includes: []
+  properties: []
+
 # Your own query pack, kept on the coordinator's volume; empty offers no custom queries.
 customQueries:
   dir: /var/lib/abom/custom-queries
 
-# A Secret holding the publisher App's directory, which opens query exports' pull requests; empty offers no export.
-publisherApp:
+# A Secret holding the home App's directory. The home App is installed on the home repository, where queries
+# are built and released: query exports open pull requests there, and GitHub sign-in goes through it. Empty
+# offers neither.
+homeApp:
   secretName: ""
 
-# none: loopback only, reached by a port-forward; oidc: an identity provider's roles or groups; github:
-# organization and team memberships, through the reading App.
+# none: loopback only, reached by a port-forward; oidc: an identity provider's roles or groups; github: the
+# home org's teams, and its owners, through the home App.
 signIn:
   mode: none
   # oidc only: the provider and this deployment's client with it.
   issuer: ""
   clientId: ""
   rolesClaim: ""
-  # This deployment's /auth/callback, as the provider or the reading App has it registered.
+  # This deployment's /auth/callback, as the provider or the home App has it registered.
   redirectUrl: ""
-  # Claims or memberships as ABOM roles, such as acme/abom-operators=operator,acme=viewer; required for github.
+  # Claims or memberships as ABOM roles. For github, required, and only the home org's teams and owners, such
+  # as acme/abom-operators=operator,acme:owners=admin.
   roleMap: ""
-  # github only: how old a role may be before a change reads it again, such as 5m.
+  # github only: how old a role may be before a request reads it again, such as 5m; never zero.
   roleRefresh: ""
-  # A Secret holding the provider's, or the reading App's, client secret under the key client-secret.
+  # How long a session lasts once the person stops using it, such as 15m; empty is 15 minutes, and
+  # less than 3m is refused.
+  idle: ""
+  # A Secret holding the client secret under the key client-secret. Required for oidc. For github, the home
+  # App's own Secret holds the one app create --home kept; name a Secret here only for one generated later.
   clientSecretName: ""
 
 spiffe:
@@ -84,6 +115,8 @@ priority:
   create: true
   control: 100000
   worker: 1000
+  # The monitoring stack's pods, between the two: a full node evicts analysis before what measures it.
+  monitoring: 50000
 
 # The nodeSelector and tolerations of the coordinator and egress proxy, and of every Job.
 placement:
@@ -91,7 +124,8 @@ placement:
   workers: {nodeSelector: {}, tolerations: []}
 
 # abom-sim read in GitHub's place, for scale tests: nothing it serves is real, so it is off wherever ABOM reads
-# GitHub, and only the pools that read GitHub reach it.
+# GitHub, and only the pools that read GitHub reach it. This chart only reads a simulator: abom-sim's own chart,
+# infra/k8s/helm/abom-sim, runs it, as a release of its own in a namespace of its own.
 simulation:
   enabled: false
   # The world abom-sim serves, as its /_sim/identity names it.
@@ -100,8 +134,9 @@ simulation:
   apiUrl: ""
   # A ConfigMap in this namespace holding ca.crt, the authority abom-sim's certificate chains to.
   caConfigMap: ""
-  # Where abom-sim's pods run, which the egress proxy alone of ABOM's pods may reach.
+  # Where abom-sim's pods run, which the egress proxy alone of ABOM's pods may reach: never this release's own.
   namespace: abom-sim
+  # The labels abom-sim's chart gives its pod, and the port it serves GitHub's surface on.
   podLabels: {app.kubernetes.io/name: abom-sim}
   podPort: 8443
 
@@ -112,7 +147,138 @@ metrics:
   # Seconds a change may wait to be analyzed before the lag alerts fire.
   lagObjectiveSeconds: 3600
 
-# An OTLP/HTTP collector the coordinator's traces go to, https or a cluster Service; empty traces nothing.
+# Prometheus, Grafana and Tempo in this release, which other charts' monitors may join: kube-prometheus-stack
+# and tempo below are on with this unless their own enabled says otherwise. Turn it on only where no other
+# Prometheus Operator runs; an upgrade applies no new CRD, as docs/deployment/kubernetes.md says.
+monitoring:
+  enabled: false
+
+# The stack as this release runs it. Its names stay put whatever the release is called (monitoring-prometheus,
+# monitoring-grafana, monitoring-tempo and so on), every image it runs is pinned by digest, and every pod runs
+# at the release's monitoring PriorityClass: abom-monitoring, for a release named abom.
+kube-prometheus-stack:
+  fullnameOverride: monitoring
+  # Its rules still evaluate: name your Alertmanager in prometheus.prometheusSpec.alertingEndpoints.
+  alertmanager: {enabled: false}
+  prometheusOperator:
+    priorityClassName: abom-monitoring
+    image: {registry: quay.io, repository: prometheus-operator/prometheus-operator, tag: v0.95.2,
+      sha: 7986c2afa118c9dea07d01c5e1a29555824582e92f6ee8607591d1a7178acf29}
+    prometheusConfigReloader:
+      image: {registry: quay.io, repository: prometheus-operator/prometheus-config-reloader, tag: v0.95.2,
+        sha: cc74ddedad4ab1c49446971f6d51302ad4303d8660a2018af925c7f62c114304}
+    # A hook that runs before the release's PriorityClass exists, so it names none.
+    admissionWebhooks:
+      patch:
+        image: {registry: ghcr.io, repository: jkroepke/kube-webhook-certgen, tag: 1.11.1,
+          sha: 8009b04f9873f7279b5adee37fdd03b6a9aa7b6751d4f69fde2683010e41cd1f}
+  # Prometheus selects the monitors and rules labelled release: <this release>, in every namespace.
+  prometheus:
+    prometheusSpec:
+      priorityClassName: abom-monitoring
+      image: {registry: quay.io, repository: prometheus/prometheus, tag: v3.16.0-distroless,
+        sha: 9764044e09eb2c9e1abdb12d0f0188d4efb7384b0262d3c080f0fc59045c89ba}
+      # It deletes series and writes snapshots for anyone who reaches Prometheus.
+      enableAdminAPI: false
+      # A dashboard's point links to the trace of the change it measured.
+      enableFeatures: [exemplar-storage]
+  grafana:
+    fullnameOverride: monitoring-grafana
+    priorityClassName: abom-monitoring
+    image: {registry: docker.io, repository: grafana/grafana, tag: 13.3.2-distroless,
+      sha: d9425e704fa9dff189966b827fbc9b63befc5b443999c7b82193f1b1a73c74f7}
+    # A Secret holding admin-user and admin-password, which the chart requires; nobody signs in without one.
+    admin: {existingSecret: ""}
+    grafana.ini:
+      auth.anonymous: {enabled: false}
+      analytics: {reporting_enabled: false, check_for_updates: false, check_for_plugin_updates: false}
+    # The grafana chart's role reads every Secret in the cluster: this chart's Role reads the ConfigMaps of the
+    # release's namespace alone.
+    rbac: {create: false}
+    testFramework: {enabled: false}
+    sidecar:
+      image: {registry: quay.io, repository: kiwigrid/k8s-sidecar, tag: 2.14.3,
+        sha: 52d311dcedd587421a236c4d6c621f05614c40a51386e955e0699dca97ec0880}
+      # Dashboards and datasources from ConfigMaps in the release's namespace alone, where kube-prometheus-stack
+      # would read dashboards from every namespace.
+      dashboards: {resource: configmap, searchNamespace: "{{ .Release.Namespace }}"}
+      datasources:
+        resource: configmap
+        searchNamespace: "{{ .Release.Namespace }}"
+        exemplarTraceIdDestinations: {datasourceUid: tempo, traceIdLabelName: trace_id}
+        alertmanager: {enabled: false}
+    additionalDataSources:
+      - {name: Tempo, type: tempo, uid: tempo, access: proxy, url: "http://monitoring-tempo:3200"}
+  kube-state-metrics:
+    fullnameOverride: monitoring-kube-state-metrics
+    priorityClassName: abom-monitoring
+    image: {registry: registry.k8s.io, repository: kube-state-metrics/kube-state-metrics, tag: v2.20.0,
+      sha: "sha256:42cfe3723a5f058171c627537fb57a3ea0f26e4380fa18555a95cb1a1b4cfc5b"}
+    # Listing Secrets reads every one in the cluster.
+    collectorsExclude: [secrets]
+    # Every analysis is a pod and a Job of its own: of each, only the pod's phase is kept.
+    prometheus:
+      monitor:
+        metricRelabelings:
+          - {sourceLabels: [pod, __name__], regex: 'abom-.+-[0-9a-f]{16}-[a-z0-9]{5};kube_pod_status_phase',
+             targetLabel: __tmp_abom_keep, replacement: "1", action: replace}
+          - {sourceLabels: [pod, __tmp_abom_keep], regex: 'abom-.+-[0-9a-f]{16}-[a-z0-9]{5};', action: drop}
+          - {sourceLabels: [job_name], regex: 'abom-.+-[0-9a-f]{16}', action: drop}
+  # Off: it reads each node's host, which a namespace enforcing the restricted Pod Security Standard refuses, as
+  # the one the docs give ABOM does. To run it, name a namespace that admits it in namespaceOverride below.
+  nodeExporter: {enabled: false}
+  prometheus-node-exporter:
+    fullnameOverride: monitoring-node-exporter
+    priorityClassName: abom-monitoring
+    image: {registry: quay.io, repository: prometheus/node-exporter, tag: v1.13.1, distroless: true,
+      digest: "sha256:dbc46b5381ae47c5634a6ad16d7b4862191979b0ba4f4cfbdee85e5aa2fcd1e3"}
+  kubelet:
+    serviceMonitor:
+      # The chart's own drops, then: an analysis pod's containers keep their CPU and working-set memory,
+      # which size the pools, and nothing else.
+      cAdvisorMetricRelabelings:
+        - {sourceLabels: [__name__], action: drop, regex: 'container_cpu_(cfs_throttled_seconds_total|load_average_10s|system_seconds_total|user_seconds_total)'}
+        - {sourceLabels: [__name__], action: drop, regex: 'container_fs_(io_current|io_time_seconds_total|io_time_weighted_seconds_total|reads_merged_total|sector_reads_total|sector_writes_total|writes_merged_total)'}
+        - {sourceLabels: [__name__], action: drop, regex: 'container_memory_mapped_file'}
+        - {sourceLabels: [__name__], action: drop, regex: 'container_(file_descriptors|tasks_state|threads_max)'}
+        - {sourceLabels: [__name__, scope], action: drop, regex: 'container_memory_failures_total;hierarchy'}
+        - {sourceLabels: [__name__, interface], action: drop, regex: 'container_network_.*;(cali|cilium|cni|lxc|nodelocaldns|tunl).*'}
+        - {sourceLabels: [__name__], action: drop, regex: 'container_spec.*'}
+        - {sourceLabels: [id, pod], action: drop, regex: '.+;'}
+        - {sourceLabels: [pod, __name__, container], regex: 'abom-.+-[0-9a-f]{16}-[a-z0-9]{5};container_(cpu_usage_seconds_total|memory_working_set_bytes);.+',
+           targetLabel: __tmp_abom_keep, replacement: "1", action: replace}
+        - {sourceLabels: [pod, __tmp_abom_keep], regex: 'abom-.+-[0-9a-f]{16}-[a-z0-9]{5};', action: drop}
+
+# Where the coordinator's traces go unless tracing.endpoint names a collector: OTLP/HTTP on 4318.
+tempo:
+  fullnameOverride: monitoring-tempo
+  priorityClassName: abom-monitoring
+  tempo:
+    registry: docker.io
+    repository: grafana/tempo
+    tag: 2.9.0@sha256:65a5789759435f1ef696f1953258b9bbdb18eb571d5ce711ff812d2e128288a4
+    # Long enough to follow a slow change's exemplar back to its trace after a weekend.
+    retention: 72h
+    # Usage reports to Grafana Labs: nothing leaves the cluster that nobody asked to send.
+    reportingEnabled: false
+    securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+  securityContext: {runAsUser: 10001, runAsGroup: 10001, fsGroup: 10001, runAsNonRoot: true,
+    seccompProfile: {type: RuntimeDefault}}
+
+# PostgreSQL's exporter, on only where you turn it on, scraped by this chart's own ServiceMonitor.
+prometheus-postgres-exporter:
+  enabled: false
+  fullnameOverride: monitoring-postgres-exporter
+  priorityClassName: abom-monitoring
+  image: {registry: quay.io, repository: prometheuscommunity/postgres-exporter,
+    tag: v0.21.1@sha256:a88794758ad461c75f3825b51cde4bde730bdff04b3b24d00efe14217e41f615}
+  config:
+    # A Secret holding DATA_SOURCE_NAME, the URL of a role of its own with pg_monitor, which the chart requires:
+    # never database.secretName, which is ABOM's.
+    datasourceSecret: {name: "", key: DATA_SOURCE_NAME}
+
+# An OTLP/HTTP collector the coordinator's traces go to, https or a cluster Service; empty is the release's own
+# Tempo where monitoring runs it, and otherwise traces nothing.
 tracing:
   endpoint: ""
   slow: 30m
@@ -123,7 +289,8 @@ networkPolicy:
   enabled: true
   # Peers that may reach the interface with sign-in on, such as the ingress controller; required with an ingress.
   webFrom: []
-  # Peers that may read the probe port's metrics, such as Prometheus's namespace.
+  # Peers that may read the probe port's metrics, such as Prometheus's namespace; empty is the release's own
+  # Prometheus where monitoring runs it.
   scrapeFrom: []
   # Ranges the egress proxy never tunnels to: the cluster, its database and instance metadata sit inside them.
   workerEgressExcept: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16]
@@ -137,8 +304,9 @@ coordinator:
   maxDepth: 2
   storage: 5Gi
   # Memory is requested at its limit, so the kubelet evicts analysis first; CPU is uncapped, as workers are capped.
+  # It mostly waits on Jobs and the store, so a quarter of a core is reserved for it, not a whole one.
   resources:
-    requests: {cpu: "1", memory: 2Gi}
+    requests: {cpu: 250m, memory: 2Gi}
     limits: {memory: 2Gi}
   extraArgs: []
 
@@ -176,6 +344,10 @@ workers:
 
 # The only way out of a worker's pod: a listener per pool tunneling to its hosts, where a leading dot allows a suffix.
 egressProxy:
+  # Replicas of the proxy, at least one. Each session is pinned to one replica's listener for sessions,
+  # and a replica that goes away ends the sessions pinned to it. Above one, a disruption budget lets a
+  # drain take one replica at a time.
+  replicas: 1
   allow:
     discovery: [github.com]
     qlaasTest: []

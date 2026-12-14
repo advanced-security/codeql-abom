@@ -4,6 +4,7 @@ import (
 	"context"
 	"flag"
 	"io"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -235,5 +236,36 @@ func TestEveryPoolWatchesItsOwnJobsAndPods(t *testing.T) {
 	}
 	if !watched["jobs"] || !watched["pods"] {
 		t.Errorf("the %s pool watches %v; want its jobs and pods", c.analysis.name, watched)
+	}
+}
+
+// A session's pod has no DNS, and its NetworkPolicy gives it none either: a pod that put a nameserver of
+// its own in its resolver would still reach no DNS server, which would otherwise be a way out the egress
+// proxy never sees. The authoring pool is the one whose pods run an agent, and the rule every other pool
+// reaches DNS by is rendered only for a pool that does not.
+func TestTheAuthoringPoolsNetworkPolicyGivesItNoDNS(t *testing.T) {
+	templates := filepath.Join(repoRoot(t), "infra", "k8s", "helm", "codeql-abom", "templates")
+	read := func(name string) string {
+		b, err := os.ReadFile(filepath.Join(templates, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	_, pools, _ := strings.Cut(read("_helpers.tpl"), `define "abom.pools"`)
+	pools, _, _ = strings.Cut(pools, "{{- end -}}")
+	for _, line := range strings.Split(pools, "\n") {
+		if strings.Contains(line, "key: authoring,") != strings.Contains(line, "agent: true") {
+			t.Errorf("a pool runs an agent other than the authoring pool, or the authoring pool runs none: %s", line)
+		}
+	}
+	policy, _, _ := strings.Cut(read("networkpolicy.yaml"), "\n---\n")
+	before, rule, found := strings.Cut(policy, "k8s-app: kube-dns")
+	if !found {
+		t.Fatal("the workers' NetworkPolicy reaches no DNS at all; this test no longer reads it as it is written")
+	}
+	guard := before[strings.LastIndex(before, "{{"):]
+	if !strings.HasPrefix(guard, "{{- if not $pool.agent }}") || !strings.Contains(rule, "{{- end }}") {
+		t.Errorf("the workers' DNS rule is not rendered only for a pool that runs no agent: %q", guard)
 	}
 }

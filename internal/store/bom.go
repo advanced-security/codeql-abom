@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
 	viewspec "github.com/advanced-security/codeql-abom/internal/view"
 )
@@ -181,7 +182,7 @@ func (s *Store) BillOfMaterials(opts BOMOptions) (BOM, error) {
 		Roots:         []string{},
 		Components:    []BOMComponent{},
 		Relationships: []BOMRelationship{},
-		GeneratedAt:   now(),
+		GeneratedAt:   s.db.now().Format(time.RFC3339Nano),
 	}
 
 	roots := opts.Roots

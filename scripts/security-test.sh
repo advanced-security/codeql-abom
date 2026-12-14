@@ -9,7 +9,8 @@ set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 
 packages=(./internal/serve ./internal/customql ./internal/store ./cmd/codeql-abom ./internal/execution ./internal/harness
-	./internal/authz ./internal/access ./internal/egress ./internal/loopback ./internal/authoringpool)
+	./internal/authz ./internal/access ./internal/egress ./internal/loopback ./internal/authoringpool ./internal/agentnet ./internal/telemetry
+	./internal/ghapp)
 prefixes=(
 	TestHTTPBoundary
 	TestQueryLifecycle
@@ -54,12 +55,29 @@ prefixes=(
 	TestASignOutDuringARefreshOfTheSessionStaysSignedOut
 	TestASignOutWhileASessionIsReadBackStaysSignedOut
 	TestASessionSignedOutElsewhereEndsAtItsNextRefresh
-	TestARequestThatReadTheSessionEarlierNeverRestoresARoleTakenAway
+	TestARequestThatReadTheSessionEarlierNeverBringsBackOneEndedForItsRole
 	TestAnOlderReadOfARoleNeverReplacesANewerOne
 	TestTheNewestChangeToASessionIsTheOneKept
 	TestARoleIsReadAgainForTheAccountNotTheLogin
-	TestARemovedMemberLosesTheRole
-	TestAMembershipThatCannotBeReadRefusesTheChange
+	TestARemovedMemberIsSignedOutByTheirFirstRequestAfterTheRefreshWindow
+	TestAMembershipThatCannotBeReadIsNoRoleForThatRequest
+	TestAMembershipChangeGitHubReportsHasEveryRoleReadBeforeItReadAgain
+	TestAReadWhileTheRoleIsReadAgainWaitsForWhatItFinds
+	TestARoleRefreshThatNeverComesIsRefused
+	TestAMembershipChangeIsReadAgainWhateverTheRefreshSetting
+	TestAMembershipChangeReportedDuringSignInHasTheRoleReadAgain
+	TestAGrantNamesATeamOfTheHomeOrgOrItsOwners
+	TestSomeoneNoGrantNamesIsNotSignedIn
+	TestASessionEndsOnceNobodyHasUsedItForTheIdleLimit
+	TestTheSessionCookieEndsWithTheBrowser
+	TestATokenThatNeverExpiresSignsNobodyIn
+	TestASignInRefusalNamesThePageThatSaysWhy
+	TestOnlyAPersonOpeningAPageWithNoSessionGoesStraightToSignIn
+	TestTheLogNeverKeepsASignInsCode
+	TestTheHomeAppKeepsTheClientSecretItSignsPeopleInWith
+	TestAClientSecretOthersCanReadIsRefused
+	TestAppStatusNamesTheKeyByFingerprintAndPrintsNoSecret
+	TestServeReadsEveryChannelItsAppsDeliverTo
 	TestARoleMapThatCannotBeReadIsRefused
 	TestOnlyThisMachineIsLoopback
 	TestEgressTunnelsOnlyToAllowedHosts
@@ -67,6 +85,8 @@ prefixes=(
 	TestEgressMatchesHostsExactly
 	TestEgressForwardsOnlyCopilotPathsOnAnInspectedHost
 	TestTheAuthorityIsConstrainedToTheInspectedHosts
+	TestAnAuthoritySignsForNoIPAddress
+	TestAnAuthoritySignsForNoSubdomainOfItsHost
 	TestTheProxyReachesAnAllowedNameOnlyAtPublicAddresses
 	TestOnlyAnAddressOnThePublicInternetIsPublic
 	TestTheProxyAnswersOnlyTheClientsItAdmits
@@ -75,6 +95,23 @@ prefixes=(
 	TestAPrivateDestinationIs
 	TestAWaitingSessionIsCheckedAgainAsItBegins
 	TestASessionWhoseTestsLeftSomethingElsewhereLandsNothing
+	TestNoHeaderOrQueryEverReachesTheLog
+	TestNoAuthoritysKeyLeavesTheListener
+	TestAnAuthorityReachesASessionsPodAsItsCertificatesAlone
+	TestOnlyASessionsAgentTrustsItsListenersAuthorities
+	TestASessionsAgentMountsNoIdentity
+	TestASessionsPodHasNoDNS
+	TestTheAuthoringPoolsNetworkPolicyGivesItNoDNS
+	TestASessionsPodReachesOutOnlyThroughTheListenerItIsPinnedTo
+	TestASessionIsLaunchedOnlyPinned
+	TestAListenersAuthoritiesAreTrustedOnlyAsItsOwnIdentitySignedThem
+	TestAWatchTheCoordinatorMayNotOpenRefusesSessionsWhileItRetries
+	TestAPublicationReadBeforeAListenerWentUnreadyIsDiscarded
+	TestADeniedRequestCannotBreakTheEgressLog
+	TestAReadinessCheckKeepsTheRefusalItRead
+	TestNoSessionIsPinnedToAVerifiedListenerOnceTheWatchIsForbidden
+	TestASessionPinnedBeforeAListenerWhoseClockIsAhead
+	TestOnlyKindOpensGrafanaToAnonymousViewersOrPrometheusAdminAPI
 )
 
 pattern="^($(IFS='|'; echo "${prefixes[*]}"))"

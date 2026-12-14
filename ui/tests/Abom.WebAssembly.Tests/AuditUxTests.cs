@@ -126,6 +126,23 @@ public class AuditUxTests : AbomTestContext
         }
     }
 
+    // The Audit log's card has no readiness beside it either: why a waiting session cannot begin comes
+    // with the session, and a card without it says nothing of the kind.
+    [Theory]
+    [InlineData("no session can reach Copilot: no listener of the egress proxy for authoring sessions is ready")]
+    [InlineData("")]
+    public void AWaitingSessionsCardSaysWhyItCannotBeginFromTheSessionAlone(string held)
+    {
+        var cut = Card(Session(state: "queued", startedAt: "", endedAt: "").Replace("\"state\":\"queued\",",
+            "\"state\":\"queued\",\"queuedAt\":\"2026-10-14T12:50:00Z\",\"ahead\":0," +
+            (held.Length > 0 ? $"\"held\":\"{held}\"," : "")));
+
+        var waiting = cut.Find("[data-abom-session-waiting]").TextContent;
+        Assert.Contains("next to begin", waiting);
+        Assert.Equal(held.Length > 0, waiting.Contains($"It cannot begin yet: {held}.", StringComparison.Ordinal));
+        Assert.Equal(held.Length > 0 ? 1 : 0, cut.FindAll("[data-abom-session-held]").Count);
+    }
+
     // A session stopped while it waited ended without beginning: who asked for it and when is known,
     // and so is that it ran for no time, which is not a duration nobody recorded.
     [Fact]

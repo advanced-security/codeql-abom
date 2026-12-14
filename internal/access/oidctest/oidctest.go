@@ -42,6 +42,9 @@ type Issuer struct {
 	// Audience and Nonce, when set, replace what every ID token carries, as a provider answering
 	// another client or another sign-in would.
 	Audience, Nonce string
+	// NoExpiry leaves out when a token expires, as a GitHub App with expiring user tokens turned off
+	// answers.
+	NoExpiry bool
 
 	mu    sync.Mutex
 	codes map[string]grant
@@ -139,7 +142,11 @@ func (i *Issuer) token(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	writeJSON(w, map[string]any{"access_token": random(), "token_type": "Bearer", "expires_in": 3600, "id_token": idToken})
+	answer := map[string]any{"access_token": random(), "token_type": "Bearer", "expires_in": 3600, "id_token": idToken}
+	if i.NoExpiry {
+		delete(answer, "expires_in")
+	}
+	writeJSON(w, answer)
 }
 
 func (i *Issuer) sign(subject, nonce string) (string, error) {

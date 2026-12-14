@@ -33,7 +33,7 @@ func (s *Store) RecordSuiteContents(suite string, queries []SuiteQuery) error {
 	if suite == "" {
 		return fmt.Errorf("store: a suite reference is required")
 	}
-	now := time.Now().UTC().Format(time.RFC3339Nano)
+	now := s.db.now().Format(time.RFC3339Nano)
 
 	tx, err := s.db.Begin()
 	if err != nil {

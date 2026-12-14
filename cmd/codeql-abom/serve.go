@@ -23,6 +23,7 @@ import (
 	"github.com/advanced-security/codeql-abom/internal/compare"
 	"github.com/advanced-security/codeql-abom/internal/coordination"
 	"github.com/advanced-security/codeql-abom/internal/declare"
+	"github.com/advanced-security/codeql-abom/internal/egress"
 	"github.com/advanced-security/codeql-abom/internal/enumerate"
 	"github.com/advanced-security/codeql-abom/internal/events"
 	"github.com/advanced-security/codeql-abom/internal/expand"
@@ -257,18 +258,21 @@ func webhookSecret(path string) ([]byte, error) {
 	return bytes.TrimRight(secret, "\r\n"), nil
 }
 
-// receiveEvents turns on the receiver and its processor when a secret is set; the sweep is untouched.
+// receiveEvents turns on the receiver and its processor when a secret is set, the reading App's or one
+// of an App with its own; the sweep is untouched.
 func receiveEvents(
 	ctx context.Context, srv *serve.Server, s store.Backend, loop *supervisor.Supervisor,
-	reader *catalog.Client, secret []byte, installations func(), codeScanningWait time.Duration,
-	stdout io.Writer,
+	reader *catalog.Client, secret []byte, apps map[string][]byte, installations func(), exports func(string),
+	codeScanningWait time.Duration, stdout io.Writer,
 ) {
-	if len(secret) == 0 {
+	if len(secret) == 0 && len(apps) == 0 {
 		return
 	}
 	wake := make(chan struct{}, 1)
-	srv.Events = &serve.EventReceiver{Secret: secret, Arrived: nudge(wake)}
-	go newProcessor(s, loop, reader, installations, codeScanningWait, stdout).Run(ctx, wake, eventRetryEvery)
+	srv.Events = &serve.EventReceiver{Secret: secret, Apps: apps, Arrived: nudge(wake)}
+	processor := newProcessor(s, loop, reader, installations, codeScanningWait, stdout)
+	processor.Exports = exports
+	go processor.Run(ctx, wake, eventRetryEvery)
 	fmt.Fprintln(stdout, "serve: receiving signed GitHub webhook deliveries at POST /api/events/github")
 }
 
@@ -331,7 +335,7 @@ type serveConfig struct {
 	// webhookSecret is what a file or the environment holds; an App's own replaces it.
 	webhookSecret []byte
 	appDir        string
-	publisherDir  string
+	homeDir       string
 	authzDir      string
 	executor      executorConfig
 	access        accessFlags
@@ -360,6 +364,8 @@ type started struct {
 	toolchain *toolchain.Toolchain
 	// webhookSecret verifies deliveries: the App's, or the one the flags named.
 	webhookSecret []byte
+	// home is the home App, nil where none is configured.
+	home *homeApp
 }
 
 // runServe answers interface queries over HTTP until the context is canceled.
@@ -400,6 +406,10 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) (res
 	if err != nil {
 		return err
 	}
+	if st.home, err = homeFor(ctx, cfg.homeDir, cfg.apiURL, stderr); err != nil {
+		return err
+	}
+	st.credentials.copilot(&cfg.authoring, st.home)
 	st.toolchain = newToolchain(s, &cfg, stderr)
 	openCustomQueries(cfg.discovery.customQLDir, cfg.discovery.codeqlPath, stdout, stderr)
 
@@ -434,9 +444,14 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) (res
 		srv.ReadPool = pool
 	}
 	resync := make(chan struct{}, 1)
+	exportsChanged := st.home.follow(ctx, s, stderr)
 	receiveEvents(ctx, srv, s, loop, githubReader(ctx, cfg.apiURL, s, st.tokens, processPools, eventReads),
-		st.webhookSecret, nudge(resync), cfg.discovery.codeScanningWait, stdout)
-	if err := startRelay(ctx, cfg, st.webhookSecret, stdout); err != nil {
+		st.webhookSecret, st.home.secrets(), nudge(resync), exportsChanged, cfg.discovery.codeScanningWait, stdout)
+	relayed := []*ghapp.App{app}
+	if st.home != nil {
+		relayed = append(relayed, st.home.app)
+	}
+	if err := startRelays(ctx, cfg, relayed, len(st.webhookSecret) > 0 || st.home != nil, stdout); err != nil {
 		return err
 	}
 	if app != nil {
@@ -497,14 +512,13 @@ func (st *started) readAs(ctx context.Context, cfg *serveConfig, s store.Backend
 		return nil, fmt.Errorf("serve: %w", err)
 	}
 	st.tokens = readerTokens(app)
-	st.credentials = newCredentials(app, cfg.authoring.org)
+	st.credentials = newCredentials(app)
 	if err := st.credentials.refuseWrites(*cfg); err != nil {
 		return nil, err
 	}
 	if err := seedDeclaration(ctx, s, cfg.declareFile, st.credentials.roleReader(), stderr); err != nil {
 		return nil, err
 	}
-	st.credentials.copilot(&cfg.authoring)
 	if st.webhookSecret, err = eventSecret(app, cfg.appDir, cfg.webhookSecret); err != nil {
 		return nil, err
 	}
@@ -570,9 +584,9 @@ func parseServeArgs(args []string, stderr io.Writer) (serveConfig, error) {
 			"(default: $"+webhookSecretEnv+"; neither refuses every delivery; an App's own is used when one is configured)")
 	appDir := fs.String("app-dir", "",
 		"directory holding the GitHub App ABOM reads as (default: github-app beside --db; none there reads as you)")
-	publisherDir := fs.String("publisher-app-dir", "",
-		"directory holding the GitHub App query exports open pull requests with "+
-			"(default: github-app-publisher beside --db; none there offers no export)")
+	homeDir := fs.String("home-app-dir", "",
+		"directory holding the home App, which query exports open pull requests with and GitHub sign-in goes through "+
+			"(default: github-app-home beside --db; none there offers neither)")
 	executor := addExecutorFlags(fs)
 	signIn := addAccessFlags(fs)
 	allowHosts := fs.String("allow-host", "",
@@ -583,7 +597,8 @@ func parseServeArgs(args []string, stderr io.Writer) (serveConfig, error) {
 	authzDir := fs.String("authz-dir", "",
 		"directory holding the key decisions are signed with and the bundle that verifies them (default: authz beside --db)")
 	eventsRelay := envFlag(fs, "events-relay", eventsRelayEnv,
-		"relay channel to read deliveries from, such as https://smee.io/<channel> (default: $"+eventsRelayEnv+")")
+		"further relay channels to read deliveries from, comma separated, such as https://smee.io/<channel>; "+
+			"a smee.io channel its Apps deliver to is read anyway (default: $"+eventsRelayEnv+")")
 	world := envFlag(fs, "simulated-world", store.WorldEnv,
 		"simulated world this server reads, from the simulated GitHub at --api-url and through the App it issued "+
 			"(default: $"+store.WorldEnv+", which an empty value does not unset: every command in the process reads it)")
@@ -600,6 +615,12 @@ func parseServeArgs(args []string, stderr io.Writer) (serveConfig, error) {
 	executor.qlmcp = authoring.qlmcp
 	if err := authoring.check(executor.mode == "kubernetes"); err != nil {
 		return serveConfig{}, fmt.Errorf("serve: %w", err)
+	}
+	// A session trusts the authorities its listener published as it launched for one period, and no longer.
+	if timeout := executor.authoring.timeout; executor.mode == "kubernetes" && timeout > egress.RotationPeriod {
+		return serveConfig{}, fmt.Errorf("serve: --authoring-worker-timeout %v is longer than the %v a session's agent "+
+			"trusts the authorities of the listener it is pinned to; a session would outlive what it trusts", timeout,
+			egress.RotationPeriod)
 	}
 	if *dbPath == "" {
 		fs.Usage()
@@ -642,7 +663,7 @@ func parseServeArgs(args []string, stderr io.Writer) (serveConfig, error) {
 		webhookSecret:  secret,
 		appDir:         cmp.Or(*appDir, readerAppDir(*dbPath)),
 		world:          store.NamedWorld(*world),
-		publisherDir:   cmp.Or(*publisherDir, ghapp.DefaultPublisherDir(*dbPath)),
+		homeDir:        cmp.Or(*homeDir, ghapp.DefaultHomeDir(*dbPath)),
 		authzDir:       cmp.Or(*authzDir, store.DefaultAuthzDir(*dbPath)),
 		executor:       *executor,
 		access:         *signIn,
@@ -781,11 +802,14 @@ func baseServer(cfg serveConfig, s store.Backend) *serve.Server {
 func wireAuthoring(o authoringOptions, st started, s store.Backend, loop *supervisor.Supervisor, jobs pools,
 	srv *serve.Server, stderr io.Writer) {
 	if jobs.authoring != nil {
+		listeners := jobs.egress
+		if listeners == nil {
+			listeners = refusedEgress{errors.New("no session can reach Copilot: no listener of the egress proxy is watched for sessions")}
+		}
 		pool := &authoringpool.Pool{Store: s, Workers: jobs.authoring, Workspace: runner.CustomPackRoot(),
 			Model: o.model, Limit: o.limit, Credits: o.credits,
-			Concurrency: o.concurrency, Mint: sessionMint(o.mint), Revoke: o.revoke, Refused: errClusterSessions}
+			Concurrency: o.concurrency, Mint: sessionMint(o.mint), Revoke: o.revoke, Egress: listeners}
 		srv.Authoring, srv.SessionsElsewhere = pool, true
-		fmt.Fprintf(stderr, "serve: %v\n", errClusterSessions)
 		if o.mint == nil {
 			fmt.Fprintln(stderr, "serve: no GitHub App is configured, so no authoring session can begin: "+
 				"in a cluster a session works on a token the App mints for it, never yours")
@@ -809,18 +833,14 @@ func newConfiguredServer(
 	srv.Graphviz, srv.Discovery, srv.Log = st.graphviz, loop, stderr
 	srv.WorkDir, srv.Pools = loop.Options.WorkDir, processPools
 	srv.RecheckFloor = cmp.Or(loop.RecheckTTL, supervisor.DefaultRecheckTTL)
-	through, err := wireAccess(ctx, cfg.access, st.credentials.app, srv)
+	through, err := wireAccess(ctx, cfg.access, st.home, srv)
 	if err != nil {
 		return nil, fmt.Errorf("serve: %w", err)
 	}
 	if srv.Access != nil {
 		fmt.Fprintf(stderr, "serve: people sign in through %s; every API request needs a session\n", through)
 	}
-	publisher, err := publisherFor(ctx, cfg.publisherDir, cfg.apiURL, stderr)
-	if err != nil {
-		return nil, err
-	}
-	srv.Publisher = publisher
+	srv.Publisher = st.home.exports()
 	runs := newRunExecutor(s, loop.Expander, loop.Options.WorkDir, stderr)
 	if jobs.runs != nil {
 		runs.Remote = jobs.runs

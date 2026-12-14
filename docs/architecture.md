@@ -71,7 +71,8 @@ key and webhook secret as 0600 files beside the database, never in it. The App i
 installable only on the account that owns it; letting other accounts install it is decided in
 GitHub's settings for the App, not by ABOM. The App asks once for everything it uses: to read
 metadata, contents, code-scanning results, administration, actions, and the organization's custom
-properties and administration, and to make Copilot requests for authoring. It asks for no write: a
+properties and administration. Copilot requests for authoring are the home App's, billed to the home
+org. It asks for no write: a
 dependency snapshot and default setup belong to the repository, which a lockfile and its own
 settings govern. Administration and actions are read because
 GitHub delivers protection, ruleset, security-and-analysis and workflow-run events only to an App
@@ -80,7 +81,7 @@ to the call or the event handler that needs it.
 
 **Each call carries a token minted for it.** A crawl's token holds the reads its installation
 granted and nothing else; a Copilot session's holds Copilot requests alone, minted fresh for the
-session for the organization it is billed to, and handed to the CLI as its client token rather than
+session by the home App for the home org, which it is billed to, and handed to the CLI as its client token rather than
 through its environment. The CLI's token provider refuses an installation token for naming no
 account, and a client token is not refreshed, so a session ends a few minutes before its token's
 hour does. A permission an installation has not approved refuses its call, naming the
@@ -333,6 +334,12 @@ flowchart LR
 scaffolded packs and ql-mcp's tools pack pin the same version, `make check-versions` fails when
 they disagree, and the compiles step warns when the operator's lock resolved another.
 
+**The scaffolded query pack names its extractor, `actions`.** Code scanning runs a pack's queries for
+the language the pack names, and `codeql/actions-all` depends on a second language's libraries, so a
+pack naming none runs no query under a configuration's `packs:`, and nothing says so. ABOM writes the
+line only into a pack it scaffolds: in a pack that already exists the manifest is the operator's, and
+adding it moves the pack's digest, so its queries run again.
+
 **ABOM installs the pack it scaffolded.** The CLI compiles no query and no test in a pack whose
 dependencies were never installed, even when the package cache holds every one. So before anything
 compiles in the operator's pack, ABOM runs `codeql pack install` in it and then in its test pack,
@@ -423,11 +430,25 @@ files and from ABOM's own records.
 
 **In a cluster a session is a Job of the `authoring` pool, and the coordinator still decides what
 is kept.** The worker runs the same session code against a snapshot of what the session reads, and
-the Copilot CLI runs beside it as a native sidecar holding only a Copilot token the App minted for
-that session, revoked once the worker is done. The agent reaches the network only through ABOM's
-egress proxy, which tunnels to the hosts Copilot needs at public addresses and refuses everything
-else. Sessions beyond `--authoring-concurrency` wait their turn, and each is checked again against
-the decision that asked for it as it begins.
+the Copilot CLI runs beside it as a native sidecar holding only a Copilot token the home App minted for
+that session, revoked once the worker is done. Sessions beyond `--authoring-concurrency` wait their
+turn, and each is checked again against the decision that asked for it as it begins.
+
+**A session's agent reaches the network through one listener, and trusts only what that listener was
+verified to hold.** As a session begins it is pinned, by address, to one ready replica of the egress
+proxy's listener for sessions; its pod has no DNS, so nothing it looks up leaves any other way. The
+listener tunnels to Copilot's own hosts at public addresses, and reads `api.github.com`, where the CLI
+checks its token beside every repository API: there it forwards `GET` and `HEAD` under
+`/copilot_internal/` alone. To read it, the listener presents certificates from two authorities it
+makes and holds in memory, each constrained to `api.github.com` alone, not its subdomains, and to no IP address, signing nothing
+but certificates and living a day; the current one signs, and every eight hours the next takes over. It publishes both,
+signed by its own SPIFFE identity. The coordinator trusts them only once that signature, the
+identity's chain to the SPIFFE roots, and each authority's constraints verify, and only the agent is
+told to trust them: the worker and the attestor reach out through the same listener and trust their
+image's roots alone. A session lasts no longer than a period, so it never meets an authority it was
+not given; a listener that goes away, or restarts, takes its authorities with it, and the sessions
+pinned to it end, saying so. While no listener's authorities verify, every session is refused, saying
+why.
 
 - The worker reports what the session keeps as it keeps it, in reports it signs and chains, and a
   call is answered only once the decision on it is written. The coordinator keeps each report as it
@@ -788,8 +809,17 @@ Without sign-in the record names the GitHub identity the server verified itself,
 records who acted is refused while it has none. A session
 is kept in `abom_session` by the digest of its cookie, never the cookie, so a restart signs nobody
 out: it lasts an hour through an identity provider, whose roles are read once at sign-in, and eight
-through GitHub, which reads memberships again before a change, and ends after two hours unused.
+through GitHub. Either ends 15 minutes after its person stops using it (`--session-idle`), and only
+what they do counts: the interface's own polling does not. Its cookie lasts as long as the browser.
 Without sign-in the interface listens on loopback alone.
+
+**Only the home org grants a role.** GitHub sign-in goes through the home App, installed on the home
+repository, and only the teams of that repository's organization, or its owners, grant a role. A
+grant naming another organization, every member, or a team the organization does not have stops
+serve. Someone no grant names is not signed in. A role is read again by account ID on the first
+request after `--github-role-refresh`, and on the first after a `membership`, `organization` or
+`team` delivery; a session whose person no grant names any longer ends, and a role GitHub cannot be
+asked about is no role for that request.
 
 **Analysis is admitted before it is granted.** The source policy decides whether a repository may
 be read: public, or declared owned with evidence that code scanning is licensed there; eligibility
@@ -822,8 +852,8 @@ since a worker reads what a repository or an agent wrote and the CLI follows a l
 extracts. A report or result is accepted only signed by both the pool's identity and the attempt's
 key, so no worker signs for another attempt beside it; the identity must be a leaf certificate for
 client authentication naming exactly one SPIFFE ID. Each pool reaches out only through its own
-listener of the egress proxy, which admits the hosts that pool needs by name, and reads and writes
-the object store with credentials of its own. An attempt's CPU and peak memory are read from its
+listener of the egress proxy, which admits the hosts that pool needs by name, a session's pod through
+the one replica it is pinned to, and reads and writes the object store with credentials of its own. An attempt's CPU and peak memory are read from its
 container's cgroup, query servers included; a kernel that keeps no peak leaves the attempt unmeasured.
 
 **A round handed to workers does not drain.** Its Jobs need nothing the coordinator holds, so a
@@ -1297,14 +1327,21 @@ ownership and time, so its digest stands for the files. It is source: `codeql pa
 a plan whose bytes differ on every run, and builds your query directory only without its nested
 test pack, so CodeQL checks the bundle rather than producing it.
 
-**An export is a pull request you merge, opened by a second App that writes nowhere else.**
-The publisher App holds contents and pull requests write and metadata read, and must be installed
-on exactly one repository. One installed more broadly, or holding anything else, stops serve rather
-than leave ABOM holding a write it must not; an installation that cannot be read is asked again at
-each export. An export re-reads every component, refuses one whose digest changed since it was
+**An export is a pull request you merge, opened by the home App, which writes nowhere else.**
+The home App holds contents and pull requests write, and actions, metadata, members and Copilot
+requests read, and must be installed on exactly one repository, the home repository. One installed
+more broadly, or holding anything else, stops serve rather than leave ABOM holding a write it must
+not. Actions and Copilot requests each serve one feature, following what became of exports and agent
+sessions: until an owner approves one, that feature refuses, naming it, and the rest works. An
+installation that cannot be read is asked again at each export. An export re-reads every component, refuses one whose digest changed since it was
 listed, signs the decision to send it, and commits the components with a record of that decision
 to a branch of their own. That repository's workflows test and publish; ABOM merges, tags and
-publishes nothing. `infra/qlaas-repo-template/` is a starting point for it.
+publishes nothing. `infra/qlaas-repo-template/` is a starting point for it. ABOM keeps each pull
+request an export opened and follows what became of it through the home App: whether it merged, the
+newest `Test queries` run on its head, and the first release whose tag holds its merge commit. It
+reads them again when a `pull_request`, `workflow_run` or `release` delivery names the home
+repository, and every 15 minutes for one that was lost; the query's components show each, and say
+when one has not been read from GitHub yet.
 
 ### Derived and external
 
@@ -1792,7 +1829,10 @@ names the plan that builds it rather than reporting zero.
 change the real numbers*, and only exists where somebody has a token and has waited. The shared
 fixture set answers *does this still work where nobody has crawled anything*: `make corpus` replays
 recorded CodeQL output, so it needs no CLI, no network and no token, and it is the only one that
-can gate a pull request. The browser suite gates on both an empty database and the fixture set,
+can gate a pull request. A build can be stamped as of a time rather than by the wall clock. Its
+decision key is the store's, beside the database or in the directory `ABOM_AUTHZ_DIR` or
+`--authz-dir` names, and may sign for other databases there, so a rebuild never replaces it: one
+trusted only from after the build's time is refused before anything is reset. The browser suite gates on both an empty database and the fixture set,
 because a defect visible only when there is data is exactly the class the empty run cannot see.
 
 The fixture set is ABOM's org-level answer to a per-query unit test. Rather than an `.expected`
@@ -1801,7 +1841,9 @@ repositories across three accounts, 1,600 nodes, 900 edges, 1,632 findings cover
 rules the default suite can report**, four advisories that all reach something, and one repository
 that is deliberately clean. Most of it is imported from GitHub's own Actions query tests by
 `scripts/import-actions-test-fixtures.sh`, because the trees known to produce a finding are the
-ones CodeQL tests its own queries with. The six rules nothing exercises are listed with reasons in
+ones CodeQL tests its own queries with. The web-frontend tree has five original MIT-licensed
+replacements maintained in `testdata/corpus-replacements/`; importing the test tree overlays those
+files and rejects copyleft license text. The six rules nothing exercises are listed with reasons in
 `cmd/abom-corpus`, and the test fails both when a rule is unexplained and when a listed one starts
 firing.
 

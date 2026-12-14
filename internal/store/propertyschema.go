@@ -97,7 +97,7 @@ ON CONFLICT(owner, property_name) DO UPDATE SET default_value = excluded.default
 	}
 	if _, err := tx.Exec(`
 INSERT INTO abom_property_schema_read (owner, read_at) VALUES (?, ?)
-ON CONFLICT(owner) DO UPDATE SET read_at = excluded.read_at`, owner, now()); err != nil {
+ON CONFLICT(owner) DO UPDATE SET read_at = excluded.read_at`, owner, s.db.now().Format(time.RFC3339Nano)); err != nil {
 		return err
 	}
 	return tx.Commit()

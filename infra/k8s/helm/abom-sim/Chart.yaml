@@ -1,0 +1,6 @@
+apiVersion: v2
+name: abom-sim
+description: The simulated GitHub ABOM's scale tests read in GitHub's place. Test-only, and never part of a release.
+type: application
+version: 0.1.0
+appVersion: "dev"

@@ -130,7 +130,7 @@ func recordQueryTest(w execer, t QueryTest) error {
 	}
 	ranAt := t.RanAt
 	if ranAt == "" {
-		ranAt = time.Now().UTC().Format(time.RFC3339)
+		ranAt = w.now().Format(time.RFC3339)
 	}
 	_, err := w.Exec(`
 INSERT INTO abom_query_test (query_id, query_version, cli_version, passed, total, failed, detail,

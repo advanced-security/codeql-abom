@@ -35,14 +35,14 @@ func (s *Store) ActiveLease() (Lease, bool) {
 
 func (s *Store) withLease(lease Lease) *Store {
 	return &Store{
-		db:       &database{raw: s.db.raw, postgres: s.db.postgres, fence: &lease, ownerStore: s},
+		db:       &database{raw: s.db.raw, postgres: s.db.postgres, fence: &lease, ownerStore: s, clock: s.db.clock},
 		bulkMode: s.bulkMode, dsn: s.dsn, borrowed: true, decisions: s.decisions, closure: s.closure,
 		world: s.world,
 	}
 }
 
 func (d *database) guarded(tx *sql.Tx) (*transaction, error) {
-	t := &transaction{Tx: tx, postgres: d.postgres}
+	t := &transaction{Tx: tx, postgres: d.postgres, clock: d.clock}
 	if d.postgres {
 		if _, err := tx.Exec(publicationLockSQL); err != nil {
 			_ = tx.Rollback()

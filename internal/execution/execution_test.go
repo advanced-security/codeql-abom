@@ -376,7 +376,7 @@ func TestOnlyAWorkloadsCertificateVouchesForAnIdentity(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		id, _, err := verifyChain(string(chain), ca.Pool(), time.Now())
+		id, _, err := VerifyChain(string(chain), ca.Pool(), time.Now())
 		if control := name == "as issued, as a control"; control != (err == nil && id == discovery) {
 			t.Errorf("a certificate %s vouches for %q: %v", name, id, err)
 		}

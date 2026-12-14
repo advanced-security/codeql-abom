@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/advanced-security/codeql-abom/internal/authoring"
 	"github.com/advanced-security/codeql-abom/internal/authz"
@@ -18,24 +19,27 @@ import (
 	"github.com/advanced-security/codeql-abom/internal/store"
 )
 
-// pullRequests stands in for the publisher App, recording what it was asked to write.
+// pullRequests stands in for the home App, recording what it was asked to write.
 type pullRequests struct {
 	refuse  error
 	reused  bool
 	opened  []publish.Export
 	written []string
+	// targets counts reads of where the home App is installed, each a call to GitHub.
+	targets int
 }
 
 func (p *pullRequests) Target(context.Context) (publish.Target, error) {
+	p.targets++
 	return publish.Target{Owner: "acme", Repo: "queries"}, p.refuse
 }
 
-func (p *pullRequests) Open(_ context.Context, _ publish.Target, e publish.Export) (string, bool, error) {
+func (p *pullRequests) Open(_ context.Context, _ publish.Target, e publish.Export) (publish.Opened, error) {
 	p.opened = append(p.opened, e)
 	for _, f := range e.Files {
 		p.written = append(p.written, f.Path)
 	}
-	return "https://github.com/acme/queries/pull/7", p.reused, nil
+	return publish.Opened{URL: "https://github.com/acme/queries/pull/7", Number: 7, Branch: e.Branch, Reused: p.reused}, nil
 }
 
 // reviewed is the bundle digest the components show now, which is what you review before exporting.
@@ -158,19 +162,19 @@ func checkExportedFiles(t *testing.T, written []string) {
 	}
 }
 
-// A publisher that is not exactly one repository with exactly its permissions refuses the export
+// A home App that is not exactly one repository with exactly its permissions refuses the export
 // before anything is written, with its reason; one GitHub cannot be asked about is GitHub's failure,
-// not a misinstall; and with no publisher there is nothing to export to.
-func TestAnExportIsRefusedWhenThePublisherIsNotExactlyOneRepository(t *testing.T) {
+// not a misinstall; and with no home App there is nothing to export to.
+func TestAnExportIsRefusedWhenTheHomeAppIsNotExactlyOneRepository(t *testing.T) {
 	s, _, _ := controlServer(t, "")
 	s.QueryDir = queryWorkspace(t, []string{"A"})
-	pr := &pullRequests{refuse: &publish.Misinstalled{Reason: "the publisher App is installed on 2 repositories of acme; it may write to one only"}}
+	pr := &pullRequests{refuse: &publish.Misinstalled{Reason: "the home App is installed on 2 repositories of acme; it may write to one only"}}
 	s.Publisher = pr
 
 	w := httptest.NewRecorder()
 	s.Handler().ServeHTTP(w, exportRequest("acme/a", reviewed(t, s, "acme/a")))
 	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "2 repositories") || len(pr.opened) != 0 {
-		t.Errorf("a misinstalled publisher answered %d: %s, opened %d", w.Code, w.Body.String(), len(pr.opened))
+		t.Errorf("a misinstalled home App answered %d: %s, opened %d", w.Code, w.Body.String(), len(pr.opened))
 	}
 
 	// Not being able to ask GitHub is not a misinstall: it is GitHub's answer, and says so.
@@ -178,15 +182,15 @@ func TestAnExportIsRefusedWhenThePublisherIsNotExactlyOneRepository(t *testing.T
 	w = httptest.NewRecorder()
 	s.Handler().ServeHTTP(w, exportRequest("acme/a", reviewed(t, s, "acme/a")))
 	if p := problemOf(t, w); p.Code != problemUpstream || !strings.Contains(p.Upstream, "i/o timeout") || len(pr.opened) != 0 {
-		t.Errorf("an unreadable publisher answered %+v, opened %d", p, len(pr.opened))
+		t.Errorf("an unreadable home App answered %+v, opened %d", p, len(pr.opened))
 	}
 
-	// Export is off without a publisher App, which is a server set up as intended, not a broken one.
+	// Export is off without the home App, which is a server set up as intended, not a broken one.
 	s.Publisher = nil
 	w = httptest.NewRecorder()
 	s.Handler().ServeHTTP(w, exportRequest("acme/a", reviewed(t, s, "acme/a")))
-	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "app create --publisher") {
-		t.Errorf("no publisher answered %d: %s", w.Code, w.Body.String())
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "app create --home") {
+		t.Errorf("no home App answered %d: %s", w.Code, w.Body.String())
 	}
 }
 
@@ -223,17 +227,17 @@ func (c *changing) Target(ctx context.Context) (publish.Target, error) {
 }
 
 // The components say whether this server can export them, so a reader is offered the action only
-// where a publisher is configured; whether GitHub agrees is asked when it is taken.
+// where the home App is configured; whether GitHub agrees is asked when it is taken.
 func TestTheComponentsSayWhetherTheyCanBeExported(t *testing.T) {
 	s, _, _ := controlServer(t, "")
 	s.QueryDir = queryWorkspace(t, []string{"A"})
-	misinstalled := &publish.Misinstalled{Reason: "the publisher App is installed on 2 repositories of acme; it may write to one only"}
+	misinstalled := &publish.Misinstalled{Reason: "the home App is installed on 2 repositories of acme; it may write to one only"}
 	for name, c := range map[string]struct {
 		publisher          Publisher
 		exportable         bool
 		target, blockedHas string
 	}{
-		"no publisher":       {nil, false, "", ""},
+		"no home App":        {nil, false, "", ""},
 		"one repository":     {&pullRequests{}, true, "acme/queries", ""},
 		"installed too wide": {&pullRequests{refuse: misinstalled}, true, "", "2 repositories"},
 		// GitHub not answering now is said when the export is pressed, not assumed here.
@@ -328,5 +332,84 @@ func TestAnExportSaysWhenItsTestRecordCouldNotBeRead(t *testing.T) {
 	body := pr.opened[0].Body
 	if !strings.Contains(body, "could not be read") || strings.Contains(body, "not run at this version") {
 		t.Errorf("the pull request reports an unread test record as:\n%s", body)
+	}
+}
+
+// An export keeps its pull request, so the components say what became of it: nothing known until
+// GitHub has been asked, then whether it merged, how its tests went and the release that carries it.
+func TestTheComponentsSayWhatBecameOfEachExport(t *testing.T) {
+	s, st, _ := controlServer(t, "")
+	s.QueryDir = queryWorkspace(t, []string{"A"})
+	s.Publisher = &pullRequests{}
+	w := httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, exportRequest("acme/a", reviewed(t, s, "acme/a")))
+	if w.Code != http.StatusOK {
+		t.Fatalf("export answered %d: %s", w.Code, w.Body.String())
+	}
+	exports := func() []map[string]any {
+		t.Helper()
+		w := httptest.NewRecorder()
+		s.Handler().ServeHTTP(w, localRequest(http.MethodGet, "/api/queries/components?query=acme/a", nil))
+		var got struct {
+			Exports []map[string]any `json:"exports"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+			t.Fatalf("components = %d %s", w.Code, w.Body.String())
+		}
+		return got.Exports
+	}
+	got := exports()
+	if len(got) != 1 || got[0]["number"] != float64(7) || got[0]["url"] != "https://github.com/acme/queries/pull/7" ||
+		got[0]["repository"] != "acme/queries" || got[0]["state"] != "" || got[0]["checkedAt"] != nil {
+		t.Fatalf("exports = %+v; want #7 with nothing known of it yet", got)
+	}
+
+	merged := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	if err := st.SettleExport("acme/queries", 7, store.ExportStatus{State: "merged", Head: "head-sha", MergeSHA: "merge-sha",
+		MergedAt: merged, TestConclusion: "success", TestURL: "https://github.com/acme/queries/actions/runs/3",
+		ReleaseTag: "v0.2.0", ReleaseURL: "https://github.com/acme/queries/releases/tag/v0.2.0",
+		ReleasedAt: merged.Add(24 * time.Hour), CheckedAt: merged.Add(25 * time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	got = exports()
+	if len(got) != 1 || got[0]["state"] != "merged" || got[0]["tests"] != "success" || got[0]["release"] != "v0.2.0" ||
+		got[0]["releaseUrl"] != "https://github.com/acme/queries/releases/tag/v0.2.0" || got[0]["checkedAt"] == nil {
+		t.Errorf("exports = %+v; want #7 merged, its tests passed, in v0.2.0", got)
+	}
+}
+
+// An open dialog reads its query's exports again on every beat, so they are answered from what ABOM
+// kept alone: neither GitHub, asked where the home App is installed, nor the bundle, hashed again.
+func TestAQuerysExportsAreAnsweredFromWhatWasKeptAlone(t *testing.T) {
+	s, _, _ := controlServer(t, "")
+	s.QueryDir = queryWorkspace(t, []string{"A"})
+	p := &pullRequests{}
+	s.Publisher = p
+	w := httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, exportRequest("acme/a", reviewed(t, s, "acme/a")))
+	if w.Code != http.StatusOK {
+		t.Fatalf("export answered %d: %s", w.Code, w.Body.String())
+	}
+	asked := p.targets
+
+	w = httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, localRequest(http.MethodGet, "/api/queries/exports?query=acme/a", nil))
+	var got struct {
+		Exports []map[string]any `json:"exports"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || w.Code != http.StatusOK {
+		t.Fatalf("exports = %d %s", w.Code, w.Body.String())
+	}
+	if len(got.Exports) != 1 || got.Exports[0]["number"] != float64(7) {
+		t.Errorf("exports = %+v; want #7", got.Exports)
+	}
+	if p.targets != asked {
+		t.Errorf("reading the exports asked GitHub where the home App is installed %d times; want none", p.targets-asked)
+	}
+
+	w = httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, localRequest(http.MethodGet, "/api/queries/exports", nil))
+	if w.Code != http.StatusBadRequest {
+		t.Errorf("exports of no query answered %d; want 400", w.Code)
 	}
 }

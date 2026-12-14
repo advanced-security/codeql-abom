@@ -11,6 +11,10 @@
         {
             <MudText Typo="Typo.caption" data-abom-draft-waiting>
                 Your draft is waiting its turn since @TimeText.DayAndTime(waiting.QueuedAt, "HH:mm:ss"): @waiting.WaitingText.
+                @if (waiting.Held.Length > 0)
+                {
+                    <span data-abom-draft-held>It cannot begin yet: @waiting.Held.</span>
+                }
             </MudText>
         }
         else if (Live is not null)

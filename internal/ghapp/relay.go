@@ -46,7 +46,11 @@ var channelFields = map[string]bool{"body": true, "query": true, "timestamp": tr
 
 var forwardHTTP = &http.Client{Timeout: 30 * time.Second}
 
-// Run relays until ctx ends, reconnecting after the stream drops.
+// errNotChannel is an address that answered with no event stream, which no reconnecting will change.
+var errNotChannel = errors.New("the address answered with no event stream")
+
+// Run relays until ctx ends, reconnecting after the stream drops. An address that answers with no
+// event stream is not a relay channel: it says so once and stops.
 func (r *Relay) Run(ctx context.Context) error {
 	if r.Source == "" || r.Target == "" {
 		return errors.New("a relay needs a channel to read and a receiver to deliver to")
@@ -58,6 +62,11 @@ func (r *Relay) Run(ctx context.Context) error {
 		case <-ctx.Done():
 			return nil
 		default:
+		}
+		if errors.Is(err, errNotChannel) {
+			r.logf("relay: %s answered with no event stream, so it is not a relay channel this server can "+
+				"read; what is delivered there does not arrive here", hostOf(r.Source))
+			return err
 		}
 		r.logf("relay: the channel on %s dropped (%v); deliveries sent while disconnected are lost, "+
 			"and the recheck sweep is what notices them", hostOf(r.Source), err)
@@ -93,6 +102,9 @@ func (r *Relay) stream(ctx context.Context) error {
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("the channel answered %d", resp.StatusCode)
+	}
+	if !strings.HasPrefix(strings.ToLower(resp.Header.Get("Content-Type")), "text/event-stream") {
+		return errNotChannel
 	}
 	r.logf("relay: reading the channel on %s, delivering to %s", hostOf(r.Source), r.Target)
 	return readEvents(resp.Body, func(event string, data []byte) {

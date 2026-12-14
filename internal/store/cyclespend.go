@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"time"
 )
 
 // cycleSpendDDL records what one crawl cycle cost and what it bought.
@@ -122,7 +123,7 @@ func (s *Store) RecordCycle(c CycleSpend) error {
 			 analyzed, skipped, settled, discovered, drifted, shallowest_incomplete,
 			 databases_taken, analyses_taken, code_scanning_refused)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		c.Cycle, c.StartedAt, now(), c.Millis, c.Fetches, c.Builds, c.Evaluations, c.Probes,
+		c.Cycle, c.StartedAt, s.db.now().Format(time.RFC3339Nano), c.Millis, c.Fetches, c.Builds, c.Evaluations, c.Probes,
 		c.TreeReads, c.Analyzed, c.Skipped, c.Settled, c.Discovered, c.Drifted, shallowest,
 		databases, analyses, refused)
 	if err != nil {

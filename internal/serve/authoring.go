@@ -110,6 +110,10 @@ func (s *Server) requestSessions(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, nil, err)
 		return
 	}
+	why := s.held()
+	for i := range sessions {
+		hold(&sessions[i], why)
+	}
 	flights := []harness.Flight{}
 	if s.Authoring != nil {
 		flights = append(flights, s.Authoring.InFlight(id)...)

@@ -5,6 +5,7 @@
 package authoringpool
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -31,6 +32,25 @@ type Workers interface {
 		secrets map[string]string, calls execution.SessionCalls) error
 }
 
+// Egress is where sessions reach Copilot from: agentnet.Listeners, the authoring pool's listeners of
+// the egress proxy, in production.
+type Egress interface {
+	// Refusal is why no session can reach Copilot now, nil where one can. Sessions waiting wait on while
+	// it may clear, and end with it only where it is Lasting.
+	Refusal() error
+	// Pin chooses the listener a session's pod reaches out through, and what its agent trusts there. Gone
+	// closes if that listener goes away, and release lets it go once the session has ended.
+	Pin(ctx context.Context) (pin execution.Egress, gone <-chan struct{}, release func(), err error)
+}
+
+// Lasting is a refusal that lasts while this server runs, as where no listener is named or none can be
+// watched: a session waiting on it would wait for ever, so it ends with it instead.
+type Lasting struct{ Err error }
+
+func (l Lasting) Error() string { return l.Err.Error() }
+
+func (l Lasting) Unwrap() error { return l.Err }
+
 // The routes a press of Start on a request, and of Draft on a run, is decided on: a waiting session
 // begins only on a decision that allowed a session on its own request or run.
 const (
@@ -55,12 +75,18 @@ type Pool struct {
 	// Revoke ends a session's token once its worker is done; nil leaves it to expire.
 	Revoke func(ctx context.Context, token string) error
 	Now    func() time.Time
-	// Refused, where set, is why no session can work here: Start and Draft answer it before anything is
-	// asked for, and a session left waiting ends with it before a token is minted.
-	Refused error
+	// Egress is where sessions reach Copilot from. While it refuses, Start and Draft answer why before
+	// anything is asked for, and a session left waiting waits on, or ends with a Lasting refusal before
+	// a token is minted; each session is pinned to one of its listeners as it begins. Nil pins nothing.
+	Egress Egress
+	// Retry is how often the sessions waiting are looked at again while a refusal holds them that may
+	// clear; zero is every five seconds.
+	Retry time.Duration
 
 	mu      sync.Mutex
 	running map[int64]*work
+	// looking is whether the sessions waiting are to be looked at again.
+	looking bool
 	// scheduling lets one pass at a time begin sessions, reading and writing the store outside mu.
 	scheduling sync.Mutex
 	// landing lands one session at a time, each checked against the pack as the last left it.
@@ -79,6 +105,8 @@ type work struct {
 	// ended, nil until it did.
 	inflight []harness.Flight
 	end      *store.SessionEnd
+	// lost says the listener the session was pinned to went away while it worked.
+	lost bool
 }
 
 func (p *Pool) now() time.Time {
@@ -88,14 +116,19 @@ func (p *Pool) now() time.Time {
 	return time.Now()
 }
 
-// Refusal is why no session can work here, nil where one can.
-func (p *Pool) Refusal() error { return p.Refused }
+// Refusal is why no session can work here now, nil where one can.
+func (p *Pool) Refusal() error {
+	if p.Egress == nil {
+		return nil
+	}
+	return p.Egress.Refusal()
+}
 
 // Start asks for a session on a request, kept with the digest of the signed decision that asked for
 // it. It begins now if fewer than the limit are working, and otherwise waits its turn.
 func (p *Pool) Start(request int64, by, decision string) (store.AuthoringSession, error) {
-	if p.Refused != nil {
-		return store.AuthoringSession{}, p.Refused
+	if err := p.Refusal(); err != nil {
+		return store.AuthoringSession{}, err
 	}
 	return p.queue(func() (int64, error) { return p.Store.QueueAuthoringSession(request, by, p.Model, decision) },
 		func() ([]store.AuthoringSession, error) { return p.Store.AuthoringSessions(request) })
@@ -105,8 +138,8 @@ func (p *Pool) Start(request int64, by, decision string) (store.AuthoringSession
 // with the picks and the digest of the signed decision that asked for it. It waits its turn with the
 // sessions on requests.
 func (p *Pool) Draft(run int64, queryID string, picked []harness.Picked, by, decision string) (store.AuthoringSession, error) {
-	if p.Refused != nil {
-		return store.AuthoringSession{}, p.Refused
+	if err := p.Refusal(); err != nil {
+		return store.AuthoringSession{}, err
 	}
 	picks := make([]store.DraftPick, 0, len(picked))
 	for _, pick := range picked {
@@ -180,7 +213,8 @@ func (p *Pool) room() bool {
 	return len(p.running) < max(1, p.Concurrency)
 }
 
-// next begins the session waiting longest, or ends it unstarted, saying why it may not begin. It
+// next begins the session waiting longest, or ends it unstarted, saying why it may not begin. While a
+// refusal that may clear holds every session back, each waits on, looked at again a little later. It
 // answers the session begun, if one was, and whether another may be waiting.
 func (p *Pool) next() (*work, bool) {
 	waiting, err := p.Store.QueuedAuthoringSessions()
@@ -192,7 +226,17 @@ func (p *Pool) next() (*work, bool) {
 		return nil, false
 	}
 	q := waiting[0]
-	decision, state, why := p.recheck(q)
+	var decision, state, why string
+	var lasting Lasting
+	switch refused := p.Refusal(); {
+	case refused == nil:
+		decision, state, why = p.recheck(q)
+	case errors.As(refused, &lasting):
+		state, why = store.SessionFailed, refused.Error()
+	default:
+		p.later()
+		return nil, false
+	}
 	if why != "" {
 		if err := p.Store.EndAuthoringSession(q.RowID, state, why); err != nil {
 			slog.Error("authoring: ending a session that may not begin", "session", q.RowID, "error", err)
@@ -208,12 +252,25 @@ func (p *Pool) next() (*work, bool) {
 		stop: make(chan struct{})}, true
 }
 
+// later looks at the sessions waiting again in a little while, once however often it is asked.
+func (p *Pool) later() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.looking {
+		return
+	}
+	p.looking = true
+	time.AfterFunc(cmp.Or(p.Retry, 5*time.Second), func() {
+		p.mu.Lock()
+		p.looking = false
+		p.mu.Unlock()
+		p.schedule()
+	})
+}
+
 // recheck reads a waiting session's request or run, and its decision, as it is about to begin,
 // answering the decision's digest, or how the session ends instead and why.
 func (p *Pool) recheck(q store.QueuedSession) (decision, state, why string) {
-	if p.Refused != nil {
-		return "", store.SessionFailed, p.Refused.Error()
-	}
 	if q.RunID != 0 {
 		if _, err := p.Store.AnalysisRun(q.RunID); err != nil {
 			return "", store.SessionFailed, fmt.Sprintf("run %d is no longer on record", q.RunID)
@@ -301,6 +358,11 @@ func (p *Pool) run(ctx context.Context, w *work) (string, string) {
 			return state, audit.Text(why)
 		}
 	}
+	unpin, err := p.pin(ctx, w, &in)
+	if err != nil {
+		return failed("%v", err)
+	}
+	defer unpin()
 	token, expires, err := p.Mint(ctx)
 	if err != nil {
 		return failed("minting the session's Copilot token: %v", err)
@@ -327,10 +389,14 @@ func (p *Pool) run(ctx context.Context, w *work) (string, string) {
 		Land:  func(l execution.SessionLanding) error { return p.land(w, l) },
 		Stop:  w.stop,
 	})
+	unpin()
 	p.mu.Lock()
-	stopped, end := w.stopped, w.end
+	stopped, end, lost := w.stopped, w.end, w.lost
 	p.mu.Unlock()
 	switch {
+	case err != nil && lost:
+		return failed("its egress listener went away, and with it the authorities its agent trusted, so it could " +
+			"no longer reach Copilot")
 	case err != nil && stopped:
 		return store.SessionStopped, audit.Text("stopped while it worked, and what it changed was not landed: " +
 			err.Error())
@@ -340,6 +406,37 @@ func (p *Pool) run(ctx context.Context, w *work) (string, string) {
 		return failed("its worker reported no end")
 	}
 	return end.State, end.Detail
+}
+
+// pin pins w to a listener of the egress proxy, into in, and watches that listener while the session
+// works: one that goes away ends the session, which can no longer reach Copilot. It answers what stops
+// watching and lets the listener go, as many times as it is called.
+func (p *Pool) pin(ctx context.Context, w *work, in *execution.SessionInputs) (func(), error) {
+	if p.Egress == nil {
+		return func() {}, nil
+	}
+	pinned, gone, release, err := p.Egress.Pin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	in.Egress = pinned
+	watching, watched := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(watched)
+		select {
+		case <-gone:
+			p.mu.Lock()
+			w.lost = true
+			p.mu.Unlock()
+			w.cancel()
+		case <-watching:
+		}
+	}()
+	return sync.OnceFunc(func() {
+		close(watching)
+		<-watched
+		release()
+	}), nil
 }
 
 // keep keeps one report of a session as its worker made it: what the session did, the calls it had

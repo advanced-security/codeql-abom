@@ -1,0 +1,11 @@
+{{- if .Values.priority.create }}
+# The simulator stands in for GitHub, which no analysis Job can push off a node.
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: {{ include "abomsim.name" . }}
+  labels: {{- include "abomsim.labels" . | nindent 4 }}
+value: {{ .Values.priority.value | int64 }}
+globalDefault: false
+description: The simulated GitHub a stress run reads in GitHub's place.
+{{- end }}

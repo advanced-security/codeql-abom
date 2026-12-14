@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"time"
 )
 
 // HasCommitContentLabeled reports whether a commit of a repository other than except has content
@@ -77,7 +78,7 @@ func (s *Store) CarryLockReading(repository, commit, digest, reader string) (boo
 		SELECT repository, ?, workflow_path, coverage, schema_version, lock_digest, reason,
 		       ?, graph_recorded, reader
 		  FROM abom_lock_coverage WHERE repository = ? AND commit_sha = ?`,
-		commit, now(), repository, from); err != nil {
+		commit, s.db.now().Format(time.RFC3339Nano), repository, from); err != nil {
 		return false, fmt.Errorf("carrying lock coverage from %s to %s in %s: %w",
 			from, commit, repository, err)
 	}

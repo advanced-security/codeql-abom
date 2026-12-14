@@ -8,6 +8,7 @@ import (
 	"crypto/x509"
 	"encoding/pem"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -69,6 +70,24 @@ func TestEgressTunnelsOnlyToAllowedHosts(t *testing.T) {
 	}
 	if !strings.Contains(log.String(), "denied CONNECT 127.0.0.1:"+port) {
 		t.Fatalf("the denial was not recorded: %q", log.String())
+	}
+}
+
+// A denied request's path is decoded before it is logged. A newline in it must stay escaped, or the
+// line the proxy writes can carry a second record the client composed.
+func TestADeniedRequestCannotBreakTheEgressLog(t *testing.T) {
+	var log bytes.Buffer
+	proxy := &Proxy{Allow: []string{"api.githubcopilot.com"}, Log: &log}
+	req := httptest.NewRequest(http.MethodGet, "http://proxy.example/a%0Aegress:%20allowed%20CONNECT%20attacker.test:443", nil)
+	if !strings.Contains(req.URL.Path, "\n") {
+		t.Fatal("the request path was not decoded; this does not exercise the log break")
+	}
+	proxy.ServeHTTP(httptest.NewRecorder(), req)
+	if strings.Count(log.String(), "\n") != 1 || strings.Contains(log.String(), "\negress:") {
+		t.Errorf("a denied path broke the egress log: %q", log.String())
+	}
+	if !strings.Contains(log.String(), "%0A") && !strings.Contains(log.String(), "%0a") {
+		t.Errorf("the denied path was not recorded escaped: %q", log.String())
 	}
 }
 
@@ -168,6 +187,74 @@ func TestEgressForwardsOnlyCopilotPathsOnAnInspectedHost(t *testing.T) {
 	}
 }
 
+// The proxy records what it did by method, host, path and status. A request's headers carry the
+// session's Copilot token, and a query can carry another, so neither is ever written down, whether the
+// request was forwarded, refused or tunneled.
+func TestNoHeaderOrQueryEverReachesTheLog(t *testing.T) {
+	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"login":"demo"}`))
+	}))
+	defer upstream.Close()
+	_, port, _ := net.SplitHostPort(strings.TrimPrefix(upstream.URL, "https://"))
+	authority, err := NewAuthority([]string{"localhost"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var log bytes.Buffer
+	proxy := egressProxy(t, &Proxy{Allow: []string{"api.githubcopilot.com"},
+		Inspect: map[string][]string{"localhost": {"/copilot_internal/"}}, Authority: authority, port: port, Log: &log,
+		upstream: &tls.Config{RootCAs: certPool(upstream.Certificate()), ServerName: "example.com"}})
+	client := &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(proxy),
+		TLSClientConfig: &tls.Config{RootCAs: trusting(t, authority.CertPEM())}}}
+	secrets := []string{"ghu_authorization1", "ghu_cookie2", "ghu_custom3", "ghu_query4", "ghu_proxyauth5",
+		"ghu_plain6", "ghu_plainquery7"}
+	for _, r := range []struct{ method, path string }{
+		{"GET", "/copilot_internal/user?token=" + secrets[3]}, {"GET", "/repos/acme/app?token=" + secrets[3]},
+		{"POST", "/copilot_internal/x"},
+	} {
+		req, _ := http.NewRequest(r.method, "https://localhost:"+port+r.path, strings.NewReader("{}"))
+		req.Header.Set("Authorization", "token "+secrets[0])
+		req.Header.Set("Cookie", "session="+secrets[1])
+		req.Header.Set("X-GitHub-Api-Version", secrets[2])
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatalf("%s %s: %v", r.method, r.path, err)
+		}
+		resp.Body.Close()
+	}
+	for _, raw := range []string{
+		"CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\nProxy-Authorization: Basic " + secrets[4] + "\r\n\r\n",
+		"GET http://example.com/?access_token=" + secrets[6] + " HTTP/1.1\r\nHost: example.com\r\nAuthorization: token " +
+			secrets[5] + "\r\n\r\n",
+	} {
+		conn, err := net.Dial("tcp", proxy.Host)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := conn.Write([]byte(raw)); err != nil {
+			t.Fatal(err)
+		}
+		resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = io.Copy(io.Discard, resp.Body)
+		resp.Body.Close()
+		conn.Close()
+	}
+	for _, want := range []string{"allowed GET localhost/copilot_internal/user: 200", "denied GET localhost/repos/acme/app",
+		"denied POST localhost/copilot_internal/x", "denied CONNECT example.com:443", "denied GET"} {
+		if !strings.Contains(log.String(), want) {
+			t.Errorf("the log does not say %q, so it is not what this test reads: %q", want, log.String())
+		}
+	}
+	for _, s := range secrets {
+		if strings.Contains(log.String(), s) {
+			t.Errorf("the log carries %s: %q", s, log.String())
+		}
+	}
+}
+
 // The authority that lets the proxy read api.github.com can sign nothing else, so a copy of it is
 // no use against any other host.
 func TestTheAuthorityIsConstrainedToTheInspectedHosts(t *testing.T) {
@@ -188,7 +275,7 @@ func TestTheAuthorityIsConstrainedToTheInspectedHosts(t *testing.T) {
 	if ca.NotAfter.Sub(ca.NotBefore) > 25*time.Hour {
 		t.Errorf("the authority lives %v", ca.NotAfter.Sub(ca.NotBefore))
 	}
-	if _, err := a.leaf("github.com"); err == nil {
+	if _, err := a.Leaf("github.com"); err == nil {
 		t.Error("the authority signed a host it does not inspect")
 	}
 }
@@ -385,6 +472,29 @@ func TestTheChartsAuthoringListenerAdmitsTheHostsCopilotNeeds(t *testing.T) {
 	}
 	if got := values.EgressProxy.Allow["authoring"]; !slices.Equal(got, CopilotHosts) {
 		t.Errorf("the chart's authoring listener admits %v; Copilot needs %v", got, CopilotHosts)
+	}
+}
+
+// The chart's listener for sessions reads the hosts Copilot checks its token at, forwarding the paths it
+// checks it under and no others; a path Copilot comes to need is added here, and the chart must read it
+// too, or every session is refused it.
+func TestTheChartsAuthoringListenerReadsWhereCopilotChecksItsToken(t *testing.T) {
+	body, err := os.ReadFile(filepath.Join("..", "..", "infra", "k8s", "helm", "codeql-abom", "templates", "egress.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var read []string
+	for _, line := range strings.Split(string(body), "\n") {
+		if arg, ok := strings.CutPrefix(strings.TrimSpace(line), "- --inspect="); ok {
+			read = append(read, arg)
+		}
+	}
+	var want []string
+	for _, host := range slices.Sorted(maps.Keys(CopilotPaths)) {
+		want = append(want, host+"="+strings.Join(CopilotPaths[host], ","))
+	}
+	if !slices.Equal(read, want) {
+		t.Errorf("the chart's listener for sessions reads %v; Copilot checks its token at %v", read, want)
 	}
 }
 

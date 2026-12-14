@@ -8,7 +8,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/advanced-security/codeql-abom/internal/authz"
 	"github.com/advanced-security/codeql-abom/internal/store"
 )
 
@@ -408,5 +410,98 @@ func checkAcmeCorpIsStillOwned(t *testing.T, s *store.Store) {
 	if got := count(t, s, `SELECT COUNT(*) FROM abom_enumeration_state
 		WHERE owner = 'acme-corp' AND properties_judged_at IS NOT NULL`); got != 1 {
 		t.Error("the scopes carry no judgement, so the interface would say they were never judged")
+	}
+}
+
+// A key beside a database is shared by every database in its directory, so a rebuild keeps it: what
+// it signed for another database there must still verify.
+func TestARebuildKeepsTheKeyAnotherDatabaseBesideItSignsWith(t *testing.T) {
+	t.Setenv(authz.KeyDirEnv, "")
+	dir := t.TempDir()
+	other, path := filepath.Join(dir, "working.db"), filepath.Join(dir, "corpus.db")
+	fixtures := filepath.Join("..", "..", "testdata", "corpus", "fixtures")
+	made := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	if err := Build(Options{Database: other, Fixtures: fixtures, Now: made}); err != nil {
+		t.Fatalf("building the other database: %v", err)
+	}
+	before, err := os.ReadFile(filepath.Join(store.AuthzDirBeside(path), authz.BundleFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, at := range []time.Time{made.Add(time.Hour), made.Add(2 * time.Hour)} {
+		if err := Build(Options{Database: path, Fixtures: fixtures, Now: at}); err != nil {
+			t.Fatalf("building beside it at %s: %v", at, err)
+		}
+	}
+	after, err := os.ReadFile(filepath.Join(store.AuthzDirBeside(path), authz.BundleFile))
+	if err != nil || !bytes.Equal(before, after) {
+		t.Errorf("building beside another database changed the key both sign with: %v", err)
+	}
+	for _, db := range []string{other, path} {
+		s, err := store.Open(db, store.Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if v, err := s.ScopeVerdict(); err != nil || v.State != store.ScopeSigned {
+			t.Errorf("%s's declaration reads %+v (%v), want %s", filepath.Base(db), v, err, store.ScopeSigned)
+		}
+		s.Close()
+	}
+}
+
+// A key trusted only from after a build's time can sign none of it. Wherever the key is, beside the
+// database or in a directory the operator named, the build is refused before the database is touched
+// rather than part-way through rebuilding it, and the key is left as it was.
+func TestABuildRefusesAKeyTooNewForItBeforeTouchingTheDatabase(t *testing.T) {
+	fixtures := filepath.Join("..", "..", "testdata", "corpus", "fixtures")
+	made := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	for _, c := range []struct {
+		name string
+		// keys names the key directory as the option, the environment, or neither does.
+		keys func(t *testing.T, path string) (option, env, dir string)
+	}{
+		{"beside the database", func(_ *testing.T, path string) (string, string, string) {
+			return "", "", store.AuthzDirBeside(path)
+		}},
+		{"named by the option", func(t *testing.T, _ string) (string, string, string) {
+			keys := filepath.Join(t.TempDir(), "keys")
+			return keys, "", keys
+		}},
+		{"named by the environment", func(t *testing.T, _ string) (string, string, string) {
+			keys := filepath.Join(t.TempDir(), "keys")
+			return "", keys, keys
+		}},
+		{"named by the environment, beside the database", func(_ *testing.T, path string) (string, string, string) {
+			return "", store.AuthzDirBeside(path), store.AuthzDirBeside(path)
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "abom.db")
+			option, env, keys := c.keys(t, path)
+			t.Setenv(authz.KeyDirEnv, env)
+			if err := Build(Options{Database: path, Fixtures: fixtures, AuthzDir: option, Now: made}); err != nil {
+				t.Fatalf("first build: %v", err)
+			}
+			before, err := os.ReadFile(filepath.Join(keys, authz.BundleFile))
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = Build(Options{Database: path, Fixtures: fixtures, AuthzDir: option, Now: made.Add(-48 * time.Hour)})
+			if err == nil || !strings.Contains(err.Error(), keys) {
+				t.Fatalf("a build before its key: %v, want a refusal naming %s", err, keys)
+			}
+			after, err := os.ReadFile(filepath.Join(keys, authz.BundleFile))
+			if err != nil || !bytes.Equal(before, after) {
+				t.Errorf("the key directory changed: %v", err)
+			}
+			s, err := store.Open(path, store.Options{AuthzDir: keys})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			if count(t, s, `SELECT COUNT(*) FROM abom_owned_scope`) == 0 {
+				t.Error("the refused build had already emptied the database")
+			}
+		})
 	}
 }

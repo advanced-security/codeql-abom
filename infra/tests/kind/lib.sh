@@ -29,16 +29,6 @@ valid() {
   [[ "$value" =~ $pattern ]] || die "$name is $value, which is not $4"
 }
 
-# rendered applies a manifest file with what jq's program sets in each object, so a value is never
-# spliced into YAML by hand.
-rendered() {
-  local file=$1 program=$2
-  shift 2
-  k create --dry-run=client -o json -f "$file" |
-    jq -s "$@" "{apiVersion: \"v1\", kind: \"List\", items: [.[] | if .kind == \"List\" then .items[] else . end | $program]}" |
-    apply
-}
-
 # built builds the Dockerfile's target into an image tagged by its content, so the cluster rolls what
 # changed and only that, loads it into the cluster, and sets tag to that tag.
 built() {

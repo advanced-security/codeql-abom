@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: MIT
+name: Contoso change-note validator
+author: Contoso
+description: Validates release notes supplied with a pull request.
+
+inputs:
+  token:
+    description: Token used to fetch the contribution.
+    required: true
+  change-note:
+    description: Proposed release note.
+    required: false
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - name: Print the supplied release note
+      shell: bash
+      run: printf '%s\n' "${{ inputs.change-note }}"
+    - name: Fetch the proposed revision
+      if: github.event.action != 'closed'
+      uses: actions/checkout@v4
+      with:
+        repository: ${{ github.repository }}
+        token: ${{ inputs.token }}
+        ref: ${{ github.head_ref || github.ref }}
+        fetch-depth: 0
+    - name: Run checks from the proposed revision
+      shell: bash
+      run: npm install && npm test
+    - name: Refresh release metadata after validation
+      shell: bash
+      run: git pull origin ${{ github.head_ref || github.ref }}
+    - name: Check release-note format
+      uses: globex-industries/format-check@v2
+    - name: Publish the validation summary
+      uses: contoso/check-summary@v1

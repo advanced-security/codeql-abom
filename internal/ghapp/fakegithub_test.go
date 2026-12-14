@@ -106,7 +106,9 @@ type fakeGitHub struct {
 	mintStatus  map[int64]int
 	reposStatus map[int64]int
 	// echo makes every failure repeat the request's Authorization header, as a careless server might.
-	echo       bool
+	echo bool
+	// hookURL is where GitHub delivers the App's events, as its webhook configuration says.
+	hookURL    string
 	conversion map[string]any
 
 	// Sign-in: codes GitHub handed back for a challenge, the people user tokens belong to, the
@@ -222,6 +224,9 @@ func (f *fakeGitHub) serve(w http.ResponseWriter, r *http.Request) {
 	mux.HandleFunc("GET /app", f.asApp(func(w http.ResponseWriter, _ *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"id": f.appID, "slug": "abom-test"})
 	}))
+	mux.HandleFunc("GET /app/hook/config", f.asApp(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"url": f.hookURL, "content_type": "json", "insecure_ssl": "0"})
+	}))
 	mux.HandleFunc("GET /app/installations", f.asApp(f.listInstallations))
 	mux.HandleFunc("POST /app/installations/{id}/access_tokens", f.asApp(f.mint))
 	mux.HandleFunc("GET /installation/repositories", f.repositories)
@@ -286,6 +291,18 @@ func (f *fakeGitHub) serve(w http.ResponseWriter, r *http.Request) {
 	}))
 	mux.HandleFunc("GET /orgs/{org}/teams/{team}/memberships/{login}", f.asInstallation(func(w http.ResponseWriter, r *http.Request) {
 		f.membership(w, r, r.PathValue("org")+"/"+r.PathValue("team"), map[string]string{"maintainer": "maintainer", "member": "member"})
+	}))
+	mux.HandleFunc("GET /orgs/{org}/teams/{team}", f.asInstallation(func(w http.ResponseWriter, r *http.Request) {
+		bearer, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if f.carries[bearer]["members"] == "" {
+			f.fail(w, r, http.StatusForbidden, "Resource not accessible by integration")
+			return
+		}
+		if _, ok := f.members[r.PathValue("org")+"/"+r.PathValue("team")]; !ok {
+			f.fail(w, r, http.StatusNotFound, "Not Found")
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"slug": r.PathValue("team")})
 	}))
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { f.fail(w, r, http.StatusNotFound, "Not Found") })
 	mux.ServeHTTP(w, r)

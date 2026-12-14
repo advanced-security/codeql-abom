@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 )
 
 // The adapter stays inside store: callers receive domain operations, never a driver.
@@ -19,6 +20,8 @@ type database struct {
 	fence      *Lease
 	ownerStore *Store
 	readOnly   bool
+	// clock stamps rows and decisions; nil is the wall clock.
+	clock func() time.Time
 }
 
 type transaction struct {
@@ -26,7 +29,24 @@ type transaction struct {
 	postgres bool
 	// committed runs after a commit, so what it reports never counts a write that rolled back.
 	committed []func()
+	clock     func() time.Time
 }
+
+// now is the time a write through d is stamped with.
+func (d *database) now() time.Time { return stamped(d.clock) }
+
+// now is the time a write in t is stamped with, its database's.
+func (t *transaction) now() time.Time { return stamped(t.clock) }
+
+func stamped(clock func() time.Time) time.Time {
+	if clock != nil {
+		return clock().UTC()
+	}
+	return wallClock()
+}
+
+// wallClock is what a store given no clock stamps with, and the only place the store reads the time.
+func wallClock() time.Time { return time.Now().UTC() }
 
 func (t *transaction) Commit() error {
 	if err := t.Tx.Commit(); err != nil {

@@ -6,6 +6,7 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 )
 
@@ -18,6 +19,8 @@ type Manifest struct {
 	RedirectURL        string            `json:"redirect_url"`
 	DefaultPermissions map[string]string `json:"default_permissions"`
 	DefaultEvents      []string          `json:"default_events"`
+	// CallbackURLs are where GitHub returns a person who signs in through the App.
+	CallbackURLs []string `json:"callback_urls,omitempty"`
 	// Always false: letting other accounts install the App is decided in GitHub's settings for it.
 	Public bool `json:"public"`
 }
@@ -57,8 +60,8 @@ const (
 	docEvents      = "https://docs.github.com/en/webhooks/webhook-events-and-payloads"
 )
 
-// Permissions is everything the App requests: reads, and Copilot requests for authoring, each call
-// minted only the subset it needs. It writes nothing to a repository.
+// Permissions is everything the App requests, all reads, each call minted only the subset it needs. It
+// writes nothing to a repository.
 var Permissions = []Grant{
 	{Permission: "metadata", Access: "read",
 		Doc: docPermissions + `#repository-permissions-for-metadata (GitHub grants it to every App)`,
@@ -128,19 +131,6 @@ var Permissions = []Grant{
 			{"catalog.Client.ActionsPermissions", "GET /repos/{owner}/{repo}/actions/permissions",
 				"/actions/permissions"},
 		}},
-	// Signing people in with GitHub reads which organization and team each belongs to.
-	{Permission: "members", Access: "read",
-		Doc: docPermissions + "#organization-permissions-for-members",
-		Uses: []Use{
-			{"ghapp.App.Role", "GET /orgs/{org}/memberships/{username}", "/memberships/"},
-			{"ghapp.App.Role", "GET /orgs/{org}/teams/{team_slug}/memberships/{username}", "/teams/"},
-		}},
-	// Copilot requests from an installation token are billed to the installing organization.
-	{Permission: "organization_copilot_requests", Access: "read",
-		Doc: "https://docs.github.com/en/copilot/how-tos/copilot-sdk/auth/server-to-server-tokens",
-		Uses: []Use{
-			{"harness.Copilot.Run", "Copilot requests from an authoring session", "Copilot token"},
-		}},
 }
 
 // Events omits installation, installation_repositories and ping, which every App gets unasked.
@@ -168,8 +158,7 @@ var Events = []Subscription{
 func NewManifest(name, homepage, webhookURL, redirectURL string) Manifest {
 	m := Manifest{
 		Name: name, URL: homepage, RedirectURL: redirectURL,
-		Description: "Reads repositories for codeql-abom, the Actions Bill of Materials, and makes " +
-			"Copilot requests for query authoring. Requests no write access.",
+		Description:        "Reads repositories for codeql-abom, the Actions Bill of Materials. Requests no write access.",
 		HookAttributes:     HookAttributes{URL: webhookURL, Active: true},
 		DefaultPermissions: map[string]string{},
 		DefaultEvents:      []string{},
@@ -181,9 +170,10 @@ func NewManifest(name, homepage, webhookURL, redirectURL string) Manifest {
 	return m
 }
 
-// publisherGrants is everything the publisher, a second App so the reader writes nothing, requests to
-// write one repository's contents and pull requests.
-var publisherGrants = []Grant{
+// homeGrants is everything the home App, a second App so the reader writes nothing, requests: to write
+// pull requests of query exports in its one repository, to read its organization's teams to sign people
+// in, and to make Copilot requests for query authoring, billed to that organization.
+var homeGrants = []Grant{
 	{Permission: "contents", Access: "write",
 		Doc: docPermissions + "#repository-permissions-for-contents",
 		Uses: []Use{
@@ -191,20 +181,77 @@ var publisherGrants = []Grant{
 			{"publish.commit", "POST /repos/{owner}/{repo}/git/trees", "/git/trees"},
 			{"publish.commit", "POST /repos/{owner}/{repo}/git/commits", "/git/commits"},
 			{"publish.commit", "POST /repos/{owner}/{repo}/git/refs", "/git/refs"},
+			{"publish.releaseHolding", "GET /repos/{owner}/{repo}/releases", "/releases"},
+			{"publish.releaseHolding", "GET /repos/{owner}/{repo}/compare/{basehead}", "/compare/"},
 		}},
 	{Permission: "pull_requests", Access: "write",
 		Doc: docPermissions + "#repository-permissions-for-pull-requests",
 		Uses: []Use{
 			{"publish.Publisher.Open", "POST /repos/{owner}/{repo}/pulls", "/pulls"},
 			{"publish.Publisher.Open", "GET /repos/{owner}/{repo}/pulls", "/pulls?"},
+			{"publish.Publisher.Status", "GET /repos/{owner}/{repo}/pulls/{pull_number}", "/pulls/"},
+		}},
+	{Permission: "actions", Access: "read",
+		Doc: docPermissions + "#repository-permissions-for-actions",
+		Uses: []Use{
+			{"publish.Publisher.Status", "GET /repos/{owner}/{repo}/actions/runs", "/actions/runs"},
 		}},
 	{Permission: "metadata", Access: "read",
 		Doc:  docPermissions + `#repository-permissions-for-metadata (GitHub grants it to every App)`,
 		Uses: []Use{{"publish.Publisher.Open", "GET /repos/{owner}/{repo}", "/repos/"}}},
+	{Permission: "members", Access: "read",
+		Doc: docPermissions + "#organization-permissions-for-members",
+		Uses: []Use{
+			{"ghapp.App.Role", "GET /orgs/{org}/memberships/{username}", "/memberships/"},
+			{"ghapp.App.Role", "GET /orgs/{org}/teams/{team_slug}/memberships/{username}", "/teams/"},
+			{"ghapp.App.TeamExists", "GET /orgs/{org}/teams/{team_slug}", "/teams/"},
+		}},
+	// Copilot requests from an installation token are billed to the installing organization, the home org.
+	{Permission: "organization_copilot_requests", Access: "read",
+		Doc: "https://docs.github.com/en/copilot/how-tos/copilot-sdk/auth/server-to-server-tokens",
+		Uses: []Use{
+			{"harness.Copilot.Run", "Copilot requests from an authoring session", "Copilot token"},
+		}},
 }
 
-// PublisherPermissions is what each of the publisher's tokens carries: its grants, as a set.
-var PublisherPermissions = permissionSetOf(publisherGrants)
+// HomeEvents say when the home organization's memberships change, so a person a change left without a
+// grant is signed out at their next request rather than when their role is next read; and when an
+// export's pull request, its tests or a release of the home repository change, so its status is read
+// again at once rather than at the next reconcile.
+var HomeEvents = []Subscription{
+	{Event: "membership", Permission: "members", Handler: "events.Processor.signInChanged"},
+	{Event: "organization", Permission: "members", Handler: "events.Processor.signInChanged"},
+	{Event: "team", Permission: "members", Handler: "events.Processor.signInChanged"},
+	{Event: "pull_request", Permission: "pull_requests", Handler: "events.Processor.exportChanged"},
+	{Event: "workflow_run", Permission: "actions", Handler: "events.Processor.workflowRun"},
+	{Event: "release", Permission: "contents", Handler: "events.Processor.exportChanged"},
+}
+
+// HomePermissions is everything the home App holds: its grants, as a set.
+var HomePermissions = permissionSetOf(homeGrants)
+
+// HomeWhenApproved is what the home App asks for that one feature alone needs: until an owner approves
+// it, that feature refuses, naming it, and the rest of the home App works.
+var HomeWhenApproved = PermissionSet{"actions": "read", "organization_copilot_requests": "read"}
+
+// HomeDiff names how granted differs from HomePermissions, as Diff does, except a HomeWhenApproved
+// permission not granted yet.
+func HomeDiff(granted map[string]string) []string {
+	required := PermissionSet{}
+	for name, access := range HomePermissions {
+		if _, ok := granted[name]; ok || HomeWhenApproved[name] == "" {
+			required[name] = access
+		}
+	}
+	return required.Diff(granted)
+}
+
+// ExportPermissions is what an export's token carries: the home repository, and nothing of its organization.
+var ExportPermissions = PermissionSet{"contents": "write", "pull_requests": "write", "metadata": "read"}
+
+// StatusPermissions read what became of an export: its pull request, the runs of its tests, and the
+// releases whose tags hold it.
+var StatusPermissions = PermissionSet{"pull_requests": "read", "actions": "read", "contents": "read", "metadata": "read"}
 
 // readerPermissions is everything the reader App requests, as a set.
 var readerPermissions = permissionSetOf(Permissions)
@@ -217,18 +264,26 @@ func permissionSetOf(grants []Grant) PermissionSet {
 	return out
 }
 
-// newPublisherManifest is the manifest for the publisher: PublisherPermissions, no events, and no
-// deliveries, because it reads nothing and is told nothing.
-func newPublisherManifest(name, homepage, redirectURL string) Manifest {
+// newHomeManifest is the manifest for the home App: HomePermissions, HomeEvents delivered to webhookURL,
+// and signInURL as where people return after signing in, when it is known.
+func newHomeManifest(name, homepage, webhookURL, redirectURL, signInURL string) Manifest {
 	m := Manifest{
 		Name: name, URL: homepage, RedirectURL: redirectURL,
-		Description: "Opens pull requests of codeql-abom query exports in the one repository it is " +
-			"installed on. Install it on that repository only; it is refused anywhere else.",
-		HookAttributes:     HookAttributes{URL: homepage, Active: false},
+		Description: "Opens pull requests of codeql-abom query exports in the one repository it is installed " +
+			"on, reads its organization's teams to sign people in to ABOM, and makes Copilot requests for " +
+			"query authoring, billed to that organization. Install it on that repository only; it is refused " +
+			"anywhere else.",
+		HookAttributes:     HookAttributes{URL: webhookURL, Active: true},
 		DefaultPermissions: map[string]string{},
 		DefaultEvents:      []string{},
 	}
-	maps.Copy(m.DefaultPermissions, PublisherPermissions)
+	maps.Copy(m.DefaultPermissions, HomePermissions)
+	for _, s := range HomeEvents {
+		m.DefaultEvents = append(m.DefaultEvents, s.Event)
+	}
+	if signInURL != "" {
+		m.CallbackURLs = []string{signInURL}
+	}
 	return m
 }
 
@@ -259,22 +314,29 @@ func Convert(ctx context.Context, hc *http.Client, apiURL, code string) (Convers
 	return out, nil
 }
 
-// requestedFrom is what the setup page lists for grants: each permission, and every call and event
-// that needs it.
-func requestedFrom(grants []Grant, events []Subscription) []map[string]string {
-	out := []map[string]string{}
+// requested is one row of the setup page: a permission, and every call and event that needs it.
+type requested struct {
+	Permission, Access string
+	Calls, Events      []string
+}
+
+// requestedFrom is what the setup page lists for grants, naming each call once though several
+// callers make it.
+func requestedFrom(grants []Grant, events []Subscription) []requested {
+	out := []requested{}
 	for _, g := range grants {
-		var calls []string
+		r := requested{Permission: g.Permission, Access: g.Access}
 		for _, u := range g.Uses {
-			calls = append(calls, u.Calls)
+			if !slices.Contains(r.Calls, u.Calls) {
+				r.Calls = append(r.Calls, u.Calls)
+			}
 		}
 		for _, s := range events {
 			if s.Permission == g.Permission || s.Also == g.Permission {
-				calls = append(calls, s.Event+" events")
+				r.Events = append(r.Events, s.Event)
 			}
 		}
-		out = append(out, map[string]string{"permission": g.Permission, "access": g.Access,
-			"why": strings.Join(calls, "; ")})
+		out = append(out, r)
 	}
 	return out
 }

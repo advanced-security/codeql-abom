@@ -48,6 +48,37 @@ func TestTheAuthorizationLogChainsEveryAssertionInOrder(t *testing.T) {
 	}
 }
 
+// Decisions signed at once behind a signer with a round trip, such as concurrent grants signed by
+// KMS, reach the log in another order than they were decided. audit verify refuses an entry recorded
+// earlier than the one before it as something else writing to the log, so ABOM must never write one.
+func TestAnAssertionAppendedAfterALaterOneIsRecordedNoEarlierThanIt(t *testing.T) {
+	s := newTestStore(t)
+	at := time.Date(2026, 12, 10, 14, 43, 36, 44200044, time.UTC)
+	for _, decided := range []time.Time{at, at.Add(-9 * time.Microsecond), at.Add(time.Second), at} {
+		if _, err := s.AppendAssertion(authz.PredicateDecision, fmt.Sprintf("%064x", decided.UnixNano()), []byte(`{}`), decided); err != nil {
+			t.Fatal(err)
+		}
+	}
+	all, err := s.Assertions(0, 0)
+	if err != nil || len(all) != 4 {
+		t.Fatalf("assertions = %d, %v", len(all), err)
+	}
+	var prev time.Time
+	for _, e := range all {
+		recorded, err := time.Parse(time.RFC3339Nano, e.RecordedAt)
+		if err != nil {
+			t.Fatalf("entry %d records no time: %v", e.Seq, err)
+		}
+		if recorded.Before(prev) {
+			t.Errorf("entry %d is recorded at %s, before the entry before it at %s", e.Seq, e.RecordedAt, prev.Format(time.RFC3339Nano))
+		}
+		prev = recorded
+	}
+	if all[2].RecordedAt != at.Add(time.Second).Format(time.RFC3339Nano) {
+		t.Errorf("an entry decided after the head is recorded at %s, not when it was decided", all[2].RecordedAt)
+	}
+}
+
 // The log is evidence, so the database itself refuses to change or remove an entry: a correction is
 // a new assertion, never an edit.
 func TestTheDatabaseRefusesToChangeOrRemoveAnAuthorizationEntry(t *testing.T) {

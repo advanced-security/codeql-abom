@@ -41,7 +41,7 @@ func (s *Store) SetToolPath(tool, path, by string) error {
 	_, err := s.db.Exec(`
 INSERT INTO abom_tool_path (tool, path, set_by, set_at) VALUES (?, ?, ?, ?)
 ON CONFLICT(tool) DO UPDATE SET path = excluded.path, set_by = excluded.set_by, set_at = excluded.set_at`,
-		tool, path, by, time.Now().UTC().Format(time.RFC3339Nano))
+		tool, path, by, s.db.now().Format(time.RFC3339Nano))
 	return err
 }
 

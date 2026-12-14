@@ -68,6 +68,9 @@ spec:
             - --probe-addr=0.0.0.0:9090
             - --ui-dir=/opt/abom/ui
             - --work-dir=/var/lib/abom/work
+            {{- if include "abom.declares" . }}
+            - --declare-file=/etc/abom/declaration/abom.local.json
+            {{- end }}
             # A replacement for a coordinator that died holding the lease waits it out rather than
             # restarting into a backoff that outlasts it.
             - --wait-for-coordinator=2m
@@ -123,6 +126,10 @@ spec:
             - --worker-authority={{ .Values.simulation.caConfigMap }}
             {{- end }}
             - --authoring-agent-image={{ include "abom.agentImage" . }}
+            {{- if include "abom.inspecting" . }}
+            # Only authorities the listener for sessions signs as this identity are trusted.
+            - --authoring-egress-service-account={{ include "abom.name" . }}-egress-proxy
+            {{- end }}
             # Installed in the agent's image, so nothing is fetched when a session starts.
             - --ql-mcp=codeql-development-mcp-server
             {{- with .Values.workers.authoring.concurrency }}
@@ -151,17 +158,34 @@ spec:
             - --oidc-role-map={{ . }}
             {{- end }}
             {{- else if eq .Values.signIn.mode "github" }}
-            {{- $_ := required "githubApp.secretName is required for github: people sign in through the reading App" .Values.githubApp.secretName }}
-            {{- $_ := required "signIn.clientSecretName is required for github: a Secret holding the reading App's client secret" .Values.signIn.clientSecretName }}
+            {{- $_ := required "homeApp.secretName is required for github: people sign in through the home App, by the home org's teams" .Values.homeApp.secretName }}
+            {{- $roleMap := required "signIn.roleMap is required for github: which of the home org's teams hold which role" .Values.signIn.roleMap }}
+            {{- /* serve checks the one organization is the home App's; the chart cannot read it. */}}
+            {{- $orgs := dict }}
+            {{- range $entry := splitList "," $roleMap }}
+            {{- $key := trim (first (splitList "=" $entry)) }}
+            {{- if not (or (contains "/" $key) (hasSuffix ":owners" $key)) }}
+            {{- fail (printf "signIn.roleMap: %s names no team; grant by the home org's teams, org/team, or its owners, org:owners" (trim $entry)) }}
+            {{- end }}
+            {{- $_ := set $orgs (lower (regexReplaceAll "[/:].*$" $key "")) true }}
+            {{- end }}
+            {{- if gt (len $orgs) 1 }}
+            {{- fail (printf "signIn.roleMap names more than one organization (%s); only the home org's teams grant a role" (keys $orgs | sortAlpha | join ", ")) }}
+            {{- end }}
             - --auth=github
             - --github-redirect-url={{ required "signIn.redirectUrl is required for github" .Values.signIn.redirectUrl }}
-            - {{ printf "--github-role-map=%s" (required "signIn.roleMap is required for github: which memberships hold which role" .Values.signIn.roleMap) | quote }}
+            - {{ printf "--github-role-map=%s" $roleMap | quote }}
             {{- with .Values.signIn.roleRefresh }}
             - --github-role-refresh={{ . }}
             {{- end }}
             {{- end }}
-            {{- with .Values.tracing.endpoint }}
-            # Off unless a collector is named; the coordinator alone sends traces, a worker none.
+            {{- if include "abom.signedIn" . }}
+            {{- with .Values.signIn.idle }}
+            - --session-idle={{ . }}
+            {{- end }}
+            {{- end }}
+            {{- with include "abom.tracingEndpoint" . }}
+            # To the collector named, or the release's own Tempo; the coordinator alone sends traces, a worker none.
             - --trace-endpoint={{ . }}
             - --trace-slow={{ $.Values.tracing.slow }}
             - --trace-ratio={{ $.Values.tracing.ratio }}
@@ -225,6 +249,12 @@ spec:
             - {name: state, mountPath: /var/lib/abom}
             - {name: scratch, mountPath: /tmp}
             - {name: spiffe-roots, mountPath: /etc/abom/spiffe-roots, readOnly: true}
+            {{- if .Values.database.caConfigMap }}
+            - {name: database-ca, mountPath: /etc/abom/database-ca, readOnly: true}
+            {{- end }}
+            {{- if include "abom.declares" . }}
+            - {name: declaration, mountPath: /etc/abom/declaration, readOnly: true}
+            {{- end }}
             {{- if include "abom.simulated" . }}
             - {name: authority, mountPath: /etc/abom/authority, readOnly: true}
             {{- end }}
@@ -236,6 +266,14 @@ spec:
           persistentVolumeClaim: {claimName: {{ include "abom.name" . }}-state}
         - name: spiffe-roots
           configMap: {name: {{ .Values.spiffe.rootsConfigMap }}}
+        {{- with .Values.database.caConfigMap }}
+        - name: database-ca
+          configMap: {name: {{ . }}}
+        {{- end }}
+        {{- if include "abom.declares" . }}
+        - name: declaration
+          configMap: {name: {{ include "abom.name" . }}-declaration}
+        {{- end }}
         {{- if include "abom.simulated" . }}
         - name: authority
           configMap: {name: {{ .Values.simulation.caConfigMap }}}

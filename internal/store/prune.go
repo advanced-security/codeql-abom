@@ -214,7 +214,7 @@ func (s *Store) pruneOutsideClosure(inClosure []string, act bool) (PruneReport, 
 		return out, nil
 	}
 
-	at := now()
+	at := s.db.now().Format(time.RFC3339Nano)
 	// The generation a client's cursor is expressed in, so a removal can be reported exactly
 	// once: a delta since G carries what was removed after G and nothing it has already seen.
 	gen, err := s.nextGeneration(false)
@@ -263,7 +263,7 @@ func (s *Store) pruneOutsideClosure(inClosure []string, act bool) (PruneReport, 
 	}
 	for _, w := range waitingRows {
 		for range w.rows {
-			telemetry.Settled(telemetry.Spell{Tier: w.tier, Via: w.via, Outcome: telemetry.Withdrawn, Settled: time.Now()})
+			telemetry.Settled(telemetry.Spell{Tier: w.tier, Via: w.via, Outcome: telemetry.Withdrawn, Settled: s.db.now()})
 		}
 	}
 	return out, nil
