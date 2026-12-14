@@ -21,6 +21,9 @@ import (
 // rather than among the fixtures, every one of which is read as a repository.
 const recordingFile = "authoring.json"
 
+// scenarioDir holds a recorded history beside the fixtures, every one of which is read as a repository.
+const scenarioDir = "scenario"
+
 // seededBy is who the corpus says asked for its queries, started the session and reviewed.
 const seededBy = "operator"
 
@@ -606,6 +609,17 @@ func clearQueries(dir string) error {
 		return fmt.Errorf("refusing to replace %q, which the corpus did not write", dir)
 	}
 	return os.RemoveAll(dir)
+}
+
+// layOutQueries scaffolds the query pack a recorded history began with in dir, replacing any other.
+func layOutQueries(dir, codeql, actionsAll string) error {
+	if err := clearQueries(dir); err != nil {
+		return err
+	}
+	if _, err := customql.ScaffoldPinned(dir, codeql, actionsAll); err != nil {
+		return err
+	}
+	return put(filepath.Join(dir, corpusMarker), "written by cmd/abom-corpus; a rebuild replaces this directory\n")
 }
 
 // seedQueries lays the corpus query directory out in dir from the recording beside the fixtures,
