@@ -880,8 +880,8 @@ func TestReplayKeepsExampleReaderAbsentWhenRecordingHadNone(t *testing.T) {
 func TestReplayPreservesCapabilitiesWithoutToolCalls(t *testing.T) {
 	instance := newInstance(t, nil)
 	r := &replayer{setup: Setup{Store: instance.st, Pack: instance.pack, Clock: NewClock(time.Now())},
-		scenario: Scenario{Capabilities: &Capabilities{Tester: true, Printer: true, Files: false, RunInstaller: true}},
-		answers:  map[answerKey][]ToolCall{}}
+		answers: map[answerKey][]ToolCall{}}
+	r.capable(Capabilities{Tester: true, Printer: true, Files: false, RunInstaller: true})
 	srv := r.server()
 	if srv.Tester == nil || srv.Printer == nil || srv.Files != nil {
 		t.Fatalf("replay capabilities are tester=%t printer=%t files=%t; want true, true, false",
@@ -2588,5 +2588,69 @@ func TestAReplayOffersNoSessionsWhereTheRecordingOfferedNone(t *testing.T) {
 	out := recorded.export(t, testCodeQL)
 	if _, err := replay(t, out, time.Date(2026, 6, 1, 9, 0, 0, 0, time.UTC)); err != nil {
 		t.Fatalf("Replay: %v", err)
+	}
+}
+
+// What a recording kept before it lost a control still reads as a whole history, so a scenario built from it
+// would miss the lost control without anybody noticing: such a recording is never exported.
+func TestARecordingThatLostAControlIsNotExported(t *testing.T) {
+	recorded := startRecording(t)
+	srv := &serve.Server{Store: recorded.st, Config: serve.Config{Instance: serve.Instance{Mode: serve.ModeDemo},
+		WorkDir: recorded.work(), QueryDir: recorded.pack}}
+	h := recorded.rec.Handler(srv.Handler())
+	save := `{"predicate":"flags=findings&scope=owned"}`
+	if got := control(t, h, "avery-analyst", http.MethodPut, "/api/views/actions", save); got.Code != http.StatusOK {
+		t.Fatalf("saving a view: %d %s", got.Code, got.Body)
+	}
+	// The log refuses the next control, as a full disk would.
+	if err := recorded.rec.controls.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if got := control(t, h, "avery-analyst", http.MethodPut, "/api/views/actions", save); got.Code != http.StatusOK {
+		t.Fatalf("saving the view again: %d %s", got.Code, got.Body)
+	}
+	_ = recorded.rec.Close()
+	out := t.TempDir()
+	if err := writeJSON(filepath.Join(out, scenarioFile), Scenario{Format: Format, CodeQL: testCodeQL,
+		Personas: testPersonas}); err != nil {
+		t.Fatal(err)
+	}
+	if err := Export(recorded.dir, out); err == nil {
+		t.Fatal("a recording that lost a control was exported")
+	}
+}
+
+// Each recording replays on a server offering what the one it was made on offered: a history without authoring,
+// re-tested on a Demo with it, replays its refused start as refused and the re-test's session as a session.
+func TestAnAppendedRecordingReplaysOnTheServerItWasMadeOn(t *testing.T) {
+	recorded := startRecording(t)
+	srv := &serve.Server{Store: recorded.st, Config: serve.Config{Instance: serve.Instance{Mode: serve.ModeDemo},
+		WorkDir: recorded.work(), QueryDir: recorded.pack}}
+	recorded.rec.SetCapabilities(Capabilities{})
+	h := recorded.rec.Handler(srv.Handler())
+	if got := control(t, h, "avery-analyst", http.MethodPost, "/api/query-requests/9/sessions", `{}`); got.Code != http.StatusBadRequest {
+		t.Fatalf("starting a session with no authoring: %d %s", got.Code, got.Body)
+	}
+	out := recorded.export(t, testCodeQL)
+
+	anchor := time.Date(2026, 6, 1, 9, 0, 0, 0, time.UTC)
+	x := extend(t, out, anchor)
+	agent := &fakeAgent{records: x.rec.Records(x.st), pack: x.base.pack, done: make(chan struct{})}
+	again := &serve.Server{Store: x.st, Config: serve.Config{Instance: serve.Instance{Mode: serve.ModeDemo},
+		WorkDir: filepath.Join(x.base.demo, "work"), QueryDir: x.base.pack, Authoring: agent}}
+	x.rec.SetCapabilities(Capabilities{Authoring: true})
+	h = x.rec.Handler(again.Handler())
+	request := `{"description":"Report a self-hosted runner.","compliant":"a","nonCompliant":"b","kind":"missed"}`
+	for _, c := range []struct{ path, body string }{{"/api/query-requests", request}, {"/api/query-requests/1/sessions", `{}`}} {
+		if got := control(t, h, "avery-analyst", http.MethodPost, c.path, c.body); got.Code != http.StatusOK {
+			t.Fatalf("%s: %d %s", c.path, got.Code, got.Body)
+		}
+	}
+	<-agent.done
+	x.appendTo(t, out, testCodeQL)
+
+	built := replayed(t, out, anchor)
+	if sessions, err := built.st.AuthoringSessions(1); err != nil || len(sessions) != 1 {
+		t.Fatalf("the replay holds %d sessions on the re-test's request (%v), want its one", len(sessions), err)
 	}
 }

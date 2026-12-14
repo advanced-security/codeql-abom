@@ -34,6 +34,8 @@ const (
 	controlsLog   = "controls.jsonl"
 	toolsLog      = "tools.jsonl"
 	locksArchive  = "locks.tar.gz"
+	// lostLog names what the recording lost; a recording holding one is never exported.
+	lostLog = "lost.log"
 )
 
 // Recording names where a recording was made, which an export puts placeholders in place of.
@@ -85,6 +87,10 @@ type Recorder struct {
 	runControl int
 	// calls counts a run's CodeQL calls under way and not yet kept, one of which a cancel waits for.
 	calls int
+
+	// lostMu guards lost, apart from mu, since a write that fails under mu reports it.
+	lostMu sync.Mutex
+	lost   []string
 }
 
 type liveSession struct {
@@ -176,7 +182,7 @@ func (r *Recorder) Close() error {
 	err := errors.Join(r.settle(ctx), r.flush(), r.writeRecording())
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return errors.Join(err, r.controls.Close(), r.tools.Close())
+	return errors.Join(err, r.controls.Close(), r.tools.Close(), r.lostAnything())
 }
 
 func (r *Recorder) writeRecording() error {
@@ -350,10 +356,11 @@ type admitted struct {
 // admit lets a control through to the server, answering for it instead where the recording cannot keep it.
 func (r *Recorder) admit(w http.ResponseWriter, req *http.Request) (admitted, bool) {
 	body, err := io.ReadAll(http.MaxBytesReader(w, req.Body, serve.MaxControlBody))
-	if err == nil {
+	live, stopping := r.overlap(req)
+	// Only once no session works, so every session that ended is kept before this control changes the pack.
+	if err == nil && (live == nil || stopping) {
 		err = r.flush()
 	}
-	live, stopping := r.overlap(req)
 	if err == nil && live != nil && !stopping {
 		http.Error(w, fmt.Sprintf("session %d is still working, and a replay runs a session to its end before "+
 			"the next control, so the recording keeps nothing else until it ends: wait for it, or stop it", live.id),
@@ -544,9 +551,31 @@ func (r *Recorder) write(f *os.File, v any) {
 	}
 }
 
-// fail says a recording lost something, which a scenario built from it would be missing.
+// fail says a recording lost something, which a scenario built from it would be missing, and marks the
+// recording so no export accepts it.
 func (r *Recorder) fail(err error) {
 	fmt.Fprintf(os.Stderr, "scenario: the recording lost something: %v\n", err)
+	r.lostMu.Lock()
+	defer r.lostMu.Unlock()
+	r.lost = append(r.lost, err.Error())
+	// Kept as it happens, so a recording never closed is refused too; Close tries again.
+	_ = r.markLost()
+}
+
+// markLost writes down everything the recording lost; lostMu is held.
+func (r *Recorder) markLost() error {
+	return os.WriteFile(filepath.Join(r.dir, lostLog), []byte(strings.Join(r.lost, "\n")+"\n"), 0o644)
+}
+
+// lostAnything is why no export will accept the recording, or nil when it lost nothing.
+func (r *Recorder) lostAnything() error {
+	r.lostMu.Lock()
+	defer r.lostMu.Unlock()
+	if len(r.lost) == 0 {
+		return nil
+	}
+	return errors.Join(fmt.Errorf("the recording lost %d things, so no export will accept it: %s", len(r.lost),
+		strings.Join(r.lost, "; ")), r.markLost())
 }
 
 // flush writes ended sessions; their last events arrive late, so it runs on the next control or close.
@@ -803,8 +832,7 @@ func (r *Recorder) keepFor(belongs func(*liveSession) bool, e store.AuthoringEnt
 		}
 	}
 	if len(to) != 1 {
-		fmt.Fprintf(os.Stderr, "scenario: a %s was kept by %d sessions in flight, so the recording lost it\n",
-			e.Kind, len(to))
+		r.fail(fmt.Errorf("a %s was kept by %d sessions in flight", e.Kind, len(to)))
 		return
 	}
 	to[0].Entries = append(to[0].Entries, Entry{At: OffsetOf(r.start, r.now()), AuthoringEntry: e})

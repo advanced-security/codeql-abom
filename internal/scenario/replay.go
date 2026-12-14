@@ -86,9 +86,7 @@ func Replay(ctx context.Context, setup Setup) error {
 		r.answers[k] = append(r.answers[k], call)
 	}
 	if s.Capabilities != nil {
-		r.hasTester, r.hasPrinter = s.Capabilities.Tester, s.Capabilities.Printer
-		r.hasFiles, r.hasRunInstaller = s.Capabilities.Files, s.Capabilities.RunInstaller
-		r.hasAuthoring = s.Capabilities.Authoring
+		r.capable(*s.Capabilities)
 	}
 	previous := runner.CustomPackRoot()
 	runner.SetCustomPackRoot(setup.Pack)
@@ -99,6 +97,13 @@ func Replay(ctx context.Context, setup Setup) error {
 	for i, c := range s.Controls {
 		if err := ctx.Err(); err != nil {
 			return err
+		}
+		// An appended recording was made on a server of its own, which offered what it offered.
+		if c.Capabilities != nil {
+			r.capable(*c.Capabilities)
+			server = r.server()
+			r.runActive = server.RunUnderWay
+			handler = server.Handler()
 		}
 		if err := r.control(handler, i+1, c); err != nil {
 			return fmt.Errorf("control %d, %s %s as %s: %w", i+1, c.Method, c.Path, c.Persona, err)
@@ -473,13 +478,14 @@ func (r *replayer) decoded(call ToolCall, err error, tool, key string, v any) er
 	return nil
 }
 
+// capable offers what a recording's server offered.
+func (r *replayer) capable(c Capabilities) {
+	r.hasTester, r.hasPrinter = c.Tester, c.Printer
+	r.hasFiles, r.hasRunInstaller, r.hasAuthoring = c.Files, c.RunInstaller, c.Authoring
+}
+
 // server answers from the record instead of CodeQL, Copilot or GitHub, as each control's persona.
 func (r *replayer) server() *serve.Server {
-	if capabilities := r.scenario.Capabilities; capabilities != nil {
-		r.hasTester, r.hasPrinter = capabilities.Tester, capabilities.Printer
-		r.hasFiles, r.hasRunInstaller = capabilities.Files, capabilities.RunInstaller
-		r.hasAuthoring = capabilities.Authoring
-	}
 	st := r.setup.Store
 	crawl := &expand.Expander{Store: st, Fetcher: &expand.Checkout{BaseURL: "https://github.demo.invalid"},
 		SourcePolicy: &sourcepolicy.Policy{Read: publicSources{}, Owned: st.RepositoryIsOwned, Now: r.setup.Clock.Now}}

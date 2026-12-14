@@ -109,6 +109,8 @@ type Control struct {
 	// Locks are the lock files provisioning gave the pack before the control arrived, which a history never
 	// writes; contents are under controls/NNN-locks.
 	Locks []Landed `json:"locks,omitempty"`
+	// Capabilities are what the server an appended recording was made on offered, from this control on.
+	Capabilities *Capabilities `json:"capabilities,omitempty"`
 }
 
 // controlLanding names the directory holding what the control numbered seq left in the pack.

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -20,6 +21,10 @@ import (
 
 // Export turns a recording into a scenario, with placeholders for paths, times and trees.
 func Export(recording, out string) error {
+	if _, err := os.Lstat(filepath.Join(recording, lostLog)); !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("%s lost something while it was recorded (%s names what), so a scenario built from it "+
+			"would be missing it; record it again", recording, lostLog)
+	}
 	authored, _, err := Load(out)
 	if err != nil {
 		return fmt.Errorf("reading the authored scenario: %w", err)

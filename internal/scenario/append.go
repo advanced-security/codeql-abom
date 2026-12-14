@@ -61,14 +61,18 @@ func mergeAppend(addedDir, out, codeql string, was Scenario, wasTools []ToolCall
 		return err
 	}
 	preserveControlVersions(&was, codeql)
+	first := len(was.Controls)
 	if err := appendControls(addedDir, staging, &n, &was, added.Controls); err != nil {
 		return err
+	}
+	// Recorded on a server of its own, the appended history replays on one offering what that one offered.
+	if added.Capabilities != nil && first < len(was.Controls) {
+		was.Controls[first].Capabilities = added.Capabilities
 	}
 	wasTools, err = appendTools(addedDir, staging, &n, wasTools, addedTools)
 	if err != nil {
 		return err
 	}
-	was.Capabilities = mergeCapabilities(was.Capabilities, added.Capabilities)
 	was.CodeQL = codeql
 	if err := writeJSON(filepath.Join(staging, toolsFile), wasTools); err != nil {
 		return err
@@ -77,23 +81,6 @@ func mergeAppend(addedDir, out, codeql string, was Scenario, wasTools []ToolCall
 		return err
 	}
 	return replaceWith(staging, out)
-}
-
-func mergeCapabilities(was, added *Capabilities) *Capabilities {
-	if was == nil && added == nil {
-		return nil
-	}
-	merged := Capabilities{}
-	if was != nil {
-		merged = *was
-	}
-	if added != nil {
-		merged.Tester = merged.Tester || added.Tester
-		merged.Printer = merged.Printer || added.Printer
-		merged.Files = merged.Files || added.Files
-		merged.RunInstaller = merged.RunInstaller || added.RunInstaller
-	}
-	return &merged
 }
 
 func preserveControlVersions(was *Scenario, codeql string) {
