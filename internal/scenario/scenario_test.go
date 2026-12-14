@@ -1243,6 +1243,82 @@ func TestAReplayMissingARecordedAnalysisStops(t *testing.T) {
 	}
 }
 
+// A run ingests what it can of its findings and still succeeds, so a recorded SARIF it cannot read would
+// replay as a run that found nothing: the replay refuses it instead.
+func TestAReplayRefusesFindingsARunCannotRead(t *testing.T) {
+	recorded, h, cli := recordedRun(t, workerAnalysis{commit: workerCommit})
+	if got := control(t, h, "avery-analyst", http.MethodPost, "/api/runs/1/start", `{}`); got.Code != http.StatusOK {
+		t.Fatalf("starting the run: %d %s", got.Code, got.Body)
+	}
+	recordedRunEnded(t, recorded.st)
+	out := recorded.export(t, cli)
+	if err := os.WriteFile(filepath.Join(out, runsDir, "001.sarif"), []byte(`{"version":"2.1.0","runs":[]}`),
+		0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := replay(t, out, time.Date(2026, 6, 1, 9, 0, 0, 0, time.UTC), "acme-corp/payments"); err == nil ||
+		!strings.Contains(err.Error(), "001.sarif") {
+		t.Fatalf("a replay of findings no run can read answered %v, want it refused naming them", err)
+	}
+}
+
+// A test database names the directory it was extracted in, which is the recording machine's, and a Demo is
+// made under a home directory: the scenario holds the pack's placeholder there, and a replay its own pack.
+func TestALandedDatabaseNamesThePackItLandsIn(t *testing.T) {
+	recorded := startRecording(t)
+	recorded.rec.recording.Home = filepath.Dir(recorded.demo)
+	srv := &serve.Server{Store: recorded.st, Config: serve.Config{Instance: serve.Instance{Mode: serve.ModeDemo},
+		WorkDir: recorded.work(), QueryDir: recorded.pack}}
+	const database = "test/Query/Query.testproj/codeql-database.yml"
+	// CodeQL names the directory with its links resolved, as macOS's /private/var is.
+	real, err := filepath.EvalSymlinks(recorded.pack)
+	if err != nil {
+		t.Fatal(err)
+	}
+	extract := http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		path := filepath.Join(recorded.pack, filepath.FromSlash(database))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		body := "sourceLocationPrefix: " + filepath.Join(real, "test", "Query") + "\nprimaryLanguage: actions\n"
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		srv.Handler().ServeHTTP(w, req)
+	})
+	h := recorded.rec.Handler(extract)
+	if got := control(t, h, "avery-analyst", http.MethodPut, "/api/views/actions",
+		`{"predicate":"flags=findings&scope=owned"}`); got.Code != http.StatusOK {
+		t.Fatalf("saving a view: %d %s", got.Code, got.Body)
+	}
+	out := recorded.export(t, testCodeQL)
+	exported, err := os.ReadFile(filepath.Join(out, controlLanding(1), filepath.FromSlash(database)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "sourceLocationPrefix: " + PackRoot + "/test/Query\n"; !strings.HasPrefix(string(exported), want) {
+		t.Fatalf("the scenario holds %q, want it to begin %q", exported, want)
+	}
+	built := replayed(t, out, time.Date(2026, 6, 1, 9, 0, 0, 0, time.UTC))
+	landed, err := os.ReadFile(filepath.Join(built.pack, filepath.FromSlash(database)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "sourceLocationPrefix: " + filepath.Join(built.pack, "test", "Query") + "\n"; !strings.HasPrefix(string(landed), want) {
+		t.Errorf("the replay landed %q, want it to begin %q", landed, want)
+	}
+}
+
+// A directory reached through a link has two names, one inside the other: /tmp/x is /private/tmp/x on macOS.
+// Whichever is listed first, every mention of either becomes the placeholder whole.
+func TestAPlaceholderStandsForEveryNameOfItsDirectory(t *testing.T) {
+	for _, forms := range [][]string{{"/tmp/x", "/private/tmp/x"}, {"/private/tmp/x", "/tmp/x"}} {
+		if got := placehold("/private/tmp/x/ql/test and /tmp/x/ql", forms, PackRoot); got != PackRoot+"/ql/test and "+PackRoot+"/ql" {
+			t.Errorf("placeholding %v gave %q", forms, got)
+		}
+	}
+}
+
 type nothingAnalysis struct{}
 
 func (nothingAnalysis) Run(_ context.Context, task expand.RemoteTask, _ string) (expand.RemoteOutput, error) {

@@ -406,9 +406,11 @@ type fileStamp struct {
 	digest         string
 }
 
-// packFiles is PackFiles, re-reading only files changed since seen; nil reads all.
+// packFiles is PackFiles, re-reading only files changed since seen; nil reads all. A file naming the pack's
+// directory, as a test database does, is digested with its placeholder there, as a scenario holds it.
 func packFiles(root string, seen map[string]fileStamp) (map[string]string, error) {
 	out := map[string]string{}
+	forms := dirForms(root)
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			if errors.Is(err, fs.ErrNotExist) && path == root {
@@ -443,7 +445,7 @@ func packFiles(root string, seen map[string]fileStamp) (map[string]string, error
 		if err != nil {
 			return err
 		}
-		out[rel] = digestOf(body)
+		out[rel] = digestOf([]byte(placehold(string(body), forms, PackRoot)))
 		if seen != nil {
 			stamp.digest = out[rel]
 			seen[rel] = stamp
@@ -484,4 +486,29 @@ func sortedKeys[V any](m map[string]V) []string {
 // Rooted replaces each placeholder in s with the directory it stands for.
 func Rooted(s, pack, demo string) string {
 	return strings.NewReplacer(PackRoot, pack, DemoRoot, demo).Replace(s)
+}
+
+// dirForms is dir as named and as its links resolve, the names a tool might write it by.
+func dirForms(dir string) []string {
+	if dir == "" {
+		return nil
+	}
+	forms := []string{dir}
+	if real, err := filepath.EvalSymlinks(dir); err == nil && real != dir {
+		forms = append(forms, real)
+	}
+	return forms
+}
+
+// placehold replaces every one of forms in text with placeholder, longest first, since one name of a
+// directory can lie inside another.
+func placehold(text string, forms []string, placeholder string) string {
+	forms = slices.Clone(forms)
+	slices.SortFunc(forms, func(a, b string) int { return len(b) - len(a) })
+	for _, form := range forms {
+		if form != "" {
+			text = strings.ReplaceAll(text, form, placeholder)
+		}
+	}
+	return text
 }

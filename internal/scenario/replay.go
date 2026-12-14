@@ -31,6 +31,7 @@ import (
 	"github.com/advanced-security/codeql-abom/internal/ingest"
 	"github.com/advanced-security/codeql-abom/internal/regular"
 	"github.com/advanced-security/codeql-abom/internal/runner"
+	"github.com/advanced-security/codeql-abom/internal/sarifin"
 	"github.com/advanced-security/codeql-abom/internal/serve"
 	"github.com/advanced-security/codeql-abom/internal/sourcepolicy"
 	"github.com/advanced-security/codeql-abom/internal/store"
@@ -669,11 +670,16 @@ func (x replayRemote) analysis(call ToolCall, dir string) (expand.RemoteOutput, 
 	if err != nil {
 		return expand.RemoteOutput{}, err
 	}
+	findings := []byte(x.r.setup.rooted(string(body)))
+	// A run ingests what it can and still succeeds, so findings it cannot read would replay as none.
+	if err := sarifin.Stream(bytes.NewReader(findings), sarifin.Handler{}); err != nil {
+		return expand.RemoteOutput{}, fmt.Errorf("%s holds findings no run can read: %w", call.File, err)
+	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return expand.RemoteOutput{}, err
 	}
 	out.SarifPath = filepath.Join(dir, "findings.sarif")
-	return out, os.WriteFile(out.SarifPath, []byte(x.r.setup.rooted(string(body))), 0o644)
+	return out, os.WriteFile(out.SarifPath, findings, 0o644)
 }
 
 type replayFiles struct{ r *replayer }
@@ -953,7 +959,7 @@ func (r *replayer) lock(seq int, c Control) error {
 		if err := pack.MkdirAll(filepath.Dir(file), 0o755); err != nil {
 			return err
 		}
-		if err := pack.WriteFile(file, body, 0o644); err != nil {
+		if err := pack.WriteFile(file, []byte(r.setup.rooted(string(body))), 0o644); err != nil {
 			return err
 		}
 		if err := pack.Chtimes(file, at, at); err != nil {
@@ -1022,7 +1028,7 @@ func (r *replayer) landFiles(from string, landing []Landed, reproduced bool, at 
 		if err := pack.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			return err
 		}
-		if err := pack.WriteFile(path, body, 0o644); err != nil {
+		if err := pack.WriteFile(path, []byte(r.setup.rooted(string(body))), 0o644); err != nil {
 			return err
 		}
 		if err := pack.Chtimes(path, fileAt, fileAt); err != nil {

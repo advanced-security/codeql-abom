@@ -2,6 +2,7 @@ package scenario
 
 import (
 	"bufio"
+	"bytes"
 	"cmp"
 	"encoding/json"
 	"errors"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/advanced-security/codeql-abom/internal/regular"
+	"github.com/advanced-security/codeql-abom/internal/sarifin"
 	"github.com/advanced-security/codeql-abom/internal/store"
 )
 
@@ -312,37 +314,46 @@ func (x *exporter) tools(calls []ToolCall, codeql string) ([]ToolCall, error) {
 			t.Answer = json.RawMessage(answer)
 		}
 		if t.File != "" {
-			x.analyses++
-			name := filepath.ToSlash(filepath.Join(runsDir, fmt.Sprintf("%03d.sarif", x.analyses)))
-			body, err := os.ReadFile(filepath.Join(x.recording, filepath.FromSlash(t.File)))
-			if err != nil {
+			if t.File, err = x.analysis(t.File); err != nil {
 				return nil, err
 			}
-			if body, err = normalizeSARIF(body); err != nil {
-				return nil, fmt.Errorf("%s: %w", t.File, err)
-			}
-			clean, err := x.paths(string(body))
-			if err != nil {
-				return nil, fmt.Errorf("%s: %w", t.File, err)
-			}
-			if err := os.WriteFile(filepath.Join(x.out, filepath.FromSlash(name)), []byte(clean), 0o644); err != nil {
-				return nil, err
-			}
-			t.File = name
 		}
 		kept = append(kept, t)
 	}
 	return kept, nil
 }
 
-// landing copies a session's pack changes, refusing files that name the machine.
+// analysis writes what a recorded analysis found under the next number, as findings a run can read.
+func (x *exporter) analysis(file string) (string, error) {
+	x.analyses++
+	name := filepath.ToSlash(filepath.Join(runsDir, fmt.Sprintf("%03d.sarif", x.analyses)))
+	body, err := os.ReadFile(filepath.Join(x.recording, filepath.FromSlash(file)))
+	if err != nil {
+		return "", err
+	}
+	if body, err = normalizeSARIF(body); err != nil {
+		return "", fmt.Errorf("%s: %w", file, err)
+	}
+	if err := sarifin.Stream(bytes.NewReader(body), sarifin.Handler{}); err != nil {
+		return "", fmt.Errorf("%s holds findings no run can read: %w", file, err)
+	}
+	clean, err := x.paths(string(body))
+	if err != nil {
+		return "", fmt.Errorf("%s: %w", file, err)
+	}
+	return name, os.WriteFile(filepath.Join(x.out, filepath.FromSlash(name)), []byte(clean), 0o644)
+}
+
+// landing copies a session's pack changes with the pack's placeholder, refusing files that name the machine.
 func (x *exporter) landing(from, to string) error {
 	bodies, err := readLanding(from)
 	if err != nil {
 		return err
 	}
+	pack := dirForms(x.rec.Pack)
 	for path, body := range bodies {
-		if why := x.leaks(string(body)); why != "" {
+		bodies[path] = []byte(placehold(string(body), pack, PackRoot))
+		if why := x.leaks(string(bodies[path])); why != "" {
 			return fmt.Errorf("%s, which the session left in the pack, %s", path, why)
 		}
 	}
@@ -408,18 +419,7 @@ func (x *exporter) paths(text string) (string, error) {
 
 // rooted replaces the recording's directories in either path form.
 func (x *exporter) rooted(text string) string {
-	for _, root := range []struct{ dir, placeholder string }{{x.rec.Pack, PackRoot}, {x.rec.Demo, DemoRoot}} {
-		forms := []string{root.dir}
-		if real, err := filepath.EvalSymlinks(root.dir); err == nil && real != root.dir {
-			forms = append(forms, real)
-		}
-		for _, form := range forms {
-			if form != "" {
-				text = strings.ReplaceAll(text, form, root.placeholder)
-			}
-		}
-	}
-	return text
+	return placehold(placehold(text, dirForms(x.rec.Pack), PackRoot), dirForms(x.rec.Demo), DemoRoot)
 }
 
 // outside reports whether an answer is about queries outside the instance's pack.
