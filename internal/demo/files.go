@@ -28,7 +28,8 @@ func (f Files) ResolveRefs(_ context.Context, qs []catalog.RefQuestion) (catalog
 		ref := strings.ToLower(q.Ref)
 		switch {
 		case !ok:
-			out.Answers[i] = catalog.RefAnswer{Unread: "the Demo serves no repository " + q.Owner + "/" + q.Repo}
+			// Known not to be there, as GitHub's 404 is, rather than GitHub failing to say.
+			out.Answers[i] = catalog.RefAnswer{Missing: true, Unread: "the Demo serves no repository " + q.Owner + "/" + q.Repo}
 		case q.Ref == repo.Branch || q.Ref == "HEAD" || ref == repo.Commit,
 			q.OrCommit && len(ref) >= 7 && strings.HasPrefix(repo.Commit, ref):
 			out.Answers[i] = catalog.RefAnswer{Commit: repo.Commit}

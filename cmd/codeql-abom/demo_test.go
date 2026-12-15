@@ -133,8 +133,10 @@ func TestADemoReadsALinkedExampleFromItsOwnRepositoryAndNowhereElse(t *testing.T
 	if strings.TrimRight(example.Text, "\n") != want || example.Commit != repo.Commit || example.StartLine != 2 {
 		t.Errorf("the example reads %+v, want lines 2 to 4 of ci.yml at %s:\n%s", example, repo.Commit, want)
 	}
-	if got := read("https://github.com/actions/checkout/blob/main/action.yml#L1"); got.Code == http.StatusOK {
-		t.Errorf("a link to a repository the Demo does not serve read %s", got.Body.String())
+	// A Demo reads its own repositories only, which is the reader's link to change, not a server fault.
+	got = read("https://github.com/actions/checkout/blob/main/action.yml#L1")
+	if got.Code != http.StatusBadRequest || !strings.Contains(got.Body.String(), "the Demo serves no repository actions/checkout") {
+		t.Errorf("a link to a repository the Demo does not serve answered %d, want 400 saying so: %s", got.Code, got.Body.String())
 	}
 }
 

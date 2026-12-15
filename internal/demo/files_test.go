@@ -21,7 +21,8 @@ func TestADemoResolvesARefOnlyToTheOneCommitItServes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []catalog.RefAnswer{{Commit: repo.Commit}, {Commit: repo.Commit}, {Missing: true}, {Missing: true}, {}}
+	// A repository the Demo does not serve is known not to be there, as GitHub's 404 says, not unanswered.
+	want := []catalog.RefAnswer{{Commit: repo.Commit}, {Commit: repo.Commit}, {Missing: true}, {Missing: true}, {Missing: true}}
 	for i, got := range refs.Answers {
 		if got.Commit != want[i].Commit || got.Missing != want[i].Missing || (want[i].Commit == "" && got.Unread == "") {
 			t.Errorf("answer %d is %+v, want %+v with a reason where there is no commit", i, got, want[i])

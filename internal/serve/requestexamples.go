@@ -165,7 +165,7 @@ func (s *Server) resolveLink(ctx context.Context, link blobLink) (string, string
 	if err != nil {
 		return "", "", "", http.StatusBadGateway, fmt.Errorf("resolving %s/%s: %w", link.owner, link.repo, err)
 	}
-	unread := ""
+	unread, missing := "", ""
 	for i, a := range batch.Answers {
 		if a.Commit != "" {
 			return qs[i].Ref, strings.Join(link.rest[i+1:], "/"), a.Commit, http.StatusOK, nil
@@ -173,10 +173,17 @@ func (s *Server) resolveLink(ctx context.Context, link blobLink) (string, string
 		if !a.Missing && unread == "" {
 			unread = a.Unread
 		}
+		if a.Missing && missing == "" {
+			missing = a.Unread
+		}
 	}
 	if unread != "" {
 		return "", "", "", http.StatusBadGateway, fmt.Errorf("GitHub could not say where %s/%s points: %s",
 			link.owner, link.repo, unread)
+	}
+	if missing != "" {
+		return "", "", "", http.StatusBadRequest, fmt.Errorf("%s/%s has no branch, tag or commit that the link names: %s",
+			link.owner, link.repo, missing)
 	}
 	return "", "", "", http.StatusBadRequest, fmt.Errorf("%s/%s has no branch, tag or commit that the link names",
 		link.owner, link.repo)
