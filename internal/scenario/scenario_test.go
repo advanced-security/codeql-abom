@@ -336,6 +336,39 @@ func TestNoRecordedKeyPairsANameWithACommitAsALogin(t *testing.T) {
 	}
 }
 
+// Export and replay swap a key's directories as text, so a key must hold a directory as it is
+// written: escaped, R&D's & matched nothing on replay.
+func TestAKeyInAWorkspaceNamedWithJSONSensitiveCharactersIsFoundOnReplay(t *testing.T) {
+	recorded := filepath.Join(t.TempDir(), "R&D <demo>")
+	pack := filepath.Join(recorded, "ql")
+	query := filepath.Join(pack, "src", "Q.ql")
+	if err := os.MkdirAll(filepath.Dir(query), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(query, []byte("select 1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	at := time.Now().UTC()
+	x := &exporter{rec: Recording{Pack: pack, Demo: recorded, Start: at}, start: at}
+	kept, err := x.tools([]ToolCall{{Control: 1, Tool: ToolResolveMetadata, Key: MetadataKey(query)}}, testCodeQL)
+	if err != nil || len(kept) != 1 {
+		t.Fatalf("exporting the key: %v, %d kept", err, len(kept))
+	}
+
+	replayed := filepath.Join(t.TempDir(), "Q&A <replay>")
+	setup := Setup{Pack: filepath.Join(replayed, "ql"), Demo: replayed}
+	moved := filepath.Join(setup.Pack, "src", "Q.ql")
+	if err := os.MkdirAll(filepath.Dir(moved), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(moved, []byte("select 1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := setup.timed(kept[0].Key), MetadataKey(moved); got != want {
+		t.Errorf("the recorded key replays as %s, and the instance asks for %s", got, want)
+	}
+}
+
 func TestAToolErrorIsExportedWithoutTheDirectoryItWasRecordedIn(t *testing.T) {
 	demo := filepath.Join(t.TempDir(), "demo")
 	pack := filepath.Join(demo, "ql")

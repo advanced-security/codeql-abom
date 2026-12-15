@@ -950,9 +950,13 @@ type metadataKey struct {
 }
 
 // keyOf writes a lookup key as a JSON object, since secret scanning reads name@value as a login.
+// Export and replay swap its directories as text, so & < > stay as written rather than escaped.
 func keyOf(k any) string {
-	body, _ := json.Marshal(k)
-	return string(body)
+	var body bytes.Buffer
+	enc := json.NewEncoder(&body)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(k)
+	return strings.TrimSuffix(body.String(), "\n")
 }
 
 // Remote keeps what each analysis of a run found, and the commit it analyzed.
