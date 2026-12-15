@@ -184,7 +184,7 @@ func (c *checker) example(subject string, e store.RequestExample) {
 	case e.StartLine < 1 || e.EndLine < e.StartLine || e.EndLine > len(lines):
 		c.problem(RuleReference, subject, "cites lines %d to %d of %s, which has %d", e.StartLine, e.EndLine, e.Path,
 			len(lines))
-	case strings.TrimRight(e.Text, "\n") != strings.Join(lines[e.StartLine-1:e.EndLine], "\n"):
+	case strings.TrimSuffix(e.Text, "\n") != strings.Join(lines[e.StartLine-1:e.EndLine], "\n"):
 		c.problem(RuleReference, subject, "is not what lines %d to %d of %s hold", e.StartLine, e.EndLine, e.Path)
 	}
 }
@@ -262,26 +262,26 @@ func (c *checker) session(s store.AuthoringSession, follows string, from time.Ti
 
 // queries checks each requested query was proven and each advanced version had passed first.
 func (c *checker) queries() error {
-	ids, printed, err := c.targets()
+	ids, trees, err := c.targets()
 	if err != nil {
 		return err
 	}
 	tested := testedVersions{passed: map[string]time.Time{}, newest: map[string]time.Time{}}
 	for _, id := range ids {
-		if err := c.proven(id, printed[id], tested); err != nil {
+		if err := c.proven(id, trees[id], tested); err != nil {
 			return err
 		}
 	}
 	return c.staged(ids, tested)
 }
 
-// targets are the queries requests are about, and when a tree of each one's fixtures was printed.
-func (c *checker) targets() ([]string, map[string][]time.Time, error) {
+// targets are the queries requests are about, and the trees of each one's fixtures printed in the history.
+func (c *checker) targets() ([]string, map[string][]tree, error) {
 	requests, err := c.ws.Store.QueryRequests()
 	if err != nil {
 		return nil, nil, err
 	}
-	printed := map[string][]time.Time{}
+	trees := map[string][]tree{}
 	var ids []string
 	for _, r := range requests {
 		if r.QueryID == "" || slices.Contains(ids, r.QueryID) {
@@ -289,17 +289,23 @@ func (c *checker) targets() ([]string, map[string][]time.Time, error) {
 		}
 		ids = append(ids, r.QueryID)
 		// A session's trees and those ABOM printed outside one.
-		trees, err := c.ws.Store.QueryASTs(r.QueryID)
+		asts, err := c.ws.Store.QueryASTs(r.QueryID)
 		if err != nil {
 			return nil, nil, err
 		}
-		for _, tree := range trees {
-			if at, ours := c.printedTree(tree); ours {
-				printed[r.QueryID] = append(printed[r.QueryID], at)
+		for _, a := range asts {
+			if at, ours := c.printedTree(a); ours {
+				trees[r.QueryID] = append(trees[r.QueryID], tree{at: at, fixtures: a.TestDigest})
 			}
 		}
 	}
-	return ids, printed, nil
+	return ids, trees, nil
+}
+
+// tree is when a tree was printed, and the fixtures it was printed from.
+type tree struct {
+	at       time.Time
+	fixtures string
 }
 
 // printedTree checks a tree ABOM printed outside a session, which its session's check does not
@@ -325,13 +331,19 @@ func (c *checker) printedTree(tree store.AuthoringAST) (time.Time, bool) {
 // testedVersions is when each version of a query, by id@version, first passed and was last tested.
 type testedVersions struct{ passed, newest map[string]time.Time }
 
-// proven checks a query's first pass followed a failure over its fixtures and a printed tree, and notes
+// proven checks a query's first pass followed a failure over its fixtures and a tree of them, and notes
 // when each version passed and was last tested.
-func (c *checker) proven(id string, printed []time.Time, tested testedVersions) error {
+func (c *checker) proven(id string, trees []tree, tested testedVersions) error {
 	tests, err := c.ws.Store.QueryTestsOf(id)
 	if err != nil {
 		return err
 	}
+	// A version keeps its newest result under each CodeQL, so a re-test after the Demo was made may have
+	// replaced what showed the order its history ran in.
+	replaced := slices.ContainsFunc(tests, func(t store.QueryTest) bool {
+		at, err := time.Parse(time.RFC3339Nano, t.RanAt)
+		return err == nil && at.After(c.at)
+	})
 	first := true
 	var newest *store.QueryTest
 	var ran []store.QueryTest
@@ -339,6 +351,9 @@ func (c *checker) proven(id string, printed []time.Time, tested testedVersions) 
 		subject := fmt.Sprintf("%s test at %s", id, t.RanAt)
 		at, ours := c.stamp(subject, "run", t.RanAt)
 		if !ours {
+			if !at.IsZero() {
+				tested.newest[id+"@"+t.QueryVersion] = at
+			}
 			continue
 		}
 		before := ran
@@ -355,19 +370,21 @@ func (c *checker) proven(id string, printed []time.Time, tested testedVersions) 
 		if _, seen := tested.passed[id+"@"+t.QueryVersion]; !seen {
 			tested.passed[id+"@"+t.QueryVersion] = at
 		}
-		if !first {
+		if !first || replaced {
 			continue
 		}
 		first = false
 		if !authoring.FailedFirst(t, before) {
 			c.problem(RuleSession, subject, "passed before any test of %s failed on what its fixtures mark", id)
 		}
-		if !slices.ContainsFunc(printed, func(p time.Time) bool { return !p.After(at) }) {
+		if !slices.ContainsFunc(trees, func(p tree) bool {
+			return p.fixtures != "" && p.fixtures == t.FixturesDigest && !p.at.After(at)
+		}) {
 			c.problem(RuleSession, subject, "passed before any tree of %s's fixtures was printed", id)
 		}
 	}
 	// The newest test must have run under the release the history ends under.
-	if newest != nil && newest.CLIVersion != c.ws.Manifest.CodeQL {
+	if newest != nil && !replaced && newest.CLIVersion != c.ws.Manifest.CodeQL {
 		c.problem(RuleToolchain, id, "was last tested under CodeQL %q, and the Demo's history ends under %q",
 			newest.CLIVersion, c.ws.Manifest.CodeQL)
 	}
@@ -390,6 +407,10 @@ func (c *checker) staged(ids []string, tested testedVersions) error {
 			continue
 		}
 		c.persona(subject, "advanced to "+q.Stage, q.AdvancedBy)
+		if q.Stage == store.StageDev {
+			// The store moves a version back to dev whatever its tests say.
+			continue
+		}
 		key := q.QueryID + "@" + q.QueryVersion
 		// A version keeps its newest result under each CodeQL, so one after the advance may have replaced
 		// the pass it relied on, and the order is not known.

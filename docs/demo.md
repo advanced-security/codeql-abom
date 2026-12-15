@@ -303,11 +303,13 @@ not hold together, and exits nonzero if there is one:
 | `attribution` | A request, session, decision, advance or finding made by someone not among the scenario's personas |
 | `decision` | A decision that does not verify against the Demo's own key, or allowed a persona what their role does not |
 | `timeline` | A step stamped before what it follows, such as a session event before the session started |
-| `session` | A session, including one drafting from a run, still open or finished with no model calls or tokens on record; or a query whose first pass followed no failure of another version over the same marked fixtures, or no printed tree |
+| `session` | A session, including one drafting from a run, still open or finished with no model calls or tokens on record; or a query whose first pass followed no failure of another version over the same marked fixtures, or no tree printed from those fixtures |
 | `reference` | An example or result citing a repository, commit or line the Demo does not serve |
 | `toolchain` | A test, tree or run under a CodeQL release the scenario does not name |
 
-It reads what was stamped no later than the Demo was made. `demo init` stamps everything it builds
+It reads what was stamped no later than the Demo was made. A query re-tested since then has had its
+earlier result replaced, so the order of that query's history is left unknown rather than reported.
+`demo init` stamps everything it builds
 at that instant, and the manifest names the scenario's personas and CodeQL releases. A Demo built
 from a corpus without a scenario has no personas, and the query tests the corpus lays out were
 seeded as `operator`, not recorded, so `demo check` names each of them. `demo init` still accepts

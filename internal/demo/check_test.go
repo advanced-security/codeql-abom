@@ -1,6 +1,8 @@
 package demo
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -167,11 +169,11 @@ func tested(t *testing.T, ws Workspace, v string, passed bool, fixtures string, 
 }
 
 // printed records a tree of acme/q's fixtures that ABOM printed for by, outside any session.
-func printed(t *testing.T, ws Workspace, by, cli string, at time.Time) {
+func printed(t *testing.T, ws Workspace, by, cli, fixtures string, at time.Time) {
 	t.Helper()
 	if _, err := ws.Store.RecordAuthoringAST(store.AuthoringAST{PrintedBy: by, QueryID: "acme/q",
 		PrintedAt: at.UTC().Format(time.RFC3339Nano), Query: "PrintAST", Database: "q.testproj",
-		CLIVersion: cli, Body: "tree"}); err != nil {
+		CLIVersion: cli, TestDigest: fixtures, Body: "tree"}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -197,7 +199,7 @@ func TestATreePrintedOutsideASessionIsCheckedAsEvidenceAndForWhoAndWhatPrintedIt
 	requested(t, ws, "acme/q")
 	start := time.Now().Add(-time.Hour)
 	tested(t, ws, "v1", false, "f", map[string]string{"A.yml": "1"}, start)
-	printed(t, ws, "mallory", "2.27.2", start.Add(time.Minute))
+	printed(t, ws, "mallory", "2.27.2", "f", start.Add(time.Minute))
 	tested(t, ws, "v2", true, "f", map[string]string{"A.yml": "1"}, start.Add(2*time.Minute))
 	problems := checked(t, ws)
 	if naming(problems, RuleSession, "before any tree") {
@@ -214,7 +216,7 @@ func TestAFailureOverOtherFixturesDoesNotShowAPassFailedFirst(t *testing.T) {
 	requested(t, ws, "acme/q")
 	start := time.Now().Add(-time.Hour)
 	tested(t, ws, "v1", false, "a", map[string]string{"A.yml": "1"}, start)
-	printed(t, ws, demotest.Personas[0].Username, ws.Manifest.CodeQL, start.Add(time.Minute))
+	printed(t, ws, demotest.Personas[0].Username, ws.Manifest.CodeQL, "b", start.Add(time.Minute))
 	tested(t, ws, "v2", true, "b", map[string]string{"B.yml": "2"}, start.Add(2*time.Minute))
 	if problems := checked(t, ws); !naming(problems, RuleSession, "before any test of acme/q failed") {
 		t.Errorf("a pass over fixtures B counted a failure over fixtures A as failing first:\n%s", listed(problems))
@@ -282,5 +284,80 @@ func TestAFindingMadeAfterTheDemoWasMadeIsNotItsHistory(t *testing.T) {
 		ConvertedAt: made.Add(time.Hour).UTC().Format(time.RFC3339Nano)}, made.Add(-time.Hour))
 	if len(c.problems) != 0 {
 		t.Errorf("a finding the practitioner made after the Demo was made:\n%s", listed(c.problems))
+	}
+}
+
+// An example is its lines, each with its newline, so one ending on a blank line ends on an empty one.
+func TestAnExampleEndingOnABlankLineIsWhatItsLinesHold(t *testing.T) {
+	ws := initializedFrom(t, demotest.Sources(t, corpusSources))
+	repo, _ := ws.Manifest.Has("acme-corp/payments")
+	source, err := os.ReadFile(filepath.Join(corpusSources, "acme-corp", "payments", ".github", "workflows", "ci.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.SplitAfter(string(source), "\n")
+	if strings.TrimSpace(lines[4]) != "" {
+		t.Fatalf("line 5 of ci.yml is %q, and this test needs it blank", lines[4])
+	}
+	if _, err := ws.Store.SaveQueryRequest(store.QueryRequest{Title: "Blank", Description: "blank",
+		Kind: store.RequestMissed, RequestedBy: demotest.Personas[0].Username, Compliant: "a", NonCompliant: "b",
+		Examples: []store.RequestExample{{Side: "compliant", Text: strings.Join(lines[1:5], ""),
+			URL:        "https://github.com/acme-corp/payments/blob/main/.github/workflows/ci.yml#L2-L5",
+			Repository: repo.Name, Path: ".github/workflows/ci.yml", Ref: Branch, Commit: repo.Commit,
+			StartLine: 2, EndLine: 5}, {Side: "non-compliant", Text: "on: pull_request_target"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if problems := checked(t, ws); naming(problems, RuleReference, "example 1") {
+		t.Errorf("an example of lines 2 to 5 reads as not what they hold:\n%s", listed(problems))
+	}
+}
+
+// A re-test after the Demo was made replaces the result before it, so what that result showed is not known.
+func TestARetestAfterTheDemoWasMadeLeavesTheHistoryItReplacedUnknown(t *testing.T) {
+	ws := initializedFrom(t, demotest.Sources(t, corpusSources))
+	requested(t, ws, "acme/q")
+	start := time.Now().Add(-time.Hour)
+	tested(t, ws, "v1", false, "f", map[string]string{"A.yml": "1"}, start)
+	printed(t, ws, demotest.Personas[0].Username, ws.Manifest.CodeQL, "f", start.Add(time.Minute))
+	tested(t, ws, "v2", true, "f", map[string]string{"A.yml": "1"}, start.Add(2*time.Minute))
+	if err := ws.Store.AdvanceQueryStage("acme/q", "v2", store.StageTest, demotest.Personas[1].Username,
+		ws.Manifest.CodeQL); err != nil {
+		t.Fatal(err)
+	}
+	made := time.Now().Add(time.Minute)
+	tested(t, ws, "v2", true, "f", map[string]string{"A.yml": "1"}, made.Add(10*time.Minute))
+	problems, err := Check(t.Context(), ws, made)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if naming(problems, RuleTimeline, "acme/q v2") || naming(problems, RuleSession, "acme/q") {
+		t.Errorf("a re-test after the Demo was made reads as a contradiction in its history:\n%s", listed(problems))
+	}
+}
+
+// A tree shows the fixtures it was printed from, and only a pass over those fixtures follows it.
+func TestATreeOfOtherFixturesDoesNotPrecedeAPass(t *testing.T) {
+	ws := initializedFrom(t, demotest.Sources(t, corpusSources))
+	requested(t, ws, "acme/q")
+	start := time.Now().Add(-time.Hour)
+	printed(t, ws, demotest.Personas[0].Username, ws.Manifest.CodeQL, "a", start)
+	tested(t, ws, "v1", false, "b", map[string]string{"B.yml": "2"}, start.Add(time.Minute))
+	tested(t, ws, "v2", true, "b", map[string]string{"B.yml": "2"}, start.Add(2*time.Minute))
+	if problems := checked(t, ws); !naming(problems, RuleSession, "before any tree") {
+		t.Errorf("a tree of fixtures A counted as preceding a pass over fixtures B:\n%s", listed(problems))
+	}
+}
+
+// Moving a version back to dev needs no passing test, as the store allows it.
+func TestReturningAVersionToDevNeedsNoPass(t *testing.T) {
+	ws := initializedFrom(t, demotest.Sources(t, corpusSources))
+	requested(t, ws, "acme/q")
+	tested(t, ws, "v1", false, "f", map[string]string{"A.yml": "1"}, time.Now().Add(-time.Hour))
+	if err := ws.Store.AdvanceQueryStage("acme/q", "v1", store.StageDev, demotest.Personas[1].Username,
+		ws.Manifest.CodeQL); err != nil {
+		t.Fatal(err)
+	}
+	if problems := checked(t, ws); naming(problems, RuleTimeline, "acme/q v1") {
+		t.Errorf("a failing version moved back to dev reads as advanced without a pass:\n%s", listed(problems))
 	}
 }
