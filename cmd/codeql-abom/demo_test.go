@@ -89,6 +89,8 @@ func TestDemoCheckSaysWhereTheHistoryContradictsItself(t *testing.T) {
 		t.Errorf("demo check over a request filed by nobody in the Demo: %v\n%s", err, checked.String())
 	}
 }
+
+// An ordinary server over practice data would treat synthetic ownership as an operator's estate.
 func TestOrdinaryServeRefusesADemoDatabase(t *testing.T) {
 	root := demoWorkspace(t)
 	ctx, cancel := context.WithCancel(context.Background())
