@@ -330,6 +330,7 @@ func newDemoServer(cfg demoServeConfig, ws demo.Workspace, provider string, stde
 		},
 		Executor: demoRunExecutor(s, x, l.Work(), stderr, cfg.recorder),
 		Tester:   r, QueryDir: runner.CustomPackRoot(),
+		Files: demo.Files{Layout: l, Manifest: ws.Manifest},
 		ReadDeclarations: func(ctx context.Context, unread []store.CatalogQuery) (map[string]string, error) {
 			return expand.ReadDeclarations(ctx, s, r, unread)
 		},
@@ -342,6 +343,7 @@ func newDemoServer(cfg demoServeConfig, ws demo.Workspace, provider string, stde
 		srv.Access = cfg.recorder.Access()
 		cfg.recorder.SetRunActive(srv.RunUnderWay)
 		srv.Tester = cfg.recorder.Tester(srv.Tester)
+		srv.Files = cfg.recorder.Files(srv.Files)
 		if srv.Printer != nil {
 			srv.Printer = cfg.recorder.Printer(srv.Printer)
 		}

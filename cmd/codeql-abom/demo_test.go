@@ -90,6 +90,53 @@ func TestDemoCheckSaysWhereTheHistoryContradictsItself(t *testing.T) {
 	}
 }
 
+// A request's linked example is read from a repository the Demo serves, at the commit it serves,
+// and a link to any other repository reads nothing.
+func TestADemoReadsALinkedExampleFromItsOwnRepositoryAndNowhereElse(t *testing.T) {
+	root := demoWorkspace(t)
+	ws, err := demo.Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ws.Close()
+	cfg, err := parseDemoServeArgs([]string{"--dir", root}, &bytes.Buffer{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv, err := newDemoServer(cfg, ws, "http://127.0.0.1:1", &bytes.Buffer{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := func(link string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/api/query-requests/example",
+			strings.NewReader(`{"side":"non-compliant","url":"`+link+`"}`))
+		req.Host = "127.0.0.1"
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Abom-Control", "1")
+		got := httptest.NewRecorder()
+		demoHandler(srv, nil).ServeHTTP(got, req)
+		return got
+	}
+	got := read("https://github.com/acme-corp/payments/blob/main/.github/workflows/ci.yml#L2-L4")
+	var example store.RequestExample
+	if err := json.Unmarshal(got.Body.Bytes(), &example); got.Code != http.StatusOK || err != nil {
+		t.Fatalf("reading a linked example answered %d: %s", got.Code, got.Body.String())
+	}
+	source, err := os.ReadFile(filepath.Join("..", "..", "testdata", "corpus", "acme-corp", "payments", ".github",
+		"workflows", "ci.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo, _ := ws.Manifest.Has("acme-corp/payments")
+	want := strings.Join(strings.Split(string(source), "\n")[1:4], "\n")
+	if strings.TrimRight(example.Text, "\n") != want || example.Commit != repo.Commit || example.StartLine != 2 {
+		t.Errorf("the example reads %+v, want lines 2 to 4 of ci.yml at %s:\n%s", example, repo.Commit, want)
+	}
+	if got := read("https://github.com/actions/checkout/blob/main/action.yml#L1"); got.Code == http.StatusOK {
+		t.Errorf("a link to a repository the Demo does not serve read %s", got.Body.String())
+	}
+}
+
 // An ordinary server over practice data would treat synthetic ownership as an operator's estate.
 func TestOrdinaryServeRefusesADemoDatabase(t *testing.T) {
 	root := demoWorkspace(t)
@@ -147,7 +194,6 @@ func TestDemoServerIsComposedOnlyFromLocalBackends(t *testing.T) {
 		"Enumeration":        srv.Enumeration == nil,
 		"CodeScanningWrites": srv.CodeScanningWrites == nil,
 		"FindDatabase":       srv.FindDatabase == nil,
-		"Files":              srv.Files == nil,
 		"Comparer":           srv.Comparer == nil,
 		"VerifyLock":         srv.VerifyLock == nil,
 		"SnapshotSubmit":     srv.SnapshotSubmit == nil,
@@ -160,6 +206,10 @@ func TestDemoServerIsComposedOnlyFromLocalBackends(t *testing.T) {
 	// A run reaches only what the simulated GitHub holds; an upstream Action is named, never fetched.
 	if srv.Served == nil || !srv.Served("acme-corp/payments") || srv.Served("actions/checkout") {
 		t.Error("a Demo run is not bounded to the dataset's repositories")
+	}
+	// An example is read from the repositories this Demo serves, never from GitHub.
+	if files, ok := srv.Files.(demo.Files); !ok || files.Layout != ws.Layout {
+		t.Errorf("a Demo server reads examples through %#v", srv.Files)
 	}
 	// Nil here would fall back to the gh CLI and the operator's own credential.
 	if slices.Contains([]bool{srv.Verify == nil, srv.ListRepositories == nil, srv.ReadProperties == nil}, true) {
@@ -263,9 +313,9 @@ func TestDemoExportTurnsWhatDemoServeRecordedIntoAScenario(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c := s.Capabilities; c == nil || !c.Tester || !c.Printer || c.Files || !c.RunInstaller || c.Authoring {
-		t.Errorf("the scenario records capabilities %+v; want tester, printer and run installer, but no file "+
-			"reader and, without Copilot, no authoring", c)
+	if c := s.Capabilities; c == nil || !c.Tester || !c.Printer || !c.Files || !c.RunInstaller || c.Authoring {
+		t.Errorf("the scenario records capabilities %+v; want tester, printer, file reader and run installer, "+
+			"and, without Copilot, no authoring", c)
 	}
 	if len(s.Controls) != 1 || s.Controls[0].Persona != "avery-analyst" || s.Controls[0].Path != "/api/query-requests" {
 		t.Fatalf("the scenario holds %+v, want the one request avery-analyst filed", s.Controls)

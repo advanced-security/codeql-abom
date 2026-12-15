@@ -3,7 +3,31 @@ package demo
 import (
 	"strings"
 	"testing"
+
+	"github.com/advanced-security/codeql-abom/internal/catalog"
 )
+
+func TestADemoResolvesARefOnlyToTheOneCommitItServes(t *testing.T) {
+	ws := initialized(t)
+	repo, _ := ws.Manifest.Has("acme-corp/payments")
+	files := Files{Layout: ws.Layout, Manifest: ws.Manifest}
+	refs, err := files.ResolveRefs(t.Context(), []catalog.RefQuestion{
+		{Owner: "acme-corp", Repo: "payments", Ref: Branch},
+		{Owner: "acme-corp", Repo: "payments", Ref: repo.Commit[:9], OrCommit: true},
+		{Owner: "acme-corp", Repo: "payments", Ref: repo.Commit[:9]},
+		{Owner: "acme-corp", Repo: "payments", Ref: "release"},
+		{Owner: "acme-corp", Repo: "nowhere", Ref: Branch},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []catalog.RefAnswer{{Commit: repo.Commit}, {Commit: repo.Commit}, {Missing: true}, {Missing: true}, {}}
+	for i, got := range refs.Answers {
+		if got.Commit != want[i].Commit || got.Missing != want[i].Missing || (want[i].Commit == "" && got.Unread == "") {
+			t.Errorf("answer %d is %+v, want %+v with a reason where there is no commit", i, got, want[i])
+		}
+	}
+}
 
 func TestADemoReadsAFileFromItsOwnRepositoryAndSaysWhyItCannot(t *testing.T) {
 	ws := initialized(t)

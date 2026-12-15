@@ -19,6 +19,26 @@ type Files struct {
 	Git string
 }
 
+// ResolveRefs resolves the default branch, HEAD, the commit and, where a commit may be named, a
+// prefix of it of seven characters or more, to the one commit a Demo repository holds.
+func (f Files) ResolveRefs(_ context.Context, qs []catalog.RefQuestion) (catalog.RefBatch, error) {
+	out := catalog.RefBatch{Answers: make([]catalog.RefAnswer, len(qs)), Requests: 1}
+	for i, q := range qs {
+		repo, ok := f.Manifest.Has(q.Owner + "/" + q.Repo)
+		ref := strings.ToLower(q.Ref)
+		switch {
+		case !ok:
+			out.Answers[i] = catalog.RefAnswer{Unread: "the Demo serves no repository " + q.Owner + "/" + q.Repo}
+		case q.Ref == repo.Branch || q.Ref == "HEAD" || ref == repo.Commit,
+			q.OrCommit && len(ref) >= 7 && strings.HasPrefix(repo.Commit, ref):
+			out.Answers[i] = catalog.RefAnswer{Commit: repo.Commit}
+		default:
+			out.Answers[i] = catalog.RefAnswer{Missing: true, Unread: q.Owner + "/" + q.Repo + " has no " + q.Ref}
+		}
+	}
+	return out, nil
+}
+
 // CommitFiles reads each path at the repository's commit, saying of one that is not there why; as
 // GitHub does, a repository or commit that is not there leaves every path unread rather than failing.
 func (f Files) CommitFiles(ctx context.Context, repository, commit string, paths []string) (catalog.FileBatch, error) {

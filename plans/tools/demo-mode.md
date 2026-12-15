@@ -1,6 +1,6 @@
 # Practice safely in a startup-only Demo instance
 
-**Status:** a marked, loopback-only Demo runs real CodeQL over fictional repositories with Copilot authoring behind an egress allowlist; its Codespaces profile is the repository's default dev container and awaits qualification in a real Codespace, and comparisons, linked examples and scripted authoring are not built.
+**Status:** a marked, loopback-only Demo runs real CodeQL over fictional repositories with Copilot authoring behind an egress allowlist; its Codespaces profile is the repository's default dev container and awaits qualification in a real Codespace, and comparisons and scripted authoring are not built.
 
 ## Why this exists
 
@@ -45,7 +45,7 @@ Built (see [Demo](../../docs/demo.md)): `codeql-abom demo init --dir <root> [--r
 [--pack-locks <dir>]` and `codeql-abom demo serve --dir <root>`, a subcommand rather than a
 `serve --demo` flag so an ordinary server's flags are refused by construction. `demo egress` is the
 allowlisting proxy. `--replace` acts only on a directory holding a demo manifest; nothing yet proves
-the server is stopped first (pending 6). Copilot authoring is selected by `--copilot-cli`, an
+the server is stopped first (pending 5). Copilot authoring is selected by `--copilot-cli`, an
 installed `--ql-mcp` and `--egress-proxy` together; without the proxy it is unavailable. The ql-mcp
 must come from the CodeQL release `.codeql-version` names: 2.25.2's PrintAST writes an extension for
 a predicate its own query pack lacks, so it starts and then fails inside a session. A Codespace
@@ -83,7 +83,7 @@ a production repository reader and later disable it.
 
 Permit a small explicit set of local mutations:
 
-- File/edit a request from pasted or bundled local examples.
+- File/edit a request from pasted or linked examples, a link read from the Demo's own repositories.
 - Start/stop an authoring session admitted by the immutable startup profile.
 - Run the selected custom query's real tests and PrintAST.
 - Start/cancel a bounded regular run over local fixture databases.
@@ -319,19 +319,17 @@ It never publishes, enables code scanning, creates alerts or implies offline dis
 4. **Comparison provenance, test-first.** Fictional repositories are never scanned, so Demo wires no
    comparer and review is unreachable. Add `demo-simulated` provenance through store, API, model and
    UI, admitted only in a marked store, before any simulated alert can satisfy a gate.
-5. **Linked examples.** The catalog reads them through dynamically built GraphQL; serve them in Demo
-   with a local file reader over the bare repositories rather than a GraphQL simulator.
-6. **Practice and reset.** Practice adapters for the remaining four lessons; Repeat that starts a
+5. **Practice and reset.** Practice adapters for the remaining four lessons; Repeat that starts a
    fresh exercise; a held lock so `demo init --replace` refuses a running server; a Playwright
    harness that starts `demo serve` so Demo specs run in CI.
-7. **Scripted profile and scenario qualification.** The workstation profile without Copilot: the
+6. **Scripted profile and scenario qualification.** The workstation profile without Copilot: the
    deterministic agent, a scenario manifest naming exact rows, FP/FN starting states, the obsolete
    `layAccept` sequence in [`queries.go`](../../internal/corpus/queries.go), and the demo corpus's
    license. By the operator's decision demo data is MIT, so nothing limits what a Demo user does with
    it beyond ABOM's own Terms: #95's five original web-frontend files are, but `testdata/corpus/LICENSE`
    is still the CodeQL Terms and Conditions. It becomes MIT, with `NOTICE` saying which material is
    whose. The Demo currently serves the whole development corpus.
-8. **Release bundle.** `demo init` reads `testdata/corpus` from a checkout; bundle qualified sources
+7. **Release bundle.** `demo init` reads `testdata/corpus` from a checkout; bundle qualified sources
    so an installed release initializes a Demo without one.
 
 ## The constraints that must not be broken

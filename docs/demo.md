@@ -129,6 +129,8 @@ Docker, so `make test-postgres` runs in CI rather than there.
 
 - The server is composed only of local backends: the marked database, the CodeQL CLI, and the
   simulated GitHub. No GitHub reader, App, token lookup, discovery loop, webhook or relay is built.
+  A request's linked example is read from the Demo's own copy of the repository it names, at the
+  one commit it serves; a link to any other repository reads nothing.
 - Its environment holds no token, proxy or credential helper, and its own HTTP clients refuse
   anything but loopback.
 - In the dev container it runs as its own user, and a firewall limits that user to loopback and
@@ -331,5 +333,4 @@ positives or false negatives**, a Demo offers to practice the same steps for rea
 
 - Comparing a run with code scanning: fictional repositories have never been scanned, and a
   simulated comparison must not satisfy a review gate. Runs and their results work.
-- Linking an example from a repository; paste examples instead.
 - A scripted, offline authoring profile for workstations without Copilot.

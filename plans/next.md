@@ -107,7 +107,7 @@ ownership by repository property, which the operator ranked ahead of them, is bu
    work is validated against the demo data it produces; then observe a session finish and calibrate
    the Codespace's credit limit from it, finish qualifying that Codespace (a session's hosts, token
    type, the prebuild, zero retention), admit the Demo's user to its own loopback services only, then
-   comparison provenance, linked examples, practice for the remaining lessons, and the scripted
+   comparison provenance, practice for the remaining lessons, and the scripted
    offline profile.
 4. **[Hiding something is a decision somebody signs](db/exclusions-and-exceptions.md)** — every
    organization carries things it has decided not to look at and things it has decided not to act on
