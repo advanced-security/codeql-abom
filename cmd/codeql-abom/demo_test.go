@@ -14,9 +14,11 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/advanced-security/codeql-abom/internal/authz"
 	"github.com/advanced-security/codeql-abom/internal/demo"
+	"github.com/advanced-security/codeql-abom/internal/demo/demotest"
 	"github.com/advanced-security/codeql-abom/internal/egress"
 	"github.com/advanced-security/codeql-abom/internal/expand"
 	"github.com/advanced-security/codeql-abom/internal/runner"
@@ -40,7 +42,53 @@ func demoWorkspace(t *testing.T) string {
 	return root
 }
 
-// An ordinary server over practice data would treat synthetic ownership as an operator's estate.
+// demo check passes a history that holds together, and fails naming each place one does not.
+func TestDemoCheckSaysWhereTheHistoryContradictsItself(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not installed")
+	}
+	root := filepath.Join(t.TempDir(), "demo")
+	sources := demotest.Sources(t, filepath.Join("..", "..", "testdata", "corpus"))
+	var out bytes.Buffer
+	if err := run(t.Context(), []string{"demo", "init", "--dir", root, "--sources", sources}, &out, &out); err != nil {
+		t.Fatalf("demo init: %v\n%s", err, out.String())
+	}
+	var checked bytes.Buffer
+	if err := run(t.Context(), []string{"demo", "check", "--dir", root}, &checked, &checked); err != nil {
+		t.Fatalf("demo check: %v\n%s", err, checked.String())
+	}
+	if !strings.Contains(checked.String(), "contradicts itself nowhere") {
+		t.Errorf("demo check printed %q", checked.String())
+	}
+
+	ws, err := demo.Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	made, err := time.Parse(time.RFC3339, ws.Manifest.CreatedAt)
+	_ = ws.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Stamped as the Demo was made, so the check reads it as part of the history.
+	s, err := store.OpenBackend(demo.Layout{Root: root}.Database(), store.Options{Demo: true,
+		Now: func() time.Time { return made }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = s.SaveQueryRequest(store.QueryRequest{Title: "Contrived", Description: "contrived",
+		Kind: store.RequestMissed, RequestedBy: "mallory", Compliant: "a", NonCompliant: "b"})
+	_ = s.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	checked.Reset()
+	err = run(t.Context(), []string{"demo", "check", "--dir", root}, &checked, &checked)
+	if err == nil || !strings.Contains(err.Error(), "contradicts itself in 1 place") ||
+		!strings.Contains(checked.String(), `attribution: request 1: filed by "mallory"`) {
+		t.Errorf("demo check over a request filed by nobody in the Demo: %v\n%s", err, checked.String())
+	}
+}
 func TestOrdinaryServeRefusesADemoDatabase(t *testing.T) {
 	root := demoWorkspace(t)
 	ctx, cancel := context.WithCancel(context.Background())

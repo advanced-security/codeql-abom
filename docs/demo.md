@@ -293,6 +293,26 @@ flowchart LR
   style refused fill:#3d1d1d
 ```
 
+## Checking a Demo's history
+
+`codeql-abom demo check --dir <workspace>` names each place the history a Demo was made with does
+not hold together, and exits nonzero if there is one:
+
+| Rule | What it names |
+| --- | --- |
+| `attribution` | A request, session, decision, advance or finding made by someone not among the scenario's personas |
+| `decision` | A decision that does not verify against the Demo's own key, or allowed a persona what their role does not |
+| `timeline` | A step stamped before what it follows, such as a session event before the session started |
+| `session` | A session still open, one finished with no model calls or tokens on record, or a query that passed before a test failed on its marks or before a tree was printed |
+| `reference` | An example or result citing a repository, commit or line the Demo does not serve |
+| `toolchain` | A test, tree or run under a CodeQL release the scenario does not name |
+
+It reads what was stamped no later than the Demo was made. `demo init` stamps everything it builds
+at that instant, and the manifest names the scenario's personas and CodeQL releases. A Demo built
+from a corpus without a scenario has no personas, and the query tests the corpus lays out were
+seeded as `operator`, not recorded, so `demo check` names each of them. `demo init` still accepts
+such a Demo.
+
 ## Leaving Demo
 
 A Demo is not switched off from the interface. Stop the server and start ABOM on your own
