@@ -303,7 +303,7 @@ not hold together, and exits nonzero if there is one:
 | `attribution` | A request, session, decision, advance or finding made by someone not among the scenario's personas |
 | `decision` | A decision that does not verify against the Demo's own key, or allowed a persona what their role does not |
 | `timeline` | A step stamped before what it follows, such as a session event before the session started |
-| `session` | A session still open, one finished with no model calls or tokens on record, or a query that passed before a test failed on its marks or before a tree was printed |
+| `session` | A session, including one drafting from a run, still open or finished with no model calls or tokens on record; or a query whose first pass followed no failure of another version over the same marked fixtures, or no printed tree |
 | `reference` | An example or result citing a repository, commit or line the Demo does not serve |
 | `toolchain` | A test, tree or run under a CodeQL release the scenario does not name |
 
