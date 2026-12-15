@@ -10,16 +10,19 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/advanced-security/codeql-abom/internal/corpus"
+	"github.com/advanced-security/codeql-abom/internal/scenario"
 	"github.com/advanced-security/codeql-abom/internal/store"
 )
 
@@ -66,6 +69,11 @@ type Manifest struct {
 	Scenario     string       `json:"scenario"`
 	CreatedAt    string       `json:"createdAt"`
 	Repositories []Repository `json:"repositories"`
+	// Personas are the fictional people the history was made by; none where the corpus names nobody.
+	Personas []scenario.Persona `json:"personas,omitempty"`
+	// CodeQL is the release the history ends under; Earlier lists releases it ran under before.
+	CodeQL  string   `json:"codeql,omitempty"`
+	Earlier []string `json:"earlierCodeql,omitempty"`
 }
 
 // Has reports whether the dataset names a repository.
@@ -119,9 +127,14 @@ func Init(ctx context.Context, o InitOptions) error {
 	if err != nil {
 		return fmt.Errorf("reading the demo sources: %w", err)
 	}
+	// One instant, to the second the manifest records, so a check bounded by it reads all the history.
+	created := time.Now().UTC().Truncate(time.Second)
 	m := Manifest{
 		Format: manifestFormat, Dataset: "demo-" + strings.ToLower(rand.Text()[:16]), Scenario: Scenario,
-		CreatedAt: time.Now().UTC().Format(time.RFC3339),
+		CreatedAt: created.Format(time.RFC3339),
+	}
+	if err := withHistory(&m, filepath.Join(o.Sources, "scenario")); err != nil {
+		return err
 	}
 	m.Repositories = make([]Repository, len(names))
 	errs := make([]error, len(names))
@@ -147,11 +160,11 @@ func Init(ctx context.Context, o InitOptions) error {
 	}
 	if err := corpus.Build(corpus.Options{
 		Database: l.Database(), Fixtures: fixtures, Queries: l.Pack(), Out: o.Out,
-		Demo: &store.DemoDataset{ID: m.Dataset, Scenario: m.Scenario},
+		Demo: &store.DemoDataset{ID: m.Dataset, Scenario: m.Scenario}, Now: created,
 	}); err != nil {
 		return fmt.Errorf("building the demo database: %w", err)
 	}
-	if err := recordPractitioner(l.Database(), m); err != nil {
+	if err := recordPractitioner(l.Database(), m, created); err != nil {
 		return err
 	}
 	if o.PackLocks != "" {
@@ -165,6 +178,25 @@ func Init(ctx context.Context, o InitOptions) error {
 		}
 	}
 	return writeManifest(l.Manifest(), m)
+}
+
+// withHistory names in m who the history at dir was made by and the CodeQL it ran under; a corpus
+// without one names nobody.
+func withHistory(m *Manifest, dir string) error {
+	history, _, err := scenario.Load(dir)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil
+	case err != nil:
+		return fmt.Errorf("reading the demo's history: %w", err)
+	}
+	m.Personas, m.CodeQL = history.Personas, history.CodeQL
+	for _, c := range history.Controls {
+		if c.CodeQL != "" && c.CodeQL != m.CodeQL && !slices.Contains(m.Earlier, c.CodeQL) {
+			m.Earlier = append(m.Earlier, c.CodeQL)
+		}
+	}
+	return nil
 }
 
 // copyPackLocks gives both packs the locks provisioning resolved, so nothing installs at run time.
@@ -191,13 +223,13 @@ const Practitioner = "demo-practitioner"
 
 // recordPractitioner stands in for the identity an ordinary instance reads from gh, which a Demo
 // never reads: it administers every fictional account, and its host cannot resolve.
-func recordPractitioner(db string, m Manifest) error {
+func recordPractitioner(db string, m Manifest, at time.Time) error {
 	s, err := store.OpenBackend(db, store.Options{Demo: true})
 	if err != nil {
 		return err
 	}
 	defer s.Close()
-	v := store.Verification{Login: Practitioner, Host: "github.demo.invalid", VerifiedAt: time.Now().UTC()}
+	v := store.Verification{Login: Practitioner, Host: "github.demo.invalid", VerifiedAt: at}
 	seen := map[string]bool{}
 	for _, r := range m.Repositories {
 		owner, _, _ := strings.Cut(r.Name, "/")

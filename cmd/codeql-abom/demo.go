@@ -37,8 +37,9 @@ import (
 // runDemo serves practice data: fictional repositories, real CodeQL, and nothing real to change.
 func runDemo(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	usage := func(w io.Writer) {
-		fmt.Fprintln(w, "Usage: codeql-abom demo <init|serve|egress|export> [flags]")
+		fmt.Fprintln(w, "Usage: codeql-abom demo <init|check|serve|egress|export> [flags]")
 		fmt.Fprintln(w, "  init    create a demo workspace from the fictional corpus")
+		fmt.Fprintln(w, "  check   say where the history a demo workspace was made with contradicts itself")
 		fmt.Fprintln(w, "  serve   serve a demo workspace, with its simulated GitHub on loopback")
 		fmt.Fprintln(w, "  egress  forward only the hosts Copilot needs, for a Demo's children")
 		fmt.Fprintln(w, "  export  turn what demo serve --record kept into the scenario a workspace is built from")
@@ -50,6 +51,8 @@ func runDemo(ctx context.Context, args []string, stdout, stderr io.Writer) error
 	switch args[0] {
 	case "init":
 		return runDemoInit(ctx, args[1:], stdout, stderr)
+	case "check":
+		return runDemoCheck(ctx, args[1:], stdout, stderr)
 	case "serve":
 		return runDemoServe(ctx, args[1:], stdout, stderr)
 	case "egress":
@@ -93,6 +96,44 @@ func runDemoInit(ctx context.Context, args []string, stdout, stderr io.Writer) e
 	fmt.Fprintf(stdout, "demo: %s holds dataset %s, %d fictional repositories\n",
 		ws.Layout.Root, ws.Manifest.Dataset, len(ws.Manifest.Repositories))
 	return nil
+}
+
+func runDemoCheck(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("demo check", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	dir := fs.String("dir", "", "the demo workspace to check")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *dir == "" || fs.NArg() > 0 {
+		fs.Usage()
+		return errors.New("demo check: --dir is required, and nothing else is")
+	}
+	ws, err := demo.Open(*dir)
+	if err != nil {
+		return fmt.Errorf("demo check: %w", err)
+	}
+	defer func() { _ = ws.Close() }()
+	made, err := time.Parse(time.RFC3339, ws.Manifest.CreatedAt)
+	if err != nil {
+		return fmt.Errorf("demo check: the manifest says the workspace was made at %q: %w", ws.Manifest.CreatedAt, err)
+	}
+	problems, err := demo.Check(ctx, ws, made)
+	if err != nil {
+		return fmt.Errorf("demo check: %w", err)
+	}
+	for _, p := range problems {
+		fmt.Fprintln(stdout, p)
+	}
+	switch len(problems) {
+	case 0:
+		fmt.Fprintf(stdout, "demo: the history %s was made with contradicts itself nowhere\n", ws.Layout.Root)
+		return nil
+	case 1:
+		return fmt.Errorf("demo check: the history %s was made with contradicts itself in 1 place", ws.Layout.Root)
+	}
+	return fmt.Errorf("demo check: the history %s was made with contradicts itself in %d places", ws.Layout.Root,
+		len(problems))
 }
 
 type demoServeConfig struct {

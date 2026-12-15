@@ -3,13 +3,17 @@ package demo
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/advanced-security/codeql-abom/internal/demo/demotest"
 	"github.com/advanced-security/codeql-abom/internal/store"
 )
 
@@ -17,11 +21,16 @@ var corpusSources = filepath.Join("..", "..", "testdata", "corpus")
 
 func initialized(t *testing.T) Workspace {
 	t.Helper()
+	return initializedFrom(t, corpusSources)
+}
+
+func initializedFrom(t *testing.T, sources string) Workspace {
+	t.Helper()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git is not installed")
 	}
 	root := filepath.Join(t.TempDir(), "demo")
-	if err := Init(t.Context(), InitOptions{Root: root, Sources: corpusSources}); err != nil {
+	if err := Init(t.Context(), InitOptions{Root: root, Sources: sources}); err != nil {
 		t.Fatalf("Init: %v", err)
 	}
 	ws, err := Open(root)
@@ -33,6 +42,74 @@ func initialized(t *testing.T) Workspace {
 }
 
 var commitID = regexp.MustCompile(`^[0-9a-f]{40}$`)
+
+// A check judges each step by who took it and the CodeQL it ran under, which the history names.
+func TestTheManifestNamesWhoTheHistoryWasMadeByAndTheCodeQLItRanUnder(t *testing.T) {
+	ws := initializedFrom(t, demotest.Sources(t, corpusSources))
+	if !slices.Equal(ws.Manifest.Personas, demotest.Personas) {
+		t.Errorf("the manifest names %+v, want %+v", ws.Manifest.Personas, demotest.Personas)
+	}
+	if ws.Manifest.CodeQL == "" || len(ws.Manifest.Earlier) != 0 {
+		t.Errorf("the manifest says the history ran under %q after %v, want the corpus's release alone",
+			ws.Manifest.CodeQL, ws.Manifest.Earlier)
+	}
+}
+
+// A check of a Demo's history reads what was stamped by its making, so a row stamped later goes unread.
+func TestEverythingADemoHoldsIsStampedNoLaterThanItsMaking(t *testing.T) {
+	ws := initialized(t)
+	made, err := time.Parse(time.RFC3339, ws.Manifest.CreatedAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stamps := map[string]string{}
+	requests, err := ws.Store.QueryRequests()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range requests {
+		stamps[fmt.Sprintf("request %d", r.RowID)] = r.CreatedAt
+		sessions, err := ws.Store.AuthoringSessions(r.RowID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range sessions {
+			stamps[fmt.Sprintf("session %d start", s.RowID)] = s.StartedAt
+			stamps[fmt.Sprintf("session %d end", s.RowID)] = s.EndedAt
+		}
+		if r.QueryID == "" {
+			continue
+		}
+		tests, err := ws.Store.QueryTestsOf(r.QueryID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, q := range tests {
+			stamps[fmt.Sprintf("%s test %d", r.QueryID, i)] = q.RanAt
+		}
+	}
+	runs, err := ws.Store.AnalysisRuns()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range runs {
+		stamps[fmt.Sprintf("run %d", r.RowID)] = r.CreatedAt
+	}
+	if len(requests) == 0 {
+		t.Fatal("the Demo holds no request, so nothing here is read")
+	}
+	for what, at := range stamps {
+		if at == "" {
+			continue
+		}
+		stamped, err := time.Parse(time.RFC3339Nano, at)
+		if err != nil {
+			t.Errorf("%s is stamped %q", what, at)
+		} else if stamped.After(made) {
+			t.Errorf("%s is stamped %s, after the Demo was made at %s", what, at, ws.Manifest.CreatedAt)
+		}
+	}
+}
 
 // A workspace is only Demo if its database and manifest agree, and every repository it names is
 // one the simulated provider can actually serve.

@@ -273,12 +273,19 @@ It never publishes, enables code scanning, creates alerts or implies offline dis
       scenario beside its fixtures in place of laying out `authoring.json`. None is recorded yet, so no
       data changes. A replay refuses a landing or an analysis file that names a path outside the pack
       or the scenario.
-   3. `demo check` and the `internal/demo` workspace checks.
+   3. Built: `demo check` names each place a Demo's history contradicts itself: a person outside
+      the scenario's roster, a decision a role does not permit, a step stamped before what it
+      follows, a session that finished with no model calls, a citation of lines a repository does
+      not hold, and a CodeQL release the scenario does not name. It reads what was stamped no later
+      than the Demo was made, so `demo init` stamps the whole build at the instant the manifest
+      records, and the manifest names the scenario's personas and releases. It reports and does not
+      refuse: the seeded history fails it in 13 places, as `operator`, a session with no model
+      calls, and a release no scenario names.
    4. The recording itself, made by 2 and marked generated in `.gitattributes`, replacing
       `authoring.json` and the corpus build's way of laying it out (`seedQueries`, `--record-queries`).
-      It is reviewed by its generator and `demo check`, not line by line. A key too new for the
-      replayed history is refused rather than replaced, so a rebuild after a longer recording may
-      need another key directory.
+      It is reviewed by its generator and `demo check`, not line by line, and with it `demo init`
+      refuses a Demo `demo check` faults. A key too new for the replayed history is refused rather
+      than replaced, so a rebuild after a longer recording may need another key directory.
    5. The interface: tutorial evidence, a linked request opening in the requests grid, a run opening
       its own query version, unreadable examples reported as such.
    6. The re-test in `update-codeql.yml`, `scripts/record-demo-scenario.py`, the rest of

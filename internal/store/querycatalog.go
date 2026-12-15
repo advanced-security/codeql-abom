@@ -527,6 +527,33 @@ func noteRun(into map[string]runStats, key, repository, ranAt string) {
 
 type stageRow struct{ stage, by, at string }
 
+// QueryStage is the rung somebody last moved one version of a query to.
+type QueryStage struct {
+	QueryID, QueryVersion, Stage, AdvancedBy, AdvancedAt string
+}
+
+// QueryStages lists every advance on record, including one of a version nothing has analyzed,
+// which the catalog omits.
+func (s *Store) QueryStages() ([]QueryStage, error) {
+	rows, err := s.db.Query(
+		`SELECT query_id, query_version, stage, advanced_by, advanced_at FROM abom_query_stage
+		  ORDER BY query_id, query_version`)
+	if err != nil {
+		return nil, fmt.Errorf("reading query stages: %w", err)
+	}
+	defer rows.Close()
+
+	out := []QueryStage{}
+	for rows.Next() {
+		var q QueryStage
+		if err := rows.Scan(&q.QueryID, &q.QueryVersion, &q.Stage, &q.AdvancedBy, &q.AdvancedAt); err != nil {
+			return nil, fmt.Errorf("scanning a stage: %w", err)
+		}
+		out = append(out, q)
+	}
+	return out, rows.Err()
+}
+
 func (s *Store) stageRows() (map[string]stageRow, error) {
 	out := map[string]stageRow{}
 	rows, err := s.db.Query(

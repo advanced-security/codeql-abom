@@ -256,6 +256,13 @@ func stillMarked(t store.QueryTest, marked map[string]string) bool {
 	return true
 }
 
+// FailedFirst reports whether one of before shows pass's fixtures failing a marked result, as the
+// gate requires of a session: another version's run over the same fixtures or its marked ones.
+func FailedFirst(pass store.QueryTest, before []store.QueryTest) bool {
+	current, _ := seenFailing(Query{Version: pass.QueryVersion}, before, pass.FixturesDigest, pass.MarkedFixtures)
+	return current != nil
+}
+
 // failedFirstStep is (g) for a version whose tests pass only once the same fixtures were seen
 // failing a marked result.
 func failedFirstStep(q Query, passed Step, first, stale *store.QueryTest) Step {
