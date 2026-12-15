@@ -377,8 +377,15 @@ func (c *checker) proven(id string, trees []tree, tested testedVersions) error {
 		if !authoring.FailedFirst(t, before) {
 			c.problem(RuleSession, subject, "passed before any test of %s failed on what its fixtures mark", id)
 		}
+		// The gate asks for a tree of the fixtures the tests failed over; fixtures added beside them need none.
+		shown := []string{t.FixturesDigest}
+		for _, f := range before {
+			if authoring.Credits(f, t) {
+				shown = append(shown, f.FixturesDigest)
+			}
+		}
 		if !slices.ContainsFunc(trees, func(p tree) bool {
-			return p.fixtures != "" && p.fixtures == t.FixturesDigest && !p.at.After(at)
+			return p.fixtures != "" && slices.Contains(shown, p.fixtures) && !p.at.After(at)
 		}) {
 			c.problem(RuleSession, subject, "passed before any tree of %s's fixtures was printed", id)
 		}

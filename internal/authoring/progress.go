@@ -259,7 +259,13 @@ func stillMarked(t store.QueryTest, marked map[string]string) bool {
 // FailedFirst reports whether one of before shows pass's fixtures failing a marked result, as the
 // gate requires of a session: another version's run over the same fixtures or its marked ones.
 func FailedFirst(pass store.QueryTest, before []store.QueryTest) bool {
-	current, _ := seenFailing(Query{Version: pass.QueryVersion}, before, pass.FixturesDigest, pass.MarkedFixtures)
+	return slices.ContainsFunc(before, func(t store.QueryTest) bool { return Credits(t, pass) })
+}
+
+// Credits reports whether failed is a run of another version that failed on what pass's fixtures mark.
+func Credits(failed, pass store.QueryTest) bool {
+	current, _ := seenFailing(Query{Version: pass.QueryVersion}, []store.QueryTest{failed}, pass.FixturesDigest,
+		pass.MarkedFixtures)
 	return current != nil
 }
 

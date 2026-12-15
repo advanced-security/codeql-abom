@@ -338,6 +338,21 @@ func TestATreeOfOtherFixturesDoesNotPrecedeAPass(t *testing.T) {
 	}
 }
 
+// The gate lets a query change once a tree of the fixtures its tests failed over is printed; fixtures
+// added beside the marked ones after that need no tree of their own before the tests pass.
+func TestATreeOfTheFixturesThatFailedFirstPrecedesAPassOverMore(t *testing.T) {
+	ws := initializedFrom(t, demotest.Sources(t, corpusSources))
+	requested(t, ws, "acme/q")
+	start := time.Now().Add(-time.Hour)
+	tested(t, ws, "v1", false, "a", map[string]string{"A.yml": "1"}, start)
+	printed(t, ws, ws.Manifest.Personas[0].Username, ws.Manifest.CodeQL, "a", start.Add(time.Minute))
+	tested(t, ws, "v2", true, "b", map[string]string{"A.yml": "1", "B.yml": "2"}, start.Add(2*time.Minute))
+	printed(t, ws, ws.Manifest.Personas[0].Username, ws.Manifest.CodeQL, "b", start.Add(3*time.Minute))
+	if problems := checked(t, ws); naming(problems, RuleSession, "acme/q") {
+		t.Errorf("a pass over fixtures added beside the ones that failed first reads as unproven:\n%s", listed(problems))
+	}
+}
+
 // Moving a version back to dev needs no passing test, as the store allows it.
 func TestReturningAVersionToDevNeedsNoPass(t *testing.T) {
 	ws := initializedFrom(t, demotest.Sources(t, corpusSources))
