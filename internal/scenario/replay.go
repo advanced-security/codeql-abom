@@ -691,7 +691,11 @@ type replayFiles struct{ r *replayer }
 
 // FilesKey is what an example's read is looked up by.
 func FilesKey(repository, commit string, paths []string) string {
-	return repository + "@" + commit + ":" + strings.Join(paths, ",")
+	return keyOf(struct {
+		Repository string   `json:"repository"`
+		Commit     string   `json:"commit"`
+		Paths      []string `json:"paths"`
+	}{repository, commit, paths})
 }
 
 // RefsKey is what a resolution of references is looked up by.

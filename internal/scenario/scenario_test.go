@@ -317,6 +317,25 @@ func TestAFailedReplacementRestoresEveryPreviousScenarioFile(t *testing.T) {
 	}
 }
 
+// Secret scanning reads name@<hex> as a login and its password, and refuses a recording that holds one.
+func TestNoRecordedKeyPairsANameWithACommitAsALogin(t *testing.T) {
+	query := filepath.Join(t.TempDir(), "codeql-config.ql")
+	if err := os.WriteFile(query, []byte("select 1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	commit := strings.Repeat("78e6793b", 5)
+	for what, key := range map[string]string{
+		"analysis": AnalysisKey(expand.RemoteTask{Owner: "globex-industries", Repo: "codeql-config", Ref: commit}),
+		"files":    FilesKey("globex-industries/codeql-config", commit, []string{".github/workflows/ci.yml"}),
+		"metadata": MetadataKey(query),
+	} {
+		var fields map[string]any
+		if strings.Contains(key, "@") || json.Unmarshal([]byte(key), &fields) != nil {
+			t.Errorf("the %s key is %s, want a JSON object with no name@value pair", what, key)
+		}
+	}
+}
+
 func TestAToolErrorIsExportedWithoutTheDirectoryItWasRecordedIn(t *testing.T) {
 	demo := filepath.Join(t.TempDir(), "demo")
 	pack := filepath.Join(demo, "ql")

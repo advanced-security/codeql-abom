@@ -430,8 +430,9 @@ func (x *exporter) outside(t ToolCall) bool {
 	}
 	switch t.Tool {
 	case ToolResolveMetadata:
-		if at := strings.LastIndex(t.Key, "@"); at >= 0 {
-			return !inside(t.Key[:at])
+		var k metadataKey
+		if json.Unmarshal([]byte(t.Key), &k) == nil {
+			return !inside(k.Path)
 		}
 	case ToolResolveQueries:
 		var paths []string

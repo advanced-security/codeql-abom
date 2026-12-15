@@ -937,11 +937,22 @@ func (x resolver) Version(ctx context.Context) (string, error) {
 
 // MetadataKey is a query's path and content, since an edit changes its metadata.
 func MetadataKey(path string) string {
-	body, err := os.ReadFile(path)
-	if err != nil {
-		return path + "@"
+	k := metadataKey{Path: path}
+	if body, err := os.ReadFile(path); err == nil {
+		k.Digest = digestOf(body)
 	}
-	return path + "@" + digestOf(body)
+	return keyOf(k)
+}
+
+type metadataKey struct {
+	Path   string `json:"path"`
+	Digest string `json:"digest"`
+}
+
+// keyOf writes a lookup key as a JSON object, since secret scanning reads name@value as a login.
+func keyOf(k any) string {
+	body, _ := json.Marshal(k)
+	return string(body)
 }
 
 // Remote keeps what each analysis of a run found, and the commit it analyzed.
@@ -953,7 +964,12 @@ type remote struct {
 }
 
 // AnalysisKey is what an analysis is looked up by: the repository, and the commit it was asked for.
-func AnalysisKey(t expand.RemoteTask) string { return t.Owner + "/" + t.Repo + "@" + t.Ref }
+func AnalysisKey(t expand.RemoteTask) string {
+	return keyOf(struct {
+		Repository string `json:"repository"`
+		Ref        string `json:"ref"`
+	}{t.Owner + "/" + t.Repo, t.Ref})
+}
 
 // Analysis is what a recorded analysis answered, beside the findings it wrote.
 type Analysis struct {
