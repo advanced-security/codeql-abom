@@ -1,0 +1,12 @@
+---
+sourceLocationPrefix: {{abom:pack}}/test/SecretsInherit
+baselineLinesOfCode: 0
+unicodeNewlines: true
+columnKind: utf16
+primaryLanguage: actions
+creationMetadata:
+  cliVersion: 2.27.6
+  creationTime: 2026-12-15T02:45:44.477283Z
+finalised: true
+overlayDatabase: false
+overlayBaseDatabase: false

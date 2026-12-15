@@ -2,9 +2,12 @@ package corpus
 
 import (
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -173,5 +176,29 @@ func TestTheScenarioWasRecordedUnderThePinnedCodeQL(t *testing.T) {
 	if want := strings.TrimPrefix(strings.TrimSpace(string(pinned)), "v"); history.CodeQL != want || len(history.Controls) == 0 {
 		t.Errorf("the scenario holds %d controls and was recorded under CodeQL %q, and %s is pinned; re-test it "+
 			"with scripts/record-demo-scenario.py --retest", len(history.Controls), history.CodeQL, want)
+	}
+}
+
+// A file the recorder left that git ignores replays on the machine that recorded it and nowhere
+// else: each session's codeql-database.yml sits under a *.testproj/ directory.
+func TestEveryFileTheScenarioHoldsIsOneGitCommits(t *testing.T) {
+	var held []string
+	err := filepath.WalkDir(filepath.Join(filepath.Dir(corpusFixtures), scenarioDir), func(path string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			held = append(held, path)
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := exec.Command("git", "check-ignore", "--no-index", "--stdin")
+	check.Stdin = strings.NewReader(strings.Join(held, "\n"))
+	out, err := check.Output()
+	if ignored := strings.Fields(string(out)); len(ignored) > 0 {
+		t.Errorf("git ignores %d of the %d files the scenario holds, so no other checkout replays it; the first is %s",
+			len(ignored), len(held), ignored[0])
+	} else if exit := (*exec.ExitError)(nil); !errors.As(err, &exit) || exit.ExitCode() != 1 {
+		t.Fatalf("asking git which of the scenario's %d files it ignores: %v", len(held), err)
 	}
 }

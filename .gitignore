@@ -21,6 +21,11 @@
 *.testproj/
 *.actual
 !internal/runner/testdata/testrun-*.actual
+# A recorded Demo history keeps the codeql-database.yml each session's test left, and replays
+# nothing without it. Only that file is exempt; a database extracted beside it stays ignored.
+!/testdata/corpus/scenario/**/*.testproj/
+/testdata/corpus/scenario/**/*.testproj/*
+!/testdata/corpus/scenario/**/*.testproj/codeql-database.yml
 
 ## ABOM artifacts and databases
 /analyses/
