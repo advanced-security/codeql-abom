@@ -163,22 +163,6 @@ func TestAQueryPackIsLaidOutOnlyForARecordedHistory(t *testing.T) {
 	}
 }
 
-// A history answered by another CodeQL than the one pinned would replay answers this build cannot give.
-func TestTheScenarioWasRecordedUnderThePinnedCodeQL(t *testing.T) {
-	pinned, err := os.ReadFile(filepath.Join("..", "..", ".codeql-version"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	history, _, err := scenario.Load(filepath.Join(filepath.Dir(corpusFixtures), scenarioDir))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := strings.TrimPrefix(strings.TrimSpace(string(pinned)), "v"); history.CodeQL != want || len(history.Controls) == 0 {
-		t.Errorf("the scenario holds %d controls and was recorded under CodeQL %q, and %s is pinned; re-test it "+
-			"with scripts/record-demo-scenario.py --retest", len(history.Controls), history.CodeQL, want)
-	}
-}
-
 // A file the recorder left that git ignores replays on the machine that recorded it and nowhere
 // else: each session's codeql-database.yml sits under a *.testproj/ directory.
 func TestEveryFileTheScenarioHoldsIsOneGitCommits(t *testing.T) {

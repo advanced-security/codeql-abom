@@ -287,7 +287,10 @@ It never publishes, enables code scanning, creates alerts or implies offline dis
    5. The interface: tutorial evidence, a linked request opening in the requests grid, a run opening
       its own query version, unreadable examples reported as such.
    6. The re-test in `update-codeql.yml` through `record-demo-scenario.py --retest`, and the rest of
-      `docs/demo.md`: what a Demo starts with, and its tutorials' evidence.
+      `docs/demo.md`: what a Demo starts with, and its tutorials' evidence. With the re-test in the
+      workflow, a test that the scenario was recorded under the pinned CodeQL can guard it; before
+      then that test fails `make verify` in the workflow as soon as the pin moves, and blocks every
+      upgrade. A stale scenario still replays, since its answers are recorded.
 
    Rebuild each piece on main rather than cherry-picking the branch: it predates #91 and #92 and
    conflicts with main in `internal/customql/customql.go`. Re-record 4 rather than carry it over: 22
