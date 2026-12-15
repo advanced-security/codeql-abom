@@ -246,7 +246,9 @@ func (d drafter) rules() string {
 		"synthetic or anonymized examples, not verbatim private production source: replace identifying "+
 		"names, URLs and sensitive values while preserving the behavior under test. A false alarm's "+
 		"behavior is COMPLIANT, and a missed detection's is NON_COMPLIANT. Where every pick is of one kind, "+
-		"write the other example from what the query is for.\n\n"+
+		"write the other example from what the query is for. Where an action's behavior depends on its "+
+		"release, such as an input whose default changed, keep the uses: ref of each pick and say which "+
+		"releases the request is about.\n\n"+
 		"Nothing you draft is filed: the operator reads it, and files it, edits it or discards it. "+
 		"After recording the draft, stop, and say in a sentence what you drafted.\n",
 		d.query, d.run, ToolResults, ToolSource, ToolDraft, ToolResults, ToolSource, ToolDraft)

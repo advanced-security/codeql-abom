@@ -5,7 +5,7 @@
       "slug": "checkout-credentials-in-artifact",
       "queryId": "acme/checkout-credentials-in-artifact",
       "kind": "missed",
-      "description": "Report a job that checks out the repository with its credential persisted in .git/config, which actions/checkout does unless persist-credentials is false, and then uploads an artifact of the checkout itself: anyone who can download the artifact can read the token.",
+      "description": "Report a job that checks out the repository with its credential persisted in .git/config, which actions/checkout does unless persist-credentials is false, and then uploads an artifact of the checkout itself with a release of actions/upload-artifact that includes hidden files: anyone who can download the artifact can read the token. Releases before v3.2.0, and v4 releases before v4.4.0, upload hidden files such as .git; v3.2.0, v4.4.0 and later leave them out unless include-hidden-files is true, and the @v3 and @v4 tags now name those later releases. Decide the release from the uses: ref, reading a pinned commit's version from its comment.",
       "recommendation": "Set persist-credentials: false on the checkout, or upload only the build output rather than the workspace.",
       "metadata": {
         "precision": "high",
@@ -24,6 +24,10 @@
         {
           "side": "compliant",
           "url": "https://github.com/globex-industries/config-service/blob/main/.github/workflows/secrets-in-artifacts.yml#L66-L75"
+        },
+        {
+          "side": "compliant",
+          "text": "steps:\n  - uses: actions/checkout@v4\n  - uses: actions/upload-artifact@v4\n    with:\n      name: workspace\n      path: ."
         }
       ]
     },
@@ -59,7 +63,7 @@
       "slug": "spoofable-bot-check",
       "queryId": "acme/spoofable-bot-check",
       "kind": "missed",
-      "description": "Report an if condition that trusts a run because github.actor names a bot such as dependabot[bot]. The actor is whoever last caused the run, so a person can make a bot's pull request run their own changes with the bot's trust.",
+      "description": "Report an if condition that trusts a run because github.actor names a bot such as dependabot[bot]. The actor is whoever last caused the run, so a person can make a bot's pull request run their own changes with the bot's trust. A comparison inside a negated group, such as !(success() && github.actor == 'dependabot[bot]'), excludes the bot rather than trusting it, and must not be reported.",
       "recommendation": "Check who opened the pull request, github.event.pull_request.user.login, rather than who triggered the run.",
       "metadata": {
         "precision": "high",
@@ -78,6 +82,10 @@
         {
           "side": "compliant",
           "text": "if: github.event.pull_request.user.login == 'dependabot[bot]'"
+        },
+        {
+          "side": "compliant",
+          "text": "if: ${{ !(success() && github.actor == 'dependabot[bot]') }}"
         }
       ]
     },
@@ -262,6 +270,10 @@
         {
           "side": "compliant",
           "text": "if: github.event.pull_request.user.login == 'dependabot[bot]'"
+        },
+        {
+          "side": "compliant",
+          "text": "if: ${{ !(success() && github.actor == 'dependabot[bot]') }}"
         }
       ]
     },
@@ -279,6 +291,10 @@
         {
           "side": "compliant",
           "url": "https://github.com/octo-org/tooling/blob/main/.github/workflows/ci.yml#L15-L22"
+        },
+        {
+          "side": "non-compliant",
+          "text": "steps:\n  - uses: actions/checkout@v4\n  - uses: actions/upload-artifact@v4\n    with:\n      name: workspace\n      path: .\n      include-hidden-files: true"
         }
       ]
     }

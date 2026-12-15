@@ -1142,6 +1142,16 @@ func rules(b Bounds, libraries []string, target string) string {
 	out.WriteString("Use minimal synthetic or anonymized reproductions for fixtures and help examples, " +
 		"not verbatim private production source. Replace identifying names, URLs and sensitive values " +
 		"while preserving the behavior the query must detect and its compliant counterpart.\n\n")
+	out.WriteString("An action's behavior belongs to its release, not its name. Where an input's default or " +
+		"its effect changed between releases, read the action.yml at each release the request names, " +
+		"decide from the ref a uses: names, and give each release that behaves differently its own " +
+		"fixture. A tag that moves, such as @v4, is the latest release under it; a commit is the release " +
+		"its comment or the request names.\n\n")
+	out.WriteString("An if: condition or other expression reaches a query as one string, and its meaning is " +
+		"its structure. Decide what a comparison sits inside by walking the text: skip quoted strings, " +
+		"balance parentheses, and treat a comparison inside a negated group, !( ... ), as negated for " +
+		"the whole group, however many calls such as success() it holds. A regular expression that " +
+		"stops at the first ) cannot tell. Give such a negated group its own compliant fixture.\n\n")
 	out.WriteString("Work test-first, in this order. The query cannot change until 1 to 5 are done.\n" +
 		"1. Write the help in these sections and no others: a # title, ## Overview (what the query " +
 		"reports and why it matters), ## Recommendation (how to fix it), ## Example (the request's " +
