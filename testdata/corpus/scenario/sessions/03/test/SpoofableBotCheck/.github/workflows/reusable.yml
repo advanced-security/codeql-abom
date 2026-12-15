@@ -1,6 +1,0 @@
-name: Reusable
-on: pull_request
-jobs:
-  call:
-    if: github.actor == 'dependabot[bot]' # $ Alert
-    uses: example/project/.github/workflows/build.yml@v1

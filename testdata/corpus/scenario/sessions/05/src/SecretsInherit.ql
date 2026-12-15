@@ -1,6 +1,6 @@
 /**
  * @name Reusable workflow call passes secrets: inherit
- * @description Passing all available secrets to a reusable workflow can expose secrets it does not need.
+ * @description Inheriting secrets passes every secret the caller can read to a reusable workflow.
  * @kind problem
  * @problem.severity recommendation
  * @security-severity 4.0
@@ -12,11 +12,9 @@
 
 import actions
 import codeql.actions.ast.internal.Ast
-import codeql.actions.ast.internal.Yaml
 
-from ExternalJob job, ScalarValue value
+from ExternalJobImpl job, ScalarValueImpl secrets
 where
-  job.(JobImpl).getNode().(YamlMapping).lookup("secrets") =
-    value.(ScalarValueImpl).getNode() and
-  value.getValue() = "inherit"
-select value, "Reusable workflow call inherits all available secrets."
+  secrets.getNode().eval() = job.getNode().lookup("secrets") and
+  secrets.getValue() = "inherit"
+select secrets, "Pass only the secrets this reusable workflow needs, by name."

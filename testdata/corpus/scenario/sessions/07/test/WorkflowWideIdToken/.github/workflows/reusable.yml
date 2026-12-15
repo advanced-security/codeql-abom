@@ -1,7 +1,0 @@
-name: Reusable workflow permission
-on: workflow_dispatch
-permissions:
-  id-token: "write" # $ Alert
-jobs:
-  deploy:
-    uses: example/project/.github/workflows/deploy.yml@v1

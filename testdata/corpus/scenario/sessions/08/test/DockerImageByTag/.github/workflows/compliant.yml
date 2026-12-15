@@ -1,7 +1,0 @@
-name: Digest pinned container action
-on: push
-jobs:
-  example:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: docker://alpine@sha256:4bcff63911fcb4448bd4fdacec207030997caf25e9bea4045fa6c8c44de311d1

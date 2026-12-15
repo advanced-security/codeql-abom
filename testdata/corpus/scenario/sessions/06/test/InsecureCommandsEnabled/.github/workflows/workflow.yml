@@ -1,0 +1,9 @@
+name: Workflow scope
+on: push
+env:
+  ACTIONS_ALLOW_UNSECURE_COMMANDS: true # $ Alert
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo ok

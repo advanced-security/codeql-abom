@@ -1,6 +1,6 @@
 /**
  * @name Workflow or job grants write-all
- * @description Granting all available token permissions gives workflow steps broad write access.
+ * @description Granting all write permissions allows the token to modify repository resources.
  * @kind problem
  * @problem.severity warning
  * @security-severity 5.0
@@ -15,8 +15,7 @@ import actions
 from Permissions permissions, ScalarValue value
 where
   (permissions = any(Workflow workflow).getPermissions() or
-   permissions = any(Job job).getPermissions()) and
+    permissions = any(Job job).getPermissions()) and
   value = permissions.getAChildNode() and
-  value.getLocation() = permissions.getLocation() and
   value.getValue() = "write-all"
-select value, "Permissions grant write access to all available scopes."
+select value, "Workflow or job grants write-all permissions."

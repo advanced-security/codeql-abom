@@ -2,37 +2,55 @@
 
 ## Overview
 
-Reports an artifact upload whose literal path includes the credential file of a checkout with persisted credentials from an earlier step in the same job: "This artifact may contain a checkout credential." The credential can be read by anyone who can download the artifact. Uploading only a build directory outside the checkout's `.git` directory is not reported. The query also recognizes `${{ github.workspace }}` paths and exclusions ending in `/**`, but does not resolve other expressions or glob patterns.
+A checkout normally leaves its credential in `.git/config`. The query reports uploads whose path includes the checkout, rather than only a build directory such as `dist`, and whose action release includes hidden files. Each line in a multiline path is considered separately. The reported message is: "Artifact may expose the persisted checkout credential."
 
 ## Recommendation
 
-Set `persist-credentials: false` on the checkout, or upload only the build output rather than the workspace.
+Upload only build output, such as `dist`, rather than the checkout. Alternatively, set `persist-credentials: false` on the checkout. Current upload-artifact v4 excludes hidden files unless `include-hidden-files: true`; v4.3.2 includes them by default.
 
 ## Example
 
-This workflow uploads the checkout, including its persisted credential:
+These uploads include the checkout and its hidden files:
 
 ```yaml
 steps:
   - uses: actions/checkout@v4
-  - uses: actions/upload-artifact@v4
+  - name: Upload artifact
+    uses: actions/upload-artifact@1746f4ab65b179e0ea60a494b83293b640dd5bba # v4.3.2
     with:
       name: file
       path: .
 ```
 
-Upload only the build output instead:
-
 ```yaml
 steps:
   - uses: actions/checkout@v4
   - uses: actions/upload-artifact@v4
     with:
-      path: dist
+      name: workspace
+      path: .
+      include-hidden-files: true
+```
+
+Uploading only build output does not upload the checkout's `.git` directory:
+
+```yaml
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo check
+  publish:
+    needs: check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@a1b2c3d4e5f60718293a4b5c6d7e8f9012345678
+      - uses: actions/upload-artifact@v4
+        with:
+          path: dist
 ```
 
 ## References
 
-- [actions/checkout: recommended permissions and credential persistence](https://github.com/actions/checkout#recommended-permissions)
-- [actions/upload-artifact: uploading artifacts](https://github.com/actions/upload-artifact#usage)
-- [CWE-522: Insufficiently Protected Credentials](https://cwe.mitre.org/data/definitions/522.html)
+- [actions/checkout](https://github.com/actions/checkout)
+- [actions/upload-artifact: Uploading hidden files](https://github.com/actions/upload-artifact#uploading-hidden-files)

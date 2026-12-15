@@ -1,6 +1,7 @@
+name: Trusted events
 on: [push, workflow_dispatch]
 jobs:
-  build:
-    runs-on: self-hosted
+  persistent:
+    runs-on: [self-hosted, linux]
     steps:
-      - run: echo test
+      - run: echo trusted

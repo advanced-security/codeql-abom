@@ -1,0 +1,9 @@
+name: No secrets
+on: workflow_call
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      secrets: inherit
+    steps:
+      - run: echo "No secrets needed"

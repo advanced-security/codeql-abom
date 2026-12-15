@@ -1,0 +1,10 @@
+name: Job permissions
+on: push
+jobs:
+  deploy:
+    permissions:
+      id-token: write
+      statuses: write
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo deploy

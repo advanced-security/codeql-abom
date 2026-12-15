@@ -1,7 +1,7 @@
 [
   {
     "control": 1,
-    "at": 1,
+    "at": 4,
     "tool": "resolve-refs",
     "key": "[{\"Owner\":\"globex-industries\",\"Repo\":\"config-service\",\"Ref\":\"main\",\"OrCommit\":true},{\"Owner\":\"globex-industries\",\"Repo\":\"config-service\",\"Ref\":\"main/.github\",\"OrCommit\":true},{\"Owner\":\"globex-industries\",\"Repo\":\"config-service\",\"Ref\":\"main/.github/workflows\",\"OrCommit\":true}]",
     "answer": {
@@ -35,7 +35,7 @@
   },
   {
     "control": 1,
-    "at": 23,
+    "at": 24,
     "tool": "commit-files",
     "key": "{\"repository\":\"globex-industries/config-service\",\"commit\":\"ad78169ae5e117f0bef41946645ea927d72a6ae0\",\"paths\":[\".github/workflows/secrets-in-artifacts.yml\"]}",
     "answer": {
@@ -58,7 +58,7 @@
   },
   {
     "control": 2,
-    "at": 29,
+    "at": 36,
     "tool": "resolve-refs",
     "key": "[{\"Owner\":\"globex-industries\",\"Repo\":\"config-service\",\"Ref\":\"main\",\"OrCommit\":true},{\"Owner\":\"globex-industries\",\"Repo\":\"config-service\",\"Ref\":\"main/.github\",\"OrCommit\":true},{\"Owner\":\"globex-industries\",\"Repo\":\"config-service\",\"Ref\":\"main/.github/workflows\",\"OrCommit\":true}]",
     "answer": {
@@ -92,7 +92,7 @@
   },
   {
     "control": 2,
-    "at": 41,
+    "at": 51,
     "tool": "commit-files",
     "key": "{\"repository\":\"globex-industries/config-service\",\"commit\":\"ad78169ae5e117f0bef41946645ea927d72a6ae0\",\"paths\":[\".github/workflows/secrets-in-artifacts.yml\"]}",
     "answer": {
@@ -115,7 +115,7 @@
   },
   {
     "control": 3,
-    "at": 64,
+    "at": 79,
     "tool": "commit-files",
     "key": "{\"repository\":\"globex-industries/config-service\",\"commit\":\"ad78169ae5e117f0bef41946645ea927d72a6ae0\",\"paths\":[\".github/workflows/secrets-in-artifacts.yml\"]}",
     "answer": {
@@ -138,7 +138,7 @@
   },
   {
     "control": 3,
-    "at": 77,
+    "at": 94,
     "tool": "commit-files",
     "key": "{\"repository\":\"globex-industries/config-service\",\"commit\":\"ad78169ae5e117f0bef41946645ea927d72a6ae0\",\"paths\":[\".github/workflows/secrets-in-artifacts.yml\"]}",
     "answer": {
@@ -161,7 +161,7 @@
   },
   {
     "control": 4,
-    "at": 85,
+    "at": 105,
     "tool": "resolve-refs",
     "key": "[{\"Owner\":\"globex-industries\",\"Repo\":\"mobile-app\",\"Ref\":\"main\",\"OrCommit\":true},{\"Owner\":\"globex-industries\",\"Repo\":\"mobile-app\",\"Ref\":\"main/.github\",\"OrCommit\":true},{\"Owner\":\"globex-industries\",\"Repo\":\"mobile-app\",\"Ref\":\"main/.github/workflows\",\"OrCommit\":true}]",
     "answer": {
@@ -195,7 +195,7 @@
   },
   {
     "control": 4,
-    "at": 99,
+    "at": 121,
     "tool": "commit-files",
     "key": "{\"repository\":\"globex-industries/mobile-app\",\"commit\":\"4b86915a353a7de5f7e97d34100568e3a321bada\",\"paths\":[\".github/workflows/test29.yml\"]}",
     "answer": {
@@ -218,7 +218,7 @@
   },
   {
     "control": 5,
-    "at": 105,
+    "at": 130,
     "tool": "resolve-refs",
     "key": "[{\"Owner\":\"acme-corp\",\"Repo\":\"payments\",\"Ref\":\"main\",\"OrCommit\":true},{\"Owner\":\"acme-corp\",\"Repo\":\"payments\",\"Ref\":\"main/.github\",\"OrCommit\":true},{\"Owner\":\"acme-corp\",\"Repo\":\"payments\",\"Ref\":\"main/.github/workflows\",\"OrCommit\":true}]",
     "answer": {
@@ -252,7 +252,7 @@
   },
   {
     "control": 5,
-    "at": 118,
+    "at": 146,
     "tool": "commit-files",
     "key": "{\"repository\":\"acme-corp/payments\",\"commit\":\"b1fa0163d7ed5bf3fe9ef99a56bc39eaf6639cab\",\"paths\":[\".github/workflows/ci.yml\"]}",
     "answer": {
@@ -275,7 +275,7 @@
   },
   {
     "control": 6,
-    "at": 137,
+    "at": 202,
     "tool": "commit-files",
     "key": "{\"repository\":\"globex-industries/mobile-app\",\"commit\":\"4b86915a353a7de5f7e97d34100568e3a321bada\",\"paths\":[\".github/workflows/test29.yml\"]}",
     "answer": {
@@ -298,7 +298,7 @@
   },
   {
     "control": 6,
-    "at": 150,
+    "at": 217,
     "tool": "commit-files",
     "key": "{\"repository\":\"acme-corp/payments\",\"commit\":\"b1fa0163d7ed5bf3fe9ef99a56bc39eaf6639cab\",\"paths\":[\".github/workflows/ci.yml\"]}",
     "answer": {
@@ -321,7 +321,7 @@
   },
   {
     "control": 7,
-    "at": 157,
+    "at": 226,
     "tool": "resolve-refs",
     "key": "[{\"Owner\":\"globex-industries\",\"Repo\":\"mobile-app\",\"Ref\":\"main\",\"OrCommit\":true},{\"Owner\":\"globex-industries\",\"Repo\":\"mobile-app\",\"Ref\":\"main/.github\",\"OrCommit\":true},{\"Owner\":\"globex-industries\",\"Repo\":\"mobile-app\",\"Ref\":\"main/.github/workflows\",\"OrCommit\":true}]",
     "answer": {
@@ -355,7 +355,7 @@
   },
   {
     "control": 7,
-    "at": 169,
+    "at": 244,
     "tool": "commit-files",
     "key": "{\"repository\":\"globex-industries/mobile-app\",\"commit\":\"4b86915a353a7de5f7e97d34100568e3a321bada\",\"paths\":[\".github/workflows/dependabot2.yml\"]}",
     "answer": {
@@ -378,7 +378,7 @@
   },
   {
     "control": 8,
-    "at": 187,
+    "at": 268,
     "tool": "commit-files",
     "key": "{\"repository\":\"globex-industries/mobile-app\",\"commit\":\"4b86915a353a7de5f7e97d34100568e3a321bada\",\"paths\":[\".github/workflows/dependabot2.yml\"]}",
     "answer": {
@@ -401,7 +401,7 @@
   },
   {
     "control": 9,
-    "at": 193,
+    "at": 278,
     "tool": "resolve-refs",
     "key": "[{\"Owner\":\"globex-industries\",\"Repo\":\"mobile-app\",\"Ref\":\"main\",\"OrCommit\":true},{\"Owner\":\"globex-industries\",\"Repo\":\"mobile-app\",\"Ref\":\"main/.github\",\"OrCommit\":true},{\"Owner\":\"globex-industries\",\"Repo\":\"mobile-app\",\"Ref\":\"main/.github/workflows\",\"OrCommit\":true}]",
     "answer": {
@@ -435,7 +435,7 @@
   },
   {
     "control": 9,
-    "at": 207,
+    "at": 293,
     "tool": "commit-files",
     "key": "{\"repository\":\"globex-industries/mobile-app\",\"commit\":\"4b86915a353a7de5f7e97d34100568e3a321bada\",\"paths\":[\".github/workflows/test11.yml\"]}",
     "answer": {
@@ -458,7 +458,7 @@
   },
   {
     "control": 10,
-    "at": 213,
+    "at": 302,
     "tool": "resolve-refs",
     "key": "[{\"Owner\":\"acme-corp\",\"Repo\":\"payments\",\"Ref\":\"main\",\"OrCommit\":true},{\"Owner\":\"acme-corp\",\"Repo\":\"payments\",\"Ref\":\"main/.github\",\"OrCommit\":true},{\"Owner\":\"acme-corp\",\"Repo\":\"payments\",\"Ref\":\"main/.github/workflows\",\"OrCommit\":true}]",
     "answer": {
@@ -492,7 +492,7 @@
   },
   {
     "control": 10,
-    "at": 226,
+    "at": 316,
     "tool": "commit-files",
     "key": "{\"repository\":\"acme-corp/payments\",\"commit\":\"b1fa0163d7ed5bf3fe9ef99a56bc39eaf6639cab\",\"paths\":[\".github/workflows/ci.yml\"]}",
     "answer": {
@@ -515,7 +515,7 @@
   },
   {
     "control": 11,
-    "at": 248,
+    "at": 340,
     "tool": "commit-files",
     "key": "{\"repository\":\"globex-industries/mobile-app\",\"commit\":\"4b86915a353a7de5f7e97d34100568e3a321bada\",\"paths\":[\".github/workflows/test11.yml\"]}",
     "answer": {
@@ -538,7 +538,7 @@
   },
   {
     "control": 11,
-    "at": 261,
+    "at": 354,
     "tool": "commit-files",
     "key": "{\"repository\":\"acme-corp/payments\",\"commit\":\"b1fa0163d7ed5bf3fe9ef99a56bc39eaf6639cab\",\"paths\":[\".github/workflows/ci.yml\"]}",
     "answer": {
@@ -561,7 +561,7 @@
   },
   {
     "control": 12,
-    "at": 269,
+    "at": 365,
     "tool": "resolve-refs",
     "key": "[{\"Owner\":\"acme-corp\",\"Repo\":\"storefront\",\"Ref\":\"main\",\"OrCommit\":true},{\"Owner\":\"acme-corp\",\"Repo\":\"storefront\",\"Ref\":\"main/.github\",\"OrCommit\":true},{\"Owner\":\"acme-corp\",\"Repo\":\"storefront\",\"Ref\":\"main/.github/workflows\",\"OrCommit\":true}]",
     "answer": {
@@ -595,7 +595,7 @@
   },
   {
     "control": 12,
-    "at": 285,
+    "at": 382,
     "tool": "commit-files",
     "key": "{\"repository\":\"acme-corp/storefront\",\"commit\":\"51f698ed526989d3eedb5980e9cfea60aa2c6101\",\"paths\":[\".github/workflows/release.yml\"]}",
     "answer": {
@@ -618,7 +618,7 @@
   },
   {
     "control": 13,
-    "at": 305,
+    "at": 419,
     "tool": "commit-files",
     "key": "{\"repository\":\"acme-corp/storefront\",\"commit\":\"51f698ed526989d3eedb5980e9cfea60aa2c6101\",\"paths\":[\".github/workflows/release.yml\"]}",
     "answer": {
@@ -641,7 +641,7 @@
   },
   {
     "control": 14,
-    "at": 312,
+    "at": 429,
     "tool": "resolve-refs",
     "key": "[{\"Owner\":\"globex-industries\",\"Repo\":\"build-agents\",\"Ref\":\"main\",\"OrCommit\":true},{\"Owner\":\"globex-industries\",\"Repo\":\"build-agents\",\"Ref\":\"main/.github\",\"OrCommit\":true},{\"Owner\":\"globex-industries\",\"Repo\":\"build-agents\",\"Ref\":\"main/.github/workflows\",\"OrCommit\":true}]",
     "answer": {
@@ -675,7 +675,7 @@
   },
   {
     "control": 14,
-    "at": 327,
+    "at": 444,
     "tool": "commit-files",
     "key": "{\"repository\":\"globex-industries/build-agents\",\"commit\":\"41612bddae4b2538a41b3fda7eb5464e99d1e68a\",\"paths\":[\".github/workflows/path1.yml\"]}",
     "answer": {
@@ -698,7 +698,7 @@
   },
   {
     "control": 15,
-    "at": 348,
+    "at": 466,
     "tool": "commit-files",
     "key": "{\"repository\":\"globex-industries/build-agents\",\"commit\":\"41612bddae4b2538a41b3fda7eb5464e99d1e68a\",\"paths\":[\".github/workflows/path1.yml\"]}",
     "answer": {
@@ -721,7 +721,7 @@
   },
   {
     "control": 16,
-    "at": 355,
+    "at": 477,
     "tool": "resolve-refs",
     "key": "[{\"Owner\":\"globex-industries\",\"Repo\":\"docs-site\",\"Ref\":\"main\",\"OrCommit\":true},{\"Owner\":\"globex-industries\",\"Repo\":\"docs-site\",\"Ref\":\"main/.github\",\"OrCommit\":true},{\"Owner\":\"globex-industries\",\"Repo\":\"docs-site\",\"Ref\":\"main/.github/workflows\",\"OrCommit\":true}]",
     "answer": {
@@ -755,7 +755,7 @@
   },
   {
     "control": 16,
-    "at": 369,
+    "at": 494,
     "tool": "commit-files",
     "key": "{\"repository\":\"globex-industries/docs-site\",\"commit\":\"2c5ad79e2046841090f8db8092da3c5ecf147099\",\"paths\":[\".github/workflows/perms12.yml\"]}",
     "answer": {
@@ -778,7 +778,7 @@
   },
   {
     "control": 17,
-    "at": 375,
+    "at": 503,
     "tool": "resolve-refs",
     "key": "[{\"Owner\":\"globex-industries\",\"Repo\":\"mobile-app\",\"Ref\":\"main\",\"OrCommit\":true},{\"Owner\":\"globex-industries\",\"Repo\":\"mobile-app\",\"Ref\":\"main/.github\",\"OrCommit\":true},{\"Owner\":\"globex-industries\",\"Repo\":\"mobile-app\",\"Ref\":\"main/.github/workflows\",\"OrCommit\":true}]",
     "answer": {
@@ -812,7 +812,7 @@
   },
   {
     "control": 17,
-    "at": 388,
+    "at": 519,
     "tool": "commit-files",
     "key": "{\"repository\":\"globex-industries/mobile-app\",\"commit\":\"4b86915a353a7de5f7e97d34100568e3a321bada\",\"paths\":[\".github/workflows/test26.yml\"]}",
     "answer": {
@@ -835,7 +835,7 @@
   },
   {
     "control": 18,
-    "at": 407,
+    "at": 547,
     "tool": "commit-files",
     "key": "{\"repository\":\"globex-industries/docs-site\",\"commit\":\"2c5ad79e2046841090f8db8092da3c5ecf147099\",\"paths\":[\".github/workflows/perms12.yml\"]}",
     "answer": {
@@ -858,7 +858,7 @@
   },
   {
     "control": 18,
-    "at": 420,
+    "at": 563,
     "tool": "commit-files",
     "key": "{\"repository\":\"globex-industries/mobile-app\",\"commit\":\"4b86915a353a7de5f7e97d34100568e3a321bada\",\"paths\":[\".github/workflows/test26.yml\"]}",
     "answer": {
@@ -881,7 +881,7 @@
   },
   {
     "control": 19,
-    "at": 427,
+    "at": 575,
     "tool": "resolve-refs",
     "key": "[{\"Owner\":\"octo-org\",\"Repo\":\"service\",\"Ref\":\"main\",\"OrCommit\":true},{\"Owner\":\"octo-org\",\"Repo\":\"service\",\"Ref\":\"main/.github\",\"OrCommit\":true},{\"Owner\":\"octo-org\",\"Repo\":\"service\",\"Ref\":\"main/.github/workflows\",\"OrCommit\":true}]",
     "answer": {
@@ -915,7 +915,7 @@
   },
   {
     "control": 19,
-    "at": 440,
+    "at": 594,
     "tool": "commit-files",
     "key": "{\"repository\":\"octo-org/service\",\"commit\":\"fdb97970f17d872917df655ad2e7e09dd83ac738\",\"paths\":[\".github/workflows/ci.yml\"]}",
     "answer": {
@@ -938,7 +938,7 @@
   },
   {
     "control": 20,
-    "at": 460,
+    "at": 622,
     "tool": "commit-files",
     "key": "{\"repository\":\"octo-org/service\",\"commit\":\"fdb97970f17d872917df655ad2e7e09dd83ac738\",\"paths\":[\".github/workflows/ci.yml\"]}",
     "answer": {
@@ -961,7 +961,7 @@
   },
   {
     "control": 21,
-    "at": 467,
+    "at": 635,
     "tool": "resolve-refs",
     "key": "[{\"Owner\":\"acme-corp\",\"Repo\":\"payments\",\"Ref\":\"main\",\"OrCommit\":true},{\"Owner\":\"acme-corp\",\"Repo\":\"payments\",\"Ref\":\"main/.github\",\"OrCommit\":true},{\"Owner\":\"acme-corp\",\"Repo\":\"payments\",\"Ref\":\"main/.github/workflows\",\"OrCommit\":true}]",
     "answer": {
@@ -995,7 +995,7 @@
   },
   {
     "control": 21,
-    "at": 479,
+    "at": 653,
     "tool": "commit-files",
     "key": "{\"repository\":\"acme-corp/payments\",\"commit\":\"b1fa0163d7ed5bf3fe9ef99a56bc39eaf6639cab\",\"paths\":[\".github/workflows/preview.yml\"]}",
     "answer": {
@@ -1018,7 +1018,7 @@
   },
   {
     "control": 22,
-    "at": 485,
+    "at": 664,
     "tool": "resolve-refs",
     "key": "[{\"Owner\":\"acme-corp\",\"Repo\":\"payments\",\"Ref\":\"main\",\"OrCommit\":true},{\"Owner\":\"acme-corp\",\"Repo\":\"payments\",\"Ref\":\"main/.github\",\"OrCommit\":true},{\"Owner\":\"acme-corp\",\"Repo\":\"payments\",\"Ref\":\"main/.github/workflows\",\"OrCommit\":true}]",
     "answer": {
@@ -1052,7 +1052,7 @@
   },
   {
     "control": 22,
-    "at": 499,
+    "at": 680,
     "tool": "commit-files",
     "key": "{\"repository\":\"acme-corp/payments\",\"commit\":\"b1fa0163d7ed5bf3fe9ef99a56bc39eaf6639cab\",\"paths\":[\".github/workflows/ci.yml\"]}",
     "answer": {
@@ -1075,7 +1075,7 @@
   },
   {
     "control": 23,
-    "at": 521,
+    "at": 708,
     "tool": "commit-files",
     "key": "{\"repository\":\"acme-corp/payments\",\"commit\":\"b1fa0163d7ed5bf3fe9ef99a56bc39eaf6639cab\",\"paths\":[\".github/workflows/preview.yml\"]}",
     "answer": {
@@ -1098,7 +1098,7 @@
   },
   {
     "control": 23,
-    "at": 533,
+    "at": 724,
     "tool": "commit-files",
     "key": "{\"repository\":\"acme-corp/payments\",\"commit\":\"b1fa0163d7ed5bf3fe9ef99a56bc39eaf6639cab\",\"paths\":[\".github/workflows/ci.yml\"]}",
     "answer": {
@@ -1121,1330 +1121,1330 @@
   },
   {
     "control": 24,
-    "at": 260638,
+    "at": 200854,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 24,
-    "at": 260645,
+    "at": 200866,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 24,
-    "at": 260651,
+    "at": 200874,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 24,
-    "at": 260654,
+    "at": 200880,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 24,
-    "at": 260685,
+    "at": 200888,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 25,
-    "at": 380793,
+    "at": 320997,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 25,
-    "at": 380806,
+    "at": 321015,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 25,
-    "at": 380816,
+    "at": 321031,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 25,
-    "at": 380819,
+    "at": 321039,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 25,
-    "at": 380827,
+    "at": 321056,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 26,
-    "at": 620935,
+    "at": 521194,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 26,
-    "at": 620953,
+    "at": 521219,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 26,
-    "at": 620964,
+    "at": 521235,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 26,
-    "at": 620968,
+    "at": 521244,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 26,
-    "at": 620981,
+    "at": 521268,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 27,
-    "at": 801083,
+    "at": 681356,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 27,
-    "at": 801124,
+    "at": 681401,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 27,
-    "at": 801152,
+    "at": 681436,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 27,
-    "at": 801157,
+    "at": 681443,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 27,
-    "at": 801180,
+    "at": 681462,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 28,
-    "at": 941292,
+    "at": 821558,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 28,
-    "at": 941350,
+    "at": 821612,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 28,
-    "at": 941385,
+    "at": 821646,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 28,
-    "at": 941392,
+    "at": 821651,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 28,
-    "at": 941417,
+    "at": 821675,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 29,
-    "at": 1061516,
+    "at": 961773,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 29,
-    "at": 1061570,
+    "at": 961821,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 29,
-    "at": 1061599,
+    "at": 961853,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 29,
-    "at": 1061606,
+    "at": 961860,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 29,
-    "at": 1061635,
+    "at": 961887,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 30,
-    "at": 1201737,
+    "at": 1141999,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 30,
-    "at": 1201789,
+    "at": 1142037,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 30,
-    "at": 1201819,
+    "at": 1142066,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 30,
-    "at": 1201825,
+    "at": 1142072,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 30,
-    "at": 1201856,
+    "at": 1142103,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 31,
-    "at": 1341970,
+    "at": 1282216,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 31,
-    "at": 1342084,
+    "at": 1282277,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 31,
-    "at": 1342120,
+    "at": 1282318,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 31,
-    "at": 1342129,
+    "at": 1282324,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 31,
-    "at": 1342171,
+    "at": 1282354,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 32,
-    "at": 1482280,
+    "at": 1442473,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 32,
-    "at": 1482329,
+    "at": 1442538,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 32,
-    "at": 1482367,
+    "at": 1442579,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 32,
-    "at": 1482376,
+    "at": 1442588,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 32,
-    "at": 1482414,
+    "at": 1442630,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 32,
-    "at": 1482423,
+    "at": 1442639,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 32,
-    "at": 1482472,
+    "at": 1442692,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 32,
-    "at": 1482519,
+    "at": 1442743,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 32,
-    "at": 1482566,
+    "at": 1442788,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 32,
-    "at": 1482613,
+    "at": 1442833,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 32,
-    "at": 1482660,
+    "at": 1442883,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 32,
-    "at": 1482706,
+    "at": 1442932,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 32,
-    "at": 1482754,
+    "at": 1442981,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 32,
-    "at": 1482802,
+    "at": 1443029,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 32,
-    "at": 1482849,
+    "at": 1443078,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 32,
-    "at": 1482888,
+    "at": 1443119,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 32,
-    "at": 1482896,
+    "at": 1443128,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 32,
-    "at": 1482935,
+    "at": 1443169,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 33,
-    "at": 1482991,
+    "at": 1443230,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 33,
-    "at": 1482997,
+    "at": 1443236,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 33,
-    "at": 1483035,
+    "at": 1443276,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 33,
-    "at": 1483076,
+    "at": 1443322,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 33,
-    "at": 1483117,
+    "at": 1443364,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 34,
-    "at": 1483146,
+    "at": 1443396,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 34,
-    "at": 1483150,
+    "at": 1443401,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 34,
-    "at": 1483156,
+    "at": 1443408,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 34,
-    "at": 1483195,
+    "at": 1443451,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 34,
-    "at": 1483237,
+    "at": 1443498,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 34,
-    "at": 1483276,
+    "at": 1443539,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 34,
-    "at": 1483285,
+    "at": 1443548,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 34,
-    "at": 1483324,
+    "at": 1443589,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 35,
-    "at": 1483350,
+    "at": 1443617,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 35,
-    "at": 1483356,
+    "at": 1443625,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 35,
-    "at": 1483394,
+    "at": 1443665,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 35,
-    "at": 1483437,
+    "at": 1443711,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 35,
-    "at": 1483476,
+    "at": 1443752,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 36,
-    "at": 1483506,
+    "at": 1443782,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 36,
-    "at": 1483510,
+    "at": 1443786,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 36,
-    "at": 1483517,
+    "at": 1443793,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 36,
-    "at": 1483556,
+    "at": 1443827,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 36,
-    "at": 1483600,
+    "at": 1443872,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 36,
-    "at": 1483638,
+    "at": 1443913,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 36,
-    "at": 1483646,
+    "at": 1443923,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 36,
-    "at": 1483685,
+    "at": 1443965,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 37,
-    "at": 1483712,
+    "at": 1443992,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 37,
-    "at": 1483719,
+    "at": 1444000,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 37,
-    "at": 1483758,
+    "at": 1444041,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 37,
-    "at": 1483802,
+    "at": 1444086,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 37,
-    "at": 1483841,
+    "at": 1444127,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 38,
-    "at": 1483871,
+    "at": 1444159,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 38,
-    "at": 1483875,
+    "at": 1444163,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 38,
-    "at": 1483882,
+    "at": 1444171,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 38,
-    "at": 1483921,
+    "at": 1444213,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 38,
-    "at": 1483963,
+    "at": 1444260,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 38,
-    "at": 1484003,
+    "at": 1444301,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 38,
-    "at": 1484011,
+    "at": 1444309,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 38,
-    "at": 1484052,
+    "at": 1444352,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 39,
-    "at": 1484077,
+    "at": 1444376,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 39,
-    "at": 1484084,
+    "at": 1444384,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 39,
-    "at": 1484124,
+    "at": 1444416,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 39,
-    "at": 1484167,
+    "at": 1444452,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 39,
-    "at": 1484205,
+    "at": 1444486,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 40,
-    "at": 1484236,
+    "at": 1444510,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 40,
-    "at": 1484241,
+    "at": 1444514,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 40,
-    "at": 1484248,
+    "at": 1444520,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 40,
-    "at": 1484288,
+    "at": 1444562,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 40,
-    "at": 1484330,
+    "at": 1444608,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 40,
-    "at": 1484369,
+    "at": 1444651,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 40,
-    "at": 1484377,
+    "at": 1444660,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 40,
-    "at": 1484415,
+    "at": 1444702,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 41,
-    "at": 1484441,
+    "at": 1444730,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 41,
-    "at": 1484449,
+    "at": 1444738,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 41,
-    "at": 1484488,
+    "at": 1444780,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 41,
-    "at": 1484531,
+    "at": 1444823,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 41,
-    "at": 1484569,
+    "at": 1444865,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 42,
-    "at": 1484594,
+    "at": 1444896,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 42,
-    "at": 1484598,
+    "at": 1444900,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 42,
-    "at": 1484604,
+    "at": 1444908,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 42,
-    "at": 1484641,
+    "at": 1444947,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 42,
-    "at": 1484684,
+    "at": 1444993,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 42,
-    "at": 1484726,
+    "at": 1445035,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 42,
-    "at": 1484735,
+    "at": 1445042,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 42,
-    "at": 1484779,
+    "at": 1445084,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 43,
-    "at": 1484808,
+    "at": 1445111,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 43,
-    "at": 1484816,
+    "at": 1445118,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 43,
-    "at": 1484856,
+    "at": 1445157,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 43,
-    "at": 1484890,
+    "at": 1445201,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 43,
-    "at": 1484920,
+    "at": 1445243,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 44,
-    "at": 1484947,
+    "at": 1445275,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 44,
-    "at": 1484951,
+    "at": 1445279,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 44,
-    "at": 1484957,
+    "at": 1445287,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 44,
-    "at": 1484990,
+    "at": 1445328,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 44,
-    "at": 1485028,
+    "at": 1445373,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 44,
-    "at": 1485062,
+    "at": 1445412,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 44,
-    "at": 1485070,
+    "at": 1445420,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 44,
-    "at": 1485104,
+    "at": 1445462,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 45,
-    "at": 1485128,
+    "at": 1445489,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 45,
-    "at": 1485135,
+    "at": 1445497,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 45,
-    "at": 1485177,
+    "at": 1445540,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 45,
-    "at": 1485218,
+    "at": 1445584,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 45,
-    "at": 1485258,
+    "at": 1445625,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 46,
-    "at": 1485288,
+    "at": 1445656,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 46,
-    "at": 1485293,
+    "at": 1445661,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 46,
-    "at": 1485300,
+    "at": 1445668,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 46,
-    "at": 1485340,
+    "at": 1445709,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 46,
-    "at": 1485381,
+    "at": 1445752,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 46,
-    "at": 1485416,
+    "at": 1445791,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 46,
-    "at": 1485423,
+    "at": 1445798,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 46,
-    "at": 1485463,
+    "at": 1445836,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 47,
-    "at": 1485489,
+    "at": 1445864,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 47,
-    "at": 1485496,
+    "at": 1445871,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 47,
-    "at": 1485536,
+    "at": 1445912,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 47,
-    "at": 1485579,
+    "at": 1445955,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 47,
-    "at": 1485619,
+    "at": 1445997,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 48,
-    "at": 1485649,
+    "at": 1446028,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 48,
-    "at": 1485652,
+    "at": 1446032,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 48,
-    "at": 1485659,
+    "at": 1446040,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 48,
-    "at": 1485699,
+    "at": 1446083,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 48,
-    "at": 1485742,
+    "at": 1446130,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 48,
-    "at": 1485783,
+    "at": 1446171,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 48,
-    "at": 1485790,
+    "at": 1446180,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 48,
-    "at": 1485830,
+    "at": 1446222,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 49,
-    "at": 1485856,
+    "at": 1446250,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 49,
-    "at": 1485863,
+    "at": 1446258,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 49,
-    "at": 1485902,
+    "at": 1446300,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 49,
-    "at": 1485944,
+    "at": 1446346,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 49,
-    "at": 1485984,
+    "at": 1446388,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 50,
-    "at": 1486013,
+    "at": 1446420,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 50,
-    "at": 1486018,
+    "at": 1446425,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 50,
-    "at": 1486024,
+    "at": 1446433,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 50,
-    "at": 1486059,
+    "at": 1446475,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 50,
-    "at": 1486093,
+    "at": 1446521,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 50,
-    "at": 1486139,
+    "at": 1446571,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 50,
-    "at": 1486179,
+    "at": 1446613,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 50,
-    "at": 1486187,
+    "at": 1446622,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 50,
-    "at": 1486225,
+    "at": 1446664,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 50,
-    "at": 1486232,
+    "at": 1446672,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 50,
-    "at": 1486266,
+    "at": 1446715,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 50,
-    "at": 1486273,
+    "at": 1446723,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 50,
-    "at": 1486307,
+    "at": 1446765,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 50,
-    "at": 1486315,
+    "at": 1446773,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 50,
-    "at": 1486349,
+    "at": 1446812,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 50,
-    "at": 1486356,
+    "at": 1446820,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 50,
-    "at": 1486391,
+    "at": 1446864,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 50,
-    "at": 1486399,
+    "at": 1446874,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 50,
-    "at": 1486436,
+    "at": 1446913,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 50,
-    "at": 1486443,
+    "at": 1446922,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 50,
-    "at": 1486480,
+    "at": 1446964,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 51,
-    "at": 1486504,
+    "at": 1446988,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 52,
-    "at": 1486587,
+    "at": 1447083,
     "tool": "resolve-queries",
     "key": "abom/custom-queries:codeql-suites/abom-custom.qls",
     "answer": [
@@ -2461,11 +2461,11 @@
   },
   {
     "control": 52,
-    "at": 1486591,
+    "at": 1447087,
     "tool": "resolve-metadata",
-    "key": "{\"path\":\"{{abom:pack}}/src/PrivilegedTriggerForkCanStart.ql\",\"digest\":\"f6f32202d0fea2e4afa4fbcf9f4e80c54ef061c06d9c95bbc4be0bac26cc6dcb\"}",
+    "key": "{\"path\":\"{{abom:pack}}/src/PrivilegedTriggerForkCanStart.ql\",\"digest\":\"5d424d0ef30160f64c1fb34b9f9e4ecaeff87cf7c5d38c9b36f1a3d102ffdc3d\"}",
     "answer": {
-      "description": "A pull_request_target or workflow_run trigger can expose base repository credentials when handling pull request content.",
+      "description": "A fork can cause a privileged workflow to run, so its handling of pull request content needs review.",
       "id": "acme/privileged-trigger-fork-can-start",
       "kind": "problem",
       "name": "Privileged trigger a fork can start",
@@ -2477,11 +2477,11 @@
   },
   {
     "control": 52,
-    "at": 1486594,
+    "at": 1447090,
     "tool": "resolve-metadata",
-    "key": "{\"path\":\"{{abom:pack}}/src/InsecureCommandsEnabled.ql\",\"digest\":\"817355dcd7c831dc98a42966597b386fa85d41ef3828c66bbb0a593edc0cd545\"}",
+    "key": "{\"path\":\"{{abom:pack}}/src/InsecureCommandsEnabled.ql\",\"digest\":\"e2be724ee0d225492ab048b4f54a667df914c41fdfaccc3846ad51ee053790d0\"}",
     "answer": {
-      "description": "Enabling unsecure commands lets step output change environment variables and the executable path.",
+      "description": "Re-enabling unsecure commands lets step output change environment variables and the path.",
       "id": "acme/insecure-commands-enabled",
       "kind": "problem",
       "name": "Workflow re-enables unsecure commands",
@@ -2493,11 +2493,11 @@
   },
   {
     "control": 52,
-    "at": 1486598,
+    "at": 1447093,
     "tool": "resolve-metadata",
-    "key": "{\"path\":\"{{abom:pack}}/src/WorkflowWideIdToken.ql\",\"digest\":\"e3b12f560d7db33e7358b0b23bee52ff13782b5fd2219d53fd3aa640a479b04a\"}",
+    "key": "{\"path\":\"{{abom:pack}}/src/WorkflowWideIdToken.ql\",\"digest\":\"5cb95ef31015e2e7d5f31a7089e19f0888b52989203148383f53ec290690f74d\"}",
     "answer": {
-      "description": "A workflow-wide id-token write permission allows inheriting jobs to mint OIDC tokens.",
+      "description": "Workflow-level id-token write permission allows jobs to mint OIDC tokens.",
       "id": "acme/workflow-wide-id-token",
       "kind": "problem",
       "name": "Workflow-wide id-token: write",
@@ -2509,11 +2509,11 @@
   },
   {
     "control": 52,
-    "at": 1486600,
+    "at": 1447096,
     "tool": "resolve-metadata",
-    "key": "{\"path\":\"{{abom:pack}}/src/SelfHostedRunnerUntrustedTrigger.ql\",\"digest\":\"fa109969f7ddb8792a696f8a743c7002316e443dd12dc9f568e6741cf2a9f32f\"}",
+    "key": "{\"path\":\"{{abom:pack}}/src/SelfHostedRunnerUntrustedTrigger.ql\",\"digest\":\"68d7430e18c8c699048cd2687b676175a186fcd4284f33dba176bf8bf6075d5a\"}",
     "answer": {
-      "description": "A self-hosted runner reached by a pull request or comment trigger may retain attacker-controlled code between jobs.",
+      "description": "Pull requests or comments can reach a self-hosted runner and persist changes on its machine.",
       "id": "acme/self-hosted-runner-untrusted-trigger",
       "kind": "problem",
       "name": "Self-hosted runner reached by an untrusted trigger",
@@ -2525,11 +2525,11 @@
   },
   {
     "control": 52,
-    "at": 1486604,
+    "at": 1447098,
     "tool": "resolve-metadata",
-    "key": "{\"path\":\"{{abom:pack}}/src/DockerImageByTag.ql\",\"digest\":\"cee9b947f45f05a288ccbfb4361a955490575f8be137f40dc699b94fb95bafe3\"}",
+    "key": "{\"path\":\"{{abom:pack}}/src/DockerImageByTag.ql\",\"digest\":\"4719dd22f3f1c50bb8ccfc946180c43962b7fd80898097c3df2782ed3c70cb5d\"}",
     "answer": {
-      "description": "A container action referenced by a tag can change when its publisher moves the tag.",
+      "description": "Container actions referenced by a tag can change when the tag is moved.",
       "id": "acme/docker-image-by-tag",
       "kind": "problem",
       "name": "Container action referenced by a tag",
@@ -2541,11 +2541,11 @@
   },
   {
     "control": 52,
-    "at": 1486607,
+    "at": 1447101,
     "tool": "resolve-metadata",
-    "key": "{\"path\":\"{{abom:pack}}/src/SpoofableBotCheck.ql\",\"digest\":\"2a9a3497e306246cfa137e61345c531bbc45df28aa721101b428f77890314824\"}",
+    "key": "{\"path\":\"{{abom:pack}}/src/SpoofableBotCheck.ql\",\"digest\":\"629bc272ff77f61646017e9b0c931fcfd4cded468a71ac59457db4448b23ef60\"}",
     "answer": {
-      "description": "Trusting a bot by github.actor lets someone triggering a run inherit that trust.",
+      "description": "Trusting a bot based on github.actor can allow someone else to run changes with that bot's trust.",
       "id": "acme/spoofable-bot-check",
       "kind": "problem",
       "name": "Spoofable bot check on github.actor",
@@ -2557,11 +2557,11 @@
   },
   {
     "control": 52,
-    "at": 1486610,
+    "at": 1447104,
     "tool": "resolve-metadata",
-    "key": "{\"path\":\"{{abom:pack}}/src/CheckoutCredentialsInArtifact.ql\",\"digest\":\"e3ed4c7f2080380961e6572f5b0d5919ae8dd5861654feaf51b4844c0b27f3d7\"}",
+    "key": "{\"path\":\"{{abom:pack}}/src/CheckoutCredentialsInArtifact.ql\",\"digest\":\"20b28b94a32002a49657cb9a227e63ca992bb35b19e3e0afdc93ff91ea4611ad\"}",
     "answer": {
-      "description": "Uploading a checkout with persisted credentials can expose its token to artifact readers.",
+      "description": "Uploading a checkout with hidden files can expose its persisted credential.",
       "id": "acme/checkout-credentials-in-artifact",
       "kind": "problem",
       "name": "Checkout keeps its credential in an uploaded artifact",
@@ -2573,11 +2573,11 @@
   },
   {
     "control": 52,
-    "at": 1486613,
+    "at": 1447107,
     "tool": "resolve-metadata",
-    "key": "{\"path\":\"{{abom:pack}}/src/SecretsInherit.ql\",\"digest\":\"51a21472e93fbf6d91a78f7e569ec59d816c3ff1f77163d7a67f2b1d908af051\"}",
+    "key": "{\"path\":\"{{abom:pack}}/src/SecretsInherit.ql\",\"digest\":\"43c692bdfc26de165493648181d2d89ea18c7a629311cb0b5d222feb2bb2a287\"}",
     "answer": {
-      "description": "Passing all available secrets to a reusable workflow can expose secrets it does not need.",
+      "description": "Inheriting secrets passes every secret the caller can read to a reusable workflow.",
       "id": "acme/secrets-inherit",
       "kind": "problem",
       "name": "Reusable workflow call passes secrets: inherit",
@@ -2589,11 +2589,11 @@
   },
   {
     "control": 52,
-    "at": 1486616,
+    "at": 1447110,
     "tool": "resolve-metadata",
-    "key": "{\"path\":\"{{abom:pack}}/src/WriteAllPermissions.ql\",\"digest\":\"155831f56206fbde74285bf34b64168a6072d5f532fd992746525e2803390eff\"}",
+    "key": "{\"path\":\"{{abom:pack}}/src/WriteAllPermissions.ql\",\"digest\":\"aafe363a778c99f8084694179379a076856b2857a4876734e71bd43ca628fc20\"}",
     "answer": {
-      "description": "Granting all available token permissions gives workflow steps broad write access.",
+      "description": "Granting all write permissions allows the token to modify repository resources.",
       "id": "acme/write-all-permissions",
       "kind": "problem",
       "name": "Workflow or job grants write-all",
@@ -2605,21 +2605,21 @@
   },
   {
     "control": 52,
-    "at": 1486616,
+    "at": 1447110,
     "tool": "version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 52,
-    "at": 1486617,
+    "at": 1447110,
     "tool": "run-install",
     "key": "",
     "answer": true
   },
   {
     "control": 52,
-    "at": 1494359,
+    "at": 1454463,
     "tool": "analyze",
     "key": "{\"repository\":\"acme-corp/payments\",\"ref\":\"\"}",
     "answer": {
@@ -2631,7 +2631,7 @@
   },
   {
     "control": 52,
-    "at": 1501793,
+    "at": 1461427,
     "tool": "analyze",
     "key": "{\"repository\":\"acme-corp/shared-ci\",\"ref\":\"\"}",
     "answer": {
@@ -2643,7 +2643,7 @@
   },
   {
     "control": 52,
-    "at": 1509089,
+    "at": 1468489,
     "tool": "analyze",
     "key": "{\"repository\":\"acme-corp/storefront\",\"ref\":\"\"}",
     "answer": {
@@ -2655,7 +2655,7 @@
   },
   {
     "control": 52,
-    "at": 1516516,
+    "at": 1475498,
     "tool": "analyze",
     "key": "{\"repository\":\"globex-industries/access-gateway\",\"ref\":\"\"}",
     "answer": {
@@ -2667,7 +2667,7 @@
   },
   {
     "control": 52,
-    "at": 1524475,
+    "at": 1483344,
     "tool": "analyze",
     "key": "{\"repository\":\"globex-industries/artifact-store\",\"ref\":\"\"}",
     "answer": {
@@ -2679,7 +2679,7 @@
   },
   {
     "control": 52,
-    "at": 1532435,
+    "at": 1491394,
     "tool": "analyze",
     "key": "{\"repository\":\"globex-industries/build-agents\",\"ref\":\"\"}",
     "answer": {
@@ -2691,7 +2691,7 @@
   },
   {
     "control": 52,
-    "at": 1539973,
+    "at": 1498587,
     "tool": "analyze",
     "key": "{\"repository\":\"globex-industries/cli-wrapper\",\"ref\":\"\"}",
     "answer": {
@@ -2703,7 +2703,7 @@
   },
   {
     "control": 52,
-    "at": 1547415,
+    "at": 1505754,
     "tool": "analyze",
     "key": "{\"repository\":\"globex-industries/codeql-config\",\"ref\":\"\"}",
     "answer": {
@@ -2715,7 +2715,7 @@
   },
   {
     "control": 52,
-    "at": 1554889,
+    "at": 1512868,
     "tool": "analyze",
     "key": "{\"repository\":\"globex-industries/config-service\",\"ref\":\"\"}",
     "answer": {
@@ -2727,7 +2727,7 @@
   },
   {
     "control": 52,
-    "at": 1562189,
+    "at": 1519866,
     "tool": "analyze",
     "key": "{\"repository\":\"globex-industries/dependency-lock\",\"ref\":\"\"}",
     "answer": {
@@ -2739,7 +2739,7 @@
   },
   {
     "control": 52,
-    "at": 1569824,
+    "at": 1527223,
     "tool": "analyze",
     "key": "{\"repository\":\"globex-industries/deploy-scripts\",\"ref\":\"\"}",
     "answer": {
@@ -2751,7 +2751,7 @@
   },
   {
     "control": 52,
-    "at": 1577293,
+    "at": 1534899,
     "tool": "analyze",
     "key": "{\"repository\":\"globex-industries/docs-site\",\"ref\":\"\"}",
     "answer": {
@@ -2763,7 +2763,7 @@
   },
   {
     "control": 52,
-    "at": 1584566,
+    "at": 1542572,
     "tool": "analyze",
     "key": "{\"repository\":\"globex-industries/feature-flags\",\"ref\":\"\"}",
     "answer": {
@@ -2775,7 +2775,7 @@
   },
   {
     "control": 52,
-    "at": 1591506,
+    "at": 1549755,
     "tool": "analyze",
     "key": "{\"repository\":\"globex-industries/legacy-pipeline\",\"ref\":\"\"}",
     "answer": {
@@ -2787,7 +2787,7 @@
   },
   {
     "control": 52,
-    "at": 1598899,
+    "at": 1557295,
     "tool": "analyze",
     "key": "{\"repository\":\"globex-industries/metrics-agent\",\"ref\":\"\"}",
     "answer": {
@@ -2799,7 +2799,7 @@
   },
   {
     "control": 52,
-    "at": 1608108,
+    "at": 1570091,
     "tool": "analyze",
     "key": "{\"repository\":\"globex-industries/mobile-app\",\"ref\":\"\"}",
     "answer": {
@@ -2811,7 +2811,7 @@
   },
   {
     "control": 52,
-    "at": 1615054,
+    "at": 1577082,
     "tool": "analyze",
     "key": "{\"repository\":\"globex-industries/partner-integrations\",\"ref\":\"\"}",
     "answer": {
@@ -2823,7 +2823,7 @@
   },
   {
     "control": 52,
-    "at": 1622292,
+    "at": 1584464,
     "tool": "analyze",
     "key": "{\"repository\":\"globex-industries/platform-tools\",\"ref\":\"\"}",
     "answer": {
@@ -2835,7 +2835,7 @@
   },
   {
     "control": 52,
-    "at": 1629205,
+    "at": 1591402,
     "tool": "analyze",
     "key": "{\"repository\":\"globex-industries/proxy-edge\",\"ref\":\"\"}",
     "answer": {
@@ -2847,7 +2847,7 @@
   },
   {
     "control": 52,
-    "at": 1636100,
+    "at": 1598775,
     "tool": "analyze",
     "key": "{\"repository\":\"globex-industries/release-tooling\",\"ref\":\"\"}",
     "answer": {
@@ -2859,7 +2859,7 @@
   },
   {
     "control": 52,
-    "at": 1643658,
+    "at": 1608663,
     "tool": "analyze",
     "key": "{\"repository\":\"globex-industries/scheduler\",\"ref\":\"\"}",
     "answer": {
@@ -2871,7 +2871,7 @@
   },
   {
     "control": 52,
-    "at": 1652523,
+    "at": 1618291,
     "tool": "analyze",
     "key": "{\"repository\":\"globex-industries/web-frontend\",\"ref\":\"\"}",
     "answer": {
@@ -2883,7 +2883,7 @@
   },
   {
     "control": 52,
-    "at": 1659702,
+    "at": 1625627,
     "tool": "analyze",
     "key": "{\"repository\":\"lockedcorp/partial-adoption\",\"ref\":\"\"}",
     "answer": {
@@ -2895,7 +2895,7 @@
   },
   {
     "control": 52,
-    "at": 1666677,
+    "at": 1632862,
     "tool": "analyze",
     "key": "{\"repository\":\"lockedcorp/pinned-service\",\"ref\":\"\"}",
     "answer": {
@@ -2907,7 +2907,7 @@
   },
   {
     "control": 52,
-    "at": 1673501,
+    "at": 1640060,
     "tool": "analyze",
     "key": "{\"repository\":\"lockedcorp/stale-selection\",\"ref\":\"\"}",
     "answer": {
@@ -2919,7 +2919,7 @@
   },
   {
     "control": 52,
-    "at": 1680421,
+    "at": 1647258,
     "tool": "analyze",
     "key": "{\"repository\":\"octo-org/app\",\"ref\":\"\"}",
     "answer": {
@@ -2931,7 +2931,7 @@
   },
   {
     "control": 52,
-    "at": 1687346,
+    "at": 1654469,
     "tool": "analyze",
     "key": "{\"repository\":\"octo-org/compliance\",\"ref\":\"\"}",
     "answer": {
@@ -2943,7 +2943,7 @@
   },
   {
     "control": 52,
-    "at": 1694183,
+    "at": 1661782,
     "tool": "analyze",
     "key": "{\"repository\":\"octo-org/docs\",\"ref\":\"\"}",
     "answer": {
@@ -2955,7 +2955,7 @@
   },
   {
     "control": 52,
-    "at": 1700823,
+    "at": 1669125,
     "tool": "analyze",
     "key": "{\"repository\":\"octo-org/infra\",\"ref\":\"\"}",
     "answer": {
@@ -2967,7 +2967,7 @@
   },
   {
     "control": 52,
-    "at": 1707675,
+    "at": 1676355,
     "tool": "analyze",
     "key": "{\"repository\":\"octo-org/lib\",\"ref\":\"\"}",
     "answer": {
@@ -2979,7 +2979,7 @@
   },
   {
     "control": 52,
-    "at": 1714515,
+    "at": 1683821,
     "tool": "analyze",
     "key": "{\"repository\":\"octo-org/service\",\"ref\":\"\"}",
     "answer": {
@@ -2991,7 +2991,7 @@
   },
   {
     "control": 52,
-    "at": 1721621,
+    "at": 1690866,
     "tool": "analyze",
     "key": "{\"repository\":\"octo-org/shared-action\",\"ref\":\"\"}",
     "answer": {
@@ -3003,7 +3003,7 @@
   },
   {
     "control": 52,
-    "at": 1728444,
+    "at": 1697880,
     "tool": "analyze",
     "key": "{\"repository\":\"octo-org/tooling\",\"ref\":\"\"}",
     "answer": {
@@ -3015,364 +3015,364 @@
   },
   {
     "control": 52,
-    "at": 1741760,
+    "at": 1702301,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 52,
-    "at": 1741825,
+    "at": 1702348,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 52,
-    "at": 1741833,
+    "at": 1702355,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 52,
-    "at": 1741873,
+    "at": 1702394,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 52,
-    "at": 1741881,
+    "at": 1702402,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 52,
-    "at": 1741921,
+    "at": 1702438,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 52,
-    "at": 1741929,
+    "at": 1702447,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 52,
-    "at": 1741969,
+    "at": 1702489,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 52,
-    "at": 1741977,
+    "at": 1702497,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 52,
-    "at": 1742017,
+    "at": 1702539,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 52,
-    "at": 1742024,
+    "at": 1702549,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 52,
-    "at": 1742064,
+    "at": 1702590,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 52,
-    "at": 1742072,
+    "at": 1702599,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 52,
-    "at": 1742112,
+    "at": 1702642,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 52,
-    "at": 1742120,
+    "at": 1702651,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 52,
-    "at": 1742159,
+    "at": 1702692,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 52,
-    "at": 1742167,
+    "at": 1702700,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 52,
-    "at": 1742206,
+    "at": 1702742,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 52,
-    "at": 1742214,
+    "at": 1702751,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 52,
-    "at": 1742253,
+    "at": 1702794,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 52,
-    "at": 1742261,
+    "at": 1702802,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 52,
-    "at": 1742300,
+    "at": 1702846,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 52,
-    "at": 1742308,
+    "at": 1702855,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 52,
-    "at": 1742348,
+    "at": 1702897,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 52,
-    "at": 1742356,
+    "at": 1702906,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 52,
-    "at": 1742396,
+    "at": 1702948,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 52,
-    "at": 1742403,
+    "at": 1702957,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 52,
-    "at": 1742443,
+    "at": 1703000,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 52,
-    "at": 1742451,
+    "at": 1703009,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 52,
-    "at": 1742489,
+    "at": 1703051,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 52,
-    "at": 1742496,
+    "at": 1703060,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 52,
-    "at": 1742535,
+    "at": 1703102,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 52,
-    "at": 1742543,
+    "at": 1703110,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 52,
-    "at": 1742582,
+    "at": 1703153,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 52,
-    "at": 1742590,
+    "at": 1703161,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 52,
-    "at": 1742628,
+    "at": 1703205,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 52,
-    "at": 1742636,
+    "at": 1703213,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 52,
-    "at": 1742675,
+    "at": 1703256,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 52,
-    "at": 1742683,
+    "at": 1703264,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 52,
-    "at": 1742721,
+    "at": 1703304,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 52,
-    "at": 1742729,
+    "at": 1703313,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 52,
-    "at": 1742768,
+    "at": 1703354,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 52,
-    "at": 1742776,
+    "at": 1703362,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 52,
-    "at": 1742816,
+    "at": 1703401,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 52,
-    "at": 1742824,
+    "at": 1703408,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 52,
-    "at": 1742863,
+    "at": 1703443,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 52,
-    "at": 1742870,
+    "at": 1703452,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 52,
-    "at": 1742909,
+    "at": 1703495,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 52,
-    "at": 1742918,
+    "at": 1703504,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 52,
-    "at": 1742957,
+    "at": 1703548,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 53,
-    "at": 1742975,
+    "at": 1703568,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 54,
-    "at": 1743059,
+    "at": 1703662,
     "tool": "resolve-queries",
     "key": "abom/custom-queries:codeql-suites/abom-custom.qls",
     "answer": [
@@ -3389,11 +3389,11 @@
   },
   {
     "control": 54,
-    "at": 1743062,
+    "at": 1703665,
     "tool": "resolve-metadata",
-    "key": "{\"path\":\"{{abom:pack}}/src/PrivilegedTriggerForkCanStart.ql\",\"digest\":\"f6f32202d0fea2e4afa4fbcf9f4e80c54ef061c06d9c95bbc4be0bac26cc6dcb\"}",
+    "key": "{\"path\":\"{{abom:pack}}/src/PrivilegedTriggerForkCanStart.ql\",\"digest\":\"5d424d0ef30160f64c1fb34b9f9e4ecaeff87cf7c5d38c9b36f1a3d102ffdc3d\"}",
     "answer": {
-      "description": "A pull_request_target or workflow_run trigger can expose base repository credentials when handling pull request content.",
+      "description": "A fork can cause a privileged workflow to run, so its handling of pull request content needs review.",
       "id": "acme/privileged-trigger-fork-can-start",
       "kind": "problem",
       "name": "Privileged trigger a fork can start",
@@ -3405,11 +3405,11 @@
   },
   {
     "control": 54,
-    "at": 1743065,
+    "at": 1703668,
     "tool": "resolve-metadata",
-    "key": "{\"path\":\"{{abom:pack}}/src/InsecureCommandsEnabled.ql\",\"digest\":\"817355dcd7c831dc98a42966597b386fa85d41ef3828c66bbb0a593edc0cd545\"}",
+    "key": "{\"path\":\"{{abom:pack}}/src/InsecureCommandsEnabled.ql\",\"digest\":\"e2be724ee0d225492ab048b4f54a667df914c41fdfaccc3846ad51ee053790d0\"}",
     "answer": {
-      "description": "Enabling unsecure commands lets step output change environment variables and the executable path.",
+      "description": "Re-enabling unsecure commands lets step output change environment variables and the path.",
       "id": "acme/insecure-commands-enabled",
       "kind": "problem",
       "name": "Workflow re-enables unsecure commands",
@@ -3421,11 +3421,11 @@
   },
   {
     "control": 54,
-    "at": 1743068,
+    "at": 1703671,
     "tool": "resolve-metadata",
-    "key": "{\"path\":\"{{abom:pack}}/src/WorkflowWideIdToken.ql\",\"digest\":\"e3b12f560d7db33e7358b0b23bee52ff13782b5fd2219d53fd3aa640a479b04a\"}",
+    "key": "{\"path\":\"{{abom:pack}}/src/WorkflowWideIdToken.ql\",\"digest\":\"5cb95ef31015e2e7d5f31a7089e19f0888b52989203148383f53ec290690f74d\"}",
     "answer": {
-      "description": "A workflow-wide id-token write permission allows inheriting jobs to mint OIDC tokens.",
+      "description": "Workflow-level id-token write permission allows jobs to mint OIDC tokens.",
       "id": "acme/workflow-wide-id-token",
       "kind": "problem",
       "name": "Workflow-wide id-token: write",
@@ -3437,11 +3437,11 @@
   },
   {
     "control": 54,
-    "at": 1743071,
+    "at": 1703674,
     "tool": "resolve-metadata",
-    "key": "{\"path\":\"{{abom:pack}}/src/SelfHostedRunnerUntrustedTrigger.ql\",\"digest\":\"fa109969f7ddb8792a696f8a743c7002316e443dd12dc9f568e6741cf2a9f32f\"}",
+    "key": "{\"path\":\"{{abom:pack}}/src/SelfHostedRunnerUntrustedTrigger.ql\",\"digest\":\"68d7430e18c8c699048cd2687b676175a186fcd4284f33dba176bf8bf6075d5a\"}",
     "answer": {
-      "description": "A self-hosted runner reached by a pull request or comment trigger may retain attacker-controlled code between jobs.",
+      "description": "Pull requests or comments can reach a self-hosted runner and persist changes on its machine.",
       "id": "acme/self-hosted-runner-untrusted-trigger",
       "kind": "problem",
       "name": "Self-hosted runner reached by an untrusted trigger",
@@ -3453,11 +3453,11 @@
   },
   {
     "control": 54,
-    "at": 1743074,
+    "at": 1703677,
     "tool": "resolve-metadata",
-    "key": "{\"path\":\"{{abom:pack}}/src/DockerImageByTag.ql\",\"digest\":\"cee9b947f45f05a288ccbfb4361a955490575f8be137f40dc699b94fb95bafe3\"}",
+    "key": "{\"path\":\"{{abom:pack}}/src/DockerImageByTag.ql\",\"digest\":\"4719dd22f3f1c50bb8ccfc946180c43962b7fd80898097c3df2782ed3c70cb5d\"}",
     "answer": {
-      "description": "A container action referenced by a tag can change when its publisher moves the tag.",
+      "description": "Container actions referenced by a tag can change when the tag is moved.",
       "id": "acme/docker-image-by-tag",
       "kind": "problem",
       "name": "Container action referenced by a tag",
@@ -3469,11 +3469,11 @@
   },
   {
     "control": 54,
-    "at": 1743077,
+    "at": 1703680,
     "tool": "resolve-metadata",
-    "key": "{\"path\":\"{{abom:pack}}/src/SpoofableBotCheck.ql\",\"digest\":\"2a9a3497e306246cfa137e61345c531bbc45df28aa721101b428f77890314824\"}",
+    "key": "{\"path\":\"{{abom:pack}}/src/SpoofableBotCheck.ql\",\"digest\":\"629bc272ff77f61646017e9b0c931fcfd4cded468a71ac59457db4448b23ef60\"}",
     "answer": {
-      "description": "Trusting a bot by github.actor lets someone triggering a run inherit that trust.",
+      "description": "Trusting a bot based on github.actor can allow someone else to run changes with that bot's trust.",
       "id": "acme/spoofable-bot-check",
       "kind": "problem",
       "name": "Spoofable bot check on github.actor",
@@ -3485,11 +3485,11 @@
   },
   {
     "control": 54,
-    "at": 1743080,
+    "at": 1703682,
     "tool": "resolve-metadata",
-    "key": "{\"path\":\"{{abom:pack}}/src/CheckoutCredentialsInArtifact.ql\",\"digest\":\"e3ed4c7f2080380961e6572f5b0d5919ae8dd5861654feaf51b4844c0b27f3d7\"}",
+    "key": "{\"path\":\"{{abom:pack}}/src/CheckoutCredentialsInArtifact.ql\",\"digest\":\"20b28b94a32002a49657cb9a227e63ca992bb35b19e3e0afdc93ff91ea4611ad\"}",
     "answer": {
-      "description": "Uploading a checkout with persisted credentials can expose its token to artifact readers.",
+      "description": "Uploading a checkout with hidden files can expose its persisted credential.",
       "id": "acme/checkout-credentials-in-artifact",
       "kind": "problem",
       "name": "Checkout keeps its credential in an uploaded artifact",
@@ -3501,11 +3501,11 @@
   },
   {
     "control": 54,
-    "at": 1743082,
+    "at": 1703685,
     "tool": "resolve-metadata",
-    "key": "{\"path\":\"{{abom:pack}}/src/SecretsInherit.ql\",\"digest\":\"51a21472e93fbf6d91a78f7e569ec59d816c3ff1f77163d7a67f2b1d908af051\"}",
+    "key": "{\"path\":\"{{abom:pack}}/src/SecretsInherit.ql\",\"digest\":\"43c692bdfc26de165493648181d2d89ea18c7a629311cb0b5d222feb2bb2a287\"}",
     "answer": {
-      "description": "Passing all available secrets to a reusable workflow can expose secrets it does not need.",
+      "description": "Inheriting secrets passes every secret the caller can read to a reusable workflow.",
       "id": "acme/secrets-inherit",
       "kind": "problem",
       "name": "Reusable workflow call passes secrets: inherit",
@@ -3517,11 +3517,11 @@
   },
   {
     "control": 54,
-    "at": 1743084,
+    "at": 1703688,
     "tool": "resolve-metadata",
-    "key": "{\"path\":\"{{abom:pack}}/src/WriteAllPermissions.ql\",\"digest\":\"155831f56206fbde74285bf34b64168a6072d5f532fd992746525e2803390eff\"}",
+    "key": "{\"path\":\"{{abom:pack}}/src/WriteAllPermissions.ql\",\"digest\":\"aafe363a778c99f8084694179379a076856b2857a4876734e71bd43ca628fc20\"}",
     "answer": {
-      "description": "Granting all available token permissions gives workflow steps broad write access.",
+      "description": "Granting all write permissions allows the token to modify repository resources.",
       "id": "acme/write-all-permissions",
       "kind": "problem",
       "name": "Workflow or job grants write-all",
@@ -3533,21 +3533,21 @@
   },
   {
     "control": 54,
-    "at": 1743085,
+    "at": 1703688,
     "tool": "version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 54,
-    "at": 1743085,
+    "at": 1703688,
     "tool": "run-install",
     "key": "",
     "answer": true
   },
   {
     "control": 54,
-    "at": 1748703,
+    "at": 1709748,
     "tool": "analyze",
     "key": "{\"repository\":\"acme-corp/payments\",\"ref\":\"b1fa0163d7ed5bf3fe9ef99a56bc39eaf6639cab\"}",
     "answer": {
@@ -3559,7 +3559,7 @@
   },
   {
     "control": 54,
-    "at": 1754233,
+    "at": 1715485,
     "tool": "analyze",
     "key": "{\"repository\":\"acme-corp/shared-ci\",\"ref\":\"428586cf9933d8273fbe68926b069071f1d850ac\"}",
     "answer": {
@@ -3571,7 +3571,7 @@
   },
   {
     "control": 54,
-    "at": 1759735,
+    "at": 1721374,
     "tool": "analyze",
     "key": "{\"repository\":\"acme-corp/storefront\",\"ref\":\"51f698ed526989d3eedb5980e9cfea60aa2c6101\"}",
     "answer": {
@@ -3583,7 +3583,7 @@
   },
   {
     "control": 54,
-    "at": 1765363,
+    "at": 1727227,
     "tool": "analyze",
     "key": "{\"repository\":\"globex-industries/access-gateway\",\"ref\":\"d58905ce5fe4dbc2360ef9a818cbd9afcb943cbb\"}",
     "answer": {
@@ -3595,7 +3595,7 @@
   },
   {
     "control": 54,
-    "at": 1771281,
+    "at": 1733324,
     "tool": "analyze",
     "key": "{\"repository\":\"globex-industries/artifact-store\",\"ref\":\"11a8f77e425a0b270aa7c6f81270792c1f557f4b\"}",
     "answer": {
@@ -3607,7 +3607,7 @@
   },
   {
     "control": 54,
-    "at": 1777475,
+    "at": 1739555,
     "tool": "analyze",
     "key": "{\"repository\":\"globex-industries/build-agents\",\"ref\":\"41612bddae4b2538a41b3fda7eb5464e99d1e68a\"}",
     "answer": {
@@ -3619,7 +3619,7 @@
   },
   {
     "control": 54,
-    "at": 1783330,
+    "at": 1745416,
     "tool": "analyze",
     "key": "{\"repository\":\"globex-industries/cli-wrapper\",\"ref\":\"2ae57113e13fb21ea9ff465ab399e83cfbeff794\"}",
     "answer": {
@@ -3631,7 +3631,7 @@
   },
   {
     "control": 54,
-    "at": 1789235,
+    "at": 1751269,
     "tool": "analyze",
     "key": "{\"repository\":\"globex-industries/codeql-config\",\"ref\":\"78e6793b911b3f5773a8f47e7536ab8af6ae4c7b\"}",
     "answer": {
@@ -3643,7 +3643,7 @@
   },
   {
     "control": 54,
-    "at": 1795113,
+    "at": 1757197,
     "tool": "analyze",
     "key": "{\"repository\":\"globex-industries/config-service\",\"ref\":\"ad78169ae5e117f0bef41946645ea927d72a6ae0\"}",
     "answer": {
@@ -3655,7 +3655,7 @@
   },
   {
     "control": 54,
-    "at": 1800891,
+    "at": 1763026,
     "tool": "analyze",
     "key": "{\"repository\":\"globex-industries/dependency-lock\",\"ref\":\"7d4e5e7aebef32203435a73e20f8617d09fd23ae\"}",
     "answer": {
@@ -3667,7 +3667,7 @@
   },
   {
     "control": 54,
-    "at": 1806969,
+    "at": 1769036,
     "tool": "analyze",
     "key": "{\"repository\":\"globex-industries/deploy-scripts\",\"ref\":\"a307bbc1ce4ff10b10010ceafa966ef49d0ad499\"}",
     "answer": {
@@ -3679,7 +3679,7 @@
   },
   {
     "control": 54,
-    "at": 1812777,
+    "at": 1774957,
     "tool": "analyze",
     "key": "{\"repository\":\"globex-industries/docs-site\",\"ref\":\"2c5ad79e2046841090f8db8092da3c5ecf147099\"}",
     "answer": {
@@ -3691,7 +3691,7 @@
   },
   {
     "control": 54,
-    "at": 1818690,
+    "at": 1780843,
     "tool": "analyze",
     "key": "{\"repository\":\"globex-industries/feature-flags\",\"ref\":\"8375b5cabb29d09188fe78dcef782ac0d45ce3b1\"}",
     "answer": {
@@ -3703,7 +3703,7 @@
   },
   {
     "control": 54,
-    "at": 1824514,
+    "at": 1786768,
     "tool": "analyze",
     "key": "{\"repository\":\"globex-industries/legacy-pipeline\",\"ref\":\"a720b03b9a573d9a7ce1d0ebffc1a4fca7c3cc76\"}",
     "answer": {
@@ -3715,7 +3715,7 @@
   },
   {
     "control": 54,
-    "at": 1830355,
+    "at": 1792556,
     "tool": "analyze",
     "key": "{\"repository\":\"globex-industries/metrics-agent\",\"ref\":\"6b61f7d9b53b6239122eec50d591ddf93a513d49\"}",
     "answer": {
@@ -3727,7 +3727,7 @@
   },
   {
     "control": 54,
-    "at": 1837292,
+    "at": 1799511,
     "tool": "analyze",
     "key": "{\"repository\":\"globex-industries/mobile-app\",\"ref\":\"4b86915a353a7de5f7e97d34100568e3a321bada\"}",
     "answer": {
@@ -3739,7 +3739,7 @@
   },
   {
     "control": 54,
-    "at": 1842916,
+    "at": 1805335,
     "tool": "analyze",
     "key": "{\"repository\":\"globex-industries/partner-integrations\",\"ref\":\"710f0047d871537e216afc830b8c0205ab74a3de\"}",
     "answer": {
@@ -3751,7 +3751,7 @@
   },
   {
     "control": 54,
-    "at": 1848852,
+    "at": 1811182,
     "tool": "analyze",
     "key": "{\"repository\":\"globex-industries/platform-tools\",\"ref\":\"5407e7f74b56ff42c6fe3c50a554f7344ff5dff8\"}",
     "answer": {
@@ -3763,7 +3763,7 @@
   },
   {
     "control": 54,
-    "at": 1854600,
+    "at": 1816966,
     "tool": "analyze",
     "key": "{\"repository\":\"globex-industries/proxy-edge\",\"ref\":\"49f9242a7f8c14f556cd83121785ab7547477909\"}",
     "answer": {
@@ -3775,7 +3775,7 @@
   },
   {
     "control": 54,
-    "at": 1860459,
+    "at": 1822683,
     "tool": "analyze",
     "key": "{\"repository\":\"globex-industries/release-tooling\",\"ref\":\"806f01b8c670e51a8e9e937bc1e76859c76a61fd\"}",
     "answer": {
@@ -3787,7 +3787,7 @@
   },
   {
     "control": 54,
-    "at": 1866533,
+    "at": 1829482,
     "tool": "analyze",
     "key": "{\"repository\":\"globex-industries/scheduler\",\"ref\":\"d25e46bda86f552f5d50456915cb103c9f56b4a6\"}",
     "answer": {
@@ -3799,7 +3799,7 @@
   },
   {
     "control": 54,
-    "at": 1873504,
+    "at": 1837307,
     "tool": "analyze",
     "key": "{\"repository\":\"globex-industries/web-frontend\",\"ref\":\"797c47719ff0a8cb700d22d86719fe187d4c1a51\"}",
     "answer": {
@@ -3811,7 +3811,7 @@
   },
   {
     "control": 54,
-    "at": 1879384,
+    "at": 1843528,
     "tool": "analyze",
     "key": "{\"repository\":\"lockedcorp/partial-adoption\",\"ref\":\"9c545d2037a6f44c2e36ff0de9226e36846d1a2d\"}",
     "answer": {
@@ -3823,7 +3823,7 @@
   },
   {
     "control": 54,
-    "at": 1885531,
+    "at": 1849760,
     "tool": "analyze",
     "key": "{\"repository\":\"lockedcorp/pinned-service\",\"ref\":\"97ce334e151a751dc900fa8bec4a54e1c8d279aa\"}",
     "answer": {
@@ -3835,7 +3835,7 @@
   },
   {
     "control": 54,
-    "at": 1892476,
+    "at": 1856055,
     "tool": "analyze",
     "key": "{\"repository\":\"lockedcorp/stale-selection\",\"ref\":\"892421302d8eee42aa87781c82e3f618f7d897e5\"}",
     "answer": {
@@ -3847,7 +3847,7 @@
   },
   {
     "control": 54,
-    "at": 1898420,
+    "at": 1862372,
     "tool": "analyze",
     "key": "{\"repository\":\"octo-org/app\",\"ref\":\"7b75fc669576e8025ae948621eedf4a073e11acf\"}",
     "answer": {
@@ -3859,7 +3859,7 @@
   },
   {
     "control": 54,
-    "at": 1904433,
+    "at": 1868653,
     "tool": "analyze",
     "key": "{\"repository\":\"octo-org/compliance\",\"ref\":\"ef6e4da6c2fd9177922b3064edf820c4b93959ec\"}",
     "answer": {
@@ -3871,7 +3871,7 @@
   },
   {
     "control": 54,
-    "at": 1910675,
+    "at": 1875013,
     "tool": "analyze",
     "key": "{\"repository\":\"octo-org/docs\",\"ref\":\"aa0e1f8c11a34e6c50b7ea79f435b3801c5451cf\"}",
     "answer": {
@@ -3883,7 +3883,7 @@
   },
   {
     "control": 54,
-    "at": 1916759,
+    "at": 1881454,
     "tool": "analyze",
     "key": "{\"repository\":\"octo-org/infra\",\"ref\":\"0ea23be7b7b1dfac2221aaeecc71b346ce9e3684\"}",
     "answer": {
@@ -3895,7 +3895,7 @@
   },
   {
     "control": 54,
-    "at": 1923046,
+    "at": 1887900,
     "tool": "analyze",
     "key": "{\"repository\":\"octo-org/lib\",\"ref\":\"9aff573cce71bc604bc84580bcd909b61940425f\"}",
     "answer": {
@@ -3907,7 +3907,7 @@
   },
   {
     "control": 54,
-    "at": 1929161,
+    "at": 1894252,
     "tool": "analyze",
     "key": "{\"repository\":\"octo-org/service\",\"ref\":\"fdb97970f17d872917df655ad2e7e09dd83ac738\"}",
     "answer": {
@@ -3919,7 +3919,7 @@
   },
   {
     "control": 54,
-    "at": 1935782,
+    "at": 1900304,
     "tool": "analyze",
     "key": "{\"repository\":\"octo-org/shared-action\",\"ref\":\"3babf6c5c5a521e4c57429c4308adb8e868dd7be\"}",
     "answer": {
@@ -3931,7 +3931,7 @@
   },
   {
     "control": 54,
-    "at": 1941751,
+    "at": 1906429,
     "tool": "analyze",
     "key": "{\"repository\":\"octo-org/tooling\",\"ref\":\"336860bcee3a80baba699ea80b54fd14a73db5ef\"}",
     "answer": {
@@ -3943,21 +3943,21 @@
   },
   {
     "control": 55,
-    "at": 1953239,
+    "at": 1913854,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 55,
-    "at": 1953301,
+    "at": 1913912,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 56,
-    "at": 1953397,
+    "at": 1913989,
     "tool": "resolve-refs",
     "key": "[{\"Owner\":\"globex-industries\",\"Repo\":\"config-service\",\"Ref\":\"main\",\"OrCommit\":true},{\"Owner\":\"globex-industries\",\"Repo\":\"config-service\",\"Ref\":\"main/.github\",\"OrCommit\":true},{\"Owner\":\"globex-industries\",\"Repo\":\"config-service\",\"Ref\":\"main/.github/workflows\",\"OrCommit\":true}]",
     "answer": {
@@ -3991,7 +3991,7 @@
   },
   {
     "control": 56,
-    "at": 1953414,
+    "at": 1914006,
     "tool": "commit-files",
     "key": "{\"repository\":\"globex-industries/config-service\",\"commit\":\"ad78169ae5e117f0bef41946645ea927d72a6ae0\",\"paths\":[\".github/workflows/secrets-in-artifacts.yml\"]}",
     "answer": {
@@ -4014,7 +4014,7 @@
   },
   {
     "control": 57,
-    "at": 1953464,
+    "at": 1914055,
     "tool": "resolve-refs",
     "key": "[{\"Owner\":\"octo-org\",\"Repo\":\"tooling\",\"Ref\":\"main\",\"OrCommit\":true},{\"Owner\":\"octo-org\",\"Repo\":\"tooling\",\"Ref\":\"main/.github\",\"OrCommit\":true},{\"Owner\":\"octo-org\",\"Repo\":\"tooling\",\"Ref\":\"main/.github/workflows\",\"OrCommit\":true}]",
     "answer": {
@@ -4048,7 +4048,7 @@
   },
   {
     "control": 57,
-    "at": 1953479,
+    "at": 1914071,
     "tool": "commit-files",
     "key": "{\"repository\":\"octo-org/tooling\",\"commit\":\"336860bcee3a80baba699ea80b54fd14a73db5ef\",\"paths\":[\".github/workflows/ci.yml\"]}",
     "answer": {
@@ -4071,14 +4071,14 @@
   },
   {
     "control": 58,
-    "at": 1953536,
+    "at": 1914132,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 58,
-    "at": 1953586,
+    "at": 1914187,
     "tool": "commit-files",
     "key": "{\"repository\":\"globex-industries/config-service\",\"commit\":\"ad78169ae5e117f0bef41946645ea927d72a6ae0\",\"paths\":[\".github/workflows/secrets-in-artifacts.yml\"]}",
     "answer": {
@@ -4101,7 +4101,7 @@
   },
   {
     "control": 58,
-    "at": 1953598,
+    "at": 1914201,
     "tool": "commit-files",
     "key": "{\"repository\":\"octo-org/tooling\",\"commit\":\"336860bcee3a80baba699ea80b54fd14a73db5ef\",\"paths\":[\".github/workflows/ci.yml\"]}",
     "answer": {
@@ -4124,315 +4124,315 @@
   },
   {
     "control": 58,
-    "at": 1953605,
+    "at": 1914208,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 59,
-    "at": 2093757,
+    "at": 2114401,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 59,
-    "at": 2093829,
+    "at": 2114453,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 59,
-    "at": 2093875,
+    "at": 2114494,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 59,
-    "at": 2093885,
+    "at": 2114503,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 59,
-    "at": 2093924,
+    "at": 2114545,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 60,
-    "at": 2254045,
+    "at": 2294689,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 60,
-    "at": 2254104,
+    "at": 2294735,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 60,
-    "at": 2254145,
+    "at": 2294772,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 60,
-    "at": 2254156,
+    "at": 2294779,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 60,
-    "at": 2254201,
+    "at": 2294821,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 60,
-    "at": 2254212,
+    "at": 2294829,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 60,
-    "at": 2254281,
+    "at": 2294874,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 60,
-    "at": 2254337,
+    "at": 2294921,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 60,
-    "at": 2254394,
+    "at": 2294962,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 60,
-    "at": 2254411,
+    "at": 2294970,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 60,
-    "at": 2254497,
+    "at": 2295011,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 61,
-    "at": 2254559,
+    "at": 2295071,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 61,
-    "at": 2254564,
+    "at": 2295077,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 61,
-    "at": 2254598,
+    "at": 2295117,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 61,
-    "at": 2254638,
+    "at": 2295159,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 61,
-    "at": 2254684,
+    "at": 2295203,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 62,
-    "at": 2254734,
+    "at": 2295232,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 62,
-    "at": 2254741,
+    "at": 2295237,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 62,
-    "at": 2254748,
+    "at": 2295245,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 62,
-    "at": 2254787,
+    "at": 2295286,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 62,
-    "at": 2254846,
+    "at": 2295330,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 62,
-    "at": 2254928,
+    "at": 2295373,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 62,
-    "at": 2254944,
+    "at": 2295381,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 62,
-    "at": 2254993,
+    "at": 2295422,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 63,
-    "at": 2255020,
+    "at": 2295450,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 63,
-    "at": 2255026,
+    "at": 2295457,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 63,
-    "at": 2255065,
+    "at": 2295498,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 63,
-    "at": 2255112,
+    "at": 2295543,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 63,
-    "at": 2255165,
+    "at": 2295583,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 64,
-    "at": 2255219,
+    "at": 2295613,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 64,
-    "at": 2255225,
+    "at": 2295618,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 64,
-    "at": 2255237,
+    "at": 2295626,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 64,
-    "at": 2255289,
+    "at": 2295668,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 64,
-    "at": 2255351,
+    "at": 2295711,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 64,
-    "at": 2255431,
+    "at": 2295754,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 64,
-    "at": 2255438,
+    "at": 2295763,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 64,
-    "at": 2255480,
+    "at": 2295802,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 65,
-    "at": 2255502,
+    "at": 2295823,
     "tool": "tester-version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 66,
-    "at": 2255593,
+    "at": 2295907,
     "tool": "resolve-queries",
     "key": "abom/custom-queries:codeql-suites/abom-custom.qls",
     "answer": [
@@ -4449,11 +4449,11 @@
   },
   {
     "control": 66,
-    "at": 2255597,
+    "at": 2295911,
     "tool": "resolve-metadata",
-    "key": "{\"path\":\"{{abom:pack}}/src/PrivilegedTriggerForkCanStart.ql\",\"digest\":\"f6f32202d0fea2e4afa4fbcf9f4e80c54ef061c06d9c95bbc4be0bac26cc6dcb\"}",
+    "key": "{\"path\":\"{{abom:pack}}/src/PrivilegedTriggerForkCanStart.ql\",\"digest\":\"5d424d0ef30160f64c1fb34b9f9e4ecaeff87cf7c5d38c9b36f1a3d102ffdc3d\"}",
     "answer": {
-      "description": "A pull_request_target or workflow_run trigger can expose base repository credentials when handling pull request content.",
+      "description": "A fork can cause a privileged workflow to run, so its handling of pull request content needs review.",
       "id": "acme/privileged-trigger-fork-can-start",
       "kind": "problem",
       "name": "Privileged trigger a fork can start",
@@ -4465,11 +4465,11 @@
   },
   {
     "control": 66,
-    "at": 2255600,
+    "at": 2295914,
     "tool": "resolve-metadata",
-    "key": "{\"path\":\"{{abom:pack}}/src/InsecureCommandsEnabled.ql\",\"digest\":\"817355dcd7c831dc98a42966597b386fa85d41ef3828c66bbb0a593edc0cd545\"}",
+    "key": "{\"path\":\"{{abom:pack}}/src/InsecureCommandsEnabled.ql\",\"digest\":\"e2be724ee0d225492ab048b4f54a667df914c41fdfaccc3846ad51ee053790d0\"}",
     "answer": {
-      "description": "Enabling unsecure commands lets step output change environment variables and the executable path.",
+      "description": "Re-enabling unsecure commands lets step output change environment variables and the path.",
       "id": "acme/insecure-commands-enabled",
       "kind": "problem",
       "name": "Workflow re-enables unsecure commands",
@@ -4481,11 +4481,11 @@
   },
   {
     "control": 66,
-    "at": 2255603,
+    "at": 2295916,
     "tool": "resolve-metadata",
-    "key": "{\"path\":\"{{abom:pack}}/src/WorkflowWideIdToken.ql\",\"digest\":\"e3b12f560d7db33e7358b0b23bee52ff13782b5fd2219d53fd3aa640a479b04a\"}",
+    "key": "{\"path\":\"{{abom:pack}}/src/WorkflowWideIdToken.ql\",\"digest\":\"5cb95ef31015e2e7d5f31a7089e19f0888b52989203148383f53ec290690f74d\"}",
     "answer": {
-      "description": "A workflow-wide id-token write permission allows inheriting jobs to mint OIDC tokens.",
+      "description": "Workflow-level id-token write permission allows jobs to mint OIDC tokens.",
       "id": "acme/workflow-wide-id-token",
       "kind": "problem",
       "name": "Workflow-wide id-token: write",
@@ -4497,11 +4497,11 @@
   },
   {
     "control": 66,
-    "at": 2255606,
+    "at": 2295919,
     "tool": "resolve-metadata",
-    "key": "{\"path\":\"{{abom:pack}}/src/SelfHostedRunnerUntrustedTrigger.ql\",\"digest\":\"fa109969f7ddb8792a696f8a743c7002316e443dd12dc9f568e6741cf2a9f32f\"}",
+    "key": "{\"path\":\"{{abom:pack}}/src/SelfHostedRunnerUntrustedTrigger.ql\",\"digest\":\"68d7430e18c8c699048cd2687b676175a186fcd4284f33dba176bf8bf6075d5a\"}",
     "answer": {
-      "description": "A self-hosted runner reached by a pull request or comment trigger may retain attacker-controlled code between jobs.",
+      "description": "Pull requests or comments can reach a self-hosted runner and persist changes on its machine.",
       "id": "acme/self-hosted-runner-untrusted-trigger",
       "kind": "problem",
       "name": "Self-hosted runner reached by an untrusted trigger",
@@ -4513,11 +4513,11 @@
   },
   {
     "control": 66,
-    "at": 2255609,
+    "at": 2295922,
     "tool": "resolve-metadata",
-    "key": "{\"path\":\"{{abom:pack}}/src/DockerImageByTag.ql\",\"digest\":\"cee9b947f45f05a288ccbfb4361a955490575f8be137f40dc699b94fb95bafe3\"}",
+    "key": "{\"path\":\"{{abom:pack}}/src/DockerImageByTag.ql\",\"digest\":\"4719dd22f3f1c50bb8ccfc946180c43962b7fd80898097c3df2782ed3c70cb5d\"}",
     "answer": {
-      "description": "A container action referenced by a tag can change when its publisher moves the tag.",
+      "description": "Container actions referenced by a tag can change when the tag is moved.",
       "id": "acme/docker-image-by-tag",
       "kind": "problem",
       "name": "Container action referenced by a tag",
@@ -4529,14 +4529,14 @@
   },
   {
     "control": 66,
-    "at": 2255612,
+    "at": 2295924,
     "tool": "resolve-metadata",
-    "key": "{\"path\":\"{{abom:pack}}/src/SpoofableBotCheck.ql\",\"digest\":\"ffc0609c925dad2cb0c48ee1fd9bf575f322b4ace84d03533e550950b6c867d5\"}",
+    "key": "{\"path\":\"{{abom:pack}}/src/SpoofableBotCheck.ql\",\"digest\":\"bfba242bc0dc26b1273ce110a7f01785827647ec61d5cd409ec7e46b58c74825\"}",
     "answer": {
-      "description": "Trusting a bot by the initiating or triggering actor can give untrusted changes bot privileges.",
+      "description": "Trusting a bot based on workflow actors can allow someone else to run changes with that bot's trust.",
       "id": "acme/spoofable-bot-check",
       "kind": "problem",
-      "name": "Spoofable bot check on GitHub actors",
+      "name": "Spoofable bot check on workflow actors",
       "precision": "high",
       "problem.severity": "warning",
       "security-severity": "6.5",
@@ -4545,11 +4545,11 @@
   },
   {
     "control": 66,
-    "at": 2255615,
+    "at": 2295927,
     "tool": "resolve-metadata",
-    "key": "{\"path\":\"{{abom:pack}}/src/CheckoutCredentialsInArtifact.ql\",\"digest\":\"286fcca8f4b4099e32f9fba2044ddd176b57b430b04912c6a0efe6d931d2d802\"}",
+    "key": "{\"path\":\"{{abom:pack}}/src/CheckoutCredentialsInArtifact.ql\",\"digest\":\"84a467dc17e39061a4c43d086d585e4ad4383359596683b9e1683a89b96caef6\"}",
     "answer": {
-      "description": "Uploading a checkout with persisted credentials can expose its token to artifact readers.",
+      "description": "Uploading a checkout with hidden files can expose its persisted credential.",
       "id": "acme/checkout-credentials-in-artifact",
       "kind": "problem",
       "name": "Checkout keeps its credential in an uploaded artifact",
@@ -4561,11 +4561,11 @@
   },
   {
     "control": 66,
-    "at": 2255618,
+    "at": 2295930,
     "tool": "resolve-metadata",
-    "key": "{\"path\":\"{{abom:pack}}/src/SecretsInherit.ql\",\"digest\":\"51a21472e93fbf6d91a78f7e569ec59d816c3ff1f77163d7a67f2b1d908af051\"}",
+    "key": "{\"path\":\"{{abom:pack}}/src/SecretsInherit.ql\",\"digest\":\"43c692bdfc26de165493648181d2d89ea18c7a629311cb0b5d222feb2bb2a287\"}",
     "answer": {
-      "description": "Passing all available secrets to a reusable workflow can expose secrets it does not need.",
+      "description": "Inheriting secrets passes every secret the caller can read to a reusable workflow.",
       "id": "acme/secrets-inherit",
       "kind": "problem",
       "name": "Reusable workflow call passes secrets: inherit",
@@ -4577,11 +4577,11 @@
   },
   {
     "control": 66,
-    "at": 2255621,
+    "at": 2295933,
     "tool": "resolve-metadata",
-    "key": "{\"path\":\"{{abom:pack}}/src/WriteAllPermissions.ql\",\"digest\":\"155831f56206fbde74285bf34b64168a6072d5f532fd992746525e2803390eff\"}",
+    "key": "{\"path\":\"{{abom:pack}}/src/WriteAllPermissions.ql\",\"digest\":\"aafe363a778c99f8084694179379a076856b2857a4876734e71bd43ca628fc20\"}",
     "answer": {
-      "description": "Granting all available token permissions gives workflow steps broad write access.",
+      "description": "Granting all write permissions allows the token to modify repository resources.",
       "id": "acme/write-all-permissions",
       "kind": "problem",
       "name": "Workflow or job grants write-all",
@@ -4593,21 +4593,21 @@
   },
   {
     "control": 66,
-    "at": 2255621,
+    "at": 2295933,
     "tool": "version",
     "key": "",
     "answer": "2.27.6"
   },
   {
     "control": 66,
-    "at": 2255622,
+    "at": 2295933,
     "tool": "run-install",
     "key": "",
     "answer": true
   },
   {
     "control": 66,
-    "at": 2263282,
+    "at": 2302890,
     "tool": "analyze",
     "key": "{\"repository\":\"acme-corp/payments\",\"ref\":\"b1fa0163d7ed5bf3fe9ef99a56bc39eaf6639cab\"}",
     "answer": {
@@ -4619,7 +4619,7 @@
   },
   {
     "control": 66,
-    "at": 2270417,
+    "at": 2309770,
     "tool": "analyze",
     "key": "{\"repository\":\"acme-corp/shared-ci\",\"ref\":\"428586cf9933d8273fbe68926b069071f1d850ac\"}",
     "answer": {
@@ -4631,7 +4631,7 @@
   },
   {
     "control": 66,
-    "at": 2277697,
+    "at": 2316614,
     "tool": "analyze",
     "key": "{\"repository\":\"acme-corp/storefront\",\"ref\":\"51f698ed526989d3eedb5980e9cfea60aa2c6101\"}",
     "answer": {
@@ -4643,7 +4643,7 @@
   },
   {
     "control": 66,
-    "at": 2285115,
+    "at": 2323588,
     "tool": "analyze",
     "key": "{\"repository\":\"globex-industries/access-gateway\",\"ref\":\"d58905ce5fe4dbc2360ef9a818cbd9afcb943cbb\"}",
     "answer": {
@@ -4655,7 +4655,7 @@
   },
   {
     "control": 66,
-    "at": 2294880,
+    "at": 2330945,
     "tool": "analyze",
     "key": "{\"repository\":\"globex-industries/artifact-store\",\"ref\":\"11a8f77e425a0b270aa7c6f81270792c1f557f4b\"}",
     "answer": {
@@ -4667,7 +4667,7 @@
   },
   {
     "control": 66,
-    "at": 2306786,
+    "at": 2338431,
     "tool": "analyze",
     "key": "{\"repository\":\"globex-industries/build-agents\",\"ref\":\"41612bddae4b2538a41b3fda7eb5464e99d1e68a\"}",
     "answer": {
@@ -4679,7 +4679,7 @@
   },
   {
     "control": 66,
-    "at": 2315980,
+    "at": 2345453,
     "tool": "analyze",
     "key": "{\"repository\":\"globex-industries/cli-wrapper\",\"ref\":\"2ae57113e13fb21ea9ff465ab399e83cfbeff794\"}",
     "answer": {
@@ -4691,7 +4691,7 @@
   },
   {
     "control": 66,
-    "at": 2325216,
+    "at": 2352424,
     "tool": "analyze",
     "key": "{\"repository\":\"globex-industries/codeql-config\",\"ref\":\"78e6793b911b3f5773a8f47e7536ab8af6ae4c7b\"}",
     "answer": {
@@ -4703,7 +4703,7 @@
   },
   {
     "control": 66,
-    "at": 2335720,
+    "at": 2359559,
     "tool": "analyze",
     "key": "{\"repository\":\"globex-industries/config-service\",\"ref\":\"ad78169ae5e117f0bef41946645ea927d72a6ae0\"}",
     "answer": {
@@ -4715,7 +4715,7 @@
   },
   {
     "control": 66,
-    "at": 2343822,
+    "at": 2366546,
     "tool": "analyze",
     "key": "{\"repository\":\"globex-industries/dependency-lock\",\"ref\":\"7d4e5e7aebef32203435a73e20f8617d09fd23ae\"}",
     "answer": {
@@ -4727,7 +4727,7 @@
   },
   {
     "control": 66,
-    "at": 2352707,
+    "at": 2373668,
     "tool": "analyze",
     "key": "{\"repository\":\"globex-industries/deploy-scripts\",\"ref\":\"a307bbc1ce4ff10b10010ceafa966ef49d0ad499\"}",
     "answer": {
@@ -4739,7 +4739,7 @@
   },
   {
     "control": 66,
-    "at": 2362637,
+    "at": 2380707,
     "tool": "analyze",
     "key": "{\"repository\":\"globex-industries/docs-site\",\"ref\":\"2c5ad79e2046841090f8db8092da3c5ecf147099\"}",
     "answer": {
@@ -4751,7 +4751,7 @@
   },
   {
     "control": 66,
-    "at": 2375451,
+    "at": 2387881,
     "tool": "analyze",
     "key": "{\"repository\":\"globex-industries/feature-flags\",\"ref\":\"8375b5cabb29d09188fe78dcef782ac0d45ce3b1\"}",
     "answer": {
@@ -4763,7 +4763,7 @@
   },
   {
     "control": 66,
-    "at": 2385013,
+    "at": 2394806,
     "tool": "analyze",
     "key": "{\"repository\":\"globex-industries/legacy-pipeline\",\"ref\":\"a720b03b9a573d9a7ce1d0ebffc1a4fca7c3cc76\"}",
     "answer": {
@@ -4775,7 +4775,7 @@
   },
   {
     "control": 66,
-    "at": 2396563,
+    "at": 2401969,
     "tool": "analyze",
     "key": "{\"repository\":\"globex-industries/metrics-agent\",\"ref\":\"6b61f7d9b53b6239122eec50d591ddf93a513d49\"}",
     "answer": {
@@ -4787,7 +4787,7 @@
   },
   {
     "control": 66,
-    "at": 2408659,
+    "at": 2413607,
     "tool": "analyze",
     "key": "{\"repository\":\"globex-industries/mobile-app\",\"ref\":\"4b86915a353a7de5f7e97d34100568e3a321bada\"}",
     "answer": {
@@ -4799,7 +4799,7 @@
   },
   {
     "control": 66,
-    "at": 2417367,
+    "at": 2420028,
     "tool": "analyze",
     "key": "{\"repository\":\"globex-industries/partner-integrations\",\"ref\":\"710f0047d871537e216afc830b8c0205ab74a3de\"}",
     "answer": {
@@ -4811,7 +4811,7 @@
   },
   {
     "control": 66,
-    "at": 2425641,
+    "at": 2427012,
     "tool": "analyze",
     "key": "{\"repository\":\"globex-industries/platform-tools\",\"ref\":\"5407e7f74b56ff42c6fe3c50a554f7344ff5dff8\"}",
     "answer": {
@@ -4823,7 +4823,7 @@
   },
   {
     "control": 66,
-    "at": 2434594,
+    "at": 2434119,
     "tool": "analyze",
     "key": "{\"repository\":\"globex-industries/proxy-edge\",\"ref\":\"49f9242a7f8c14f556cd83121785ab7547477909\"}",
     "answer": {
@@ -4835,7 +4835,7 @@
   },
   {
     "control": 66,
-    "at": 2441444,
+    "at": 2441408,
     "tool": "analyze",
     "key": "{\"repository\":\"globex-industries/release-tooling\",\"ref\":\"806f01b8c670e51a8e9e937bc1e76859c76a61fd\"}",
     "answer": {
@@ -4847,7 +4847,7 @@
   },
   {
     "control": 66,
-    "at": 2449787,
+    "at": 2450959,
     "tool": "analyze",
     "key": "{\"repository\":\"globex-industries/scheduler\",\"ref\":\"d25e46bda86f552f5d50456915cb103c9f56b4a6\"}",
     "answer": {
@@ -4859,7 +4859,7 @@
   },
   {
     "control": 66,
-    "at": 2459672,
+    "at": 2460066,
     "tool": "analyze",
     "key": "{\"repository\":\"globex-industries/web-frontend\",\"ref\":\"797c47719ff0a8cb700d22d86719fe187d4c1a51\"}",
     "answer": {
@@ -4871,7 +4871,7 @@
   },
   {
     "control": 66,
-    "at": 2470182,
+    "at": 2467195,
     "tool": "analyze",
     "key": "{\"repository\":\"lockedcorp/partial-adoption\",\"ref\":\"9c545d2037a6f44c2e36ff0de9226e36846d1a2d\"}",
     "answer": {
@@ -4883,7 +4883,7 @@
   },
   {
     "control": 66,
-    "at": 2479235,
+    "at": 2474330,
     "tool": "analyze",
     "key": "{\"repository\":\"lockedcorp/pinned-service\",\"ref\":\"97ce334e151a751dc900fa8bec4a54e1c8d279aa\"}",
     "answer": {
@@ -4895,7 +4895,7 @@
   },
   {
     "control": 66,
-    "at": 2486902,
+    "at": 2481582,
     "tool": "analyze",
     "key": "{\"repository\":\"lockedcorp/stale-selection\",\"ref\":\"892421302d8eee42aa87781c82e3f618f7d897e5\"}",
     "answer": {
@@ -4907,7 +4907,7 @@
   },
   {
     "control": 66,
-    "at": 2495069,
+    "at": 2488888,
     "tool": "analyze",
     "key": "{\"repository\":\"octo-org/app\",\"ref\":\"7b75fc669576e8025ae948621eedf4a073e11acf\"}",
     "answer": {
@@ -4919,7 +4919,7 @@
   },
   {
     "control": 66,
-    "at": 2507180,
+    "at": 2495918,
     "tool": "analyze",
     "key": "{\"repository\":\"octo-org/compliance\",\"ref\":\"ef6e4da6c2fd9177922b3064edf820c4b93959ec\"}",
     "answer": {
@@ -4931,7 +4931,7 @@
   },
   {
     "control": 66,
-    "at": 2517769,
+    "at": 2502971,
     "tool": "analyze",
     "key": "{\"repository\":\"octo-org/docs\",\"ref\":\"aa0e1f8c11a34e6c50b7ea79f435b3801c5451cf\"}",
     "answer": {
@@ -4943,7 +4943,7 @@
   },
   {
     "control": 66,
-    "at": 2525711,
+    "at": 2510088,
     "tool": "analyze",
     "key": "{\"repository\":\"octo-org/infra\",\"ref\":\"0ea23be7b7b1dfac2221aaeecc71b346ce9e3684\"}",
     "answer": {
@@ -4955,7 +4955,7 @@
   },
   {
     "control": 66,
-    "at": 2535317,
+    "at": 2517126,
     "tool": "analyze",
     "key": "{\"repository\":\"octo-org/lib\",\"ref\":\"9aff573cce71bc604bc84580bcd909b61940425f\"}",
     "answer": {
@@ -4967,7 +4967,7 @@
   },
   {
     "control": 66,
-    "at": 2546016,
+    "at": 2524145,
     "tool": "analyze",
     "key": "{\"repository\":\"octo-org/service\",\"ref\":\"fdb97970f17d872917df655ad2e7e09dd83ac738\"}",
     "answer": {
@@ -4979,7 +4979,7 @@
   },
   {
     "control": 66,
-    "at": 2555653,
+    "at": 2530633,
     "tool": "analyze",
     "key": "{\"repository\":\"octo-org/shared-action\",\"ref\":\"3babf6c5c5a521e4c57429c4308adb8e868dd7be\"}",
     "answer": {
@@ -4991,7 +4991,7 @@
   },
   {
     "control": 66,
-    "at": 2564746,
+    "at": 2537126,
     "tool": "analyze",
     "key": "{\"repository\":\"octo-org/tooling\",\"ref\":\"336860bcee3a80baba699ea80b54fd14a73db5ef\"}",
     "answer": {

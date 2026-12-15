@@ -1,5 +1,6 @@
-| .github/workflows/noncompliant.yml:7:15:7:34 | docker://alpine:3.20 | Container image tag can be changed; pin the image by digest. |
-| .github/workflows/tagged.yml:7:15:7:34 | docker://r:5000/a:v1 | Container image tag can be changed; pin the image by digest. |
-| .github/workflows/tagged.yml:8:15:8:34 | docker://x/a:1.2_rc1 | Container image tag can be changed; pin the image by digest. |
-| .github/workflows/tagged.yml:9:15:9:38 | docker://alpine:latest | Container image tag can be changed; pin the image by digest. |
-| action.yml:6:13:6:30 | docker://busybox:1 | Container image tag can be changed; pin the image by digest. |
+| .github/workflows/example-bad.yml:7:15:7:34 | docker://alpine:3.20 | Pin this container action to an image digest. |
+| .github/workflows/other-references.yml:11:15:11:29 | docker://alpine | Pin this container action to an image digest. |
+| .github/workflows/other-references.yml:12:15:12:39 | docker://host:5000/app:v1 | Pin this container action to an image digest. |
+| .github/workflows/other-references.yml:13:15:13:36 | docker://host:5000/app | Pin this container action to an image digest. |
+| .github/workflows/other-references.yml:14:15:14:36 | docker://alpine:3.20 | Pin this container action to an image digest. |
+| action.yml:6:13:6:32 | docker://alpine:3.20 | Pin this container action to an image digest. |

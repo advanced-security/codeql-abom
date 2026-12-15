@@ -68,7 +68,7 @@
       }
      ],
      "message": {
-      "text": "This condition trusts a spoofable GitHub actor bot check."
+      "text": "Bot check trusts github.actor instead of the pull request author."
      },
      "partialFingerprints": {
       "primaryLocationLineHash": "62fc9b3959bcd9e3:1",
@@ -106,7 +106,7 @@
       }
      ],
      "message": {
-      "text": "This condition trusts a spoofable GitHub actor bot check."
+      "text": "Bot check trusts github.actor instead of the pull request author."
      },
      "partialFingerprints": {
       "primaryLocationLineHash": "9dca301141a3f437:1",
@@ -144,7 +144,7 @@
       }
      ],
      "message": {
-      "text": "This condition trusts a spoofable GitHub actor bot check."
+      "text": "Bot check trusts github.actor instead of the pull request author."
      },
      "partialFingerprints": {
       "primaryLocationLineHash": "acda5a4dd3c789a9:1",
@@ -182,7 +182,7 @@
       }
      ],
      "message": {
-      "text": "This condition trusts a spoofable GitHub actor bot check."
+      "text": "Bot check trusts github.actor instead of the pull request author."
      },
      "partialFingerprints": {
       "primaryLocationLineHash": "701491e5934d29a4:1",
@@ -261,16 +261,16 @@
         "level": "error"
        },
        "fullDescription": {
-        "text": "Uploading a checkout with persisted credentials can expose its token to artifact readers."
+        "text": "Uploading a checkout with hidden files can expose its persisted credential."
        },
        "help": {
-        "markdown": "# Checkout keeps its credential in an uploaded artifact\n\n## Overview\n\nReports an artifact upload whose literal path includes the credential file of a checkout with persisted credentials from an earlier step in the same job: \"This artifact may contain a checkout credential.\" The credential can be read by anyone who can download the artifact. Uploading only a build directory outside the checkout's `.git` directory is not reported. The query also recognizes `${{ github.workspace }}` paths and exclusions ending in `/**`, but does not resolve other expressions or glob patterns.\n\n## Recommendation\n\nSet `persist-credentials: false` on the checkout, or upload only the build output rather than the workspace.\n\n## Example\n\nThis workflow uploads the checkout, including its persisted credential:\n\n```yaml\nsteps:\n  - uses: actions/checkout@v4\n  - uses: actions/upload-artifact@v4\n    with:\n      name: file\n      path: .\n```\n\nUpload only the build output instead:\n\n```yaml\nsteps:\n  - uses: actions/checkout@v4\n  - uses: actions/upload-artifact@v4\n    with:\n      path: dist\n```\n\n## References\n\n- [actions/checkout: recommended permissions and credential persistence](https://github.com/actions/checkout#recommended-permissions)\n- [actions/upload-artifact: uploading artifacts](https://github.com/actions/upload-artifact#usage)\n- [CWE-522: Insufficiently Protected Credentials](https://cwe.mitre.org/data/definitions/522.html)\n",
-        "text": "# Checkout keeps its credential in an uploaded artifact\n\n## Overview\n\nReports an artifact upload whose literal path includes the credential file of a checkout with persisted credentials from an earlier step in the same job: \"This artifact may contain a checkout credential.\" The credential can be read by anyone who can download the artifact. Uploading only a build directory outside the checkout's `.git` directory is not reported. The query also recognizes `${{ github.workspace }}` paths and exclusions ending in `/**`, but does not resolve other expressions or glob patterns.\n\n## Recommendation\n\nSet `persist-credentials: false` on the checkout, or upload only the build output rather than the workspace.\n\n## Example\n\nThis workflow uploads the checkout, including its persisted credential:\n\n```yaml\nsteps:\n  - uses: actions/checkout@v4\n  - uses: actions/upload-artifact@v4\n    with:\n      name: file\n      path: .\n```\n\nUpload only the build output instead:\n\n```yaml\nsteps:\n  - uses: actions/checkout@v4\n  - uses: actions/upload-artifact@v4\n    with:\n      path: dist\n```\n\n## References\n\n- [actions/checkout: recommended permissions and credential persistence](https://github.com/actions/checkout#recommended-permissions)\n- [actions/upload-artifact: uploading artifacts](https://github.com/actions/upload-artifact#usage)\n- [CWE-522: Insufficiently Protected Credentials](https://cwe.mitre.org/data/definitions/522.html)\n"
+        "markdown": "# Checkout keeps its credential in an uploaded artifact\n\n## Overview\n\nA checkout normally leaves its credential in `.git/config`. The query reports uploads whose path includes the checkout, rather than only a build directory such as `dist`, and whose action release includes hidden files. Each line in a multiline path is considered separately. The reported message is: \"Artifact may expose the persisted checkout credential.\"\n\n## Recommendation\n\nUpload only build output, such as `dist`, rather than the checkout. Alternatively, set `persist-credentials: false` on the checkout. Current upload-artifact v4 excludes hidden files unless `include-hidden-files: true`; v4.3.2 includes them by default.\n\n## Example\n\nThese uploads include the checkout and its hidden files:\n\n```yaml\nsteps:\n  - uses: actions/checkout@v4\n  - name: Upload artifact\n    uses: actions/upload-artifact@1746f4ab65b179e0ea60a494b83293b640dd5bba # v4.3.2\n    with:\n      name: file\n      path: .\n```\n\n```yaml\nsteps:\n  - uses: actions/checkout@v4\n  - uses: actions/upload-artifact@v4\n    with:\n      name: workspace\n      path: .\n      include-hidden-files: true\n```\n\nUploading only build output does not upload the checkout's `.git` directory:\n\n```yaml\njobs:\n  check:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo check\n  publish:\n    needs: check\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@a1b2c3d4e5f60718293a4b5c6d7e8f9012345678\n      - uses: actions/upload-artifact@v4\n        with:\n          path: dist\n```\n\n## References\n\n- [actions/checkout](https://github.com/actions/checkout)\n- [actions/upload-artifact: Uploading hidden files](https://github.com/actions/upload-artifact#uploading-hidden-files)\n",
+        "text": "# Checkout keeps its credential in an uploaded artifact\n\n## Overview\n\nA checkout normally leaves its credential in `.git/config`. The query reports uploads whose path includes the checkout, rather than only a build directory such as `dist`, and whose action release includes hidden files. Each line in a multiline path is considered separately. The reported message is: \"Artifact may expose the persisted checkout credential.\"\n\n## Recommendation\n\nUpload only build output, such as `dist`, rather than the checkout. Alternatively, set `persist-credentials: false` on the checkout. Current upload-artifact v4 excludes hidden files unless `include-hidden-files: true`; v4.3.2 includes them by default.\n\n## Example\n\nThese uploads include the checkout and its hidden files:\n\n```yaml\nsteps:\n  - uses: actions/checkout@v4\n  - name: Upload artifact\n    uses: actions/upload-artifact@1746f4ab65b179e0ea60a494b83293b640dd5bba # v4.3.2\n    with:\n      name: file\n      path: .\n```\n\n```yaml\nsteps:\n  - uses: actions/checkout@v4\n  - uses: actions/upload-artifact@v4\n    with:\n      name: workspace\n      path: .\n      include-hidden-files: true\n```\n\nUploading only build output does not upload the checkout's `.git` directory:\n\n```yaml\njobs:\n  check:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo check\n  publish:\n    needs: check\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@a1b2c3d4e5f60718293a4b5c6d7e8f9012345678\n      - uses: actions/upload-artifact@v4\n        with:\n          path: dist\n```\n\n## References\n\n- [actions/checkout](https://github.com/actions/checkout)\n- [actions/upload-artifact: Uploading hidden files](https://github.com/actions/upload-artifact#uploading-hidden-files)\n"
        },
        "id": "acme/checkout-credentials-in-artifact",
        "name": "acme/checkout-credentials-in-artifact",
        "properties": {
-        "description": "Uploading a checkout with persisted credentials can expose its token to artifact readers.",
+        "description": "Uploading a checkout with hidden files can expose its persisted credential.",
         "id": "acme/checkout-credentials-in-artifact",
         "kind": "problem",
         "name": "Checkout keeps its credential in an uploaded artifact",
@@ -292,19 +292,19 @@
         "level": "warning"
        },
        "fullDescription": {
-        "text": "Trusting a bot by the initiating or triggering actor can give untrusted changes bot privileges."
+        "text": "Trusting a bot based on workflow actors can allow someone else to run changes with that bot's trust."
        },
        "help": {
-        "markdown": "# Spoofable bot checks on GitHub actors\n\n## Overview\n\nReports an `if` condition that trusts `github.actor` or `github.triggering_actor` because it equals a bot login or starts with a bot name. The message is \"This condition trusts a spoofable GitHub actor bot check.\" These actors identify who initiated the run or its rerun, not necessarily who authored the pull request, so the check can give a person's changes bot trust.\n\n## Recommendation\n\nFor pull request workflows, check who opened the pull request using `github.event.pull_request.user.login` rather than who triggered the run. Also consider whether contributors can modify the pull request after it was opened.\n\n## Example\n\nThese checks trust the actor that caused or reran the run:\n\n```yaml\nif: github.triggering_actor == 'dependabot[bot]'\n```\n\n```yaml\nif: startsWith(github.actor, 'dependabot')\n```\n\nCheck the pull request author instead:\n\n```yaml\nif: github.event.pull_request.user.login == 'dependabot[bot]'\n```\n\n## References\n\n- [GitHub Actions contexts: github.actor](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#github-context)\n- [GitHub Actions expressions: startsWith](https://docs.github.com/en/actions/reference/workflows-and-actions/expressions#startswith)\n- [CWE-290: Authentication Bypass by Spoofing](https://cwe.mitre.org/data/definitions/290.html)\n",
-        "text": "# Spoofable bot checks on GitHub actors\n\n## Overview\n\nReports an `if` condition that trusts `github.actor` or `github.triggering_actor` because it equals a bot login or starts with a bot name. The message is \"This condition trusts a spoofable GitHub actor bot check.\" These actors identify who initiated the run or its rerun, not necessarily who authored the pull request, so the check can give a person's changes bot trust.\n\n## Recommendation\n\nFor pull request workflows, check who opened the pull request using `github.event.pull_request.user.login` rather than who triggered the run. Also consider whether contributors can modify the pull request after it was opened.\n\n## Example\n\nThese checks trust the actor that caused or reran the run:\n\n```yaml\nif: github.triggering_actor == 'dependabot[bot]'\n```\n\n```yaml\nif: startsWith(github.actor, 'dependabot')\n```\n\nCheck the pull request author instead:\n\n```yaml\nif: github.event.pull_request.user.login == 'dependabot[bot]'\n```\n\n## References\n\n- [GitHub Actions contexts: github.actor](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#github-context)\n- [GitHub Actions expressions: startsWith](https://docs.github.com/en/actions/reference/workflows-and-actions/expressions#startswith)\n- [CWE-290: Authentication Bypass by Spoofing](https://cwe.mitre.org/data/definitions/290.html)\n"
+        "markdown": "# Spoofable bot check on workflow actors\n\n## Overview\n\nAn `if` condition that trusts `github.actor` or `github.triggering_actor` because it equals a bot account can be spoofed: these actors are not necessarily the pull request author. The same applies to a `startsWith` check on `github.actor`. The query reports these conditions with the message \"Bot check trusts github.actor instead of the pull request author.\" Checks that exclude the bot or prefix, including those inside a negated group, are not reported.\n\n## Recommendation\n\nCheck who opened the pull request, `github.event.pull_request.user.login`, rather than who triggered the run.\n\n## Example\n\nThese conditions trust the actor that triggered the run or a prefix of the actor's name:\n\n```yaml\nif: github.triggering_actor == 'dependabot[bot]'\n```\n\n```yaml\nif: startsWith(github.actor, 'dependabot')\n```\n\nCheck the pull request author instead:\n\n```yaml\nif: github.event.pull_request.user.login == 'dependabot[bot]'\n```\n\nA negated group excludes the bot and is not reported:\n\n```yaml\nif: ${{ !(success() \u0026\u0026 github.actor == 'dependabot[bot]') }}\n```\n\n## References\n\n- [GitHub Actions contexts: github context](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#github-context)\n- [CWE-290: Authentication Bypass by Spoofing](https://cwe.mitre.org/data/definitions/290.html)\n",
+        "text": "# Spoofable bot check on workflow actors\n\n## Overview\n\nAn `if` condition that trusts `github.actor` or `github.triggering_actor` because it equals a bot account can be spoofed: these actors are not necessarily the pull request author. The same applies to a `startsWith` check on `github.actor`. The query reports these conditions with the message \"Bot check trusts github.actor instead of the pull request author.\" Checks that exclude the bot or prefix, including those inside a negated group, are not reported.\n\n## Recommendation\n\nCheck who opened the pull request, `github.event.pull_request.user.login`, rather than who triggered the run.\n\n## Example\n\nThese conditions trust the actor that triggered the run or a prefix of the actor's name:\n\n```yaml\nif: github.triggering_actor == 'dependabot[bot]'\n```\n\n```yaml\nif: startsWith(github.actor, 'dependabot')\n```\n\nCheck the pull request author instead:\n\n```yaml\nif: github.event.pull_request.user.login == 'dependabot[bot]'\n```\n\nA negated group excludes the bot and is not reported:\n\n```yaml\nif: ${{ !(success() \u0026\u0026 github.actor == 'dependabot[bot]') }}\n```\n\n## References\n\n- [GitHub Actions contexts: github context](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#github-context)\n- [CWE-290: Authentication Bypass by Spoofing](https://cwe.mitre.org/data/definitions/290.html)\n"
        },
        "id": "acme/spoofable-bot-check",
        "name": "acme/spoofable-bot-check",
        "properties": {
-        "description": "Trusting a bot by the initiating or triggering actor can give untrusted changes bot privileges.",
+        "description": "Trusting a bot based on workflow actors can allow someone else to run changes with that bot's trust.",
         "id": "acme/spoofable-bot-check",
         "kind": "problem",
-        "name": "Spoofable bot check on GitHub actors",
+        "name": "Spoofable bot check on workflow actors",
         "precision": "high",
         "problem.severity": "warning",
         "security-severity": "6.5",
@@ -314,7 +314,7 @@
         ]
        },
        "shortDescription": {
-        "text": "Spoofable bot check on GitHub actors"
+        "text": "Spoofable bot check on workflow actors"
        }
       }
      ],

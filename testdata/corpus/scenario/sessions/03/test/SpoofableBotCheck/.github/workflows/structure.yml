@@ -1,0 +1,20 @@
+name: Condition structure
+on: pull_request
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - if: ${{ !((success() && (github.actor == 'x[bot]'))) }}
+        run: echo excluded
+      - if: ${{ !(contains(')', ')') && github.actor == 'x[bot]') }}
+        run: echo excluded
+      - if: ${{ contains('github.actor == ''x[bot]''', 'x') }}
+        run: echo literal
+      - if: ${{ github.actor_extra == 'x[bot]' }}
+        run: echo different
+      - if: ${{ !(success()) && github.actor == 'x[bot]' }} # $ Alert
+        run: echo bot
+      - if: ${{ !!(github.actor == 'x[bot]') }} # $ Alert
+        run: echo bot
+      - if: ${{ !(github.actor != 'x[bot]') }} # $ Alert
+        run: echo bot

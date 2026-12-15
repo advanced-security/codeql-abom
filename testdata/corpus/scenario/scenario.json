@@ -50,7 +50,7 @@
       ]
     },
     {
-      "at": 28,
+      "at": 35,
       "persona": "avery-analyst",
       "method": "POST",
       "path": "/api/query-requests/example",
@@ -62,14 +62,14 @@
       "pack": "6c19cef00789fcd9679c694bc9621dafbdc6ce490329685700fc4a4b46662968"
     },
     {
-      "at": 48,
+      "at": 62,
       "persona": "avery-analyst",
       "method": "POST",
       "path": "/api/query-requests",
       "body": {
         "title": "Checkout keeps its credential in an uploaded artifact",
         "slug": "checkout-credentials-in-artifact",
-        "description": "Report a job that checks out the repository with its credential persisted in .git/config, which actions/checkout does unless persist-credentials is false, and then uploads an artifact of the checkout itself: anyone who can download the artifact can read the token.",
+        "description": "Report a job that checks out the repository with its credential persisted in .git/config, which actions/checkout does unless persist-credentials is false, and then uploads an artifact of the checkout itself with a release of actions/upload-artifact that includes hidden files: anyone who can download the artifact can read the token. Releases before v3.2.0, and v4 releases before v4.4.0, upload hidden files such as .git; v3.2.0, v4.4.0 and later leave them out unless include-hidden-files is true, and the @v3 and @v4 tags now name those later releases. Decide the release from the uses: ref, reading a pinned commit's version from its comment.",
         "kind": "missed",
         "metadata": {
           "precision": "high",
@@ -104,16 +104,20 @@
             "commit": "ad78169ae5e117f0bef41946645ea927d72a6ae0",
             "startLine": 66,
             "endLine": 75
+          },
+          {
+            "side": "compliant",
+            "text": "steps:\n  - uses: actions/checkout@v4\n  - uses: actions/upload-artifact@v4\n    with:\n      name: workspace\n      path: ."
           }
         ],
-        "compliant": "    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n        with:\n          persist-credentials: false\n      - name: \"Upload artifact\"\n        uses: actions/upload-artifact@1746f4ab65b179e0ea60a494b83293b640dd5bba # v4.3.2\n        with:\n          name: file\n          path: .",
+        "compliant": "    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n        with:\n          persist-credentials: false\n      - name: \"Upload artifact\"\n        uses: actions/upload-artifact@1746f4ab65b179e0ea60a494b83293b640dd5bba # v4.3.2\n        with:\n          name: file\n          path: .\nsteps:\n  - uses: actions/checkout@v4\n  - uses: actions/upload-artifact@v4\n    with:\n      name: workspace\n      path: .",
         "nonCompliant": "    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - name: \"Upload artifact\"\n        uses: actions/upload-artifact@1746f4ab65b179e0ea60a494b83293b640dd5bba # v4.3.2\n        with:\n          name: file\n          path: ."
       },
       "status": 200,
       "pack": "6c19cef00789fcd9679c694bc9621dafbdc6ce490329685700fc4a4b46662968"
     },
     {
-      "at": 85,
+      "at": 105,
       "persona": "avery-analyst",
       "method": "POST",
       "path": "/api/query-requests/example",
@@ -125,7 +129,7 @@
       "pack": "6c19cef00789fcd9679c694bc9621dafbdc6ce490329685700fc4a4b46662968"
     },
     {
-      "at": 104,
+      "at": 130,
       "persona": "avery-analyst",
       "method": "POST",
       "path": "/api/query-requests/example",
@@ -137,7 +141,7 @@
       "pack": "6c19cef00789fcd9679c694bc9621dafbdc6ce490329685700fc4a4b46662968"
     },
     {
-      "at": 123,
+      "at": 156,
       "persona": "avery-analyst",
       "method": "POST",
       "path": "/api/query-requests",
@@ -188,7 +192,7 @@
       "pack": "6c19cef00789fcd9679c694bc9621dafbdc6ce490329685700fc4a4b46662968"
     },
     {
-      "at": 156,
+      "at": 225,
       "persona": "avery-analyst",
       "method": "POST",
       "path": "/api/query-requests/example",
@@ -200,14 +204,14 @@
       "pack": "6c19cef00789fcd9679c694bc9621dafbdc6ce490329685700fc4a4b46662968"
     },
     {
-      "at": 174,
+      "at": 251,
       "persona": "avery-analyst",
       "method": "POST",
       "path": "/api/query-requests",
       "body": {
         "title": "Spoofable bot check on github.actor",
         "slug": "spoofable-bot-check",
-        "description": "Report an if condition that trusts a run because github.actor names a bot such as dependabot[bot]. The actor is whoever last caused the run, so a person can make a bot's pull request run their own changes with the bot's trust.",
+        "description": "Report an if condition that trusts a run because github.actor names a bot such as dependabot[bot]. The actor is whoever last caused the run, so a person can make a bot's pull request run their own changes with the bot's trust. A comparison inside a negated group, such as !(success() \u0026\u0026 github.actor == 'dependabot[bot]'), excludes the bot rather than trusting it, and must not be reported.",
         "kind": "missed",
         "metadata": {
           "precision": "high",
@@ -235,16 +239,20 @@
           {
             "side": "compliant",
             "text": "if: github.event.pull_request.user.login == 'dependabot[bot]'"
+          },
+          {
+            "side": "compliant",
+            "text": "if: ${{ !(success() \u0026\u0026 github.actor == 'dependabot[bot]') }}"
           }
         ],
-        "compliant": "if: github.event.pull_request.user.login == 'dependabot[bot]'",
+        "compliant": "if: github.event.pull_request.user.login == 'dependabot[bot]'\nif: ${{ !(success() \u0026\u0026 github.actor == 'dependabot[bot]') }}",
         "nonCompliant": "  fetch-dependabot-metadata:\n    runs-on: ubuntu-latest\n    # We only want to check the metadata on pull_request events from Dependabot itself,\n    # any subsequent pushes to the PR should just skip this step so we don't go into\n    # a loop on commits created by the `build-dependabot-changes` job\n    if: ${{ github.actor == 'dependabot[bot]' }}"
       },
       "status": 200,
       "pack": "6c19cef00789fcd9679c694bc9621dafbdc6ce490329685700fc4a4b46662968"
     },
     {
-      "at": 193,
+      "at": 277,
       "persona": "avery-analyst",
       "method": "POST",
       "path": "/api/query-requests/example",
@@ -256,7 +264,7 @@
       "pack": "6c19cef00789fcd9679c694bc9621dafbdc6ce490329685700fc4a4b46662968"
     },
     {
-      "at": 213,
+      "at": 301,
       "persona": "avery-analyst",
       "method": "POST",
       "path": "/api/query-requests/example",
@@ -268,7 +276,7 @@
       "pack": "6c19cef00789fcd9679c694bc9621dafbdc6ce490329685700fc4a4b46662968"
     },
     {
-      "at": 233,
+      "at": 324,
       "persona": "avery-analyst",
       "method": "POST",
       "path": "/api/query-requests",
@@ -319,7 +327,7 @@
       "pack": "6c19cef00789fcd9679c694bc9621dafbdc6ce490329685700fc4a4b46662968"
     },
     {
-      "at": 269,
+      "at": 364,
       "persona": "avery-analyst",
       "method": "POST",
       "path": "/api/query-requests/example",
@@ -331,7 +339,7 @@
       "pack": "6c19cef00789fcd9679c694bc9621dafbdc6ce490329685700fc4a4b46662968"
     },
     {
-      "at": 290,
+      "at": 390,
       "persona": "avery-analyst",
       "method": "POST",
       "path": "/api/query-requests",
@@ -375,7 +383,7 @@
       "pack": "6c19cef00789fcd9679c694bc9621dafbdc6ce490329685700fc4a4b46662968"
     },
     {
-      "at": 311,
+      "at": 428,
       "persona": "avery-analyst",
       "method": "POST",
       "path": "/api/query-requests/example",
@@ -387,7 +395,7 @@
       "pack": "6c19cef00789fcd9679c694bc9621dafbdc6ce490329685700fc4a4b46662968"
     },
     {
-      "at": 333,
+      "at": 450,
       "persona": "avery-analyst",
       "method": "POST",
       "path": "/api/query-requests",
@@ -431,7 +439,7 @@
       "pack": "6c19cef00789fcd9679c694bc9621dafbdc6ce490329685700fc4a4b46662968"
     },
     {
-      "at": 354,
+      "at": 476,
       "persona": "avery-analyst",
       "method": "POST",
       "path": "/api/query-requests/example",
@@ -443,7 +451,7 @@
       "pack": "6c19cef00789fcd9679c694bc9621dafbdc6ce490329685700fc4a4b46662968"
     },
     {
-      "at": 374,
+      "at": 502,
       "persona": "avery-analyst",
       "method": "POST",
       "path": "/api/query-requests/example",
@@ -455,7 +463,7 @@
       "pack": "6c19cef00789fcd9679c694bc9621dafbdc6ce490329685700fc4a4b46662968"
     },
     {
-      "at": 392,
+      "at": 529,
       "persona": "avery-analyst",
       "method": "POST",
       "path": "/api/query-requests",
@@ -506,7 +514,7 @@
       "pack": "6c19cef00789fcd9679c694bc9621dafbdc6ce490329685700fc4a4b46662968"
     },
     {
-      "at": 426,
+      "at": 574,
       "persona": "avery-analyst",
       "method": "POST",
       "path": "/api/query-requests/example",
@@ -518,7 +526,7 @@
       "pack": "6c19cef00789fcd9679c694bc9621dafbdc6ce490329685700fc4a4b46662968"
     },
     {
-      "at": 446,
+      "at": 604,
       "persona": "avery-analyst",
       "method": "POST",
       "path": "/api/query-requests",
@@ -562,7 +570,7 @@
       "pack": "6c19cef00789fcd9679c694bc9621dafbdc6ce490329685700fc4a4b46662968"
     },
     {
-      "at": 466,
+      "at": 634,
       "persona": "avery-analyst",
       "method": "POST",
       "path": "/api/query-requests/example",
@@ -574,7 +582,7 @@
       "pack": "6c19cef00789fcd9679c694bc9621dafbdc6ce490329685700fc4a4b46662968"
     },
     {
-      "at": 484,
+      "at": 664,
       "persona": "avery-analyst",
       "method": "POST",
       "path": "/api/query-requests/example",
@@ -586,7 +594,7 @@
       "pack": "6c19cef00789fcd9679c694bc9621dafbdc6ce490329685700fc4a4b46662968"
     },
     {
-      "at": 506,
+      "at": 691,
       "persona": "avery-analyst",
       "method": "POST",
       "path": "/api/query-requests",
@@ -637,474 +645,474 @@
       "pack": "6c19cef00789fcd9679c694bc9621dafbdc6ce490329685700fc4a4b46662968"
     },
     {
-      "at": 540,
+      "at": 736,
       "persona": "avery-analyst",
       "method": "POST",
       "path": "/api/query-requests/1/sessions",
       "body": {},
       "status": 200,
       "session": "01",
-      "pack": "8218bc227ea3db21a1d15eec176180291055cbb5aa5ffa080fdc6f3a6c2e4bbe"
+      "pack": "7b82b469aa0bc2633917ec6710de5bb011327ec9512afff1ff151f01ef21f3d8"
     },
     {
-      "at": 260735,
+      "at": 200916,
       "persona": "avery-analyst",
       "method": "POST",
       "path": "/api/query-requests/2/sessions",
       "body": {},
       "status": 200,
       "session": "02",
-      "pack": "e734403399f5c89b58b76722c187e6e2f04a9de1473f6c2ff6c374ff3e62032d"
+      "pack": "2e67a84ec6dd41e62062932bd8f98ffcf75df8524d9ec8df1e3b54903669d3fe"
     },
     {
-      "at": 380846,
+      "at": 321081,
       "persona": "avery-analyst",
       "method": "POST",
       "path": "/api/query-requests/3/sessions",
       "body": {},
       "status": 200,
       "session": "03",
-      "pack": "221d47c60f716f701ab7be4ddd32a5b7ca9d5883afc552078454f40e51ada7db"
+      "pack": "dfeeaca054a3420601a934c73e0d48146be159e2810207bfb21b0b25a4cc39c6"
     },
     {
-      "at": 621006,
+      "at": 521297,
       "persona": "avery-analyst",
       "method": "POST",
       "path": "/api/query-requests/4/sessions",
       "body": {},
       "status": 200,
       "session": "04",
-      "pack": "968d332fea37303cfb73a1c218c7b037215be817c3185be8b48850c2cad883b2"
+      "pack": "5cf4a562627eb8fc13e0ee149ca739f81945cceadcf80fd491b1d95b27b081d2"
     },
     {
-      "at": 801210,
+      "at": 681492,
       "persona": "avery-analyst",
       "method": "POST",
       "path": "/api/query-requests/5/sessions",
       "body": {},
       "status": 200,
       "session": "05",
-      "pack": "5c1ebe680637d2e933bf90dc09ca6a183406b117e1015b6cd6b69c11d81616cc"
+      "pack": "6db9cf8c9e0ea02ba16cfacd085915566db52e84cd4a0f21276e7f906491bc82"
     },
     {
-      "at": 941445,
+      "at": 821703,
       "persona": "avery-analyst",
       "method": "POST",
       "path": "/api/query-requests/6/sessions",
       "body": {},
       "status": 200,
       "session": "06",
-      "pack": "fc55b7c9c619ede2552d8ca2b77bfd2cfda33a80456668ce519513e0a627b9f1"
+      "pack": "839b2a17f84d32f2a79d32587e9fb120aed696963aaaa0839a8d5443ccd2cf32"
     },
     {
-      "at": 1061670,
+      "at": 961922,
       "persona": "avery-analyst",
       "method": "POST",
       "path": "/api/query-requests/7/sessions",
       "body": {},
       "status": 200,
       "session": "07",
-      "pack": "bbbfbc302a3a40aeaab19d646e643922ebb867fd192738f442b6d0170bfa8386"
+      "pack": "15aa9c3ceb53a95fa1f69ab364fc891f0e6b80fb08cf0b8865a74ce2f13dea5c"
     },
     {
-      "at": 1201896,
+      "at": 1142139,
       "persona": "avery-analyst",
       "method": "POST",
       "path": "/api/query-requests/8/sessions",
       "body": {},
       "status": 200,
       "session": "08",
-      "pack": "28b47797a8773db0c5fd1ea9daf5b4a2b0a6033e80d7ace8a5628e00099bc8e1"
+      "pack": "6e9a799e508c63b2e6ef0624184a8fca1b7f1579fd159389e28c88d38e7b1ee1"
     },
     {
-      "at": 1342216,
+      "at": 1282385,
       "persona": "avery-analyst",
       "method": "POST",
       "path": "/api/query-requests/9/sessions",
       "body": {},
       "status": 200,
       "session": "09",
-      "pack": "5c2493e5b19e2f7504ce4b7724bae3a2e1689d79ff7bcedfcbe51b79f3ad97f9"
+      "pack": "f1b8b114b67b80cf42c0bd63eeaa68e480fd3dcfa2a95ace46eed89b33efa6c6"
     },
     {
-      "at": 1482985,
+      "at": 1443223,
       "persona": "omar-operator",
       "method": "POST",
       "path": "/api/queries/stage",
       "body": {
         "queryId": "acme/checkout-credentials-in-artifact",
-        "queryVersion": "e51e1e0ca21116237ce8577a3167ea1e5bf0c74a2a3bac8dd0bf2ffaf2101305",
+        "queryVersion": "7ed6e657bf993311bc89bbbe3abfde0e395e20db06b2b0f50edf0bc937ec9cf2",
         "stage": "test"
       },
       "status": 200,
-      "pack": "1a9da97cff5d3f6b9d76462eab1c4c2be5c6ad4710aecf76758b3dad0bd59fa0",
+      "pack": "58b2258f84e1e1a494c94b724cd5510ddc8f750cddc595a2d960ea7edfcce603",
       "landing": [
         {
           "path": "codeql-suites/abom-deployed.qls",
           "after": "ba8476b3456d6256629e0b40bb86207f91011e3e3444e64a074443309e950dac",
-          "at": 1482991
+          "at": 1443231
         }
       ]
     },
     {
-      "at": 1483135,
+      "at": 1443384,
       "persona": "omar-operator",
       "method": "POST",
       "path": "/api/queries/stage",
       "body": {
         "queryId": "acme/checkout-credentials-in-artifact",
-        "queryVersion": "e51e1e0ca21116237ce8577a3167ea1e5bf0c74a2a3bac8dd0bf2ffaf2101305",
+        "queryVersion": "7ed6e657bf993311bc89bbbe3abfde0e395e20db06b2b0f50edf0bc937ec9cf2",
         "stage": "extended-test"
       },
       "status": 200,
-      "pack": "1a9da97cff5d3f6b9d76462eab1c4c2be5c6ad4710aecf76758b3dad0bd59fa0",
+      "pack": "58b2258f84e1e1a494c94b724cd5510ddc8f750cddc595a2d960ea7edfcce603",
       "landing": [
         {
           "path": "codeql-suites/abom-deployed.qls",
           "before": "ba8476b3456d6256629e0b40bb86207f91011e3e3444e64a074443309e950dac",
           "after": "ba8476b3456d6256629e0b40bb86207f91011e3e3444e64a074443309e950dac",
-          "at": 1483150
+          "at": 1443401
         }
       ]
     },
     {
-      "at": 1483343,
+      "at": 1443609,
       "persona": "omar-operator",
       "method": "POST",
       "path": "/api/queries/stage",
       "body": {
         "queryId": "acme/write-all-permissions",
-        "queryVersion": "136339da2c8506644a37d873d08903f52cf17aed2aa4b558723b07b4a2109a74",
+        "queryVersion": "9f7d014a0517922f9e927e19e4bb1f30d96b441dddb931b4946e4f04c0442e7d",
         "stage": "test"
       },
       "status": 200,
-      "pack": "1a9da97cff5d3f6b9d76462eab1c4c2be5c6ad4710aecf76758b3dad0bd59fa0",
+      "pack": "58b2258f84e1e1a494c94b724cd5510ddc8f750cddc595a2d960ea7edfcce603",
       "landing": [
         {
           "path": "codeql-suites/abom-deployed.qls",
           "before": "ba8476b3456d6256629e0b40bb86207f91011e3e3444e64a074443309e950dac",
           "after": "ba8476b3456d6256629e0b40bb86207f91011e3e3444e64a074443309e950dac",
-          "at": 1483351
+          "at": 1443618
         }
       ]
     },
     {
-      "at": 1483495,
+      "at": 1443771,
       "persona": "omar-operator",
       "method": "POST",
       "path": "/api/queries/stage",
       "body": {
         "queryId": "acme/write-all-permissions",
-        "queryVersion": "136339da2c8506644a37d873d08903f52cf17aed2aa4b558723b07b4a2109a74",
+        "queryVersion": "9f7d014a0517922f9e927e19e4bb1f30d96b441dddb931b4946e4f04c0442e7d",
         "stage": "extended-test"
       },
       "status": 200,
-      "pack": "1a9da97cff5d3f6b9d76462eab1c4c2be5c6ad4710aecf76758b3dad0bd59fa0",
+      "pack": "58b2258f84e1e1a494c94b724cd5510ddc8f750cddc595a2d960ea7edfcce603",
       "landing": [
         {
           "path": "codeql-suites/abom-deployed.qls",
           "before": "ba8476b3456d6256629e0b40bb86207f91011e3e3444e64a074443309e950dac",
           "after": "ba8476b3456d6256629e0b40bb86207f91011e3e3444e64a074443309e950dac",
-          "at": 1483511
+          "at": 1443787
         }
       ]
     },
     {
-      "at": 1483704,
+      "at": 1443984,
       "persona": "omar-operator",
       "method": "POST",
       "path": "/api/queries/stage",
       "body": {
         "queryId": "acme/spoofable-bot-check",
-        "queryVersion": "6109e3b45c6fa25539ac4d2148bc28882a1a15a0d10b26dfdfaec7fef909ef75",
+        "queryVersion": "2b7356494795739dd407f83d188f00e8e1255eafd0a85548bc7b568f1a1da128",
         "stage": "test"
       },
       "status": 200,
-      "pack": "1a9da97cff5d3f6b9d76462eab1c4c2be5c6ad4710aecf76758b3dad0bd59fa0",
+      "pack": "58b2258f84e1e1a494c94b724cd5510ddc8f750cddc595a2d960ea7edfcce603",
       "landing": [
         {
           "path": "codeql-suites/abom-deployed.qls",
           "before": "ba8476b3456d6256629e0b40bb86207f91011e3e3444e64a074443309e950dac",
           "after": "ba8476b3456d6256629e0b40bb86207f91011e3e3444e64a074443309e950dac",
-          "at": 1483712
+          "at": 1443992
         }
       ]
     },
     {
-      "at": 1483860,
+      "at": 1444146,
       "persona": "omar-operator",
       "method": "POST",
       "path": "/api/queries/stage",
       "body": {
         "queryId": "acme/spoofable-bot-check",
-        "queryVersion": "6109e3b45c6fa25539ac4d2148bc28882a1a15a0d10b26dfdfaec7fef909ef75",
+        "queryVersion": "2b7356494795739dd407f83d188f00e8e1255eafd0a85548bc7b568f1a1da128",
         "stage": "extended-test"
       },
       "status": 200,
-      "pack": "1a9da97cff5d3f6b9d76462eab1c4c2be5c6ad4710aecf76758b3dad0bd59fa0",
+      "pack": "58b2258f84e1e1a494c94b724cd5510ddc8f750cddc595a2d960ea7edfcce603",
       "landing": [
         {
           "path": "codeql-suites/abom-deployed.qls",
           "before": "ba8476b3456d6256629e0b40bb86207f91011e3e3444e64a074443309e950dac",
           "after": "ba8476b3456d6256629e0b40bb86207f91011e3e3444e64a074443309e950dac",
-          "at": 1483875
+          "at": 1444164
         }
       ]
     },
     {
-      "at": 1484070,
+      "at": 1444370,
       "persona": "omar-operator",
       "method": "POST",
       "path": "/api/queries/stage",
       "body": {
         "queryId": "acme/self-hosted-runner-untrusted-trigger",
-        "queryVersion": "64d771502d48095a8008980fae98d76c2675afcd2ba5f402c273d823274a4cd9",
+        "queryVersion": "5492f2c117bbbe97fa2f153d57b9d7a1d2dbdb19ceca75f488ac4fb875e9ef85",
         "stage": "test"
       },
       "status": 200,
-      "pack": "1a9da97cff5d3f6b9d76462eab1c4c2be5c6ad4710aecf76758b3dad0bd59fa0",
+      "pack": "58b2258f84e1e1a494c94b724cd5510ddc8f750cddc595a2d960ea7edfcce603",
       "landing": [
         {
           "path": "codeql-suites/abom-deployed.qls",
           "before": "ba8476b3456d6256629e0b40bb86207f91011e3e3444e64a074443309e950dac",
           "after": "ba8476b3456d6256629e0b40bb86207f91011e3e3444e64a074443309e950dac",
-          "at": 1484078
+          "at": 1444379
         }
       ]
     },
     {
-      "at": 1484224,
+      "at": 1444501,
       "persona": "omar-operator",
       "method": "POST",
       "path": "/api/queries/stage",
       "body": {
         "queryId": "acme/self-hosted-runner-untrusted-trigger",
-        "queryVersion": "64d771502d48095a8008980fae98d76c2675afcd2ba5f402c273d823274a4cd9",
+        "queryVersion": "5492f2c117bbbe97fa2f153d57b9d7a1d2dbdb19ceca75f488ac4fb875e9ef85",
         "stage": "extended-test"
       },
       "status": 200,
-      "pack": "1a9da97cff5d3f6b9d76462eab1c4c2be5c6ad4710aecf76758b3dad0bd59fa0",
+      "pack": "58b2258f84e1e1a494c94b724cd5510ddc8f750cddc595a2d960ea7edfcce603",
       "landing": [
         {
           "path": "codeql-suites/abom-deployed.qls",
           "before": "ba8476b3456d6256629e0b40bb86207f91011e3e3444e64a074443309e950dac",
           "after": "ba8476b3456d6256629e0b40bb86207f91011e3e3444e64a074443309e950dac",
-          "at": 1484241
+          "at": 1444514
         }
       ]
     },
     {
-      "at": 1484434,
+      "at": 1444722,
       "persona": "omar-operator",
       "method": "POST",
       "path": "/api/queries/stage",
       "body": {
         "queryId": "acme/secrets-inherit",
-        "queryVersion": "5b1f85fa5141c97165924b785fe2f27aae46189aa1978695f0e80dc9fa878f5f",
+        "queryVersion": "d7e9424491a39b918b4c3366ad7b65f96c70fa53c3442ab5a9870068539cc5ac",
         "stage": "test"
       },
       "status": 200,
-      "pack": "1a9da97cff5d3f6b9d76462eab1c4c2be5c6ad4710aecf76758b3dad0bd59fa0",
+      "pack": "58b2258f84e1e1a494c94b724cd5510ddc8f750cddc595a2d960ea7edfcce603",
       "landing": [
         {
           "path": "codeql-suites/abom-deployed.qls",
           "before": "ba8476b3456d6256629e0b40bb86207f91011e3e3444e64a074443309e950dac",
           "after": "ba8476b3456d6256629e0b40bb86207f91011e3e3444e64a074443309e950dac",
-          "at": 1484442
+          "at": 1444731
         }
       ]
     },
     {
-      "at": 1484585,
+      "at": 1444884,
       "persona": "omar-operator",
       "method": "POST",
       "path": "/api/queries/stage",
       "body": {
         "queryId": "acme/secrets-inherit",
-        "queryVersion": "5b1f85fa5141c97165924b785fe2f27aae46189aa1978695f0e80dc9fa878f5f",
+        "queryVersion": "d7e9424491a39b918b4c3366ad7b65f96c70fa53c3442ab5a9870068539cc5ac",
         "stage": "extended-test"
       },
       "status": 200,
-      "pack": "1a9da97cff5d3f6b9d76462eab1c4c2be5c6ad4710aecf76758b3dad0bd59fa0",
+      "pack": "58b2258f84e1e1a494c94b724cd5510ddc8f750cddc595a2d960ea7edfcce603",
       "landing": [
         {
           "path": "codeql-suites/abom-deployed.qls",
           "before": "ba8476b3456d6256629e0b40bb86207f91011e3e3444e64a074443309e950dac",
           "after": "ba8476b3456d6256629e0b40bb86207f91011e3e3444e64a074443309e950dac",
-          "at": 1484598
+          "at": 1444901
         }
       ]
     },
     {
-      "at": 1484800,
+      "at": 1445104,
       "persona": "omar-operator",
       "method": "POST",
       "path": "/api/queries/stage",
       "body": {
         "queryId": "acme/insecure-commands-enabled",
-        "queryVersion": "a8b434fe8e39d3ca00f24f3fed1fedb55b83e8da42d242767d1d2f1e58c0a134",
+        "queryVersion": "ce54f6da50c5005fee04bbe51f0eab2b77a8b40f2a6f9718686c3e4e6cfc1d8d",
         "stage": "test"
       },
       "status": 200,
-      "pack": "1a9da97cff5d3f6b9d76462eab1c4c2be5c6ad4710aecf76758b3dad0bd59fa0",
+      "pack": "58b2258f84e1e1a494c94b724cd5510ddc8f750cddc595a2d960ea7edfcce603",
       "landing": [
         {
           "path": "codeql-suites/abom-deployed.qls",
           "before": "ba8476b3456d6256629e0b40bb86207f91011e3e3444e64a074443309e950dac",
           "after": "ba8476b3456d6256629e0b40bb86207f91011e3e3444e64a074443309e950dac",
-          "at": 1484808
+          "at": 1445111
         }
       ]
     },
     {
-      "at": 1484937,
+      "at": 1445262,
       "persona": "omar-operator",
       "method": "POST",
       "path": "/api/queries/stage",
       "body": {
         "queryId": "acme/insecure-commands-enabled",
-        "queryVersion": "a8b434fe8e39d3ca00f24f3fed1fedb55b83e8da42d242767d1d2f1e58c0a134",
+        "queryVersion": "ce54f6da50c5005fee04bbe51f0eab2b77a8b40f2a6f9718686c3e4e6cfc1d8d",
         "stage": "extended-test"
       },
       "status": 200,
-      "pack": "1a9da97cff5d3f6b9d76462eab1c4c2be5c6ad4710aecf76758b3dad0bd59fa0",
+      "pack": "58b2258f84e1e1a494c94b724cd5510ddc8f750cddc595a2d960ea7edfcce603",
       "landing": [
         {
           "path": "codeql-suites/abom-deployed.qls",
           "before": "ba8476b3456d6256629e0b40bb86207f91011e3e3444e64a074443309e950dac",
           "after": "ba8476b3456d6256629e0b40bb86207f91011e3e3444e64a074443309e950dac",
-          "at": 1484951
+          "at": 1445279
         }
       ]
     },
     {
-      "at": 1485120,
+      "at": 1445481,
       "persona": "omar-operator",
       "method": "POST",
       "path": "/api/queries/stage",
       "body": {
         "queryId": "acme/workflow-wide-id-token",
-        "queryVersion": "d643dd3c8cf9be12d03f9f13e9b8bad1812065ffeae51230e861736654004843",
+        "queryVersion": "e20123af5106b5bec1a27fff530656746cf2f68c6f0c3467ddb4c2e32810f338",
         "stage": "test"
       },
       "status": 200,
-      "pack": "1a9da97cff5d3f6b9d76462eab1c4c2be5c6ad4710aecf76758b3dad0bd59fa0",
+      "pack": "58b2258f84e1e1a494c94b724cd5510ddc8f750cddc595a2d960ea7edfcce603",
       "landing": [
         {
           "path": "codeql-suites/abom-deployed.qls",
           "before": "ba8476b3456d6256629e0b40bb86207f91011e3e3444e64a074443309e950dac",
           "after": "ba8476b3456d6256629e0b40bb86207f91011e3e3444e64a074443309e950dac",
-          "at": 1485129
+          "at": 1445490
         }
       ]
     },
     {
-      "at": 1485277,
+      "at": 1445644,
       "persona": "omar-operator",
       "method": "POST",
       "path": "/api/queries/stage",
       "body": {
         "queryId": "acme/workflow-wide-id-token",
-        "queryVersion": "d643dd3c8cf9be12d03f9f13e9b8bad1812065ffeae51230e861736654004843",
+        "queryVersion": "e20123af5106b5bec1a27fff530656746cf2f68c6f0c3467ddb4c2e32810f338",
         "stage": "extended-test"
       },
       "status": 200,
-      "pack": "1a9da97cff5d3f6b9d76462eab1c4c2be5c6ad4710aecf76758b3dad0bd59fa0",
+      "pack": "58b2258f84e1e1a494c94b724cd5510ddc8f750cddc595a2d960ea7edfcce603",
       "landing": [
         {
           "path": "codeql-suites/abom-deployed.qls",
           "before": "ba8476b3456d6256629e0b40bb86207f91011e3e3444e64a074443309e950dac",
           "after": "ba8476b3456d6256629e0b40bb86207f91011e3e3444e64a074443309e950dac",
-          "at": 1485293
+          "at": 1445661
         }
       ]
     },
     {
-      "at": 1485482,
+      "at": 1445856,
       "persona": "omar-operator",
       "method": "POST",
       "path": "/api/queries/stage",
       "body": {
         "queryId": "acme/docker-image-by-tag",
-        "queryVersion": "5889738b64d06af3d8ee4496f3e284690db84e343fe0a32da9d8581c727c26f7",
+        "queryVersion": "b10b6c5caace0d0ec096cba61f5be4e9ca9b27da830ed96660c94bf8e857741a",
         "stage": "test"
       },
       "status": 200,
-      "pack": "1a9da97cff5d3f6b9d76462eab1c4c2be5c6ad4710aecf76758b3dad0bd59fa0",
+      "pack": "58b2258f84e1e1a494c94b724cd5510ddc8f750cddc595a2d960ea7edfcce603",
       "landing": [
         {
           "path": "codeql-suites/abom-deployed.qls",
           "before": "ba8476b3456d6256629e0b40bb86207f91011e3e3444e64a074443309e950dac",
           "after": "ba8476b3456d6256629e0b40bb86207f91011e3e3444e64a074443309e950dac",
-          "at": 1485489
+          "at": 1445864
         }
       ]
     },
     {
-      "at": 1485637,
+      "at": 1446017,
       "persona": "omar-operator",
       "method": "POST",
       "path": "/api/queries/stage",
       "body": {
         "queryId": "acme/docker-image-by-tag",
-        "queryVersion": "5889738b64d06af3d8ee4496f3e284690db84e343fe0a32da9d8581c727c26f7",
+        "queryVersion": "b10b6c5caace0d0ec096cba61f5be4e9ca9b27da830ed96660c94bf8e857741a",
         "stage": "extended-test"
       },
       "status": 200,
-      "pack": "1a9da97cff5d3f6b9d76462eab1c4c2be5c6ad4710aecf76758b3dad0bd59fa0",
+      "pack": "58b2258f84e1e1a494c94b724cd5510ddc8f750cddc595a2d960ea7edfcce603",
       "landing": [
         {
           "path": "codeql-suites/abom-deployed.qls",
           "before": "ba8476b3456d6256629e0b40bb86207f91011e3e3444e64a074443309e950dac",
           "after": "ba8476b3456d6256629e0b40bb86207f91011e3e3444e64a074443309e950dac",
-          "at": 1485653
+          "at": 1446032
         }
       ]
     },
     {
-      "at": 1485848,
+      "at": 1446242,
       "persona": "omar-operator",
       "method": "POST",
       "path": "/api/queries/stage",
       "body": {
         "queryId": "acme/privileged-trigger-fork-can-start",
-        "queryVersion": "693e99a98cc293c9a24ee727861edb5dc282c3ad0cfc9f6d544a6e171dbf2fa9",
+        "queryVersion": "5e98f40f9d3ff73f5e7f1f2f66830ea1132306e3c70b386a292316ff850e18af",
         "stage": "test"
       },
       "status": 200,
-      "pack": "1a9da97cff5d3f6b9d76462eab1c4c2be5c6ad4710aecf76758b3dad0bd59fa0",
+      "pack": "58b2258f84e1e1a494c94b724cd5510ddc8f750cddc595a2d960ea7edfcce603",
       "landing": [
         {
           "path": "codeql-suites/abom-deployed.qls",
           "before": "ba8476b3456d6256629e0b40bb86207f91011e3e3444e64a074443309e950dac",
           "after": "ba8476b3456d6256629e0b40bb86207f91011e3e3444e64a074443309e950dac",
-          "at": 1485856
+          "at": 1446250
         }
       ]
     },
     {
-      "at": 1486002,
+      "at": 1446408,
       "persona": "omar-operator",
       "method": "POST",
       "path": "/api/queries/stage",
       "body": {
         "queryId": "acme/privileged-trigger-fork-can-start",
-        "queryVersion": "693e99a98cc293c9a24ee727861edb5dc282c3ad0cfc9f6d544a6e171dbf2fa9",
+        "queryVersion": "5e98f40f9d3ff73f5e7f1f2f66830ea1132306e3c70b386a292316ff850e18af",
         "stage": "extended-test"
       },
       "status": 200,
-      "pack": "1a9da97cff5d3f6b9d76462eab1c4c2be5c6ad4710aecf76758b3dad0bd59fa0",
+      "pack": "58b2258f84e1e1a494c94b724cd5510ddc8f750cddc595a2d960ea7edfcce603",
       "landing": [
         {
           "path": "codeql-suites/abom-deployed.qls",
           "before": "ba8476b3456d6256629e0b40bb86207f91011e3e3444e64a074443309e950dac",
           "after": "ba8476b3456d6256629e0b40bb86207f91011e3e3444e64a074443309e950dac",
-          "at": 1486018
+          "at": 1446426
         }
       ]
     },
     {
-      "at": 1486498,
+      "at": 1446984,
       "persona": "avery-analyst",
       "method": "POST",
       "path": "/api/runs?scope=owned",
@@ -1112,53 +1120,53 @@
         "queries": [
           {
             "queryId": "acme/checkout-credentials-in-artifact",
-            "queryVersion": "e51e1e0ca21116237ce8577a3167ea1e5bf0c74a2a3bac8dd0bf2ffaf2101305"
+            "queryVersion": "7ed6e657bf993311bc89bbbe3abfde0e395e20db06b2b0f50edf0bc937ec9cf2"
           },
           {
             "queryId": "acme/write-all-permissions",
-            "queryVersion": "136339da2c8506644a37d873d08903f52cf17aed2aa4b558723b07b4a2109a74"
+            "queryVersion": "9f7d014a0517922f9e927e19e4bb1f30d96b441dddb931b4946e4f04c0442e7d"
           },
           {
             "queryId": "acme/spoofable-bot-check",
-            "queryVersion": "6109e3b45c6fa25539ac4d2148bc28882a1a15a0d10b26dfdfaec7fef909ef75"
+            "queryVersion": "2b7356494795739dd407f83d188f00e8e1255eafd0a85548bc7b568f1a1da128"
           },
           {
             "queryId": "acme/self-hosted-runner-untrusted-trigger",
-            "queryVersion": "64d771502d48095a8008980fae98d76c2675afcd2ba5f402c273d823274a4cd9"
+            "queryVersion": "5492f2c117bbbe97fa2f153d57b9d7a1d2dbdb19ceca75f488ac4fb875e9ef85"
           },
           {
             "queryId": "acme/secrets-inherit",
-            "queryVersion": "5b1f85fa5141c97165924b785fe2f27aae46189aa1978695f0e80dc9fa878f5f"
+            "queryVersion": "d7e9424491a39b918b4c3366ad7b65f96c70fa53c3442ab5a9870068539cc5ac"
           },
           {
             "queryId": "acme/insecure-commands-enabled",
-            "queryVersion": "a8b434fe8e39d3ca00f24f3fed1fedb55b83e8da42d242767d1d2f1e58c0a134"
+            "queryVersion": "ce54f6da50c5005fee04bbe51f0eab2b77a8b40f2a6f9718686c3e4e6cfc1d8d"
           },
           {
             "queryId": "acme/workflow-wide-id-token",
-            "queryVersion": "d643dd3c8cf9be12d03f9f13e9b8bad1812065ffeae51230e861736654004843"
+            "queryVersion": "e20123af5106b5bec1a27fff530656746cf2f68c6f0c3467ddb4c2e32810f338"
           },
           {
             "queryId": "acme/docker-image-by-tag",
-            "queryVersion": "5889738b64d06af3d8ee4496f3e284690db84e343fe0a32da9d8581c727c26f7"
+            "queryVersion": "b10b6c5caace0d0ec096cba61f5be4e9ca9b27da830ed96660c94bf8e857741a"
           }
         ],
         "held": false
       },
       "status": 200,
-      "pack": "1a9da97cff5d3f6b9d76462eab1c4c2be5c6ad4710aecf76758b3dad0bd59fa0"
+      "pack": "58b2258f84e1e1a494c94b724cd5510ddc8f750cddc595a2d960ea7edfcce603"
     },
     {
-      "at": 1486553,
+      "at": 1447042,
       "persona": "avery-analyst",
       "method": "POST",
       "path": "/api/runs/1/start",
       "body": {},
       "status": 200,
-      "pack": "1a9da97cff5d3f6b9d76462eab1c4c2be5c6ad4710aecf76758b3dad0bd59fa0"
+      "pack": "58b2258f84e1e1a494c94b724cd5510ddc8f750cddc595a2d960ea7edfcce603"
     },
     {
-      "at": 1742974,
+      "at": 1703567,
       "persona": "avery-analyst",
       "method": "POST",
       "path": "/api/runs?scope=owned",
@@ -1166,25 +1174,25 @@
         "queries": [
           {
             "queryId": "acme/privileged-trigger-fork-can-start",
-            "queryVersion": "693e99a98cc293c9a24ee727861edb5dc282c3ad0cfc9f6d544a6e171dbf2fa9"
+            "queryVersion": "5e98f40f9d3ff73f5e7f1f2f66830ea1132306e3c70b386a292316ff850e18af"
           }
         ],
         "held": true
       },
       "status": 200,
-      "pack": "1a9da97cff5d3f6b9d76462eab1c4c2be5c6ad4710aecf76758b3dad0bd59fa0"
+      "pack": "58b2258f84e1e1a494c94b724cd5510ddc8f750cddc595a2d960ea7edfcce603"
     },
     {
-      "at": 1743024,
+      "at": 1703621,
       "persona": "avery-analyst",
       "method": "POST",
       "path": "/api/runs/2/start",
       "body": {},
       "status": 200,
-      "pack": "1a9da97cff5d3f6b9d76462eab1c4c2be5c6ad4710aecf76758b3dad0bd59fa0"
+      "pack": "58b2258f84e1e1a494c94b724cd5510ddc8f750cddc595a2d960ea7edfcce603"
     },
     {
-      "at": 1953225,
+      "at": 1913839,
       "persona": "avery-analyst",
       "method": "POST",
       "path": "/api/query-requests",
@@ -1207,16 +1215,20 @@
           {
             "side": "compliant",
             "text": "if: github.event.pull_request.user.login == 'dependabot[bot]'"
+          },
+          {
+            "side": "compliant",
+            "text": "if: ${{ !(success() \u0026\u0026 github.actor == 'dependabot[bot]') }}"
           }
         ],
-        "compliant": "if: github.event.pull_request.user.login == 'dependabot[bot]'",
+        "compliant": "if: github.event.pull_request.user.login == 'dependabot[bot]'\nif: ${{ !(success() \u0026\u0026 github.actor == 'dependabot[bot]') }}",
         "nonCompliant": "if: github.triggering_actor == 'dependabot[bot]'\nif: startsWith(github.actor, 'dependabot')"
       },
       "status": 200,
-      "pack": "1a9da97cff5d3f6b9d76462eab1c4c2be5c6ad4710aecf76758b3dad0bd59fa0"
+      "pack": "58b2258f84e1e1a494c94b724cd5510ddc8f750cddc595a2d960ea7edfcce603"
     },
     {
-      "at": 1953396,
+      "at": 1913989,
       "persona": "avery-analyst",
       "method": "POST",
       "path": "/api/query-requests/example",
@@ -1225,10 +1237,10 @@
         "url": "https://github.com/globex-industries/config-service/blob/main/.github/workflows/secrets-in-artifacts.yml#L6-L13"
       },
       "status": 200,
-      "pack": "1a9da97cff5d3f6b9d76462eab1c4c2be5c6ad4710aecf76758b3dad0bd59fa0"
+      "pack": "58b2258f84e1e1a494c94b724cd5510ddc8f750cddc595a2d960ea7edfcce603"
     },
     {
-      "at": 1953464,
+      "at": 1914055,
       "persona": "avery-analyst",
       "method": "POST",
       "path": "/api/query-requests/example",
@@ -1237,10 +1249,10 @@
         "url": "https://github.com/octo-org/tooling/blob/main/.github/workflows/ci.yml#L15-L22"
       },
       "status": 200,
-      "pack": "1a9da97cff5d3f6b9d76462eab1c4c2be5c6ad4710aecf76758b3dad0bd59fa0"
+      "pack": "58b2258f84e1e1a494c94b724cd5510ddc8f750cddc595a2d960ea7edfcce603"
     },
     {
-      "at": 1953529,
+      "at": 1914125,
       "persona": "avery-analyst",
       "method": "POST",
       "path": "/api/query-requests",
@@ -1273,120 +1285,124 @@
             "commit": "336860bcee3a80baba699ea80b54fd14a73db5ef",
             "startLine": 15,
             "endLine": 22
+          },
+          {
+            "side": "non-compliant",
+            "text": "steps:\n  - uses: actions/checkout@v4\n  - uses: actions/upload-artifact@v4\n    with:\n      name: workspace\n      path: .\n      include-hidden-files: true"
           }
         ],
         "compliant": "  publish:\n    needs: check\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@a1b2c3d4e5f60718293a4b5c6d7e8f9012345678\n      - uses: actions/upload-artifact@v4\n        with:\n          path: dist",
-        "nonCompliant": "    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - name: \"Upload artifact\"\n        uses: actions/upload-artifact@1746f4ab65b179e0ea60a494b83293b640dd5bba # v4.3.2\n        with:\n          name: file\n          path: ."
+        "nonCompliant": "    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - name: \"Upload artifact\"\n        uses: actions/upload-artifact@1746f4ab65b179e0ea60a494b83293b640dd5bba # v4.3.2\n        with:\n          name: file\n          path: .\nsteps:\n  - uses: actions/checkout@v4\n  - uses: actions/upload-artifact@v4\n    with:\n      name: workspace\n      path: .\n      include-hidden-files: true"
       },
       "status": 200,
-      "pack": "1a9da97cff5d3f6b9d76462eab1c4c2be5c6ad4710aecf76758b3dad0bd59fa0"
+      "pack": "58b2258f84e1e1a494c94b724cd5510ddc8f750cddc595a2d960ea7edfcce603"
     },
     {
-      "at": 1953689,
+      "at": 1914282,
       "persona": "avery-analyst",
       "method": "POST",
       "path": "/api/query-requests/10/sessions",
       "body": {},
       "status": 200,
       "session": "10",
-      "pack": "a0550e8c477b2acfaec421d6bf3cd64271069abfed22f2f02f5f735d2c2df5be"
+      "pack": "70154dd0f9cc7bba7c877cb198bff6c3c85489a96f62e4e45180ed8aee038155"
     },
     {
-      "at": 2093987,
+      "at": 2114593,
       "persona": "avery-analyst",
       "method": "POST",
       "path": "/api/query-requests/11/sessions",
       "body": {},
       "status": 200,
       "session": "11",
-      "pack": "b26bf07418f878ee80e744bb3d8a7e35c3b7bc27239819b2f4683f389f9ae545"
+      "pack": "28b20fcda5fedd726df31d6783919079649aee3741d8b15930ec2111ff439799"
     },
     {
-      "at": 2254553,
+      "at": 2295064,
       "persona": "omar-operator",
       "method": "POST",
       "path": "/api/queries/stage",
       "body": {
         "queryId": "acme/spoofable-bot-check",
-        "queryVersion": "63813f5b4612954002cd0e2bbd0db1ddad6373a7d1b7cd67cafb5f5c7f57b72b",
+        "queryVersion": "0302339584a920389406ab605ceb323b5889e8eed5dec7daf1ce4dd7772ea676",
         "stage": "test"
       },
       "status": 200,
-      "pack": "b26bf07418f878ee80e744bb3d8a7e35c3b7bc27239819b2f4683f389f9ae545",
+      "pack": "28b20fcda5fedd726df31d6783919079649aee3741d8b15930ec2111ff439799",
       "landing": [
         {
           "path": "codeql-suites/abom-deployed.qls",
           "before": "ba8476b3456d6256629e0b40bb86207f91011e3e3444e64a074443309e950dac",
           "after": "ba8476b3456d6256629e0b40bb86207f91011e3e3444e64a074443309e950dac",
-          "at": 2254559
+          "at": 2295072
         }
       ]
     },
     {
-      "at": 2254712,
+      "at": 2295221,
       "persona": "omar-operator",
       "method": "POST",
       "path": "/api/queries/stage",
       "body": {
         "queryId": "acme/spoofable-bot-check",
-        "queryVersion": "63813f5b4612954002cd0e2bbd0db1ddad6373a7d1b7cd67cafb5f5c7f57b72b",
+        "queryVersion": "0302339584a920389406ab605ceb323b5889e8eed5dec7daf1ce4dd7772ea676",
         "stage": "extended-test"
       },
       "status": 200,
-      "pack": "b26bf07418f878ee80e744bb3d8a7e35c3b7bc27239819b2f4683f389f9ae545",
+      "pack": "28b20fcda5fedd726df31d6783919079649aee3741d8b15930ec2111ff439799",
       "landing": [
         {
           "path": "codeql-suites/abom-deployed.qls",
           "before": "ba8476b3456d6256629e0b40bb86207f91011e3e3444e64a074443309e950dac",
           "after": "ba8476b3456d6256629e0b40bb86207f91011e3e3444e64a074443309e950dac",
-          "at": 2254741
+          "at": 2295238
         }
       ]
     },
     {
-      "at": 2255012,
+      "at": 2295441,
       "persona": "omar-operator",
       "method": "POST",
       "path": "/api/queries/stage",
       "body": {
         "queryId": "acme/checkout-credentials-in-artifact",
-        "queryVersion": "34d0b881b7438b73973675d91f720a35c42dd955335aec8ff90d7f08ae5bc6a6",
+        "queryVersion": "b6ad7cd33dd5ee1342e0a714b0c5e1a37e625d96007f0e1b5833c90e05e43f40",
         "stage": "test"
       },
       "status": 200,
-      "pack": "b26bf07418f878ee80e744bb3d8a7e35c3b7bc27239819b2f4683f389f9ae545",
+      "pack": "28b20fcda5fedd726df31d6783919079649aee3741d8b15930ec2111ff439799",
       "landing": [
         {
           "path": "codeql-suites/abom-deployed.qls",
           "before": "ba8476b3456d6256629e0b40bb86207f91011e3e3444e64a074443309e950dac",
           "after": "ba8476b3456d6256629e0b40bb86207f91011e3e3444e64a074443309e950dac",
-          "at": 2255020
+          "at": 2295450
         }
       ]
     },
     {
-      "at": 2255199,
+      "at": 2295602,
       "persona": "omar-operator",
       "method": "POST",
       "path": "/api/queries/stage",
       "body": {
         "queryId": "acme/checkout-credentials-in-artifact",
-        "queryVersion": "34d0b881b7438b73973675d91f720a35c42dd955335aec8ff90d7f08ae5bc6a6",
+        "queryVersion": "b6ad7cd33dd5ee1342e0a714b0c5e1a37e625d96007f0e1b5833c90e05e43f40",
         "stage": "extended-test"
       },
       "status": 200,
-      "pack": "b26bf07418f878ee80e744bb3d8a7e35c3b7bc27239819b2f4683f389f9ae545",
+      "pack": "28b20fcda5fedd726df31d6783919079649aee3741d8b15930ec2111ff439799",
       "landing": [
         {
           "path": "codeql-suites/abom-deployed.qls",
           "before": "ba8476b3456d6256629e0b40bb86207f91011e3e3444e64a074443309e950dac",
           "after": "ba8476b3456d6256629e0b40bb86207f91011e3e3444e64a074443309e950dac",
-          "at": 2255226
+          "at": 2295619
         }
       ]
     },
     {
-      "at": 2255500,
+      "at": 2295822,
       "persona": "avery-analyst",
       "method": "POST",
       "path": "/api/runs?scope=owned",
@@ -1394,43 +1410,43 @@
         "queries": [
           {
             "queryId": "acme/spoofable-bot-check",
-            "queryVersion": "63813f5b4612954002cd0e2bbd0db1ddad6373a7d1b7cd67cafb5f5c7f57b72b"
+            "queryVersion": "0302339584a920389406ab605ceb323b5889e8eed5dec7daf1ce4dd7772ea676"
           },
           {
             "queryId": "acme/checkout-credentials-in-artifact",
-            "queryVersion": "34d0b881b7438b73973675d91f720a35c42dd955335aec8ff90d7f08ae5bc6a6"
+            "queryVersion": "b6ad7cd33dd5ee1342e0a714b0c5e1a37e625d96007f0e1b5833c90e05e43f40"
           }
         ],
         "held": true
       },
       "status": 200,
-      "pack": "b26bf07418f878ee80e744bb3d8a7e35c3b7bc27239819b2f4683f389f9ae545"
+      "pack": "28b20fcda5fedd726df31d6783919079649aee3741d8b15930ec2111ff439799"
     },
     {
-      "at": 2255553,
+      "at": 2295874,
       "persona": "avery-analyst",
       "method": "POST",
       "path": "/api/runs/3/start",
       "body": {},
       "status": 200,
-      "pack": "b26bf07418f878ee80e744bb3d8a7e35c3b7bc27239819b2f4683f389f9ae545"
+      "pack": "28b20fcda5fedd726df31d6783919079649aee3741d8b15930ec2111ff439799"
     },
     {
-      "at": 2570801,
+      "at": 2551169,
       "persona": "avery-analyst",
       "method": "POST",
       "path": "/api/runs/3/convert",
       "body": {
         "repository": "globex-industries/feature-flags",
         "results": [
-          161
+          160
         ]
       },
       "status": 200,
-      "pack": "b26bf07418f878ee80e744bb3d8a7e35c3b7bc27239819b2f4683f389f9ae545"
+      "pack": "28b20fcda5fedd726df31d6783919079649aee3741d8b15930ec2111ff439799"
     },
     {
-      "at": 2570875,
+      "at": 2551257,
       "persona": "avery-analyst",
       "method": "POST",
       "path": "/api/runs/3/convert",
@@ -1443,10 +1459,10 @@
         ]
       },
       "status": 200,
-      "pack": "b26bf07418f878ee80e744bb3d8a7e35c3b7bc27239819b2f4683f389f9ae545"
+      "pack": "28b20fcda5fedd726df31d6783919079649aee3741d8b15930ec2111ff439799"
     },
     {
-      "at": 2570933,
+      "at": 2551316,
       "persona": "avery-analyst",
       "method": "PUT",
       "path": "/api/views/custom-findings",
@@ -1454,7 +1470,7 @@
         "predicate": "flags=findings\u0026scope=owned"
       },
       "status": 200,
-      "pack": "b26bf07418f878ee80e744bb3d8a7e35c3b7bc27239819b2f4683f389f9ae545"
+      "pack": "28b20fcda5fedd726df31d6783919079649aee3741d8b15930ec2111ff439799"
     }
   ]
 }

@@ -1,0 +1,17 @@
+name: Reusable
+on: workflow_call
+permissions: read-all
+jobs:
+  restricted:
+    permissions: {}
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo restricted
+  limited:
+    permissions:
+      contents: write
+      packages: write
+      deployments: write
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo limited

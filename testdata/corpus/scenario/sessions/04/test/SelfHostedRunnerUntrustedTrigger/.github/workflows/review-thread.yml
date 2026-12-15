@@ -1,8 +1,0 @@
-on: pull_request_review_thread
-jobs:
-  build:
-    runs-on:
-      - self-hosted # $ Alert
-      - linux
-    steps:
-      - run: echo test

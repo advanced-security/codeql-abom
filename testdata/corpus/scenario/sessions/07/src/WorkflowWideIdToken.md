@@ -2,15 +2,15 @@
 
 ## Overview
 
-Reports an explicit top-level `id-token: write` permission as "Workflow grants id-token write permission to jobs by default." This allows jobs that inherit workflow permissions to mint OIDC tokens for cloud roles that trust the repository. Job-level grants are not reported.
+An explicit `id-token: write` in workflow-level permissions allows jobs to mint OIDC tokens, potentially assuming cloud roles that trust the repository. The query reports the value with the message: "Workflow grants id-token write permission."
 
 ## Recommendation
 
-Remove `id-token: write` from the workflow-level permissions and grant it only to the job that needs it. Preserve any other permissions that job requires.
+Grant `id-token: write` only on the job that needs it, and give other jobs only the permissions they require.
 
 ## Example
 
-Non-compliant:
+This workflow grants OIDC token access at the workflow level:
 
 ```yaml
 permissions:
@@ -19,7 +19,7 @@ permissions:
   pages: write
 ```
 
-Compliant:
+Grant it to the relevant job instead:
 
 ```yaml
 jobs:
@@ -34,5 +34,5 @@ jobs:
 
 ## References
 
-- [GitHub Actions workflow permissions](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#permissions)
+- [GitHub Actions workflow syntax: permissions](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#permissions)
 - [OpenID Connect in GitHub Actions](https://docs.github.com/en/actions/concepts/security/openid-connect)

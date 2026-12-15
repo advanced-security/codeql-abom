@@ -2,15 +2,15 @@
 
 ## Overview
 
-Reports `permissions: write-all` at workflow or job level as "Permissions grant write access to all available scopes." This grants the token broad write access, potentially including repository contents, packages, and deployments.
+A workflow or job with `permissions: write-all` grants its token write access to every available permission, potentially allowing steps to change repository contents, packages, and deployments. The query reports the value with the message: "Workflow or job grants write-all permissions."
 
 ## Recommendation
 
-Replace `write-all` with only the permissions needed, such as `contents: read`. Set permissions at the job level when different jobs need different access.
+Name only the permissions the workflow or job needs, such as `contents: read`. Set permissions at the job level when different jobs need different access.
 
 ## Example
 
-Non-compliant:
+This job grants all write permissions:
 
 ```yaml
 jobs:
@@ -21,11 +21,12 @@ jobs:
       - run: echo test
 ```
 
-Compliant:
+Grant only the required access instead:
 
 ```yaml
 jobs:
   package:
+    needs: build
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -35,4 +36,4 @@ jobs:
 
 ## References
 
-- [GitHub Actions workflow permissions](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#permissions)
+- [GitHub Actions workflow syntax: permissions](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#permissions)

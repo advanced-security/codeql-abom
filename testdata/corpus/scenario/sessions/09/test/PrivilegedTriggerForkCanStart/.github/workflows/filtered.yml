@@ -1,0 +1,16 @@
+name: Filtered events
+on:
+  pull_request_target: # $ Alert
+    types: [opened]
+    branches: [main]
+  workflow_run: # $ Alert
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+permissions: {}
+jobs:
+  review:
+    if: github.event_name == 'workflow_run'
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo review

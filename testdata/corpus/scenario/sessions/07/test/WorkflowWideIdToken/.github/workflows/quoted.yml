@@ -1,15 +1,9 @@
-name: Quoted permission
-on: workflow_dispatch
+name: Quoted permissions
+on: push
 permissions:
-  'id-token': 'write' # $ Alert
+  'id-token': "write" # $ Alert
 jobs:
-  restricted:
-    permissions:
-      contents: read
+  build:
     runs-on: ubuntu-latest
     steps:
-      - run: echo restricted
-  deploy:
-    runs-on: ubuntu-latest
-    steps:
-      - run: echo deploy
+      - run: echo build

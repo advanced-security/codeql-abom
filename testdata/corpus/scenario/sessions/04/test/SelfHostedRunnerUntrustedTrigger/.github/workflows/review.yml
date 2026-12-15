@@ -1,8 +1,0 @@
-on:
-  pull_request_review:
-    types: [submitted]
-jobs:
-  build:
-    runs-on: Self-Hosted # $ Alert
-    steps:
-      - run: echo test

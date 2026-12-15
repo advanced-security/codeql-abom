@@ -1,10 +1,13 @@
 name: Workflow permissions
-on: push
+on: workflow_dispatch
 permissions: write-all # $ Alert
 jobs:
-  limited:
-    permissions:
-      contents: read
+  restricted:
+    permissions: read-all
     runs-on: ubuntu-latest
     steps:
-      - run: echo limited
+      - run: echo restricted
+  inherited:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo inherited

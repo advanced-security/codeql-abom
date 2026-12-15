@@ -1,0 +1,18 @@
+name: Actor prefix structure
+on: pull_request
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - if: startsWith(github.actor, 'x[bot]') # $ Alert
+        run: echo bot
+      - if: ${{ !(success() && startsWith(github.actor, 'dependabot')) }}
+        run: echo excluded
+      - if: ${{ !startsWith(github.actor, 'dependabot') }}
+        run: echo excluded
+      - if: ${{ contains('startsWith(github.actor, ''dependabot'')', 'x') }}
+        run: echo literal
+      - if: startsWith(github.event.pull_request.user.login, 'dependabot')
+        run: echo author
+      - if: startsWith(github.actor_extra, 'dependabot')
+        run: echo different

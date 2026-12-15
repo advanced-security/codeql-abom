@@ -1,0 +1,10 @@
+name: Follow-up
+on:
+  workflow_run: # $ Alert
+    workflows: [CI]
+    types: [completed]
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo report

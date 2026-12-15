@@ -1,6 +1,6 @@
 /**
  * @name Workflow re-enables unsecure commands
- * @description Enabling unsecure commands lets step output change environment variables and the executable path.
+ * @description Re-enabling unsecure commands lets step output change environment variables and the path.
  * @kind problem
  * @problem.severity error
  * @security-severity 8.0
@@ -12,9 +12,17 @@
 
 import actions
 
-from Env env, ScalarValue value, string text
+from Env env, ScalarValue value
 where
+  (env = any(Workflow workflow).getEnv() or
+    env = any(Job job).getEnv() or
+    exists(Step step |
+      env = step.getEnv() and
+      exists(step.getEnclosingWorkflow())
+    )) and
   value = env.getEnvVarValue("ACTIONS_ALLOW_UNSECURE_COMMANDS") and
-  text = value.getValue().toLowerCase() and
-  (text = "true" or text.regexpMatch("\\$\\{\\{\\s*(true|'true')\\s*\\}\\}"))
-select value, "Unsecure workflow commands are enabled."
+  (
+    value.getValue().toLowerCase() = "true" or
+    value.getValue().toLowerCase().regexpMatch("\\$\\{\\{\\s*true\\s*\\}\\}")
+  )
+select value, "Workflow enables unsecure commands."

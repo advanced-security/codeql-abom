@@ -1,0 +1,7 @@
+name: Other events
+on: [push, pull_request, workflow_dispatch]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "pull_request_target workflow_run"

@@ -1,6 +1,6 @@
 /**
  * @name Privileged trigger a fork can start
- * @description A pull_request_target or workflow_run trigger can expose base repository credentials when handling pull request content.
+ * @description A fork can cause a privileged workflow to run, so its handling of pull request content needs review.
  * @kind problem
  * @problem.severity recommendation
  * @security-severity 3.0
@@ -14,5 +14,4 @@ import actions
 
 from Event event
 where event.getName() = ["pull_request_target", "workflow_run"]
-select event,
-  "This privileged trigger can be caused by a fork; review how the workflow handles pull request content."
+select event, "Privileged workflow trigger can be caused by a fork."

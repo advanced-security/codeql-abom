@@ -1,3 +1,3 @@
-| .github/workflows/quoted.yml:4:15:4:21 | write | Workflow grants id-token write permission to jobs by default. |
-| .github/workflows/reusable.yml:4:13:4:19 | write | Workflow grants id-token write permission to jobs by default. |
-| .github/workflows/workflow.yml:5:13:5:17 | write | Workflow grants id-token write permission to jobs by default. |
+| .github/workflows/example-bad.yml:5:13:5:17 | write | Workflow grants id-token write permission. |
+| .github/workflows/flow.yml:3:25:3:29 | write | Workflow grants id-token write permission. |
+| .github/workflows/quoted.yml:4:15:4:21 | write | Workflow grants id-token write permission. |

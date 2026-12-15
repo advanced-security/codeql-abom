@@ -1,0 +1,9 @@
+name: Job scope
+on: push
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      ACTIONS_ALLOW_UNSECURE_COMMANDS: true # $ Alert
+    steps:
+      - run: echo ok

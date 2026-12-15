@@ -1,0 +1,9 @@
+name: Local inherited secrets
+on: workflow_dispatch
+jobs:
+  release:
+    uses: ./.github/workflows/callee.yml
+    secrets: "inherit" # $ Alert
+  single-quoted:
+    uses: ./.github/workflows/callee.yml
+    secrets: 'inherit' # $ Alert

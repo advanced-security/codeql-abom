@@ -369,7 +369,7 @@
       }
      ],
      "message": {
-      "text": "This privileged trigger can be caused by a fork; review how the workflow handles pull request content."
+      "text": "Privileged workflow trigger can be caused by a fork."
      },
      "partialFingerprints": {
       "primaryLocationLineHash": "a1dbc31606d6b33:1",
@@ -407,7 +407,7 @@
       }
      ],
      "message": {
-      "text": "This privileged trigger can be caused by a fork; review how the workflow handles pull request content."
+      "text": "Privileged workflow trigger can be caused by a fork."
      },
      "partialFingerprints": {
       "primaryLocationLineHash": "ebf58054661afa71:1",
@@ -445,7 +445,7 @@
       }
      ],
      "message": {
-      "text": "This privileged trigger can be caused by a fork; review how the workflow handles pull request content."
+      "text": "Privileged workflow trigger can be caused by a fork."
      },
      "partialFingerprints": {
       "primaryLocationLineHash": "ebf58054661b321c:1",
@@ -483,7 +483,7 @@
       }
      ],
      "message": {
-      "text": "This privileged trigger can be caused by a fork; review how the workflow handles pull request content."
+      "text": "Privileged workflow trigger can be caused by a fork."
      },
      "partialFingerprints": {
       "primaryLocationLineHash": "7ad48d6f9486b835:1",
@@ -521,7 +521,7 @@
       }
      ],
      "message": {
-      "text": "This privileged trigger can be caused by a fork; review how the workflow handles pull request content."
+      "text": "Privileged workflow trigger can be caused by a fork."
      },
      "partialFingerprints": {
       "primaryLocationLineHash": "8558a21183c1b1a0:1",
@@ -559,7 +559,7 @@
       }
      ],
      "message": {
-      "text": "This privileged trigger can be caused by a fork; review how the workflow handles pull request content."
+      "text": "Privileged workflow trigger can be caused by a fork."
      },
      "partialFingerprints": {
       "primaryLocationLineHash": "8558a21183c1b1a0:1",
@@ -597,7 +597,7 @@
       }
      ],
      "message": {
-      "text": "This privileged trigger can be caused by a fork; review how the workflow handles pull request content."
+      "text": "Privileged workflow trigger can be caused by a fork."
      },
      "partialFingerprints": {
       "primaryLocationLineHash": "8558a21183c1b1a0:1",
@@ -635,7 +635,7 @@
       }
      ],
      "message": {
-      "text": "This privileged trigger can be caused by a fork; review how the workflow handles pull request content."
+      "text": "Privileged workflow trigger can be caused by a fork."
      },
      "partialFingerprints": {
       "primaryLocationLineHash": "8558a21183c1b1a0:1",
@@ -673,7 +673,7 @@
       }
      ],
      "message": {
-      "text": "This privileged trigger can be caused by a fork; review how the workflow handles pull request content."
+      "text": "Privileged workflow trigger can be caused by a fork."
      },
      "partialFingerprints": {
       "primaryLocationLineHash": "8558a21183c1b1a0:1",
@@ -711,7 +711,7 @@
       }
      ],
      "message": {
-      "text": "This privileged trigger can be caused by a fork; review how the workflow handles pull request content."
+      "text": "Privileged workflow trigger can be caused by a fork."
      },
      "partialFingerprints": {
       "primaryLocationLineHash": "eed2b2623b2d0b19:1",
@@ -749,7 +749,7 @@
       }
      ],
      "message": {
-      "text": "This privileged trigger can be caused by a fork; review how the workflow handles pull request content."
+      "text": "Privileged workflow trigger can be caused by a fork."
      },
      "partialFingerprints": {
       "primaryLocationLineHash": "f7309e450dcc45dc:1",
@@ -787,7 +787,7 @@
       }
      ],
      "message": {
-      "text": "This privileged trigger can be caused by a fork; review how the workflow handles pull request content."
+      "text": "Privileged workflow trigger can be caused by a fork."
      },
      "partialFingerprints": {
       "primaryLocationLineHash": "e32c16cc9ed80a14:1",
@@ -825,7 +825,7 @@
       }
      ],
      "message": {
-      "text": "This privileged trigger can be caused by a fork; review how the workflow handles pull request content."
+      "text": "Privileged workflow trigger can be caused by a fork."
      },
      "partialFingerprints": {
       "primaryLocationLineHash": "16c54bd105aa0629:1",
@@ -863,7 +863,7 @@
       }
      ],
      "message": {
-      "text": "This privileged trigger can be caused by a fork; review how the workflow handles pull request content."
+      "text": "Privileged workflow trigger can be caused by a fork."
      },
      "partialFingerprints": {
       "primaryLocationLineHash": "a09a5b674a869f0e:1",
@@ -901,7 +901,7 @@
       }
      ],
      "message": {
-      "text": "This privileged trigger can be caused by a fork; review how the workflow handles pull request content."
+      "text": "Privileged workflow trigger can be caused by a fork."
      },
      "partialFingerprints": {
       "primaryLocationLineHash": "8558a21183c1b1a0:1",
@@ -939,7 +939,7 @@
       }
      ],
      "message": {
-      "text": "This privileged trigger can be caused by a fork; review how the workflow handles pull request content."
+      "text": "Privileged workflow trigger can be caused by a fork."
      },
      "partialFingerprints": {
       "primaryLocationLineHash": "85817cbfd8d8741e:1",
@@ -977,7 +977,7 @@
       }
      ],
      "message": {
-      "text": "This privileged trigger can be caused by a fork; review how the workflow handles pull request content."
+      "text": "Privileged workflow trigger can be caused by a fork."
      },
      "partialFingerprints": {
       "primaryLocationLineHash": "32003cf72f48e3fa:1",
@@ -1015,7 +1015,7 @@
       }
      ],
      "message": {
-      "text": "This privileged trigger can be caused by a fork; review how the workflow handles pull request content."
+      "text": "Privileged workflow trigger can be caused by a fork."
      },
      "partialFingerprints": {
       "primaryLocationLineHash": "2703a06ea1a1756e:1",
@@ -1053,7 +1053,7 @@
       }
      ],
      "message": {
-      "text": "This privileged trigger can be caused by a fork; review how the workflow handles pull request content."
+      "text": "Privileged workflow trigger can be caused by a fork."
      },
      "partialFingerprints": {
       "primaryLocationLineHash": "fee748027f7d6c27:1",
@@ -1091,7 +1091,7 @@
       }
      ],
      "message": {
-      "text": "This privileged trigger can be caused by a fork; review how the workflow handles pull request content."
+      "text": "Privileged workflow trigger can be caused by a fork."
      },
      "partialFingerprints": {
       "primaryLocationLineHash": "91a4f47bda41b38a:1",
@@ -1129,7 +1129,7 @@
       }
      ],
      "message": {
-      "text": "This privileged trigger can be caused by a fork; review how the workflow handles pull request content."
+      "text": "Privileged workflow trigger can be caused by a fork."
      },
      "partialFingerprints": {
       "primaryLocationLineHash": "dea61edc5de8c040:1",
@@ -1167,7 +1167,7 @@
       }
      ],
      "message": {
-      "text": "This privileged trigger can be caused by a fork; review how the workflow handles pull request content."
+      "text": "Privileged workflow trigger can be caused by a fork."
      },
      "partialFingerprints": {
       "primaryLocationLineHash": "1229acf38fc33bfb:1",
@@ -1205,7 +1205,7 @@
       }
      ],
      "message": {
-      "text": "This privileged trigger can be caused by a fork; review how the workflow handles pull request content."
+      "text": "Privileged workflow trigger can be caused by a fork."
      },
      "partialFingerprints": {
       "primaryLocationLineHash": "ed47ba8bb2ae51c5:1",
@@ -1243,7 +1243,7 @@
       }
      ],
      "message": {
-      "text": "This privileged trigger can be caused by a fork; review how the workflow handles pull request content."
+      "text": "Privileged workflow trigger can be caused by a fork."
      },
      "partialFingerprints": {
       "primaryLocationLineHash": "5e15338740df3e4e:1",
@@ -1281,7 +1281,7 @@
       }
      ],
      "message": {
-      "text": "This privileged trigger can be caused by a fork; review how the workflow handles pull request content."
+      "text": "Privileged workflow trigger can be caused by a fork."
      },
      "partialFingerprints": {
       "primaryLocationLineHash": "e0f561f64f382c42:1",
@@ -1319,7 +1319,7 @@
       }
      ],
      "message": {
-      "text": "This privileged trigger can be caused by a fork; review how the workflow handles pull request content."
+      "text": "Privileged workflow trigger can be caused by a fork."
      },
      "partialFingerprints": {
       "primaryLocationLineHash": "5a1bb54f31ef2e3d:1",
@@ -1357,7 +1357,7 @@
       }
      ],
      "message": {
-      "text": "This privileged trigger can be caused by a fork; review how the workflow handles pull request content."
+      "text": "Privileged workflow trigger can be caused by a fork."
      },
      "partialFingerprints": {
       "primaryLocationLineHash": "a73e3b5cacb3c7a6:1",
@@ -1395,7 +1395,7 @@
       }
      ],
      "message": {
-      "text": "This privileged trigger can be caused by a fork; review how the workflow handles pull request content."
+      "text": "Privileged workflow trigger can be caused by a fork."
      },
      "partialFingerprints": {
       "primaryLocationLineHash": "a5fde942e064b89e:1",
@@ -1433,7 +1433,7 @@
       }
      ],
      "message": {
-      "text": "This privileged trigger can be caused by a fork; review how the workflow handles pull request content."
+      "text": "Privileged workflow trigger can be caused by a fork."
      },
      "partialFingerprints": {
       "primaryLocationLineHash": "a519afc067cbcffd:1",
@@ -1471,7 +1471,7 @@
       }
      ],
      "message": {
-      "text": "This privileged trigger can be caused by a fork; review how the workflow handles pull request content."
+      "text": "Privileged workflow trigger can be caused by a fork."
      },
      "partialFingerprints": {
       "primaryLocationLineHash": "88c73feddbda4f28:1",
@@ -1509,7 +1509,7 @@
       }
      ],
      "message": {
-      "text": "This privileged trigger can be caused by a fork; review how the workflow handles pull request content."
+      "text": "Privileged workflow trigger can be caused by a fork."
      },
      "partialFingerprints": {
       "primaryLocationLineHash": "6bae8bd738a49d6:1",
@@ -1547,7 +1547,7 @@
       }
      ],
      "message": {
-      "text": "This privileged trigger can be caused by a fork; review how the workflow handles pull request content."
+      "text": "Privileged workflow trigger can be caused by a fork."
      },
      "partialFingerprints": {
       "primaryLocationLineHash": "6d3ea68a0537c8e7:1",
@@ -1585,7 +1585,7 @@
       }
      ],
      "message": {
-      "text": "This privileged trigger can be caused by a fork; review how the workflow handles pull request content."
+      "text": "Privileged workflow trigger can be caused by a fork."
      },
      "partialFingerprints": {
       "primaryLocationLineHash": "e64fe8c768b37e61:1",
@@ -1623,7 +1623,7 @@
       }
      ],
      "message": {
-      "text": "This privileged trigger can be caused by a fork; review how the workflow handles pull request content."
+      "text": "Privileged workflow trigger can be caused by a fork."
      },
      "partialFingerprints": {
       "primaryLocationLineHash": "766cd1122ed35b89:1",
@@ -1661,7 +1661,7 @@
       }
      ],
      "message": {
-      "text": "This privileged trigger can be caused by a fork; review how the workflow handles pull request content."
+      "text": "Privileged workflow trigger can be caused by a fork."
      },
      "partialFingerprints": {
       "primaryLocationLineHash": "416fcaacfba35da2:1",
@@ -1699,7 +1699,7 @@
       }
      ],
      "message": {
-      "text": "This privileged trigger can be caused by a fork; review how the workflow handles pull request content."
+      "text": "Privileged workflow trigger can be caused by a fork."
      },
      "partialFingerprints": {
       "primaryLocationLineHash": "8f5a4b6cacbd4180:1",
@@ -1737,7 +1737,7 @@
       }
      ],
      "message": {
-      "text": "This privileged trigger can be caused by a fork; review how the workflow handles pull request content."
+      "text": "Privileged workflow trigger can be caused by a fork."
      },
      "partialFingerprints": {
       "primaryLocationLineHash": "e2f5cb13f371c8c5:1",
@@ -1775,7 +1775,7 @@
       }
      ],
      "message": {
-      "text": "This privileged trigger can be caused by a fork; review how the workflow handles pull request content."
+      "text": "Privileged workflow trigger can be caused by a fork."
      },
      "partialFingerprints": {
       "primaryLocationLineHash": "c9dc93b3d4d9ed31:1",
@@ -1813,7 +1813,7 @@
       }
      ],
      "message": {
-      "text": "This privileged trigger can be caused by a fork; review how the workflow handles pull request content."
+      "text": "Privileged workflow trigger can be caused by a fork."
      },
      "partialFingerprints": {
       "primaryLocationLineHash": "c9dc93b3d4d9ed31:1",
@@ -1851,7 +1851,7 @@
       }
      ],
      "message": {
-      "text": "This privileged trigger can be caused by a fork; review how the workflow handles pull request content."
+      "text": "Privileged workflow trigger can be caused by a fork."
      },
      "partialFingerprints": {
       "primaryLocationLineHash": "5d5bc475de5cc3f9:1",
@@ -1889,7 +1889,7 @@
       }
      ],
      "message": {
-      "text": "This privileged trigger can be caused by a fork; review how the workflow handles pull request content."
+      "text": "Privileged workflow trigger can be caused by a fork."
      },
      "partialFingerprints": {
       "primaryLocationLineHash": "3339f1261c61f06d:1",
@@ -1927,7 +1927,7 @@
       }
      ],
      "message": {
-      "text": "This privileged trigger can be caused by a fork; review how the workflow handles pull request content."
+      "text": "Privileged workflow trigger can be caused by a fork."
      },
      "partialFingerprints": {
       "primaryLocationLineHash": "fa1a7f527f5cdf64:1",
@@ -1965,7 +1965,7 @@
       }
      ],
      "message": {
-      "text": "This privileged trigger can be caused by a fork; review how the workflow handles pull request content."
+      "text": "Privileged workflow trigger can be caused by a fork."
      },
      "partialFingerprints": {
       "primaryLocationLineHash": "a263db3784ee2933:1",
@@ -2003,7 +2003,7 @@
       }
      ],
      "message": {
-      "text": "This privileged trigger can be caused by a fork; review how the workflow handles pull request content."
+      "text": "Privileged workflow trigger can be caused by a fork."
      },
      "partialFingerprints": {
       "primaryLocationLineHash": "9e7036d79fd11ddf:1",
@@ -2041,7 +2041,7 @@
       }
      ],
      "message": {
-      "text": "This privileged trigger can be caused by a fork; review how the workflow handles pull request content."
+      "text": "Privileged workflow trigger can be caused by a fork."
      },
      "partialFingerprints": {
       "primaryLocationLineHash": "74aa2dc7f4f10961:1",
@@ -2079,7 +2079,7 @@
       }
      ],
      "message": {
-      "text": "This privileged trigger can be caused by a fork; review how the workflow handles pull request content."
+      "text": "Privileged workflow trigger can be caused by a fork."
      },
      "partialFingerprints": {
       "primaryLocationLineHash": "121f313fadcd0d80:1",
@@ -2117,7 +2117,7 @@
       }
      ],
      "message": {
-      "text": "This privileged trigger can be caused by a fork; review how the workflow handles pull request content."
+      "text": "Privileged workflow trigger can be caused by a fork."
      },
      "partialFingerprints": {
       "primaryLocationLineHash": "83a160023c277ae8:1",
@@ -2196,16 +2196,16 @@
         "level": "note"
        },
        "fullDescription": {
-        "text": "A pull_request_target or workflow_run trigger can expose base repository credentials when handling pull request content."
+        "text": "A fork can cause a privileged workflow to run, so its handling of pull request content needs review."
        },
        "help": {
-        "markdown": "# Privileged trigger a fork can start\n\n## Overview\n\nReports \"This privileged trigger can be caused by a fork; review how the workflow handles pull request content.\" on each `pull_request_target` or `workflow_run` event. These workflows can access the base repository's token and secrets even when a fork can cause them to run. Events are reported regardless of filters, permissions, or job conditions; an alert does not establish that the workflow is vulnerable or that a fork can actually trigger it.\n\n## Recommendation\n\nUse `pull_request` where the workflow needs no secrets. Keep anything that reads the pull request's content away from the token and secrets, and review privileged workflows and artifacts from untrusted runs.\n\n## Example\n\nA privileged pull request trigger needs review:\n\n```yaml\non:\n  pull_request_target:\n```\n\nUse unprivileged pull request events when secrets are not needed:\n\n```yaml\non:\n  push:\n  pull_request:\n```\n\n## References\n\n- [GitHub Actions: secure use reference](https://docs.github.com/en/actions/reference/security/secure-use)\n- [GitHub Actions: events that trigger workflows](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows)\n- [CWE-284: Improper Access Control](https://cwe.mitre.org/data/definitions/284.html)\n",
-        "text": "# Privileged trigger a fork can start\n\n## Overview\n\nReports \"This privileged trigger can be caused by a fork; review how the workflow handles pull request content.\" on each `pull_request_target` or `workflow_run` event. These workflows can access the base repository's token and secrets even when a fork can cause them to run. Events are reported regardless of filters, permissions, or job conditions; an alert does not establish that the workflow is vulnerable or that a fork can actually trigger it.\n\n## Recommendation\n\nUse `pull_request` where the workflow needs no secrets. Keep anything that reads the pull request's content away from the token and secrets, and review privileged workflows and artifacts from untrusted runs.\n\n## Example\n\nA privileged pull request trigger needs review:\n\n```yaml\non:\n  pull_request_target:\n```\n\nUse unprivileged pull request events when secrets are not needed:\n\n```yaml\non:\n  push:\n  pull_request:\n```\n\n## References\n\n- [GitHub Actions: secure use reference](https://docs.github.com/en/actions/reference/security/secure-use)\n- [GitHub Actions: events that trigger workflows](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows)\n- [CWE-284: Improper Access Control](https://cwe.mitre.org/data/definitions/284.html)\n"
+        "markdown": "# Privileged trigger a fork can start\n\n## Overview\n\nThis query reports each `pull_request_target` or `workflow_run` trigger. A fork can cause these events, and the resulting workflow can access the base repository's token and secrets. Review how it handles pull request content, even when event filters or permissions are configured. The result message is: \"Privileged workflow trigger can be caused by a fork.\"\n\n## Recommendation\n\nUse `pull_request` where the workflow needs no secrets. Keep anything that reads pull request content away from the token and secrets, and review any privileged workflow that must retain these triggers.\n\n## Example\n\nThis trigger runs in the base repository's privileged context:\n\n```yaml\non:\n  pull_request_target:\n```\n\nUse unprivileged pull request and push triggers when secrets are not needed:\n\n```yaml\non:\n  push:\n  pull_request:\n```\n\n## References\n\n- [GitHub: Events that trigger workflows](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows)\n- [GitHub: Secure use of GitHub Actions](https://docs.github.com/en/actions/reference/security/secure-use)\n",
+        "text": "# Privileged trigger a fork can start\n\n## Overview\n\nThis query reports each `pull_request_target` or `workflow_run` trigger. A fork can cause these events, and the resulting workflow can access the base repository's token and secrets. Review how it handles pull request content, even when event filters or permissions are configured. The result message is: \"Privileged workflow trigger can be caused by a fork.\"\n\n## Recommendation\n\nUse `pull_request` where the workflow needs no secrets. Keep anything that reads pull request content away from the token and secrets, and review any privileged workflow that must retain these triggers.\n\n## Example\n\nThis trigger runs in the base repository's privileged context:\n\n```yaml\non:\n  pull_request_target:\n```\n\nUse unprivileged pull request and push triggers when secrets are not needed:\n\n```yaml\non:\n  push:\n  pull_request:\n```\n\n## References\n\n- [GitHub: Events that trigger workflows](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows)\n- [GitHub: Secure use of GitHub Actions](https://docs.github.com/en/actions/reference/security/secure-use)\n"
        },
        "id": "acme/privileged-trigger-fork-can-start",
        "name": "acme/privileged-trigger-fork-can-start",
        "properties": {
-        "description": "A pull_request_target or workflow_run trigger can expose base repository credentials when handling pull request content.",
+        "description": "A fork can cause a privileged workflow to run, so its handling of pull request content needs review.",
         "id": "acme/privileged-trigger-fork-can-start",
         "kind": "problem",
         "name": "Privileged trigger a fork can start",

@@ -2,22 +2,22 @@
 
 ## Overview
 
-Reports "This privileged trigger can be caused by a fork; review how the workflow handles pull request content." on each `pull_request_target` or `workflow_run` event. These workflows can access the base repository's token and secrets even when a fork can cause them to run. Events are reported regardless of filters, permissions, or job conditions; an alert does not establish that the workflow is vulnerable or that a fork can actually trigger it.
+This query reports each `pull_request_target` or `workflow_run` trigger. A fork can cause these events, and the resulting workflow can access the base repository's token and secrets. Review how it handles pull request content, even when event filters or permissions are configured. The result message is: "Privileged workflow trigger can be caused by a fork."
 
 ## Recommendation
 
-Use `pull_request` where the workflow needs no secrets. Keep anything that reads the pull request's content away from the token and secrets, and review privileged workflows and artifacts from untrusted runs.
+Use `pull_request` where the workflow needs no secrets. Keep anything that reads pull request content away from the token and secrets, and review any privileged workflow that must retain these triggers.
 
 ## Example
 
-A privileged pull request trigger needs review:
+This trigger runs in the base repository's privileged context:
 
 ```yaml
 on:
   pull_request_target:
 ```
 
-Use unprivileged pull request events when secrets are not needed:
+Use unprivileged pull request and push triggers when secrets are not needed:
 
 ```yaml
 on:
@@ -27,6 +27,5 @@ on:
 
 ## References
 
-- [GitHub Actions: secure use reference](https://docs.github.com/en/actions/reference/security/secure-use)
-- [GitHub Actions: events that trigger workflows](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows)
-- [CWE-284: Improper Access Control](https://cwe.mitre.org/data/definitions/284.html)
+- [GitHub: Events that trigger workflows](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows)
+- [GitHub: Secure use of GitHub Actions](https://docs.github.com/en/actions/reference/security/secure-use)

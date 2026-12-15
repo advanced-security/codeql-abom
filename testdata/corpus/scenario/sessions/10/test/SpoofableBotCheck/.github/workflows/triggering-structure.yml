@@ -1,0 +1,16 @@
+name: Triggering actor structure
+on: pull_request
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - if: "'x[bot]' == github.triggering_actor" # $ Alert
+        run: echo bot
+      - if: github.triggering_actor != 'x[bot]'
+        run: echo excluded
+      - if: ${{ !(success() && github.triggering_actor == 'x[bot]') }}
+        run: echo excluded
+      - if: github.triggering_actor == 'some-user'
+        run: echo user
+      - if: github.triggering_actor_extra == 'x[bot]'
+        run: echo different

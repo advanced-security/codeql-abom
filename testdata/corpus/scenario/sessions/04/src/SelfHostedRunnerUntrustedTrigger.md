@@ -2,7 +2,9 @@
 
 ## Overview
 
-Reports "This self-hosted runner can be reached by an untrusted trigger." on a self-hosted runner label selected by a job in a workflow started by a pull request or a comment on one. Persistent self-hosted runners can retain attacker-controlled code between jobs. This includes pull request, pull request target, issue comment, pull request review, review comment, and review thread events.
+This query reports jobs with an explicit `self-hosted` runner label when a pull request or a comment on one can trigger the workflow. A persistent runner can retain code or other changes for later jobs. The result message is: "Self-hosted runner can be reached by an untrusted pull request or comment."
+
+Runner configuration is not available in the workflow, so the query cannot tell whether a self-hosted runner is ephemeral. It also cannot identify self-hosted runners selected only by custom labels or a runner group.
 
 ## Recommendation
 
@@ -10,7 +12,7 @@ Run jobs that untrusted events start on GitHub-hosted runners, or on ephemeral s
 
 ## Example
 
-A comment can start this job on a self-hosted runner even though the job checks the comment and issue:
+This comment-triggered job uses a self-hosted runner:
 
 ```yaml
 on:
@@ -18,9 +20,7 @@ on:
     types: [created]
 jobs:
   deploy:
-    if: >-
-      ${{ github.event.issue.pull_request &&
-          contains(github.event.comment.body, '/deploy') }}
+    if: github.event.issue.pull_request && contains(github.event.comment.body, '/deploy')
     runs-on: [self-hosted, production]
     steps:
       - run: echo deploy
@@ -37,10 +37,7 @@ jobs:
       - run: echo test
 ```
 
-The query recognizes the `self-hosted` label, including statically resolved matrix labels, and follows local reusable workflow calls. Custom labels or runner groups alone do not establish whether a runner is self-hosted. The workflow syntax does not establish whether a self-hosted runner is ephemeral, so those runners are also reported.
-
 ## References
 
-- [GitHub Actions: self-hosted runners](https://docs.github.com/en/actions/concepts/runners/self-hosted-runners)
-- [GitHub Actions: secure use reference](https://docs.github.com/en/actions/reference/security/secure-use)
-- [CWE-284: Improper Access Control](https://cwe.mitre.org/data/definitions/284.html)
+- [GitHub: Secure use of self-hosted runners](https://docs.github.com/en/actions/reference/security/secure-use#hardening-for-self-hosted-runners)
+- [GitHub: Events that trigger workflows](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows)

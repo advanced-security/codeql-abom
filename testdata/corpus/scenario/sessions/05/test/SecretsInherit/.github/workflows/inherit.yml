@@ -1,6 +1,0 @@
-name: Inherit secrets
-on: workflow_dispatch
-jobs:
-  release:
-    uses: example-org/shared-ci/.github/workflows/publish.yml@v3
-    secrets: inherit # $ Alert

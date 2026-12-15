@@ -1,0 +1,8 @@
+name: Actor prefix
+on: pull_request
+jobs:
+  metadata:
+    if: startsWith(github.actor, 'dependabot') # $ Alert
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo metadata

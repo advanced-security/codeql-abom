@@ -1,7 +1,12 @@
 name: Quoted permissions
-on: push
-permissions: 'write-all' # $ Alert
+on: workflow_dispatch
+permissions: "write-all" # $ Alert
 jobs:
+  local:
+    permissions: 'write-all' # $ Alert
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo local
   reusable:
-    permissions: "write-all" # $ Alert
-    uses: example/project/.github/workflows/reusable.yml@main
+    permissions: write-all # $ Alert
+    uses: ./.github/workflows/reusable.yml

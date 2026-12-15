@@ -1,7 +1,0 @@
-name: Environment files
-on: push
-jobs:
-  test:
-    runs-on: ubuntu-latest
-    steps:
-      - run: echo "$HOME/.local/bin" >> "$GITHUB_PATH"

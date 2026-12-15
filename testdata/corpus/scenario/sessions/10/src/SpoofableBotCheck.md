@@ -1,16 +1,16 @@
-# Spoofable bot checks on GitHub actors
+# Spoofable bot check on workflow actors
 
 ## Overview
 
-Reports an `if` condition that trusts `github.actor` or `github.triggering_actor` because it equals a bot login or starts with a bot name. The message is "This condition trusts a spoofable GitHub actor bot check." These actors identify who initiated the run or its rerun, not necessarily who authored the pull request, so the check can give a person's changes bot trust.
+An `if` condition that trusts `github.actor` or `github.triggering_actor` because it equals a bot account can be spoofed: these actors are not necessarily the pull request author. The same applies to a `startsWith` check on `github.actor`. The query reports these conditions with the message "Bot check trusts github.actor instead of the pull request author." Checks that exclude the bot or prefix, including those inside a negated group, are not reported.
 
 ## Recommendation
 
-For pull request workflows, check who opened the pull request using `github.event.pull_request.user.login` rather than who triggered the run. Also consider whether contributors can modify the pull request after it was opened.
+Check who opened the pull request, `github.event.pull_request.user.login`, rather than who triggered the run.
 
 ## Example
 
-These checks trust the actor that caused or reran the run:
+These conditions trust the actor that triggered the run or a prefix of the actor's name:
 
 ```yaml
 if: github.triggering_actor == 'dependabot[bot]'
@@ -26,8 +26,13 @@ Check the pull request author instead:
 if: github.event.pull_request.user.login == 'dependabot[bot]'
 ```
 
+A negated group excludes the bot and is not reported:
+
+```yaml
+if: ${{ !(success() && github.actor == 'dependabot[bot]') }}
+```
+
 ## References
 
-- [GitHub Actions contexts: github.actor](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#github-context)
-- [GitHub Actions expressions: startsWith](https://docs.github.com/en/actions/reference/workflows-and-actions/expressions#startswith)
+- [GitHub Actions contexts: github context](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#github-context)
 - [CWE-290: Authentication Bypass by Spoofing](https://cwe.mitre.org/data/definitions/290.html)

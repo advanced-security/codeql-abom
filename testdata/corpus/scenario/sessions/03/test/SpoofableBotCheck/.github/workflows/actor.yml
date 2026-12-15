@@ -1,0 +1,8 @@
+name: Bot actor
+on: pull_request
+jobs:
+  metadata:
+    if: ${{ github.actor == 'dependabot[bot]' }} # $ Alert
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo metadata

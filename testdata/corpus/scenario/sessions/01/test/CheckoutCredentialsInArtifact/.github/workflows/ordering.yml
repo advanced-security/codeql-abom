@@ -1,0 +1,28 @@
+name: ordering
+on: push
+jobs:
+  before:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/upload-artifact@v4.3.2
+        with:
+          path: .
+      - uses: actions/checkout@v4
+  other:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/upload-artifact@v4.3.2
+        with:
+          path: .
+  subdirectory:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: source
+      - uses: actions/upload-artifact@v4.3.2 # $ Alert
+        with:
+          path: source
+      - uses: actions/upload-artifact@v4.3.2
+        with:
+          path: dist

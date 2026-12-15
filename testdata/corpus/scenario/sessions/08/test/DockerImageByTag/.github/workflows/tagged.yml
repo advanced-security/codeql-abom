@@ -1,9 +1,0 @@
-name: Tagged image variants
-on: push
-jobs:
-  example:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: docker://r:5000/a:v1 # $ Alert
-      - uses: docker://x/a:1.2_rc1 # $ Alert
-      - uses: 'docker://alpine:latest' # $ Alert

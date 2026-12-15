@@ -1,0 +1,9 @@
+name: Local calls without inherited secrets
+on: workflow_dispatch
+jobs:
+  no-secrets:
+    uses: ./.github/workflows/callee.yml
+  named-secret:
+    uses: ./.github/workflows/callee.yml
+    secrets:
+      token: ${{ secrets.TOKEN }}

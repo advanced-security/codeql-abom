@@ -1,0 +1,12 @@
+name: Step bot check
+on: pull_request
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - if: github.actor == 'renovate[bot]' # $ Alert
+        run: echo bot
+      - if: github.actor != 'renovate[bot]'
+        run: echo other
+      - if: github.actor == 'some-user'
+        run: echo user

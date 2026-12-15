@@ -1,0 +1,8 @@
+name: Flow permissions
+on: push
+permissions: {id-token: write, contents: read} # $ Alert
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo build

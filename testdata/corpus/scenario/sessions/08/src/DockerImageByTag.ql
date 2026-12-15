@@ -1,6 +1,6 @@
 /**
  * @name Container action referenced by a tag
- * @description A container action referenced by a tag can change when its publisher moves the tag.
+ * @description Container actions referenced by a tag can change when the tag is moved.
  * @kind problem
  * @problem.severity recommendation
  * @security-severity 4.5
@@ -13,8 +13,5 @@
 import actions
 
 from UsesStep step
-where
-  step.getCalleeNode()
-      .getValue()
-      .regexpMatch("docker://([^/@]+/)*[^/:@]+:[A-Za-z0-9_][A-Za-z0-9_.-]*")
-select step.getCalleeNode(), "Container image tag can be changed; pin the image by digest."
+where step.getCalleeNode().getValue().regexpMatch("docker://[^@${} \t\r\n]+")
+select step.getCalleeNode(), "Pin this container action to an image digest."

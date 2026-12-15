@@ -1,6 +1,6 @@
 /**
  * @name Workflow-wide id-token: write
- * @description A workflow-wide id-token write permission allows inheriting jobs to mint OIDC tokens.
+ * @description Workflow-level id-token write permission allows jobs to mint OIDC tokens.
  * @kind problem
  * @problem.severity recommendation
  * @security-severity 5.5
@@ -11,12 +11,12 @@
  */
 
 import actions
-import codeql.actions.ast.internal.Ast
 import codeql.actions.ast.internal.Yaml
 
-from Workflow workflow, ScalarValue value
+from Workflow workflow, YamlMapping mapping, YamlScalar token, ScalarValue value
 where
-  workflow.getPermissions().(PermissionsImpl).getNode().(YamlMapping).lookup("id-token") =
-    value.(ScalarValueImpl).getNode() and
-  value.getValue() = "write"
-select value, "Workflow grants id-token write permission to jobs by default."
+  mapping.getLocation() = workflow.getPermissions().getLocation() and
+  token = mapping.lookup("id-token") and
+  token.getValue() = "write" and
+  value.getLocation() = token.getLocation()
+select value, "Workflow grants id-token write permission."

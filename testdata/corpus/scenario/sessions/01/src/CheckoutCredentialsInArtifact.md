@@ -2,7 +2,7 @@
 
 ## Overview
 
-Reports an artifact upload that includes a checkout with persisted credentials from an earlier step in the same job: "This artifact may contain a checkout credential." The credential can be read by anyone who can download the artifact.
+A checkout normally leaves its credential in `.git/config`. Uploading the checkout with an artifact action that includes hidden files exposes that credential to anyone who can download the artifact. The query reports the upload step with the message: "Artifact may expose the persisted checkout credential."
 
 ## Recommendation
 
@@ -10,32 +10,37 @@ Set `persist-credentials: false` on the checkout, or upload only the build outpu
 
 ## Example
 
-This workflow uploads the checkout, including its persisted credential:
+This upload includes hidden files by default in v4.3.2:
 
 ```yaml
 steps:
   - uses: actions/checkout@v4
-  - uses: actions/upload-artifact@1746f4ab65b179e0ea60a494b83293b640dd5bba # v4.3.2
+  - uses: actions/upload-artifact@v4.3.2
     with:
-      name: file
       path: .
 ```
 
-Disable persisted credentials when uploading the checkout:
+Disable persisted credentials, or use a current release that excludes hidden files by default:
 
 ```yaml
 steps:
   - uses: actions/checkout@v4
     with:
       persist-credentials: false
-  - uses: actions/upload-artifact@1746f4ab65b179e0ea60a494b83293b640dd5bba # v4.3.2
+  - uses: actions/upload-artifact@v4.3.2
     with:
-      name: file
+      path: .
+```
+
+```yaml
+steps:
+  - uses: actions/checkout@v4
+  - uses: actions/upload-artifact@v4
+    with:
       path: .
 ```
 
 ## References
 
-- [actions/checkout: recommended permissions and credential persistence](https://github.com/actions/checkout#recommended-permissions)
-- [actions/upload-artifact: uploading artifacts](https://github.com/actions/upload-artifact#usage)
-- [CWE-522: Insufficiently Protected Credentials](https://cwe.mitre.org/data/definitions/522.html)
+- [actions/checkout](https://github.com/actions/checkout)
+- [actions/upload-artifact: Uploading hidden files](https://github.com/actions/upload-artifact#uploading-hidden-files)

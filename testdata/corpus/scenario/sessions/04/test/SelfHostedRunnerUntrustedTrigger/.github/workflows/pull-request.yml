@@ -1,10 +1,31 @@
+name: Pull request runners
 on: pull_request
 jobs:
-  build:
+  scalar:
     runs-on: self-hosted # $ Alert
     steps:
-      - run: echo test
+      - run: echo scalar
   hosted:
     runs-on: ubuntu-latest
     steps:
-      - run: echo test
+      - run: echo hosted
+  mixed-case:
+    runs-on: [linux, Self-Hosted] # $ Alert
+    steps:
+      - run: echo case
+  group:
+    runs-on:
+      group: private-runners
+      labels: self-hosted # $ Alert
+    steps:
+      - run: echo group
+  hosted-group:
+    runs-on:
+      group: hosted-runners
+      labels: ubuntu-latest
+    steps:
+      - run: echo group
+  custom:
+    runs-on: custom-label
+    steps:
+      - run: echo custom

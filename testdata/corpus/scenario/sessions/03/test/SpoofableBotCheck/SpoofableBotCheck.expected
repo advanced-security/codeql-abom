@@ -1,9 +1,6 @@
-| .github/workflows/conditions.yml:7:13:7:43 | github.actor == 'renovate[bot]' | This condition trusts a spoofable github.actor bot check. |
-| .github/workflows/conditions.yml:9:13:9:47 | 'dependabot[bot]' == github.actor | This condition trusts a spoofable github.actor bot check. |
-| .github/workflows/conditions.yml:11:13:11:58 | GITHUB.ACTOR == 'DEPENDABOT[BOT]' && success() | This condition trusts a spoofable github.actor bot check. |
-| .github/workflows/conditions.yml:13:13:13:48 | github['actor'] == 'dependabot[bot]' | This condition trusts a spoofable github.actor bot check. |
-| .github/workflows/conditions.yml:28:13:28:41 | github.actor == 'release-bot' | This condition trusts a spoofable github.actor bot check. |
-| .github/workflows/conditions.yml:30:13:30:40 | github.actor == 'dependabot' | This condition trusts a spoofable github.actor bot check. |
-| .github/workflows/noncompliant.yml:6:9:6:48 | ${{ github.actor == 'dependabot[bot]' }} | This condition trusts a spoofable github.actor bot check. |
-| .github/workflows/reusable.yml:5:9:5:41 | github.actor == 'dependabot[bot]' | This condition trusts a spoofable github.actor bot check. |
-| action.yml:6:11:6:43 | github.actor == 'dependabot[bot]' | This condition trusts a spoofable github.actor bot check. |
+| .github/workflows/actor.yml:5:9:5:48 | ${{ github.actor == 'dependabot[bot]' }} | Bot check trusts github.actor instead of the pull request author. |
+| .github/workflows/reversed.yml:5:9:5:39 | ${{ 'x[bot]' == github.actor }} | Bot check trusts github.actor instead of the pull request author. |
+| .github/workflows/step.yml:7:13:7:43 | github.actor == 'renovate[bot]' | Bot check trusts github.actor instead of the pull request author. |
+| .github/workflows/structure.yml:15:13:15:59 | ${{ !(success()) && github.actor == 'x[bot]' }} | Bot check trusts github.actor instead of the pull request author. |
+| .github/workflows/structure.yml:17:13:17:47 | ${{ !!(github.actor == 'x[bot]') }} | Bot check trusts github.actor instead of the pull request author. |
+| .github/workflows/structure.yml:19:13:19:46 | ${{ !(github.actor != 'x[bot]') }} | Bot check trusts github.actor instead of the pull request author. |

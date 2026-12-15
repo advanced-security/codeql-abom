@@ -1,5 +1,5 @@
-name: Broad permission
-on: workflow_dispatch
+name: Shorthand permissions
+on: push
 permissions: write-all
 jobs:
   build:

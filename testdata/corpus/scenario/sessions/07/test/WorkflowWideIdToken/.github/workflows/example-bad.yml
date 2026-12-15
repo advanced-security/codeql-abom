@@ -1,0 +1,11 @@
+name: Workflow permissions
+on: push
+permissions:
+  contents: read
+  id-token: write # $ Alert
+  pages: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo build

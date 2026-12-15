@@ -1,4 +1,5 @@
-| .github/workflows/job.yml:5:18:5:26 | write-all | Permissions grant write access to all available scopes. |
-| .github/workflows/quoted.yml:3:14:3:24 | write-all | Permissions grant write access to all available scopes. |
-| .github/workflows/quoted.yml:6:18:6:28 | write-all | Permissions grant write access to all available scopes. |
-| .github/workflows/workflow.yml:3:14:3:22 | write-all | Permissions grant write access to all available scopes. |
+| .github/workflows/example-bad.yml:5:18:5:26 | write-all | Workflow or job grants write-all permissions. |
+| .github/workflows/quoted.yml:3:14:3:24 | write-all | Workflow or job grants write-all permissions. |
+| .github/workflows/quoted.yml:6:18:6:28 | write-all | Workflow or job grants write-all permissions. |
+| .github/workflows/quoted.yml:11:18:11:26 | write-all | Workflow or job grants write-all permissions. |
+| .github/workflows/workflow.yml:3:14:3:22 | write-all | Workflow or job grants write-all permissions. |

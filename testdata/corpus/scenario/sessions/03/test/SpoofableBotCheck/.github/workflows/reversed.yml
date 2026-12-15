@@ -1,0 +1,8 @@
+name: Reversed equality
+on: pull_request
+jobs:
+  test:
+    if: ${{ 'x[bot]' == github.actor }} # $ Alert
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo bot

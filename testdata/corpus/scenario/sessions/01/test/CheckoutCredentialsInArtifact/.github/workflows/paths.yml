@@ -1,49 +1,23 @@
-name: Paths
+name: paths
 on: push
 jobs:
-  default-checkout:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v3
-      - uses: actions/upload-artifact@v3 # $ Alert
-        with:
-          path: ./
-      - uses: actions/upload-artifact@v3 # $ Alert
-        with:
-          path: ${{ github.workspace }}
-      - uses: actions/upload-artifact@v3 # $ Alert
-        with:
-          path: .git/config
-      - uses: actions/upload-artifact@v3
-        with:
-          path: dist
-      - uses: actions/upload-artifact@v3
-        with:
-          path: |
-            .
-            !.git/**
-  nested-checkout:
+  build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/upload-artifact@v4 # $ Alert
         with:
-          path: src/repo
-      - uses: actions/upload-artifact@v3 # $ Alert
+          include-hidden-files: true
+          path: ${{ github.workspace }}
+      - uses: actions/upload-artifact@v4 # $ Alert
         with:
-          path: src/repo
-      - uses: actions/upload-artifact@v3 # $ Alert
+          include-hidden-files: true
+          path: ./
+      - uses: actions/upload-artifact@v4
         with:
-          path: ./src
-      - uses: actions/upload-artifact@v3 # $ Alert
+          include-hidden-files: true
+          path: dist/
+      - uses: actions/upload-artifact@v4
         with:
-          path: |
-            dist
-            src/repo/.git
-      - uses: actions/upload-artifact@v3
-        with:
-          path: src/repository
-      - uses: actions/upload-artifact@v3
-        with:
-          path: |
-            src/repo
-            !src/repo/.git/**
+          path: .
+          include-hidden-files: false

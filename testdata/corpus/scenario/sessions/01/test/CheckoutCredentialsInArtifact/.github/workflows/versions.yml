@@ -1,0 +1,43 @@
+name: versions
+on: push
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/upload-artifact@v2 # $ Alert
+        with:
+          path: .
+      - uses: actions/upload-artifact@v3.1.3 # $ Alert
+        with:
+          path: .
+      - uses: actions/upload-artifact@v3.2.0
+        with:
+          path: .
+      - uses: actions/upload-artifact@v3
+        with:
+          path: .
+      - uses: actions/upload-artifact@v4.3.2 # $ Alert
+        with:
+          path: .
+      - uses: actions/upload-artifact@v4.4.0
+        with:
+          path: .
+      - uses: actions/upload-artifact@v4.4.0 # $ Alert
+        with:
+          include-hidden-files: true
+          path: .
+      - uses: actions/upload-artifact@v3.2.0 # $ Alert
+        with:
+          include-hidden-files: true
+          path: .
+      - uses: actions/upload-artifact@v4.3.2 # $ Alert
+        with:
+          include-hidden-files: false
+          path: .
+      - uses: actions/upload-artifact@bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb # $ Alert v3.1.3
+        with:
+          path: .
+      - uses: actions/upload-artifact@cccccccccccccccccccccccccccccccccccccccc # v4.4.0
+        with:
+          path: .
