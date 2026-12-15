@@ -1,0 +1,6 @@
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: self-hosted
+    steps:
+      - run: echo test

@@ -1,0 +1,14 @@
+on: pull_request_review_comment
+jobs:
+  build:
+    runs-on:
+      group: default
+      labels: [self-hosted, linux] # $ Alert
+    steps:
+      - run: echo test
+  hosted:
+    runs-on:
+      group: hosted-runners
+      labels: ubuntu-latest
+    steps:
+      - run: echo test

@@ -1,0 +1,10 @@
+on: pull_request
+jobs:
+  build:
+    runs-on: self-hosted # $ Alert
+    steps:
+      - run: echo test
+  hosted:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo test

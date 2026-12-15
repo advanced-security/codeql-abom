@@ -1,0 +1,4 @@
+on: pull_request
+jobs:
+  call:
+    uses: ./.github/workflows/reusable.yml

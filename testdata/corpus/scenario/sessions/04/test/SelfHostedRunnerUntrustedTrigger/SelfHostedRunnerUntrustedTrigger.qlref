@@ -1,0 +1,2 @@
+query: src/SelfHostedRunnerUntrustedTrigger.ql
+postprocess: utils/InlineExpectationsTestQuery.ql

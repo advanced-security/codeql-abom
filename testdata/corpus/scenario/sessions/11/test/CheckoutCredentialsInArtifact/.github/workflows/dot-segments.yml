@@ -1,0 +1,27 @@
+name: Dot segments
+on: push
+jobs:
+  checkout-dot:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: src/./repo
+      - uses: actions/upload-artifact@v4 # $ Alert
+        with:
+          path: src/repo
+      - uses: actions/upload-artifact@v4
+        with:
+          path: src/repo/dist
+  upload-dot:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: src/repo
+      - uses: actions/upload-artifact@v4 # $ Alert
+        with:
+          path: src/./repo
+      - uses: actions/upload-artifact@v4
+        with:
+          path: src/./repo/dist

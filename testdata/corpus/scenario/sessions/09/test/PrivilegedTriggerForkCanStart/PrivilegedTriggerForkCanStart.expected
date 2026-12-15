@@ -1,0 +1,6 @@
+| .github/workflows/block-list.yml:4:5:4:23 | pull_request_target | This privileged trigger can be caused by a fork; review how the workflow handles pull request content. |
+| .github/workflows/configured.yml:3:3:3:21 | pull_request_target | This privileged trigger can be caused by a fork; review how the workflow handles pull request content. |
+| .github/workflows/configured.yml:6:3:6:14 | workflow_run | This privileged trigger can be caused by a fork; review how the workflow handles pull request content. |
+| .github/workflows/flow-list.yml:2:12:2:30 | pull_request_target | This privileged trigger can be caused by a fork; review how the workflow handles pull request content. |
+| .github/workflows/preview.yml:3:3:3:21 | pull_request_target | This privileged trigger can be caused by a fork; review how the workflow handles pull request content. |
+| .github/workflows/scalar.yml:2:5:2:23 | pull_request_target | This privileged trigger can be caused by a fork; review how the workflow handles pull request content. |

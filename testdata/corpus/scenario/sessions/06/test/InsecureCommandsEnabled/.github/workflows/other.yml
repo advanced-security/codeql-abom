@@ -1,0 +1,21 @@
+name: Other values
+on: push
+env:
+  ACTIONS_ALLOW_UNSECURE_COMMANDS: false
+  OTHER_VARIABLE: true
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      ACTIONS_ALLOW_UNSECURE_COMMANDS: "false"
+    steps:
+      - run: echo safe
+        env:
+          ACTIONS_ALLOW_UNSECURE_COMMANDS: " true "
+      - run: echo safe
+        env:
+          ACTIONS_ALLOW_UNSECURE_COMMANDS: ${{ inputs.allow_commands }}
+      - run: echo ACTIONS_ALLOW_UNSECURE_COMMANDS=true
+      - uses: example/action@v1
+        with:
+          ACTIONS_ALLOW_UNSECURE_COMMANDS: true

@@ -1,0 +1,6 @@
+on: [push, pull_request_target]
+jobs:
+  build:
+    runs-on: [linux, self-hosted] # $ Alert
+    steps:
+      - run: echo test

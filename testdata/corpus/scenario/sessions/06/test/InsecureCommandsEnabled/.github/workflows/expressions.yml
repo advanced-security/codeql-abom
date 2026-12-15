@@ -1,0 +1,11 @@
+name: Literal expressions
+on: push
+env:
+  ACTIONS_ALLOW_UNSECURE_COMMANDS: ${{ true }} # $ Alert
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo safe
+        env:
+          ACTIONS_ALLOW_UNSECURE_COMMANDS: ${{ 'true' }} # $ Alert

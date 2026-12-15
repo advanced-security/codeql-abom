@@ -1,0 +1,16 @@
+on: pull_request
+jobs:
+  build:
+    strategy:
+      matrix:
+        runner: [self-hosted, ubuntu-latest]
+    runs-on: ${{ matrix.runner }} # $ Alert
+    steps:
+      - run: echo test
+  hosted:
+    strategy:
+      matrix:
+        runner: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - run: echo test

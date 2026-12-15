@@ -1,0 +1,5 @@
+| .github/workflows/noncompliant.yml:7:15:7:34 | docker://alpine:3.20 | Container image tag can be changed; pin the image by digest. |
+| .github/workflows/tagged.yml:7:15:7:34 | docker://r:5000/a:v1 | Container image tag can be changed; pin the image by digest. |
+| .github/workflows/tagged.yml:8:15:8:34 | docker://x/a:1.2_rc1 | Container image tag can be changed; pin the image by digest. |
+| .github/workflows/tagged.yml:9:15:9:38 | docker://alpine:latest | Container image tag can be changed; pin the image by digest. |
+| action.yml:6:13:6:30 | docker://busybox:1 | Container image tag can be changed; pin the image by digest. |

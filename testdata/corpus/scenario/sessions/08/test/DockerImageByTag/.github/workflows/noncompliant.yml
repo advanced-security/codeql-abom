@@ -1,0 +1,7 @@
+name: Tagged container action
+on: push
+jobs:
+  example:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: docker://alpine:3.20 # $ Alert

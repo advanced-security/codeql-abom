@@ -1,0 +1,10 @@
+name: Workflow permissions
+on: push
+permissions: write-all # $ Alert
+jobs:
+  limited:
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo limited

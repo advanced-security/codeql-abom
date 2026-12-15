@@ -1,0 +1,12 @@
+name: Other permissions
+on: workflow_dispatch
+permissions:
+  contents: read
+  pages: write
+jobs:
+  deploy:
+    permissions:
+      id-token: write
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo deploy

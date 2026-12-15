@@ -1,0 +1,5 @@
+# Written by ABOM from the query versions at the deploy stage. Edits are lost.
+- from: abom/custom-queries
+  queries: .
+- exclude:
+    id: /.*/

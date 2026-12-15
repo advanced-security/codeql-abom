@@ -1,0 +1,13 @@
+name: Other events
+on:
+  pull_request:
+    types: [opened]
+    branches: [main]
+  workflow_dispatch:
+  push:
+    branches: [pull_request_target, workflow_run]
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo workflow_run

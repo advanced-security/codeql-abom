@@ -1,0 +1,7 @@
+name: Scalar trigger
+on: pull_request_target # $ Alert
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo check

@@ -1,0 +1,8 @@
+name: Preview
+on:
+  pull_request_target: # $ Alert
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo preview

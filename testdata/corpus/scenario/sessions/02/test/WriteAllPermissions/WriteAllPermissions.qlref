@@ -1,0 +1,2 @@
+query: src/WriteAllPermissions.ql
+postprocess: utils/InlineExpectationsTestQuery.ql

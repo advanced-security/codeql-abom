@@ -1,0 +1,7 @@
+name: No explicit permission
+on: workflow_dispatch
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo build

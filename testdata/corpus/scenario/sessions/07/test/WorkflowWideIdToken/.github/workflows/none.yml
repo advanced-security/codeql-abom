@@ -1,0 +1,9 @@
+name: No token permission
+on: workflow_dispatch
+permissions:
+  id-token: none
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo build

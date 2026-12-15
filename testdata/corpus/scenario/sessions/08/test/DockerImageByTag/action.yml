@@ -1,0 +1,7 @@
+name: Composite example
+description: Container action references
+runs:
+  using: composite
+  steps:
+    - uses: docker://busybox:1 # $ Alert
+    - uses: docker://busybox@sha256:4bcff63911fcb4448bd4fdacec207030997caf25e9bea4045fa6c8c44de311d1

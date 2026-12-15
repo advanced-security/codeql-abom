@@ -1,0 +1,7 @@
+name: Quoted permissions
+on: push
+permissions: 'write-all' # $ Alert
+jobs:
+  reusable:
+    permissions: "write-all" # $ Alert
+    uses: example/project/.github/workflows/reusable.yml@main

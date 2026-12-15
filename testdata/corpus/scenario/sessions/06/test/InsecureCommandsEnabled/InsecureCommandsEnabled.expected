@@ -1,0 +1,8 @@
+| .github/workflows/expressions.yml:4:36:4:46 | ${{ true }} | Unsecure workflow commands are enabled. |
+| .github/workflows/expressions.yml:11:44:11:56 | ${{ 'true' }} | Unsecure workflow commands are enabled. |
+| .github/workflows/scopes.yml:4:36:4:39 | true | Unsecure workflow commands are enabled. |
+| .github/workflows/scopes.yml:9:40:9:45 | true | Unsecure workflow commands are enabled. |
+| .github/workflows/scopes.yml:13:44:13:49 | TRUE | Unsecure workflow commands are enabled. |
+| .github/workflows/scopes.yml:16:44:16:47 | TrUe | Unsecure workflow commands are enabled. |
+| .github/workflows/step.yml:8:44:8:47 | true | Unsecure workflow commands are enabled. |
+| action.yml:8:42:8:45 | true | Unsecure workflow commands are enabled. |

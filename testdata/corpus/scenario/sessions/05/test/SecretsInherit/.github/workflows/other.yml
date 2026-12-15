@@ -1,0 +1,17 @@
+name: Other uses
+on: workflow_dispatch
+jobs:
+  without-secrets:
+    uses: ./.github/workflows/reusable.yml
+  named-inherit:
+    uses: ./.github/workflows/reusable.yml
+    secrets:
+      inherit: ${{ secrets.TOKEN }}
+  ordinary:
+    runs-on: ubuntu-latest
+    env:
+      SECRETS: inherit
+    steps:
+      - uses: example-org/action@v1
+        with:
+          secrets: inherit

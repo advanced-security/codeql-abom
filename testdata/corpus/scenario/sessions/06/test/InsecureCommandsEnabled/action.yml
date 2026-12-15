@@ -1,0 +1,13 @@
+name: Composite action
+description: Exercise step environments
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        ACTIONS_ALLOW_UNSECURE_COMMANDS: true # $ Alert
+      run: echo test
+    - shell: bash
+      env:
+        ACTIONS_ALLOW_UNSECURE_COMMANDS: false
+      run: echo test

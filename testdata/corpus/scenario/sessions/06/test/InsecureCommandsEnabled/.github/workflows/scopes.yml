@@ -1,0 +1,16 @@
+name: Environment scopes
+on: push
+env:
+  ACTIONS_ALLOW_UNSECURE_COMMANDS: true # $ Alert
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      ACTIONS_ALLOW_UNSECURE_COMMANDS: 'true' # $ Alert
+    steps:
+      - uses: actions/checkout@v4
+        env:
+          ACTIONS_ALLOW_UNSECURE_COMMANDS: "TRUE" # $ Alert
+      - run: echo safe
+        env:
+          ACTIONS_ALLOW_UNSECURE_COMMANDS: TrUe # $ Alert
