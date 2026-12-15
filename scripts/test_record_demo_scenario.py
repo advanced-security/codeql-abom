@@ -49,5 +49,30 @@ class QlMcpTests(unittest.TestCase):
             self.assertEqual(recorder.checked_qlmcp(qlmcp), qlmcp, release)
 
 
+class StartTests(unittest.TestCase):
+    """The proxy and server hold fixed ports, so a start that fails must not leave them running."""
+
+    def test_a_demo_that_never_answers_stops_what_it_started(self):
+        work = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(work, ignore_errors=True))
+        binary = work / "codeql-abom"
+        binary.write_text("#!/bin/sh\nexec sleep 60\n")
+        binary.chmod(0o755)
+
+        def never(what, *_):
+            recorder.die(f"{what} never came")
+
+        saved = recorder.WORK, recorder.wait_until
+        recorder.WORK, recorder.wait_until = work, never
+        self.addCleanup(lambda: setattr(recorder, "WORK", saved[0]) or setattr(recorder, "wait_until", saved[1]))
+        demo = recorder.Demo(sessions=False, from_history=False)
+        self.addCleanup(lambda: [p.kill() for p, _ in demo.processes if p.poll() is None])
+
+        with self.assertRaises(SystemExit):
+            demo.start(binary, "codeql", None, None)
+        self.assertTrue(demo.processes, "the server was never spawned")
+        self.assertEqual([p.args[0] for p, _ in demo.processes if p.poll() is None], [])
+
+
 if __name__ == "__main__":
     unittest.main()

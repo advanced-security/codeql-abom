@@ -167,6 +167,14 @@ class Demo:
         run(cli, "pack", "install", "--additional-packs", self.dir / "ql", self.dir / "ql" / "test")
 
     def start(self, binary, cli, copilot, qlmcp):
+        # Nothing past this has a finally yet, and the proxy and server hold fixed ports.
+        try:
+            self.serve(binary, cli, copilot, qlmcp)
+        except BaseException:
+            self.stop()
+            raise
+
+    def serve(self, binary, cli, copilot, qlmcp):
         args = [binary, "demo", "serve", "--dir", self.dir, "--addr", ADDR, "--codeql", cli,
                 "--record", self.recording, "--scenario", self.sources / "scenario"]
         if not self.rehearse:
