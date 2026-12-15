@@ -273,9 +273,12 @@ and no export accepts it.
 `codeql-abom demo export --recording <dir>` turns that into a scenario in
 `testdata/corpus/scenario`, with directories and times replaced and any file naming the machine
 refused; `--append <release>` adds a re-test recorded under a newer CodeQL after the history it
-re-tests. Where a scenario is present, `make corpus` and `demo init` replay it through the server's
-own handlers instead of laying out the recorded query tests, so the history ends an hour before
-the build, over a corpus built a day before it began. A replay refuses a scenario naming a file
+re-tests. `make corpus` and `demo init` replay it through the server's own handlers, so the
+history ends an hour before the build, over a corpus built a day before it began.
+`scripts/record-demo-scenario.py` makes the recording: it drives a Demo through the API as the
+scenario's people, from the requests in `testdata/corpus/scenario/requests.json`, then exports,
+replays and checks it. It spends Copilot credits, and refuses to start without ql-mcp from the
+CodeQL release `.codeql-version` pins. A replay refuses a scenario naming a file
 outside its query pack.
 
 A replay runs each session to its end before the next control, so while a session works the
@@ -312,10 +315,8 @@ not hold together, and exits nonzero if there is one:
 It reads what was stamped no later than the Demo was made. A query re-tested since then has had its
 earlier result replaced, so the order of that query's history is left unknown rather than reported.
 `demo init` stamps everything it builds
-at that instant, and the manifest names the scenario's personas and CodeQL releases. A Demo built
-from a corpus without a scenario has no personas, and the query tests the corpus lays out were
-seeded as `operator`, not recorded, so `demo check` names each of them. `demo init` still accepts
-such a Demo.
+at that instant, and the manifest names the scenario's personas and CodeQL releases. `demo init`
+refuses to finish a Demo whose history `demo check` faults.
 
 ## Leaving Demo
 

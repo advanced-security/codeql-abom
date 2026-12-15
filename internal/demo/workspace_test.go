@@ -14,14 +14,16 @@ import (
 	"time"
 
 	"github.com/advanced-security/codeql-abom/internal/demo/demotest"
+	"github.com/advanced-security/codeql-abom/internal/scenario"
 	"github.com/advanced-security/codeql-abom/internal/store"
 )
 
 var corpusSources = filepath.Join("..", "..", "testdata", "corpus")
 
+// initialized is a workspace whose history is its people alone, which builds in seconds.
 func initialized(t *testing.T) Workspace {
 	t.Helper()
-	return initializedFrom(t, corpusSources)
+	return initializedFrom(t, demotest.Sources(t, corpusSources))
 }
 
 func initializedFrom(t *testing.T, sources string) Workspace {
@@ -46,8 +48,12 @@ var commitID = regexp.MustCompile(`^[0-9a-f]{40}$`)
 // A check judges each step by who took it and the CodeQL it ran under, which the history names.
 func TestTheManifestNamesWhoTheHistoryWasMadeByAndTheCodeQLItRanUnder(t *testing.T) {
 	ws := initializedFrom(t, demotest.Sources(t, corpusSources))
-	if !slices.Equal(ws.Manifest.Personas, demotest.Personas) {
-		t.Errorf("the manifest names %+v, want %+v", ws.Manifest.Personas, demotest.Personas)
+	recorded, _, err := scenario.Load(filepath.Join(corpusSources, "scenario"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(recorded.Personas) == 0 || !slices.Equal(ws.Manifest.Personas, recorded.Personas) {
+		t.Errorf("the manifest names %+v, want %+v", ws.Manifest.Personas, recorded.Personas)
 	}
 	if ws.Manifest.CodeQL == "" || len(ws.Manifest.Earlier) != 0 {
 		t.Errorf("the manifest says the history ran under %q after %v, want the corpus's release alone",
@@ -57,7 +63,7 @@ func TestTheManifestNamesWhoTheHistoryWasMadeByAndTheCodeQLItRanUnder(t *testing
 
 // A check of a Demo's history reads what was stamped by its making, so a row stamped later goes unread.
 func TestEverythingADemoHoldsIsStampedNoLaterThanItsMaking(t *testing.T) {
-	ws := initialized(t)
+	ws := initializedFrom(t, corpusSources)
 	made, err := time.Parse(time.RFC3339, ws.Manifest.CreatedAt)
 	if err != nil {
 		t.Fatal(err)
@@ -108,6 +114,30 @@ func TestEverythingADemoHoldsIsStampedNoLaterThanItsMaking(t *testing.T) {
 		} else if stamped.After(made) {
 			t.Errorf("%s is stamped %s, after the Demo was made at %s", what, at, ws.Manifest.CreatedAt)
 		}
+	}
+}
+
+// A Demo is not made over a history that contradicts itself: demo check would name it.
+func TestADemoWhoseHistoryContradictsItselfIsNotMade(t *testing.T) {
+	ws := initialized(t)
+	made, err := time.Parse(time.RFC3339, ws.Manifest.CreatedAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = ws.Close()
+	s, err := store.OpenBackend(ws.Layout.Database(), store.Options{Demo: true, Now: func() time.Time { return made }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = s.SaveQueryRequest(store.QueryRequest{Title: "Contrived", Description: "contrived",
+		Kind: store.RequestMissed, RequestedBy: "mallory", Compliant: "a", NonCompliant: "b"})
+	_ = s.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := checkMade(t.Context(), ws.Layout, ws.Manifest, made); err == nil ||
+		!strings.Contains(err.Error(), `filed by "mallory"`) {
+		t.Errorf("a history with a request filed by nobody in it was made into a Demo: %v", err)
 	}
 }
 

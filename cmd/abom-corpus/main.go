@@ -22,19 +22,11 @@ func main() {
 		"comma-separated facts to leave out: advisories, findings")
 	// The operator's query pack a server is given with --custom-ql-dir, laid out beside the
 	// database: without one no custom query, mark or session can be drawn.
-	queries := flag.String("queries", "", "directory to lay the corpus query pack out in, replacing it")
-	record := flag.String("record-queries", "",
-		"run the corpus query pack's tests with the CodeQL CLI and write what it said to this file")
+	queries := flag.String("queries", "", "directory to lay the query pack out in, replacing it, and replay "+
+		"the recorded scenario into")
 	authzDir := flag.String("authz-dir", os.Getenv(authz.KeyDirEnv),
 		"decision key directory (defaults to "+authz.KeyDirEnv+"; empty keeps it beside the database, which a rebuild starts over)")
 	flag.Parse()
-	if *record != "" {
-		if err := corpus.RecordQueries(*record); err != nil {
-			fmt.Fprintf(os.Stderr, "abom-corpus: recording the query pack: %v\n", err)
-			os.Exit(1)
-		}
-		return
-	}
 	if *dbPath == "" {
 		fmt.Fprintln(os.Stderr, "abom-corpus: --db is required")
 		os.Exit(2)

@@ -28,14 +28,7 @@ worth having if it reads the same in every view.
    - keep every column and accept the sideways scroll, with Stage pinned to the right;
    - drop the Pack column and carry the pack in the Query cell's second line.
    Tag chips add width, so the decision comes first. Depends on nothing.
-3. **The fixture corpus replays an acceptance that no longer exists.** `cmd/abom-corpus`'s
-   `layAccept` writes the last run's `.actual` as the `.expected` and records an
-   `abom_authoring_review`, and its seeded session ends saying "accepting it is the operator's
-   call". So `make corpus`, and every screen read from it, shows the flow the rules now refuse. The corpus should write each
-   `.expected` from the fixture's marks before the query, as a session must, and record no review.
-   That means re-recording `authoring.json` with `--record-queries`, which runs CodeQL and so waits
-   for a moment with no crawl. Depends on nothing.
-4. **A session's audit capture reads the pack for every event, under the lock that orders them.**
+3. **A session's audit capture reads the pack for every event, under the lock that orders them.**
    `Gate.keep` re-derives the session policy (`refreshPolicyLocked` → `Bounds.description` →
    `firstChange`, until the query first changes) and the recorder stamps the query version
    (`observedVersion`). Each calls `authoring.Find`, which lists the pack and versions the query, and

@@ -30,6 +30,10 @@ func corpusBesideScenario(t *testing.T) (fixtures, recorded string) {
 		t.Fatal(err)
 	}
 	for _, e := range entries {
+		// The corpus's own history, which a link would let this test's scenario overwrite.
+		if e.Name() == scenarioDir {
+			continue
+		}
 		if err := os.Symlink(filepath.Join(source, e.Name()), filepath.Join(root, e.Name())); err != nil {
 			t.Fatal(err)
 		}
@@ -139,5 +143,35 @@ func TestACorpusReplaysTheHistoryRecordedBesideItsFixtures(t *testing.T) {
 	if err := Build(Options{Database: filepath.Join(t.TempDir(), "abom.db"), Fixtures: fixtures,
 		Queries: filepath.Join(t.TempDir(), "ql"), Without: map[string]bool{"findings": true}}); err == nil {
 		t.Error("a build without findings replayed a history whose runs report them")
+	}
+}
+
+// The seeded queries are gone: a query pack is laid out only for a history recorded beside the fixtures.
+func TestAQueryPackIsLaidOutOnlyForARecordedHistory(t *testing.T) {
+	t.Setenv(authz.KeyDirEnv, "")
+	fixtures, recorded := corpusBesideScenario(t)
+	if err := os.RemoveAll(recorded); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	err := Build(Options{Database: filepath.Join(dir, "abom.db"), Fixtures: fixtures, Queries: filepath.Join(dir, "ql")})
+	if err == nil || !strings.Contains(err.Error(), "scenario") {
+		t.Fatalf("a pack laid out with no recorded history: %v", err)
+	}
+}
+
+// A history answered by another CodeQL than the one pinned would replay answers this build cannot give.
+func TestTheScenarioWasRecordedUnderThePinnedCodeQL(t *testing.T) {
+	pinned, err := os.ReadFile(filepath.Join("..", "..", ".codeql-version"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	history, _, err := scenario.Load(filepath.Join(filepath.Dir(corpusFixtures), scenarioDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := strings.TrimPrefix(strings.TrimSpace(string(pinned)), "v"); history.CodeQL != want || len(history.Controls) == 0 {
+		t.Errorf("the scenario holds %d controls and was recorded under CodeQL %q, and %s is pinned; re-test it "+
+			"with scripts/record-demo-scenario.py --retest", len(history.Controls), history.CodeQL, want)
 	}
 }

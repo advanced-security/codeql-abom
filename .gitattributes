@@ -1,2 +1,10 @@
 # Recorded by scripts/regenerate-corpus-fixtures.sh and never edited by hand; collapsed in GitHub diffs.
 testdata/corpus/fixtures/**/*.sarif linguist-generated=true
+
+# Exported from a recorded Demo by `codeql-abom demo export` (scripts/record-demo-scenario.py) and never
+# edited by hand: record again instead. requests.json is the recording's hand-written input, so it stays reviewable.
+testdata/corpus/scenario/scenario.json linguist-generated=true
+testdata/corpus/scenario/tools.json linguist-generated=true
+testdata/corpus/scenario/sessions/** linguist-generated=true
+testdata/corpus/scenario/runs/** linguist-generated=true
+testdata/corpus/scenario/controls/** linguist-generated=true

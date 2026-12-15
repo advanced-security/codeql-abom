@@ -10,15 +10,8 @@ import (
 	"github.com/advanced-security/codeql-abom/internal/scenario"
 )
 
-// Personas are the people a test's Demo history is made by.
-var Personas = []scenario.Persona{
-	{Username: "avery-analyst", Name: "Avery Ng", Role: "analyst"},
-	{Username: "omar-operator", Name: "Omar Haddad", Role: "operator"},
-	{Username: "ada-admin", Name: "Ada Brooks", Role: "admin"},
-}
-
-// Sources copies the corpus with a history of its people and nothing they did, so a test adds only
-// the history it is about.
+// Sources copies the corpus with its recorded history's people and nothing they did, so a test adds
+// only the history it is about.
 func Sources(t testing.TB, corpus string) string {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), "corpus")
@@ -47,18 +40,12 @@ func Sources(t testing.TB, corpus string) string {
 			}
 		}
 	}
-	// The release the corpus's CodeQL output was recorded under.
-	var recorded struct {
-		CLIVersion string `json:"cliVersion"`
+	history, _, err := scenario.Load(filepath.Join(corpus, "scenario"))
+	if err != nil {
+		t.Fatal(err)
 	}
-	body, err := os.ReadFile(filepath.Join(corpus, "authoring.json"))
-	if err == nil {
-		err = json.Unmarshal(body, &recorded)
-	}
-	if err != nil || recorded.CLIVersion == "" {
-		t.Fatalf("reading the corpus's CodeQL release: %v", err)
-	}
-	body, err = json.Marshal(scenario.Scenario{Format: scenario.Format, CodeQL: recorded.CLIVersion, Personas: Personas})
+	body, err := json.Marshal(scenario.Scenario{Format: history.Format, CodeQL: history.Began(),
+		ActionsAll: history.ActionsAll, Personas: history.Personas})
 	if err != nil {
 		t.Fatal(err)
 	}

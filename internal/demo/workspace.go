@@ -27,7 +27,7 @@ import (
 )
 
 // Scenario is the version of the practice data this build initializes and accepts.
-const Scenario = "corpus-1"
+const Scenario = "corpus-2"
 
 const manifestFormat = 1
 
@@ -177,7 +177,32 @@ func Init(ctx context.Context, o InitOptions) error {
 			return err
 		}
 	}
+	if err := checkMade(ctx, l, m, created); err != nil {
+		return err
+	}
 	return writeManifest(l.Manifest(), m)
+}
+
+// checkMade refuses a Demo whose history contradicts itself, before a manifest makes it one.
+func checkMade(ctx context.Context, l Layout, m Manifest, at time.Time) error {
+	s, err := store.OpenBackend(l.Database(), store.Options{Demo: true})
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	problems, err := Check(ctx, Workspace{Layout: l, Manifest: m, Store: s}, at)
+	if err != nil {
+		return fmt.Errorf("checking the demo's history: %w", err)
+	}
+	if len(problems) == 0 {
+		return nil
+	}
+	lines := make([]string, len(problems))
+	for i, p := range problems {
+		lines[i] = "  " + p.String()
+	}
+	return fmt.Errorf("the demo's history contradicts itself in %d places:\n%s", len(problems),
+		strings.Join(lines, "\n"))
 }
 
 // withHistory names in m who the history at dir was made by and the CodeQL it ran under; a corpus

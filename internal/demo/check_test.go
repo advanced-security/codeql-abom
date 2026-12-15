@@ -34,29 +34,19 @@ func TestAHistoryOfOnlyItsPeopleContradictsItselfNowhere(t *testing.T) {
 	}
 }
 
-// Until a recorded history replaces it, a Demo's queries are seeded as someone none of its people are.
-func TestTheCheckReadsTheSeededHistoryOfADemoThatNamesNobody(t *testing.T) {
-	ws := initialized(t)
-	if len(ws.Manifest.Personas) != 0 {
-		t.Fatalf("the corpus names %+v, and this test is of one that names nobody", ws.Manifest.Personas)
+// A Demo made from the recorded scenario contradicts itself nowhere: demo init refuses one that does.
+func TestADemoMadeFromItsScenarioIsConsistent(t *testing.T) {
+	ws := initializedFrom(t, corpusSources)
+	requests, err := ws.Store.QueryRequests()
+	if err != nil || len(requests) == 0 {
+		t.Fatalf("the Demo holds %d requests (%v), so its history was not replayed", len(requests), err)
 	}
 	problems, err := Check(t.Context(), ws, madeAt(t, ws))
 	if err != nil {
 		t.Fatal(err)
 	}
-	filed := 0
 	for _, p := range problems {
-		if p.Rule == RuleAttribution && strings.Contains(p.Detail, `filed by "operator"`) {
-			filed++
-		}
-	}
-	requests, err := ws.Store.QueryRequests()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(requests) == 0 || filed != len(requests) {
-		t.Errorf("%d of %d seeded requests are named as filed by nobody in the Demo; the check found:\n%s", filed,
-			len(requests), listed(problems))
+		t.Error(p)
 	}
 }
 
@@ -146,7 +136,7 @@ func requested(t *testing.T, ws Workspace, queryID string) {
 	t.Helper()
 	if _, err := ws.Store.SaveQueryRequest(store.QueryRequest{Title: queryID, Description: queryID,
 		Kind: store.RequestMissed, QueryID: queryID, TargetSource: store.TargetOperator,
-		RequestedBy: demotest.Personas[0].Username, Compliant: "a", NonCompliant: "b"}); err != nil {
+		RequestedBy: ws.Manifest.Personas[0].Username, Compliant: "a", NonCompliant: "b"}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -216,7 +206,7 @@ func TestAFailureOverOtherFixturesDoesNotShowAPassFailedFirst(t *testing.T) {
 	requested(t, ws, "acme/q")
 	start := time.Now().Add(-time.Hour)
 	tested(t, ws, "v1", false, "a", map[string]string{"A.yml": "1"}, start)
-	printed(t, ws, demotest.Personas[0].Username, ws.Manifest.CodeQL, "b", start.Add(time.Minute))
+	printed(t, ws, ws.Manifest.Personas[0].Username, ws.Manifest.CodeQL, "b", start.Add(time.Minute))
 	tested(t, ws, "v2", true, "b", map[string]string{"B.yml": "2"}, start.Add(2*time.Minute))
 	if problems := checked(t, ws); !naming(problems, RuleSession, "before any test of acme/q failed") {
 		t.Errorf("a pass over fixtures B counted a failure over fixtures A as failing first:\n%s", listed(problems))
@@ -261,7 +251,7 @@ func TestAPassRecordedAgainAfterAnAdvanceIsNotReadAsTheAdvanceComingFirst(t *tes
 // A session drafting a request from a run works under the same rules as one working a request.
 func TestASessionDraftingFromARunIsChecked(t *testing.T) {
 	ws := initializedFrom(t, demotest.Sources(t, corpusSources))
-	run, err := ws.Store.CreateAnalysisRun(store.AnalysisRequest{RequestedBy: demotest.Personas[0].Username,
+	run, err := ws.Store.CreateAnalysisRun(store.AnalysisRequest{RequestedBy: ws.Manifest.Personas[0].Username,
 		Predicate: "repositories=acme-corp%2Fpayments", Queries: []store.AnalysisQuery{{QueryID: "acme/q"}},
 		Gaps: []store.DatabaseGap{{Repository: "acme-corp/payments", Reason: "not built"}}})
 	if err != nil {
@@ -279,7 +269,7 @@ func TestASessionDraftingFromARunIsChecked(t *testing.T) {
 // A finding made of a held result after the Demo was made is practice, not its history.
 func TestAFindingMadeAfterTheDemoWasMadeIsNotItsHistory(t *testing.T) {
 	made := time.Now()
-	c := &checker{ws: Workspace{Manifest: Manifest{Personas: demotest.Personas}}, at: made}
+	c := &checker{ws: Workspace{}, at: made}
 	c.conversion("run 1", "a result", store.RunFinding{ConvertedBy: Practitioner,
 		ConvertedAt: made.Add(time.Hour).UTC().Format(time.RFC3339Nano)}, made.Add(-time.Hour))
 	if len(c.problems) != 0 {
@@ -300,7 +290,7 @@ func TestAnExampleEndingOnABlankLineIsWhatItsLinesHold(t *testing.T) {
 		t.Fatalf("line 5 of ci.yml is %q, and this test needs it blank", lines[4])
 	}
 	if _, err := ws.Store.SaveQueryRequest(store.QueryRequest{Title: "Blank", Description: "blank",
-		Kind: store.RequestMissed, RequestedBy: demotest.Personas[0].Username, Compliant: "a", NonCompliant: "b",
+		Kind: store.RequestMissed, RequestedBy: ws.Manifest.Personas[0].Username, Compliant: "a", NonCompliant: "b",
 		Examples: []store.RequestExample{{Side: "compliant", Text: strings.Join(lines[1:5], ""),
 			URL:        "https://github.com/acme-corp/payments/blob/main/.github/workflows/ci.yml#L2-L5",
 			Repository: repo.Name, Path: ".github/workflows/ci.yml", Ref: Branch, Commit: repo.Commit,
@@ -318,9 +308,9 @@ func TestARetestAfterTheDemoWasMadeLeavesTheHistoryItReplacedUnknown(t *testing.
 	requested(t, ws, "acme/q")
 	start := time.Now().Add(-time.Hour)
 	tested(t, ws, "v1", false, "f", map[string]string{"A.yml": "1"}, start)
-	printed(t, ws, demotest.Personas[0].Username, ws.Manifest.CodeQL, "f", start.Add(time.Minute))
+	printed(t, ws, ws.Manifest.Personas[0].Username, ws.Manifest.CodeQL, "f", start.Add(time.Minute))
 	tested(t, ws, "v2", true, "f", map[string]string{"A.yml": "1"}, start.Add(2*time.Minute))
-	if err := ws.Store.AdvanceQueryStage("acme/q", "v2", store.StageTest, demotest.Personas[1].Username,
+	if err := ws.Store.AdvanceQueryStage("acme/q", "v2", store.StageTest, ws.Manifest.Personas[1].Username,
 		ws.Manifest.CodeQL); err != nil {
 		t.Fatal(err)
 	}
@@ -340,7 +330,7 @@ func TestATreeOfOtherFixturesDoesNotPrecedeAPass(t *testing.T) {
 	ws := initializedFrom(t, demotest.Sources(t, corpusSources))
 	requested(t, ws, "acme/q")
 	start := time.Now().Add(-time.Hour)
-	printed(t, ws, demotest.Personas[0].Username, ws.Manifest.CodeQL, "a", start)
+	printed(t, ws, ws.Manifest.Personas[0].Username, ws.Manifest.CodeQL, "a", start)
 	tested(t, ws, "v1", false, "b", map[string]string{"B.yml": "2"}, start.Add(time.Minute))
 	tested(t, ws, "v2", true, "b", map[string]string{"B.yml": "2"}, start.Add(2*time.Minute))
 	if problems := checked(t, ws); !naming(problems, RuleSession, "before any tree") {
@@ -353,7 +343,7 @@ func TestReturningAVersionToDevNeedsNoPass(t *testing.T) {
 	ws := initializedFrom(t, demotest.Sources(t, corpusSources))
 	requested(t, ws, "acme/q")
 	tested(t, ws, "v1", false, "f", map[string]string{"A.yml": "1"}, time.Now().Add(-time.Hour))
-	if err := ws.Store.AdvanceQueryStage("acme/q", "v1", store.StageDev, demotest.Personas[1].Username,
+	if err := ws.Store.AdvanceQueryStage("acme/q", "v1", store.StageDev, ws.Manifest.Personas[1].Username,
 		ws.Manifest.CodeQL); err != nil {
 		t.Fatal(err)
 	}

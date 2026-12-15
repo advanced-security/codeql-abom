@@ -12,7 +12,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -134,12 +133,10 @@ func openBuilt(o Options, h history) (store.Backend, error) {
 // base is how long before a recorded history's first control the corpus it ran over was built.
 const base = 24 * time.Hour
 
-// history is the scenario recorded beside the fixtures, if any, and the clock a build stamps by.
+// history is the scenario recorded beside the fixtures, and the clock a build stamps by.
 type history struct {
 	dir      string
 	scenario scenario.Scenario
-	// recorded is whether a scenario lies beside the fixtures, which the query pack is laid out from.
-	recorded bool
 	// replay moves through the history from anchor, its first control; nil when there is none to replay.
 	replay *scenario.Clock
 	anchor time.Time
@@ -159,14 +156,10 @@ func recordedHistory(queries, dir string, now time.Time) (history, error) {
 	}
 	var tools []scenario.ToolCall
 	var err error
-	h.scenario, tools, err = scenario.Load(dir)
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-		return h, nil
-	case err != nil:
-		return h, fmt.Errorf("reading the scenario: %w", err)
+	// The query pack is laid out only for a recorded history, which is what its queries came from.
+	if h.scenario, tools, err = scenario.Load(dir); err != nil {
+		return h, fmt.Errorf("reading the scenario a query pack is laid out for: %w", err)
 	}
-	h.recorded = true
 	if len(h.scenario.Controls) == 0 {
 		return h, nil
 	}
@@ -184,11 +177,8 @@ func recordedHistory(queries, dir string, now time.Time) (history, error) {
 }
 
 // layOutHistory lays the query pack out for the recorded history and replays it through the
-// server's own handlers; with none recorded, it seeds the pack from the recording of its tests.
+// server's own handlers.
 func layOutHistory(o Options, s store.Backend, h history, queries string, repos []string) error {
-	if !h.recorded {
-		return seedQueries(s, o.Fixtures, queries)
-	}
 	if err := layOutQueries(queries, h.scenario.Began(), h.scenario.Scaffolded()); err != nil {
 		return err
 	}

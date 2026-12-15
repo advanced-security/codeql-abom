@@ -35,8 +35,9 @@ func demoWorkspace(t *testing.T) string {
 	}
 	root := filepath.Join(t.TempDir(), "demo")
 	var out bytes.Buffer
-	if err := run(t.Context(), []string{"demo", "init", "--dir", root,
-		"--sources", filepath.Join("..", "..", "testdata", "corpus")}, &out, &out); err != nil {
+	// A history of its people alone: these tests cover serving, not the history a Demo replays.
+	sources := demotest.Sources(t, filepath.Join("..", "..", "testdata", "corpus"))
+	if err := run(t.Context(), []string{"demo", "init", "--dir", root, "--sources", sources}, &out, &out); err != nil {
 		t.Fatalf("demo init: %v\n%s", err, out.String())
 	}
 	return root
@@ -218,9 +219,15 @@ func TestDemoServerIsComposedOnlyFromLocalBackends(t *testing.T) {
 	if _, err := srv.Verify(t.Context()); err == nil {
 		t.Error("a Demo server verified an identity")
 	}
-	executor, ok := srv.Executor.(*expand.Executor)
+	runsOnlyLocally(t, srv.Executor)
+}
+
+// runsOnlyLocally checks a Demo's runs evaluate offline and fetch only from its simulated GitHub.
+func runsOnlyLocally(t *testing.T, e serve.RunExecutor) {
+	t.Helper()
+	executor, ok := e.(*expand.Executor)
 	if !ok {
-		t.Fatalf("executor %T", srv.Executor)
+		t.Fatalf("executor %T", e)
 	}
 	// Installing a pack reaches a registry even when every dependency is cached.
 	if r, ok := executor.Resolver.(*runner.Runner); !ok || !r.Offline {

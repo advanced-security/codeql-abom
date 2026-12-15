@@ -73,20 +73,21 @@ Actions database, runs the `actions-security-extended` suite, and packages the d
 no repository's real database or analysis. Because it invokes CodeQL, do not run it while discovery
 is going; pause with `make stop` first. Tests name the generated commit and synthetic analysis id.
 
-### The corpus query pack
+### The corpus's recorded history
 
-`testdata/corpus/authoring.json` is what CodeQL said over the operator's pack `make corpus` lays
-out: each test run, the report it left, and one `PrintAST` tree. Record it with the CLI, never by
-hand:
+`testdata/corpus/scenario` is a Demo's history: every control made through the API as one of three
+fictional people, and what Copilot and CodeQL answered, recorded once and replayed by `make corpus`
+and `demo init`. Record it with the script, never by hand; it spends Copilot credits and needs
+ql-mcp from the CodeQL release `.codeql-version` pins, which it refuses to start without:
 
 ```bash
-go run ./cmd/abom-corpus --record-queries testdata/corpus/authoring.json
+scripts/record-demo-scenario.py              # record, export, replay and check
+scripts/record-demo-scenario.py --retest     # re-test under a newer pinned CodeQL and append
 ```
 
-`scripts/regenerate-corpus-fixtures.sh` runs this last. It installs both scaffolded packs first,
-because an unlocked pack does not compile, and strips the scratch path from the tree. The queries,
-fixtures and steps live in `corpusQueries` in `internal/corpus`. Change them there and record
-again: a build refuses a recording made over other files, naming this script.
+`requests.json` is its hand-written input: the requests, their linked examples, and the view.
+Everything else there is exported and marked generated in `.gitattributes`. A replay that
+contradicts itself fails `codeql-abom demo check`, and `demo init` refuses it.
 
 `internal/runner/testdata/testrun-*.json` are `codeql test run --format=json` output, captured over
 a scaffolded pack in a scratch directory. The `.actual` beside a RESULT failure is part of the

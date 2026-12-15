@@ -161,12 +161,10 @@ can have their own catalog entries, never masquerade as the exercise's beginning
 ### Generation and qualification
 
 - Change source trees and regenerate BQRS/SARIF with the CodeQL CLI; never hand-edit output.
-- Correct [`queries.go`](../../internal/corpus/queries.go)'s obsolete `layAccept` teaching sequence
-  and completion wording. Generate expected results from fixture marks before query changes.
+- Generate expected results from fixture marks before query changes, as recorded sessions do.
   Intentionally bad expectations are labelled refusal examples, not recommended workflow.
-- Regenerate [`authoring.json`](../../testdata/corpus/authoring.json) through `--record-queries`
-  and [`regenerate-corpus-fixtures.sh`](../../scripts/regenerate-corpus-fixtures.sh).
-  Validate source/query/library/fixture/toolchain digests against recordings.
+- Record the history again through [`record-demo-scenario.py`](../../scripts/record-demo-scenario.py),
+  never by hand; `demo check` validates what it replays.
 - Build regular local Actions databases during provisioning or restore compatible synthetic
   bundles. Read CodeQL identity from actual database metadata; another CLI's recorded pass
   cannot satisfy current readiness.
@@ -270,26 +268,26 @@ It never publishes, enables code scanning, creates alerts or implies offline dis
       `TestEveryInternalPackageIsReachableFromABinary` and
       `TestNoExportedNameInInternalIsOnlyUsedByTests` refuse a package or an exported name no binary
       uses: `demo serve --record`, `demo export [--append]`, and the corpus build, which replays a
-      scenario beside its fixtures in place of laying out `authoring.json`. None is recorded yet, so no
-      data changes. A replay refuses a landing or an analysis file that names a path outside the pack
-      or the scenario.
+      scenario beside its fixtures in place of laying out `authoring.json`. A replay refuses a landing
+      or an analysis file that names a path outside the pack or the scenario.
    3. Built: `demo check` names each place a Demo's history contradicts itself: a person outside
       the scenario's roster, a decision a role does not permit, a step stamped before what it
       follows, a session that finished with no model calls, a citation of lines a repository does
       not hold, and a CodeQL release the scenario does not name. It reads what was stamped no later
       than the Demo was made, so `demo init` stamps the whole build at the instant the manifest
-      records, and the manifest names the scenario's personas and releases. It reports and does not
-      refuse: the seeded history fails it in 13 places, as `operator`, a session with no model
-      calls, and a release no scenario names.
-   4. The recording itself, made by 2 and marked generated in `.gitattributes`, replacing
-      `authoring.json` and the corpus build's way of laying it out (`seedQueries`, `--record-queries`).
-      It is reviewed by its generator and `demo check`, not line by line, and with it `demo init`
-      refuses a Demo `demo check` faults. A key too new for the replayed history is refused rather
-      than replaced, so a rebuild after a longer recording may need another key directory.
+      records, and the manifest names the scenario's personas and releases.
+   4. Built: eleven sessions and three runs recorded by `scripts/record-demo-scenario.py` from the
+      requests in `requests.json`, marked generated in `.gitattributes`, in place of `authoring.json`
+      and the corpus build's way of laying it out. A query pack is laid out only for a recorded
+      history, and `demo init` refuses a Demo `demo check` faults. A Demo reads a linked example from
+      its own repositories, which the requests cite, and the recorder refuses a ql-mcp from another
+      CodeQL release, whose PrintAST fails every session. A key too new for the replayed history is
+      refused rather than replaced, so a rebuild after a longer recording may need another key
+      directory.
    5. The interface: tutorial evidence, a linked request opening in the requests grid, a run opening
       its own query version, unreadable examples reported as such.
-   6. The re-test in `update-codeql.yml`, `scripts/record-demo-scenario.py`, the rest of
-      `docs/demo.md` and the fixture skill.
+   6. The re-test in `update-codeql.yml` through `record-demo-scenario.py --retest`, and the rest of
+      `docs/demo.md`: what a Demo starts with, and its tutorials' evidence.
 
    Rebuild each piece on main rather than cherry-picking the branch: it predates #91 and #92 and
    conflicts with main in `internal/customql/customql.go`. Re-record 4 rather than carry it over: 22
@@ -323,8 +321,7 @@ It never publishes, enables code scanning, creates alerts or implies offline dis
    fresh exercise; a held lock so `demo init --replace` refuses a running server; a Playwright
    harness that starts `demo serve` so Demo specs run in CI.
 6. **Scripted profile and scenario qualification.** The workstation profile without Copilot: the
-   deterministic agent, a scenario manifest naming exact rows, FP/FN starting states, the obsolete
-   `layAccept` sequence in [`queries.go`](../../internal/corpus/queries.go), and the demo corpus's
+   deterministic agent, a scenario manifest naming exact rows, FP/FN starting states, and the demo corpus's
    license. By the operator's decision demo data is MIT, so nothing limits what a Demo user does with
    it beyond ABOM's own Terms: #95's five original web-frontend files are, but `testdata/corpus/LICENSE`
    is still the CodeQL Terms and Conditions. It becomes MIT, with `NOTICE` saying which material is
@@ -380,9 +377,7 @@ direct/transitive and owned/upstream distinctions stay unchanged.
 requiring images/Helm or reopening deferred pack publication.
 It also owns shared toolchain/image packaging consumed by the Codespaces stage; this plan owns
 the demo-only lifecycle, simulated data boundary and Codespaces qualification.
-[Query requests](../ui/codeql-requests.md) owns the existing corpus acceptance correction.
-Complete that narrow change once, not through duplicate patches. Catalog-width/tag work is
-not a prerequisite. Retire pending plans only after genuine verification, not a green replay.
+Catalog-width/tag work in [Query requests](../ui/codeql-requests.md) is not a prerequisite. Retire pending plans only after genuine verification, not a green replay.
 
 ## Stage 6: prebuilt, ephemeral Demo Codespaces
 

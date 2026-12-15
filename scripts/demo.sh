@@ -133,9 +133,14 @@ check() {
 # install_packs installs what the Demo's own query pack and its tests depend on, while the network
 # is allowed, so the running Demo installs nothing.
 install_packs() {
-	local cli=$1
+	local cli=$1 db
 	quietly "$cli" pack install "$dir/ql"
 	quietly "$cli" pack install --additional-packs "$dir/ql" "$dir/ql/test"
+	# A recorded history carries only each test database's codeql-database.yml; the local CodeQL builds the rest.
+	while IFS= read -r db; do
+		rm -rf "$db"
+		quietly "$cli" test extract "$(dirname "$db")"
+	done < <(find "$dir/ql/test" -type d -name '*.testproj' -prune | sort)
 }
 
 setup() {
