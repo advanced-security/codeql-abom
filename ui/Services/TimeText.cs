@@ -10,6 +10,14 @@ public static class TimeText
             ? DayAndTime(at, format)
             : "an unknown time";
 
+    /// <summary>The day and the time apart, so a narrow column breaks only before "at".</summary>
+    public static (string Day, string Time) DayOverTime(string timestamp)
+    {
+        var when = DayAndTime(timestamp);
+        var at = when.LastIndexOf(" at ", StringComparison.Ordinal);
+        return at < 0 ? (when, "") : (when[..at], when[(at + 1)..]);
+    }
+
     /// <summary>A local time qualified by the day it fell on.</summary>
     public static string DayAndTime(DateTime utc, string format = "HH:mm")
     {

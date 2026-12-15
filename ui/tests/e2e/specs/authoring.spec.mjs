@@ -1,8 +1,8 @@
 import { test, expect, ready, on } from '../harness.mjs';
 
 // The marks and a session are drawn only by a server given a query directory. `make e2e-corpus`
-// serves the corpus pack, whose queries leave a mark in every state and whose first request was
-// worked by a seeded session; every test here skips against a server without one.
+// serves the corpus pack and the history recorded beside it; every test here skips against a
+// server without one.
 
 async function served(request, baseURL, path) {
     const res = await request.get(`${baseURL}${path}`);
@@ -38,8 +38,9 @@ test.describe('authoring', () => {
         const want = working.flatMap((q) => q.steps.map((s) => `${q.queryId} ${s.step} ${s.state}`)).sort();
         expect(drawn.map((d) => d.mark).sort(), 'the marks drawn against the marks served').toEqual(want);
         expect(drawn.filter((d) => !d.named).map((d) => d.mark), 'marks with no name').toEqual([]);
+        // A recorded history leaves what its sessions reached: steps passed, and steps this server cannot confirm.
         expect(new Set(want.map((m) => m.split(' ')[2])).size, 'states the corpus pack shows')
-            .toBeGreaterThanOrEqual(3);
+            .toBeGreaterThanOrEqual(2);
     });
 
     // Both directions of the link: a catalog row names the requests about it, and each opens the
@@ -66,14 +67,27 @@ test.describe('authoring', () => {
         page, request, baseURL,
     }) => {
         const requests = (await served(request, baseURL, '/api/query-requests')).requests;
+        // The first refusal, and how many pages into its session's events the card has to turn for it.
         let worked;
+        let refusal;
+        let turns = 0;
         for (const r of requests) {
-            if ((await served(request, baseURL, `/api/query-requests/${r.rowId}/sessions`)).sessions.length) {
+            const [session] = (await served(request, baseURL, `/api/query-requests/${r.rowId}/sessions`)).sessions;
+            if (!session?.refused) continue;
+            let page = await served(request, baseURL, `/api/authoring-events?session=${session.rowId}`);
+            const through = page.through;
+            for (turns = 0; ; turns++) {
+                refusal = page.items.find((e) => e.decision === 'refused' && e.reason);
+                if (refusal || !page.hasMore) break;
+                page = await served(request, baseURL,
+                    `/api/authoring-events?session=${session.rowId}&through=${through}&cursor=${encodeURIComponent(page.nextCursor)}`);
+            }
+            if (refusal) {
                 worked = r;
                 break;
             }
         }
-        test.skip(!worked, 'no request on this server has a session');
+        test.skip(!worked, 'no session on this server was refused anything');
 
         await page.setViewportSize({ width: 1280, height: 900 });
         await page.goto(`/codeql?tab=requests&request=${worked.rowId}`);
@@ -88,8 +102,10 @@ test.describe('authoring', () => {
         // One detail at a time, inside the card: a running session opens on its events already.
         const events = open.locator('[data-abom-session-timeline]');
         if (await events.getAttribute('aria-selected') !== 'true') await events.click();
-        await expect(open.locator('[data-abom-event]').filter({ hasText: 'not part of the authoring loop' }))
-            .toHaveCount(1);
+        for (let turn = 0; turn < turns; turn++) await open.locator('[data-abom-audit-next]').first().click();
+        const refused = open.locator(`[data-abom-event="${refusal.rowId}"][data-abom-decision="refused"]`);
+        await expect(refused).toBeVisible();
+        await expect(refused).toContainText(refusal.reason);
         await open.locator('[data-abom-session-tab="trees"]').click();
         await expect(open.locator('[data-abom-session-panel="trees"]')).toBeVisible();
         await open.locator('[data-abom-ast-show]').first().click();

@@ -129,8 +129,8 @@
                 <TemplateColumn Title="Queries" CellClass="abom-run-text">
                     <HeaderTemplate><HeaderTip Tip="The queries, at their versions, that this run evaluates.">Queries</HeaderTip></HeaderTemplate>
                     <CellTemplate>
-                        @foreach (var q in context.Item.Queries)
-                        {
+                        @* One line each, so a run of nine set its row nine lines tall. *@
+                        <ShortList Items="@context.Item.Queries" Noun="queries" Context="q">
                             <div>
                                 <Tip Text="@($"Open version {q.QueryVersion} of this query in the catalog.")">
                                     <MudLink Href="@($"/codeql?tab=catalog&query={Uri.EscapeDataString(q.QueryId)}")"
@@ -138,7 +138,7 @@
                                              data-abom-run-query-link>@q.QueryId</MudLink>
                                 </Tip>
                             </div>
-                        }
+                        </ShortList>
                     </CellTemplate>
                 </TemplateColumn>
 

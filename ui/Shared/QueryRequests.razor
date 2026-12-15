@@ -154,7 +154,7 @@
                         <span class="abom-request-summary" data-abom-request-title-cell>@(context.Item.Title.Length > 0 ? context.Item.Title : FirstLine(context.Item.Description))</span>
                         @if (context.Item.Slug.Length > 0)
                         {
-                            <MudText Typo="Typo.caption" Class="mud-text-secondary abom-path" data-abom-request-slug-cell>@context.Item.Slug</MudText>
+                            <MudText Typo="Typo.caption" Class="mud-text-secondary abom-path abom-nowrap" data-abom-request-slug-cell>@context.Item.Slug</MudText>
                         }
                     </CellTemplate>
                 </PropertyColumn>
@@ -221,7 +221,7 @@
                 <PropertyColumn Property="x => x.UpdatedAt" Title="Updated">
                     <HeaderTemplate><HeaderTip Tip="When the request was last changed.">Updated</HeaderTip></HeaderTemplate>
                     <CellTemplate>
-                        @{ var (day, time) = DayOverTime(context.Item.UpdatedAt); }
+                        @{ var (day, time) = TimeText.DayOverTime(context.Item.UpdatedAt); }
                         <MudText Typo="Typo.caption"><span class="abom-nowrap">@day</span> <span class="abom-nowrap">@time</span></MudText>
                     </CellTemplate>
                 </PropertyColumn>
@@ -504,20 +504,9 @@
 
     private static string KindText(string kind) => QueryRequestForm.KindText(kind);
 
-    // A query id breaks only after a slash, so a long one takes two lines rather than the table's width.
-    private static IEnumerable<string> Slashed(string id)
-    {
-        var parts = id.Split('/');
-        return parts.Select((part, i) => i < parts.Length - 1 ? part + "/" : part);
-    }
-
-    // Likewise a time breaks only before "at": a narrow column puts the day over the time.
-    private static (string Day, string Time) DayOverTime(string timestamp)
-    {
-        var when = TimeText.DayAndTime(timestamp);
-        var at = when.LastIndexOf(" at ", StringComparison.Ordinal);
-        return at < 0 ? (when, "") : (when[..at], when[(at + 1)..]);
-    }
+    // A query id breaks only after a slash or a hyphen, so a long one wraps rather than taking the table's width.
+    private static IEnumerable<string> Slashed(string id) =>
+        System.Text.RegularExpressions.Regex.Split(id, "(?<=[/-])").Where(part => part.Length > 0);
 
     private static IEnumerable<RequestExample> ExamplesOf(QueryRequest request, string side) =>
         request.Examples.Count > 0

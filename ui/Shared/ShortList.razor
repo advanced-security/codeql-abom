@@ -1,0 +1,28 @@
+@typeparam TItem
+
+@foreach (var item in Visible)
+{
+    @ChildContent(item)
+}
+@if (Hidden > 0)
+{
+    <MudLink Typo="Typo.caption" Class="abom-clickable" @onclick="@(() => _expanded = true)"
+             title="@($"Show the other {Hidden} {Noun}.")" data-abom-more="@Hidden">+@Hidden more</MudLink>
+}
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<TItem> Items { get; set; } = [];
+
+    /// <summary>How many to show before collapsing; the rest stay one click away, never dropped.</summary>
+    [Parameter] public int Max { get; set; } = 2;
+
+    [Parameter] public string Noun { get; set; } = "items";
+
+    [Parameter, EditorRequired] public RenderFragment<TItem> ChildContent { get; set; } = default!;
+
+    private bool _expanded;
+
+    private IEnumerable<TItem> Visible => _expanded || Items.Count <= Max ? Items : Items.Take(Max);
+
+    private int Hidden => _expanded ? 0 : Math.Max(0, Items.Count - Max);
+}

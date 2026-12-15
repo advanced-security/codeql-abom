@@ -119,7 +119,16 @@ else
                 <CellTemplate>
                     <div class="abom-query-id" data-abom-query-id="@context.Item.QueryId"
                          data-abom-query-working="@(context.Item.Working && !context.Item.Discovery && !context.Item.Lane ? "true" : "false")">
-                        @context.Item.QueryId
+                        @if (context.Item.Lane)
+                        {
+                            @* A lane of several queries is named by all of them, and on one line it took the table's width. *@
+                            <ShortList Items="@context.Item.QueryId.Split(' ', StringSplitOptions.RemoveEmptyEntries)"
+                                       Noun="queries" Context="id"><div>@id</div></ShortList>
+                        }
+                        else
+                        {
+                            @context.Item.QueryId
+                        }
                     </div>
                     @* Under the id rather than in the action column, which would widen every row for one. *@
                     @if (context.Item.Working && context.Item.Steps.Count > 0)
@@ -212,10 +221,11 @@ else
             </PropertyColumn>
 
             @* Own name only: ABOM packs share a scope and prefix, so truncated they read alike. *@
-            <PropertyColumn Property="x => x.Pack" Title="Pack" CellClass="abom-nowrap">
+            @* The release may drop under the name, the row already being two lines under the id. *@
+            <PropertyColumn Property="x => x.Pack" Title="Pack">
                 <HeaderTemplate><HeaderTip Tip="The CodeQL pack that supplied this version of the query.">Pack</HeaderTip></HeaderTemplate>
                 <CellTemplate>
-                    <span class="abom-path" title="@context.Item.Pack" data-abom-query-pack="@context.Item.Pack">@PackText(context.Item.Pack)</span>@if (context.Item.PackVersion.Length > 0) { <code class="abom-faint" data-abom-query-pack-version>@("@" + context.Item.PackVersion)</code> }
+                    <span class="abom-path abom-nowrap" title="@context.Item.Pack" data-abom-query-pack="@context.Item.Pack">@PackText(context.Item.Pack)</span>@if (context.Item.PackVersion.Length > 0) { <wbr /><code class="abom-faint abom-nowrap" data-abom-query-pack-version>@("@" + context.Item.PackVersion)</code> }
                 </CellTemplate>
             </PropertyColumn>
 
@@ -243,7 +253,7 @@ else
                 </CellTemplate>
             </PropertyColumn>
 
-            <PropertyColumn Property="x => x.LastRunAt" Title="Last run" CellClass="abom-nowrap">
+            <PropertyColumn Property="x => x.LastRunAt" Title="Last run">
                 <HeaderTemplate><HeaderTip Tip="When this version of the query last ran.">Last run</HeaderTip></HeaderTemplate>
                 <CellTemplate>
                     @if (context.Item.Runs == 0 && context.Item.LastRunAt.Length == 0)
@@ -253,7 +263,8 @@ else
                     }
                     else
                     {
-                        <MudText Typo="Typo.caption">@TimeText.DayAndTime(context.Item.LastRunAt)</MudText>
+                        var (day, time) = TimeText.DayOverTime(context.Item.LastRunAt);
+                        <MudText Typo="Typo.caption"><span class="abom-nowrap">@day</span> <span class="abom-nowrap">@time</span></MudText>
                     }
                 </CellTemplate>
             </PropertyColumn>

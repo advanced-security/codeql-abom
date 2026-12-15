@@ -187,6 +187,22 @@ public class AnalysisRunsTests : AbomTestContext
         Assert.Equal("acme/rule", link.TextContent.Trim());
     }
 
+    /// <summary>A run of many queries names two and says how many more, one click from the rest.</summary>
+    [Fact]
+    public void ARunOfManyQueriesNamesTwoAndCountsTheRest()
+    {
+        var queries = string.Join(",", Enumerable.Range(1, 5).Select(i => $$"""{"queryId":"acme/q{{i}}","queryVersion":"v{{i}}"}"""));
+        var cut = Render(RunJson(1, "complete").Replace("""[{"queryId":"acme/rule","queryVersion":"v1aabbccddee"}]""", $"[{queries}]"));
+
+        Assert.Equal(["acme/q1", "acme/q2"], cut.FindAll("[data-abom-run-query-link]").Select(l => l.TextContent.Trim()));
+        var more = cut.Find("[data-abom-more]");
+        Assert.Equal("+3 more", more.TextContent.Trim());
+
+        more.Click();
+        Assert.Equal(5, cut.FindAll("[data-abom-run-query-link]").Count);
+        Assert.Empty(cut.FindAll("[data-abom-more]"));
+    }
+
     [Fact]
     public void OpeningARunShowsWhatItFoundUnderIt()
     {
