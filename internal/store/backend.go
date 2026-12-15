@@ -373,6 +373,7 @@ type QueryStore interface {
 	RetainedDatabaseBytes() (int64, error)
 	EvictDatabasesOver(budget int64) ([]RetainedDatabase, error)
 	QueryCatalog(working ...WorkingQuery) ([]CatalogQuery, error)
+	QueryStages() ([]QueryStage, error)
 	AdvanceQueryStage(queryID, version, stage, by, cli string) error
 	DeployedQueryIDs() ([]string, error)
 	RecordQueryMetadata(mds []QueryMetadata) error

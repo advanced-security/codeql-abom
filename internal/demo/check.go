@@ -158,7 +158,7 @@ func (c *checker) requests() error {
 			return err
 		}
 		for _, s := range sessions {
-			if err := c.session(s, created, trees); err != nil {
+			if err := c.session(s, "its request was filed", created, trees); err != nil {
 				return err
 			}
 		}
@@ -204,15 +204,15 @@ func (c *checker) read(repository, commit, path string) []string {
 	return lines
 }
 
-// session checks a session started after its request, kept its entries in range, and reports its spend.
-func (c *checker) session(s store.AuthoringSession, filed time.Time, trees []store.AuthoringAST) error {
+// session checks a session started after what it works on, kept its entries in range, and reports its spend.
+func (c *checker) session(s store.AuthoringSession, follows string, from time.Time, trees []store.AuthoringAST) error {
 	subject := fmt.Sprintf("session %d", s.RowID)
 	started, ours := c.stamp(subject, "start", s.StartedAt)
 	if !ours {
 		return nil
 	}
 	c.persona(subject, "started", s.StartedBy)
-	c.before(subject, "started", started, "its request was filed", filed)
+	c.before(subject, "started", started, follows, from)
 	if s.EndedAt == "" {
 		c.problem(RuleSession, subject, "is %s, and a Demo is made only of sessions that ended", s.State)
 		return nil
@@ -284,18 +284,17 @@ func (c *checker) targets() ([]string, map[string][]time.Time, error) {
 	printed := map[string][]time.Time{}
 	var ids []string
 	for _, r := range requests {
-		if r.QueryID == "" {
+		if r.QueryID == "" || slices.Contains(ids, r.QueryID) {
 			continue
 		}
-		if !slices.Contains(ids, r.QueryID) {
-			ids = append(ids, r.QueryID)
-		}
-		trees, err := c.ws.Store.AuthoringASTs(r.RowID)
+		ids = append(ids, r.QueryID)
+		// A session's trees and those ABOM printed outside one.
+		trees, err := c.ws.Store.QueryASTs(r.QueryID)
 		if err != nil {
 			return nil, nil, err
 		}
 		for _, tree := range trees {
-			if at, err := time.Parse(time.RFC3339Nano, tree.PrintedAt); err == nil && tree.QueryID == r.QueryID {
+			if at, ours := c.printedTree(tree); ours {
 				printed[r.QueryID] = append(printed[r.QueryID], at)
 			}
 		}
@@ -303,44 +302,67 @@ func (c *checker) targets() ([]string, map[string][]time.Time, error) {
 	return ids, printed, nil
 }
 
+// printedTree checks a tree ABOM printed outside a session, which its session's check does not
+// read, and reports when it was printed where that is part of the history.
+func (c *checker) printedTree(tree store.AuthoringAST) (time.Time, bool) {
+	if tree.SessionID != 0 {
+		at, err := time.Parse(time.RFC3339Nano, tree.PrintedAt)
+		return at, err == nil && !at.After(c.at)
+	}
+	subject := fmt.Sprintf("%s tree %d", tree.QueryID, tree.RowID)
+	at, ours := c.stamp(subject, "printing", tree.PrintedAt)
+	if !ours {
+		return at, false
+	}
+	c.persona(subject, "printed a tree", tree.PrintedBy)
+	if !c.ranUnder(tree.CLIVersion) {
+		c.problem(RuleToolchain, subject, "was printed under CodeQL %q, none of the releases the Demo's history names",
+			tree.CLIVersion)
+	}
+	return at, true
+}
+
 // testedVersions is when each version of a query, by id@version, first passed and was last tested.
 type testedVersions struct{ passed, newest map[string]time.Time }
 
-// proven checks a query's tests failed before they passed, and notes when each version passed and was last tested.
+// proven checks a query's first pass followed a failure over its fixtures and a printed tree, and notes
+// when each version passed and was last tested.
 func (c *checker) proven(id string, printed []time.Time, tested testedVersions) error {
 	tests, err := c.ws.Store.QueryTestsOf(id)
 	if err != nil {
 		return err
 	}
-	failedOnMarks, first := false, true
+	first := true
 	var newest *store.QueryTest
+	var ran []store.QueryTest
 	for _, t := range sortedByRun(tests) {
 		subject := fmt.Sprintf("%s test at %s", id, t.RanAt)
-		ran, ours := c.stamp(subject, "run", t.RanAt)
+		at, ours := c.stamp(subject, "run", t.RanAt)
 		if !ours {
 			continue
 		}
+		before := ran
+		ran = append(ran, t)
 		newest = &t
-		tested.newest[id+"@"+t.QueryVersion] = ran
+		tested.newest[id+"@"+t.QueryVersion] = at
 		if !c.ranUnder(t.CLIVersion) {
 			c.problem(RuleToolchain, subject, "ran under CodeQL %q, none of the releases the Demo's history names",
 				t.CLIVersion)
 		}
 		if !t.Passed {
-			failedOnMarks = failedOnMarks || authoring.FailedOnMarks(t)
 			continue
 		}
 		if _, seen := tested.passed[id+"@"+t.QueryVersion]; !seen {
-			tested.passed[id+"@"+t.QueryVersion] = ran
+			tested.passed[id+"@"+t.QueryVersion] = at
 		}
 		if !first {
 			continue
 		}
 		first = false
-		if !failedOnMarks {
+		if !authoring.FailedFirst(t, before) {
 			c.problem(RuleSession, subject, "passed before any test of %s failed on what its fixtures mark", id)
 		}
-		if !slices.ContainsFunc(printed, func(p time.Time) bool { return !p.After(ran) }) {
+		if !slices.ContainsFunc(printed, func(p time.Time) bool { return !p.After(at) }) {
 			c.problem(RuleSession, subject, "passed before any tree of %s's fixtures was printed", id)
 		}
 	}
@@ -352,31 +374,30 @@ func (c *checker) proven(id string, printed []time.Time, tested testedVersions) 
 	return nil
 }
 
-// staged checks each advanced version was advanced by a persona after its tests passed.
+// staged checks each advanced version was advanced by a persona when a test of it had passed.
 func (c *checker) staged(ids []string, tested testedVersions) error {
-	catalog, err := c.ws.Store.QueryCatalog()
+	stages, err := c.ws.Store.QueryStages()
 	if err != nil {
 		return err
 	}
-	for _, q := range catalog {
-		if q.StagedAt == "" || !slices.Contains(ids, q.QueryID) {
+	for _, q := range stages {
+		if !slices.Contains(ids, q.QueryID) {
 			continue
 		}
 		subject := fmt.Sprintf("%s %s", q.QueryID, short(q.QueryVersion))
-		staged, ours := c.stamp(subject, "advance", q.StagedAt)
+		staged, ours := c.stamp(subject, "advance", q.AdvancedAt)
 		if !ours {
 			continue
 		}
-		c.persona(subject, "advanced to "+q.Stage, q.StagedBy)
+		c.persona(subject, "advanced to "+q.Stage, q.AdvancedBy)
 		key := q.QueryID + "@" + q.QueryVersion
-		if passed, ok := tested.passed[key]; !ok {
-			// Only the newest test is kept, so a re-test after the advance replaces the pass.
-			if newest, again := tested.newest[key]; !again || !newest.After(staged) {
-				c.problem(RuleTimeline, subject, "is at %s, and no test of it passed", q.Stage)
-			}
-		} else {
-			c.before(subject, "advanced to "+q.Stage, staged, "its tests passed", passed)
+		// A version keeps its newest result under each CodeQL, so one after the advance may have replaced
+		// the pass it relied on, and the order is not known.
+		passed, ok := tested.passed[key]
+		if (ok && !passed.After(staged)) || tested.newest[key].After(staged) {
+			continue
 		}
+		c.problem(RuleTimeline, subject, "is at %s, and no test of it had passed when it was advanced", q.Stage)
 	}
 	return nil
 }
@@ -430,6 +451,15 @@ func (c *checker) runs() error {
 				return err
 			}
 		}
+		drafts, err := c.ws.Store.DraftSessions(listed.RowID)
+		if err != nil {
+			return err
+		}
+		for _, d := range drafts {
+			if err := c.session(d.AuthoringSession, "its run was asked for", created, nil); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }
@@ -460,15 +490,22 @@ func (c *checker) member(run string, r store.AnalysisRun, m store.AnalysisMember
 		if lines := c.read(m.Repository, repo.Commit, f.FilePath); lines == nil || f.StartLine > len(lines) {
 			c.problem(RuleReference, subject, "%s cites a line %s does not hold", what, m.Repository)
 		}
-		if f.ConvertedBy == "" {
-			continue
-		}
-		c.persona(subject, "made a finding of "+what, f.ConvertedBy)
-		if converted, _ := c.stamp(subject, "conversion", f.ConvertedAt); !converted.IsZero() {
-			c.before(subject, "made a finding of "+what, converted, "the run ended", finished)
-		}
+		c.conversion(subject, what, f, finished)
 	}
 	return nil
+}
+
+// conversion checks who made a finding of a held result, and that it followed the run.
+func (c *checker) conversion(subject, what string, f store.RunFinding, finished time.Time) {
+	if f.ConvertedBy == "" {
+		return
+	}
+	converted, ours := c.stamp(subject, "conversion", f.ConvertedAt)
+	if !ours {
+		return
+	}
+	c.persona(subject, "made a finding of "+what, f.ConvertedBy)
+	c.before(subject, "made a finding of "+what, converted, "the run ended", finished)
 }
 
 // memberResults is the most results of one run member the check reads.

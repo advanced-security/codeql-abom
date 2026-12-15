@@ -47,7 +47,9 @@ func (f Files) CommitFiles(ctx context.Context, repository, commit string, paths
 			continue
 		}
 		var stdout, stderr bytes.Buffer
-		cmd := exec.CommandContext(ctx, git, "--git-dir", f.Layout.Repository(repository), "show", commit+":"+path)
+		// cat-file blob, not show: show answers a directory with its listing, which GitHub reads as no file.
+		cmd := exec.CommandContext(ctx, git, "--git-dir", f.Layout.Repository(repository), "cat-file", "blob",
+			commit+":"+path)
 		cmd.Stdout, cmd.Stderr, cmd.Env = &stdout, &stderr, gitEnvironment()
 		if err := cmd.Run(); err != nil {
 			var exit *exec.ExitError

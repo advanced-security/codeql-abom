@@ -13,14 +13,15 @@ func TestADemoReadsAFileFromItsOwnRepositoryAndSaysWhyItCannot(t *testing.T) {
 	}
 	files := Files{Layout: ws.Layout, Manifest: ws.Manifest}
 	read, err := files.CommitFiles(t.Context(), "acme-corp/payments", repo.Commit,
-		[]string{".github/workflows/ci.yml", ".github/workflows/none.yml", "../outside"})
+		[]string{".github/workflows/ci.yml", ".github/workflows/none.yml", "../outside", ".github/workflows"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(read.Files[".github/workflows/ci.yml"].Text, "jobs:") {
 		t.Errorf("ci.yml reads %q, want the workflow the corpus commits", read.Files[".github/workflows/ci.yml"].Text)
 	}
-	for _, path := range []string{".github/workflows/none.yml", "../outside"} {
+	// A directory is not a file, as GitHub's file reader answers.
+	for _, path := range []string{".github/workflows/none.yml", "../outside", ".github/workflows"} {
 		if f := read.Files[path]; f.Text != "" || f.Unread == "" {
 			t.Errorf("%s reads %+v, want nothing and why", path, f)
 		}
