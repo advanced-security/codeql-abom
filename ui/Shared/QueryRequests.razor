@@ -202,7 +202,7 @@
                         {
                             <Tip Text="Open this query in the catalog.">
                                 <MudLink Href="@CatalogHref(context.Item.QueryId)" Typo="Typo.body2"
-                                         Class="abom-path" data-abom-request-query-link>@foreach (var part in Slashed(context.Item.QueryId)){<span class="abom-nowrap">@part</span><wbr />}</MudLink>
+                                         Class="abom-path abom-request-query" data-abom-request-query-link>@foreach (var part in Slashed(context.Item.QueryId)){<span class="abom-nowrap">@part</span><wbr />}</MudLink>
                             </Tip>
                         }
                     </CellTemplate>

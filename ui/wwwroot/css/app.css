@@ -1354,6 +1354,8 @@ code {
 .abom-request-tag { font-family: var(--abom-mono); font-size: var(--abom-text-sm); margin-left: 6px; }
 .abom-request-description { white-space: pre-wrap; }
 .abom-request-summary { display: block; min-width: 14rem; }
+/* A query id may break after a hyphen, and with no floor the table squeezed one onto four lines. */
+.abom-request-query { display: block; min-width: 9rem; }
 /* Where a request stands over the step marks it was read from: on one line they took a third of
    the table, and pushed Query, Status and Updated past the edge at 1280px. */
 .abom-request-progress { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
