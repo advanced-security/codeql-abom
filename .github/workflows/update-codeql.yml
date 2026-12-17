@@ -222,6 +222,7 @@ jobs:
             - every pack under `ql/` bumped to match, since a pack tracks the CLI it is compiled for
             - the ql-mcp pins in `internal/runner/printast.go` and `internal/harness/copilot.go`
               moved to the matching ql-mcp release
+            - the authoring image's ql-mcp npm dependency and lockfile updated to the same release
             - upstream pack dependencies upgraded and lock files refreshed
             - the `version:` pins inside the suites re-pinned from the lock files, and
               `customql.ActionsAll` kept in step with `ql/actions/lib`

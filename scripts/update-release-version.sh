@@ -10,6 +10,7 @@ set -euo pipefail
 ##   ql/*/*/{src,test}/codeql-pack.yml  (X.Y.Z[-suffix])
 ##   internal/runner/printast.go        (X.Y.Z, ql-mcp tool pack ABOM runs PrintAST from)
 ##   internal/harness/copilot.go        (X.Y.Z, ql-mcp release the harness starts)
+##   infra/docker/authoring/package*.json (X.Y.Z, ql-mcp installed in the authoring image)
 ##
 ## Only ABOM's own pack versions take a pre-release suffix; the CLI pin and the ql-mcp pins name
 ## published releases. Upstream pack pins are moved by upgrade-packs.sh, not here.
@@ -23,6 +24,7 @@ REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
 PRINTAST_GO="internal/runner/printast.go"
 COPILOT_GO="internal/harness/copilot.go"
+AUTHORING="infra/docker/authoring"
 
 usage() {
 	cat <<EOF
@@ -81,6 +83,9 @@ collect_versions() {
 
 	echo "${PRINTAST_GO}|$(read_printast_version)|base"
 	echo "${COPILOT_GO}|$(read_copilot_version)|base"
+	echo "${AUTHORING}/package.json|$(sed -n 's/.*"codeql-development-mcp-server": "\([^"]*\)".*/\1/p' "${REPO_ROOT}/${AUTHORING}/package.json" | sed -n 1p)|base"
+	echo "${AUTHORING}/package-lock.json (declaration)|$(sed -n 's/.*"codeql-development-mcp-server": "\([^"]*\)".*/\1/p' "${REPO_ROOT}/${AUTHORING}/package-lock.json" | sed -n 1p)|base"
+	echo "${AUTHORING}/package-lock.json|$(awk '/"node_modules\/codeql-development-mcp-server": \{/ {found=1; next} found && /"version":/ {gsub(/[",]/, "", $2); print $2; exit}' "${REPO_ROOT}/${AUTHORING}/package-lock.json")|base"
 }
 
 check_versions() {
@@ -196,6 +201,15 @@ update_versions() {
 
 	echo "=== Updating Release Version to ${new_version} ==="
 	echo ""
+
+	if [[ "${dry_run}" == true ]]; then
+		echo "  [DRY RUN] ${AUTHORING}/package.json and package-lock.json: ql-mcp -> ${base_version}"
+	else
+		npm --prefix "${REPO_ROOT}/${AUTHORING}" install --package-lock-only --ignore-scripts \
+			--no-audit --no-fund --save-exact "codeql-development-mcp-server@${base_version}"
+		echo "  ✅ ${AUTHORING}/package.json and package-lock.json: ql-mcp -> ${base_version}"
+	fi
+	updated_count=$((updated_count + 2))
 
 	old=$(tr -d '[:space:]' <"${REPO_ROOT}/.codeql-version")
 	if [[ "${dry_run}" == true ]]; then
